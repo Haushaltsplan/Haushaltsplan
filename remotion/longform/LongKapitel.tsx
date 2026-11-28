@@ -1,9 +1,9 @@
 /** Who owns it, Valuation, Risiken, Scorecard, Would I buy. Eine Zahl pro Satz, Besitz als Torte. */
 import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion'
 import { dollarImText } from '../../lib/youtube/longform/longform-format'
-import { Blende, ein, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { Blende, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
 import { besitzBereit, LongBesitz } from './LongBesitz'
-import { LONG_DISPLAY, LONG_GRUEN, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_TEXT } from './long-look'
+import { LONG_DISPLAY, LONG_GRUEN, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_SERIF_KURSIV, LONG_TEXT } from './long-look'
 
 function faktDesSatzes(sp: SzeneProps, index: number) {
   const id = sp.p.saetze[index]?.faktIds.find((x) => sp.p.fakten[x])
@@ -252,7 +252,8 @@ function fazitLabel(id: string, label: string): string {
 }
 
 type FazitPunkt = { key: string; label: string; zahl: string; wert: number | null; ab: number }
-type FazitGross = { art: 'zahl'; label: string; zahl: string; wert: number | null; ab: number } | { art: 'urteil'; text: string; ab: number }
+type FazitZahl = { label: string; zahl: string; wert: number | null; ab: number }
+type FazitUrteil = { text: string; ab: number }
 
 /** Scorecard-Punktzahl bleibt in der Reihe. Andere kurze Kennzahlen und das Urteil füllen die Fläche. */
 function fazitBeitrag(
@@ -273,30 +274,11 @@ function fazitBeitrag(
   return { art: 'zahl', label: fazitLabel(id, fakt.label), zahl, wert: fakt.wert }
 }
 
-function FazitGrossBild({ gross, frame }: { gross: FazitGross; frame: number }) {
-  const o = ein(frame, gross.ab, 16)
-  if (gross.art === 'urteil') {
-    const schrift = gross.text.length > 42 ? 64 : gross.text.length > 28 ? 80 : 96
-    return (
-      <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-        <div style={{ maxWidth: 1500, textAlign: 'center', fontFamily: LONG_SERIF, fontSize: schrift, lineHeight: 1.15, color: LONG_TEXT, opacity: o }}>
-          {gross.text}
-        </div>
-      </AbsoluteFill>
-    )
-  }
-  const anzeige = gross.zahl
-  const schrift = anzeige.length > 18 ? 72 : anzeige.length > 12 ? 96 : 128
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-      <div style={{ textAlign: 'center', opacity: o, maxWidth: 1500 }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 4, color: LONG_MUTED }}>{gross.label.toUpperCase()}</div>
-        <div style={{ marginTop: 18, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: schrift, lineHeight: 0.95, color: LONG_TEXT }}>
-          <FarbeZahl text={anzeige} wert={gross.wert} />
-        </div>
-      </div>
-    </AbsoluteFill>
-  )
+function urteilTon(text: string, akzent: string): { kicker: string; farbe: string } {
+  if (text.startsWith('Yes,')) return { kicker: 'Would buy', farbe: LONG_GRUEN }
+  if (text.includes('price no')) return { kicker: 'Not at this price', farbe: akzent }
+  if (text.includes('does not carry')) return { kicker: 'Would not', farbe: LONG_ROT }
+  return { kicker: 'Verdict', farbe: akzent }
 }
 
 function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
@@ -305,7 +287,8 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const start = sp.block.from + lauf.from
   const gesehen = new Set<string>()
   const punkte: FazitPunkt[] = []
-  let gross: FazitGross | null = null
+  let zahl: FazitZahl | null = null
+  let urteil: FazitUrteil | null = null
   for (let i = 0; i < sp.p.saetze.length; i++) {
     const s = sp.p.saetze[i]
     const z = sp.t.saetze[i]
@@ -317,46 +300,90 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       const beitrag = fakt ? fazitBeitrag(id, fakt) : null
       if (!beitrag) continue
       gesehen.add(id)
-      if (beitrag.art === 'urteil') {
-        gross = { art: 'urteil', text: beitrag.text, ab }
-        continue
-      }
-      if (beitrag.art === 'zahl') {
-        gross = { art: 'zahl', label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab }
-        continue
-      }
-      if (!gross) punkte.push({ key: id, label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab })
+      if (beitrag.art === 'urteil') urteil = { text: beitrag.text, ab }
+      else if (beitrag.art === 'zahl') zahl = { label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab }
+      else punkte.push({ key: id, label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab })
     }
   }
-  if (gross) return <FazitGrossBild gross={gross} frame={frame} />
-  if (!punkte.length) return null
-  const laengste = punkte.reduce((n, k) => Math.max(n, k.zahl.length), 0)
-  const schrift = laengste >= 12 ? 56 : laengste >= 9 ? 68 : laengste >= 7 ? 80 : 92
+  if (!punkte.length && !zahl && !urteil) return null
+  const akzent = sp.p.varianten.akzent
+  const ton = urteil ? urteilTon(urteil.text, akzent) : null
+  const urteilEin = urteil ? ein(frame, urteil.ab, 18) : 0
+  const zahlEin = zahl ? ein(frame, zahl.ab, 16) : 0
+  const heb = urteil ? urteilEin : zahl ? zahlEin : 0
+  const n = Math.max(1, punkte.length)
+  const luecke = 18
+  const breite = Math.min(urteil ? 300 : 390, Math.floor((1680 - luecke * (n - 1)) / n))
+  let aktivAb = -1e9
+  for (const k of punkte) if (k.ab <= frame + 1 && k.ab >= aktivAb) aktivAb = k.ab
+  const urteilSchrift = urteil && urteil.text.length > 28 ? 68 : 92
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', paddingLeft: 80, paddingRight: 80 }}>
-      <div style={{ display: 'flex', gap: 28, alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', maxWidth: 1680 }}>
-        {punkte.map((k, i) => (
-          <div
-            key={k.key}
-            style={{
-              flex: '0 0 auto',
-              width: 'max-content',
-              textAlign: 'center',
-              opacity: ein(frame, k.ab, 16),
-              transform: `translateY(${(1 - ein(frame, k.ab, 16)) * 18}px)`,
-              padding: '28px 56px 26px',
-              borderRadius: 28,
-              boxSizing: 'border-box',
-              border: i === punkte.length - 1 ? `2px solid ${sp.p.varianten.akzent}` : '2px solid transparent',
-            }}
-          >
-            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: LONG_MUTED, whiteSpace: 'nowrap' }}>{k.label.toUpperCase()}</div>
-            <div style={{ marginTop: 14, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: schrift, lineHeight: 1, color: LONG_TEXT, whiteSpace: 'nowrap' }}>
-              <FarbeZahl text={k.zahl} wert={k.wert} />
-            </div>
-            <div style={{ marginTop: 8, fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>/10</div>
+    <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: 96, paddingRight: 96 }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED }}>WOULD I BUY</div>
+      <div style={{ position: 'absolute', right: LONG_RAND_X, top: 58, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 40, color: LONG_TEXT }}>{sp.p.ticker}</div>
+      <div style={{ transform: `translateY(${(1 - heb) * 36}px)` }}>
+        {punkte.length ? (
+          <div style={{ display: 'flex', gap: luecke, justifyContent: 'center', alignItems: 'stretch' }}>
+            {punkte.map((k) => {
+              const auf = ein(frame, k.ab, 16)
+              const aktiv = k.ab === aktivAb && urteilEin < 0.45
+              const stufe = Math.round(k.wert ?? 0)
+              return (
+                <div
+                  key={k.key}
+                  style={{
+                    width: breite,
+                    flexShrink: 0,
+                    padding: urteil ? '22px 22px 20px' : '32px 28px 28px',
+                    borderRadius: 28,
+                    boxSizing: 'border-box',
+                    background: aktiv ? 'rgba(243,241,236,0.07)' : 'rgba(243,241,236,0.035)',
+                    outline: aktiv ? `2px solid ${akzent}` : '1px solid rgba(243,241,236,0.08)',
+                    opacity: auf * (aktiv || urteilEin > 0.45 ? 1 : 0.72),
+                    transform: `translateY(${(1 - auf) * 22}px)`,
+                  }}
+                >
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 1.6, color: LONG_MUTED }}>{k.label.toUpperCase()}</div>
+                  <div style={{ marginTop: 16, display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: urteil ? 64 : 88, lineHeight: 0.9, color: LONG_TEXT }}>
+                      {zaehleText(k.zahl, auf)}
+                    </div>
+                    <div style={{ marginBottom: 6, fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>/10</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, marginTop: 18 }}>
+                    {Array.from({ length: 10 }, (_, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          flex: 1,
+                          height: 7,
+                          borderRadius: 2,
+                          background: i < stufe ? akzent : 'rgba(243,241,236,0.12)',
+                          opacity: i < stufe ? auf : 1,
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
           </div>
-        ))}
+        ) : null}
+        {zahl ? (
+          <div style={{ marginTop: punkte.length ? 42 : 0, textAlign: 'center', opacity: zahlEin * (urteil ? 0.85 : 1) }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: LONG_MUTED }}>{zahl.label.toUpperCase()}</div>
+            <div style={{ marginTop: 8, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: urteil ? 64 : zahl.zahl.length > 8 ? 96 : 120, lineHeight: 0.92 }}>
+              <FarbeZahl text={zaehleText(zahl.zahl, zahlEin)} wert={zahl.wert} />
+            </div>
+          </div>
+        ) : null}
+        {urteil && ton ? (
+          <div style={{ marginTop: 36, textAlign: 'center', opacity: urteilEin, transform: `translateY(${(1 - urteilEin) * 16}px)` }}>
+            <div style={{ width: 72, height: 3, margin: '0 auto 18px', borderRadius: 2, background: ton.farbe }} />
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3.2, color: ton.farbe }}>{ton.kicker.toUpperCase()}</div>
+            <div style={{ marginTop: 14, fontFamily: LONG_SERIF_KURSIV, fontSize: urteilSchrift, lineHeight: 1.05, color: LONG_TEXT }}>{urteil.text}</div>
+          </div>
+        ) : null}
       </div>
     </AbsoluteFill>
   )
