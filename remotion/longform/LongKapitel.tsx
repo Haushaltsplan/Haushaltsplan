@@ -1,7 +1,7 @@
 /** Who owns it, Valuation, Risiken, Scorecard, Would I buy. Eine Zahl pro Satz, Besitz als Torte. */
-import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, Img, Sequence, useCurrentFrame } from 'remotion'
 import { dollarImText } from '../../lib/youtube/longform/longform-format'
-import { Blende, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { Blende, ein, Logo, oeffentlichSrc, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
 import { besitzBereit, LongBesitz } from './LongBesitz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_SERIF_KURSIV, LONG_TEXT } from './long-look'
 
@@ -267,6 +267,7 @@ function fazitBeitrag(
   if (id.startsWith('sc.') && fakt.wert != null && Number.isFinite(fakt.wert)) {
     return { art: 'score', label: fazitLabel(id, fakt.label), zahl: String(Math.round(fakt.wert)), wert: fakt.wert }
   }
+  if (id.startsWith('moat.')) return null
   const woerter = fakt.text.trim().split(/\s+/).filter(Boolean)
   if (woerter.length > 4) return null
   const zahl = dollarImText(fakt.text.trim(), fakt.wert)
@@ -305,26 +306,51 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       else punkte.push({ key: id, label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab })
     }
   }
-  if (!punkte.length && !zahl && !urteil) return null
+  if (!punkte.length && !zahl && !urteil) {
+    let bild: { url: string; credit: string | null } | null = null
+    for (let i = 0; i < sp.p.saetze.length; i++) {
+      const s = sp.p.saetze[i]
+      const z = sp.t.saetze[i]
+      if (!s || !z || s.visual.szene !== 'fazit_antwort' || z.from > jetzt + 1) continue
+      if (s.bildUrl) bild = { url: s.bildUrl, credit: s.bildCredit }
+    }
+    return (
+      <AbsoluteFill style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED }}>WOULD I BUY</div>
+        {bild ? (
+          <Img src={oeffentlichSrc(bild.url)} style={{ width: 1100, height: 640, objectFit: 'contain', opacity: ein(frame, 0, 14) }} />
+        ) : (
+          <div style={{ opacity: ein(frame, 0, 14) }}>
+            <Logo url={sp.p.logoUrl} groesse={440} ticker={sp.p.ticker} />
+          </div>
+        )}
+        <div style={{ marginTop: 36, fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, opacity: ein(frame, 8, 16) }}>{sp.p.firmenname}</div>
+        {bild?.credit ? (
+          <div style={{ position: 'absolute', right: 36, bottom: 26, fontFamily: LONG_MONO, fontSize: 14, color: 'rgba(243,241,236,0.5)' }}>{bild.credit}</div>
+        ) : null}
+      </AbsoluteFill>
+    )
+  }
+  const karten = punkte
   const akzent = sp.p.varianten.akzent
   const ton = urteil ? urteilTon(urteil.text, akzent) : null
   const urteilEin = urteil ? ein(frame, urteil.ab, 18) : 0
   const zahlEin = zahl ? ein(frame, zahl.ab, 16) : 0
   const heb = urteil ? urteilEin : zahl ? zahlEin : 0
-  const n = Math.max(1, punkte.length)
+  const n = Math.max(1, karten.length)
   const luecke = 18
   const breite = Math.min(urteil ? 300 : 390, Math.floor((1680 - luecke * (n - 1)) / n))
   let aktivAb = -1e9
-  for (const k of punkte) if (k.ab <= frame + 1 && k.ab >= aktivAb) aktivAb = k.ab
+  for (const k of karten) if (k.ab <= frame + 1 && k.ab >= aktivAb) aktivAb = k.ab
   const urteilSchrift = urteil && urteil.text.length > 28 ? 68 : 92
   return (
     <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: 96, paddingRight: 96 }}>
       <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED }}>WOULD I BUY</div>
       <div style={{ position: 'absolute', right: LONG_RAND_X, top: 58, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 40, color: LONG_TEXT }}>{sp.p.ticker}</div>
       <div style={{ transform: `translateY(${(1 - heb) * 36}px)` }}>
-        {punkte.length ? (
+        {karten.length ? (
           <div style={{ display: 'flex', gap: luecke, justifyContent: 'center', alignItems: 'stretch' }}>
-            {punkte.map((k) => {
+            {karten.map((k) => {
               const auf = ein(frame, k.ab, 16)
               const aktiv = k.ab === aktivAb && urteilEin < 0.45
               const stufe = Math.round(k.wert ?? 0)
@@ -339,7 +365,7 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                     boxSizing: 'border-box',
                     background: aktiv ? 'rgba(243,241,236,0.07)' : 'rgba(243,241,236,0.035)',
                     outline: aktiv ? `2px solid ${akzent}` : '1px solid rgba(243,241,236,0.08)',
-                    opacity: auf * (aktiv || urteilEin > 0.45 ? 1 : 0.72),
+                    opacity: auf * (aktiv || urteilEin > 0.45 ? 1 : 0.78),
                     transform: `translateY(${(1 - auf) * 22}px)`,
                   }}
                 >
@@ -370,7 +396,7 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           </div>
         ) : null}
         {zahl ? (
-          <div style={{ marginTop: punkte.length ? 42 : 0, textAlign: 'center', opacity: zahlEin * (urteil ? 0.85 : 1) }}>
+          <div style={{ marginTop: karten.length ? 42 : 0, textAlign: 'center', opacity: zahlEin * (urteil ? 0.85 : 1) }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: LONG_MUTED }}>{zahl.label.toUpperCase()}</div>
             <div style={{ marginTop: 8, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: urteil ? 64 : zahl.zahl.length > 8 ? 96 : 120, lineHeight: 0.92 }}>
               <FarbeZahl text={zaehleText(zahl.zahl, zahlEin)} wert={zahl.wert} />

@@ -105,7 +105,7 @@ export function LongformSatzEditor({
   const st = zustand.stimme.saetze[satz.id]
   const take = st?.takes.find((t) => t.id === st.aktiv) ?? null
   const bild = zustand.bilder[satz.id] ?? null
-  const mitBild = satz.visual.szene === 'bild' || satz.visual.szene === 'hook_bild'
+  const mitBild = satz.visual.szene === 'bild' || satz.visual.szene === 'hook_bild' || satz.visual.szene === 'fazit_antwort'
 
   async function aktion<T>(name: string, fn: () => Promise<T>) {
     setLaeuft(name)
