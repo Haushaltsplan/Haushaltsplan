@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
+import { YoutubeKommentare } from '@/components/youtube/kommentare/youtube-kommentare.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { MoatScriptStudio } from '@/components/youtube/moat-script-studio.client'
 import { YoutubeEigeneTags } from '@/components/youtube/youtube-eigene-tags'
@@ -29,7 +30,7 @@ import { MOAT_SHORT_DEFAULT_PROPS, MOAT_SHORT_FPS, type MoatShortProps } from '@
 
 type YtStatus = { configured: boolean; connected: boolean; channelTitle: string | null }
 type YtPrivacy = 'unlisted' | 'private' | 'public'
-type YoutubeModus = 'moat' | 'analyse'
+type YoutubeModus = 'moat' | 'analyse' | 'kommentare'
 
 function base64ZuMp3(b64: string): Blob {
   const bin = atob(b64)
@@ -448,7 +449,8 @@ export function YoutubeShortsClient() {
       .then((j) => setStimmeOk(Boolean(j.configured)))
       .catch(() => setStimmeOk(false))
     const sp = new URLSearchParams(window.location.search)
-    if (sp.get('modus') === 'analyse') setModus('analyse')
+    const modusParam = sp.get('modus')
+    if (modusParam === 'analyse' || modusParam === 'kommentare') setModus(modusParam)
     if (sp.get('yt') === 'connected') {
       toast.success('YouTube verbunden.')
       const next = new URL(window.location.href)
@@ -910,14 +912,22 @@ export function YoutubeShortsClient() {
     <PageChrome>
       <PageHero
         eyebrow="YouTube"
-        title={modus === 'analyse' ? 'Aktienanalyse (Long-Form)' : 'Moat Check Shorts'}
+        title={
+          modus === 'analyse'
+            ? 'Aktienanalyse (Long-Form)'
+            : modus === 'kommentare'
+              ? 'YouTube-Kommentare'
+              : 'Moat Check Shorts'
+        }
         description={
           modus === 'analyse'
             ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
-            : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
+            : modus === 'kommentare'
+              ? 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
+              : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
         }
       />
-      <div className="mb-4 flex gap-2 px-1">
+      <div className="mb-4 flex flex-wrap gap-2 px-1">
         <button
           type="button"
           onClick={() => wechsleModus('moat')}
@@ -940,8 +950,22 @@ export function YoutubeShortsClient() {
         >
           Aktienanalyse
         </button>
+        <button
+          type="button"
+          onClick={() => wechsleModus('kommentare')}
+          className={`rounded-xl px-4 py-2 text-sm font-medium ${
+            modus === 'kommentare'
+              ? 'bg-red-600 text-white'
+              : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
+          }`}
+        >
+          Youtubekommentare
+        </button>
       </div>
 
+      {modus === 'kommentare' ? <YoutubeKommentare /> : null}
+
+      {modus !== 'kommentare' ? (
       <section className="app-section-shell">
         <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
           <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">YouTube-Kanal</h2>
@@ -986,6 +1010,7 @@ export function YoutubeShortsClient() {
           )}
         </div>
       </section>
+      ) : null}
 
       {modus === 'analyse' ? <LongformStudio /> : null}
 

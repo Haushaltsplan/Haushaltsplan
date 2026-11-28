@@ -6,6 +6,12 @@
     "app/api/youtube/longform/skript/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/kommentare/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/kommentare/cron/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/portfolio-analyse/nachkaeufe/scan/route.ts": {
       "maxDuration": 300
     },
@@ -120,6 +126,10 @@
     {
       "path": "/api/etsy/wochen-cron",
       "schedule": "0 7 * * 0"
+    },
+    {
+      "path": "/api/youtube/kommentare/cron",
+      "schedule": "20 7 * * *"
     }
   ]
 }

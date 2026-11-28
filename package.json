@@ -28,6 +28,7 @@
     "db:nachkauf-erweitern": "node scripts/apply-nachkauf-radar-erweitern.cjs",
     "db:youtube-oauth": "node scripts/apply-youtube-oauth.cjs",
     "db:youtube-longform": "node scripts/apply-youtube-longform.cjs",
+    "db:youtube-kommentare": "node scripts/apply-youtube-kommentare.cjs",
     "youtube:musik": "tsx scripts/youtube-musik-bibliothek.ts",
     "cap:sync": "cap sync android",
     "cap:open": "cap open android",

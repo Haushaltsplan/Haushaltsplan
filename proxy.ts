@@ -48,7 +48,8 @@ function oeffentlicheApi(pathname: string): boolean {
     pathname.startsWith('/api/youtube/musik/datei/') ||
     pathname === '/api/youtube/musik' ||
     pathname === '/api/youtube/logo' ||
-    pathname === '/api/youtube/auth/callback'
+    pathname === '/api/youtube/auth/callback' ||
+    pathname === '/api/youtube/kommentare/cron'
   )
 }
 
