@@ -1,4 +1,4 @@
-import type { StockRacePunkt } from '@/lib/youtube/stock-race/stock-race-format'
+import { STOCK_RACE_EINSATZ, usdKurz, type StockRacePunkt } from '@/lib/youtube/stock-race/stock-race-format'
 
 export type { StockRacePunkt }
 
@@ -54,6 +54,8 @@ export type StockRaceProps = {
   spoken: string
   voiceSrc: string | null
   voiceAlignment: StockRaceVoiceWort[] | null
+  /** Wiedergabe der Stimme. 1,25 und mehr, weil v4 keinen Speed-Regler hat. */
+  stimmeTempo: number
   musicSrc: string | null
   musicGain: number
   backgroundImageUrl: string | null
@@ -76,16 +78,20 @@ function demoPunkte(): StockRacePunkt[] {
     const d = new Date(start)
     d.setUTCMonth(start.getUTCMonth() + i)
     const t = i / 120
-    const a = 1000 * Math.exp(Math.log(3.072) * t)
-    const b = 1000 * Math.exp(Math.log(16.027) * Math.pow(t, 0.72))
+    const a = STOCK_RACE_EINSATZ * Math.exp(Math.log(3.072) * t)
+    const b = STOCK_RACE_EINSATZ * Math.exp(Math.log(16.027) * Math.pow(t, 0.72))
     out.push({
       d: d.toISOString().slice(0, 10),
-      a: i === 0 ? 1000 : Math.round(a),
-      b: i === 0 ? 1000 : Math.round(b),
+      a: i === 0 ? STOCK_RACE_EINSATZ : Math.round(a),
+      b: i === 0 ? STOCK_RACE_EINSATZ : Math.round(b),
     })
   }
   const letzte = out[out.length - 1]!
-  out[out.length - 1] = { ...letzte, a: 3072, b: 16027 }
+  out[out.length - 1] = {
+    ...letzte,
+    a: Math.round(STOCK_RACE_EINSATZ * 3.072),
+    b: Math.round(STOCK_RACE_EINSATZ * 16.027),
+  }
   return out
 }
 
@@ -100,26 +106,26 @@ export const STOCK_RACE_DEFAULT_PROPS: StockRaceProps = {
   farbeB: STOCK_RACE_GRUEN,
   zeitraum: '10y',
   zeitraumLabel: '10-Year Race',
-  investUsd: 1000,
+  investUsd: STOCK_RACE_EINSATZ,
   punkte: demoPunkte(),
   eventIndex: 48,
   eventLabel: '2019: the lead flips',
   flipped: true,
-  endA: 3072,
-  endB: 16027,
+  endA: Math.round(STOCK_RACE_EINSATZ * 3.072),
+  endB: Math.round(STOCK_RACE_EINSATZ * 16.027),
   pctA: 207.2,
   pctB: 1502.7,
   fundamentalSatz: null,
-  start: 'One thousand dollars. Microsoft and Alphabet start even. No winner yet.',
+  start: 'Ten thousand dollars. Microsoft and Alphabet start even. No winner yet.',
   turn: 'Microsoft leads the first stretch. Then 2019 — the lead flips. Alphabet pulls away.',
-  finish: 'Today — Alphabet finishes at $16,027. Microsoft ends at $3,072. The tape tells the story. Which name would you have held?',
-  spoken:
-    'One thousand dollars. Microsoft and Alphabet start even. No winner yet. Microsoft leads the first stretch. Then 2019 — the lead flips. Alphabet pulls away. Today — Alphabet finishes at $16,027. Microsoft ends at $3,072. The tape tells the story. Which name would you have held?',
+  finish: `Today — Alphabet finishes at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 16.027))}. Microsoft ends at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 3.072))}. The tape tells the story. Which name would you have held?`,
+  spoken: `Ten thousand dollars. Microsoft and Alphabet start even. No winner yet. Microsoft leads the first stretch. Then 2019 — the lead flips. Alphabet pulls away. Today — Alphabet finishes at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 16.027))}. Microsoft ends at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 3.072))}. The tape tells the story. Which name would you have held?`,
   voiceSrc: null,
   voiceAlignment: null,
+  stimmeTempo: 1,
   musicSrc: null,
   musicGain: 0.15,
   backgroundImageUrl: null,
-  title: 'MSFT vs GOOGL: $1,000 10-Year Race',
+  title: `MSFT vs GOOGL: ${usdKurz(STOCK_RACE_EINSATZ)} 10-Year Race`,
   description: 'Placeholder für die Remotion-Vorschau. Die Pipeline ersetzt die Kurse.',
 }

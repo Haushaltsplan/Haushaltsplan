@@ -928,7 +928,7 @@ export function YoutubeShortsClient() {
             : modus === 'kommentare'
               ? 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
               : modus === 'race'
-                ? 'Zwei Ticker, $1.000 Einsatz, ein Wendepunkt. Daraus entsteht ein Stock-Race-Short von höchstens 22 Sekunden, mit Stimme und eigener Musik.'
+                ? 'Zwei Ticker, $10.000 Einsatz, ein Wendepunkt. Daraus entsteht ein Stock-Race-Short von höchstens 22 Sekunden, mit Stimme und eigener Musik.'
                 : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
         }
       />

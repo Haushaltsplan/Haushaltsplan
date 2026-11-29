@@ -1,8 +1,9 @@
-/** $1.000-Rennen aus Yahoo-Monatskursen (adjclose, Splits und Dividenden drin), in USD. */
+/** $10.000-Rennen aus Yahoo-Monatskursen (adjclose, Splits und Dividenden drin), in USD. */
 import 'server-only'
 
 import { holeYahooFinanceAuth, YAHOO_FINANCE_FETCH_HEADERS } from '@/lib/portfolio-analyse/yahoo-finance-auth-server'
 import {
+  STOCK_RACE_EINSATZ,
   fundamentalSatz,
   kurzName,
   type StockRaceFakten,
@@ -178,8 +179,8 @@ export async function ladeStockRace(tickerA: string, tickerB: string, zeitraum: 
   const startB = reiheB.monate.get(gemeinsam[0]!)!
   const punkte: StockRacePunkt[] = gemeinsam.map((m, i) => ({
     d: `${m}-01`,
-    a: i === 0 ? 1000 : Math.round((1000 * reiheA.monate.get(m)!) / startA),
-    b: i === 0 ? 1000 : Math.round((1000 * reiheB.monate.get(m)!) / startB),
+    a: i === 0 ? STOCK_RACE_EINSATZ : Math.round((STOCK_RACE_EINSATZ * reiheA.monate.get(m)!) / startA),
+    b: i === 0 ? STOCK_RACE_EINSATZ : Math.round((STOCK_RACE_EINSATZ * reiheB.monate.get(m)!) / startB),
   }))
   const wende = findeWendepunkt(punkte)
   const frueh = frueherFuehrer(punkte)

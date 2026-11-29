@@ -1,5 +1,8 @@
 /** Reine Zahlen- und Skripthelfer für Stock Race. Keine Schätzungen, keine Netzwerkzugriffe. */
 
+export const STOCK_RACE_EINSATZ = 10_000
+export const STOCK_RACE_EINSATZ_GESPROCHEN = 'Ten thousand dollars.'
+
 export type StockRaceSeite = 'a' | 'b'
 
 export type StockRacePunkt = { d: string; a: number; b: number }
@@ -82,8 +85,8 @@ export function fallbackSkript(f: StockRaceFakten): { start: string; turn: strin
   const siegerName = name(f, sieger)
   const verlierer: StockRaceSeite = sieger === 'a' ? 'b' : 'a'
   const verliererName = name(f, verlierer)
-  const startVoll = `One thousand dollars. ${f.nameA} and ${f.nameB} start even. No winner yet.`
-  const startKurz = `One thousand dollars. ${f.nameA} and ${f.nameB} start even.`
+  const startVoll = `${STOCK_RACE_EINSATZ_GESPROCHEN} ${f.nameA} and ${f.nameB} start even. No winner yet.`
+  const startKurz = `${STOCK_RACE_EINSATZ_GESPROCHEN} ${f.nameA} and ${f.nameB} start even.`
   const turn = f.flipped
     ? `${frueh} leads the first stretch. Then ${f.jahr} — the lead flips. ${siegerName} pulls away and holds.`
     : `${frueh} leads from the open. Then ${f.jahr} — the gap breaks open. ${siegerName} keeps the lead.`
@@ -131,7 +134,7 @@ export function skriptIstSauber(
   if (start.includes(usdKurz(f.endA)) || start.includes(usdKurz(f.endB))) return false
   if (!turn.includes(`Then ${f.jahr} —`)) return false
   if (f.fundamentalSatz && !finish.includes(f.fundamentalSatz)) return false
-  const erlaubt = new Set([usdKurz(f.endA), usdKurz(f.endB), '$1,000', '$1000'])
+  const erlaubt = new Set([usdKurz(f.endA), usdKurz(f.endB), usdKurz(STOCK_RACE_EINSATZ), '$10000'])
   for (const bet of text.match(/\$\d[\d,]*/g) ?? []) {
     if (!erlaubt.has(bet)) return false
   }
@@ -170,8 +173,8 @@ export function fundamentalSatz(name: string, operatingMargin: number | null, ro
 }
 
 export function titelFuerRennen(tickerA: string, tickerB: string, label: string): string {
-  const titel = `${tickerA} vs ${tickerB}: $1,000 ${label}`
-  return titel.length <= 70 ? titel : `${tickerA} vs ${tickerB}: $1,000 race`
+  const titel = `${tickerA} vs ${tickerB}: ${usdKurz(STOCK_RACE_EINSATZ)} ${label}`
+  return titel.length <= 70 ? titel : `${tickerA} vs ${tickerB}: ${usdKurz(STOCK_RACE_EINSATZ)} race`
 }
 
 export function beschreibungFuerRennen(opts: {
@@ -186,7 +189,7 @@ export function beschreibungFuerRennen(opts: {
 }): string {
   const { nameA, nameB, tickerA, tickerB, label, endA, endB, eventLabel } = opts
   return [
-    `${nameA} (${tickerA}) vs ${nameB} (${tickerB}): $1,000 invested, ${label}.`,
+    `${nameA} (${tickerA}) vs ${nameB} (${tickerB}): ${usdKurz(STOCK_RACE_EINSATZ)} invested, ${label}.`,
     `Finish: ${tickerA} ${usdKurz(endA)} · ${tickerB} ${usdKurz(endB)}.`,
     eventLabel,
     '',

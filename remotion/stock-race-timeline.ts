@@ -1,4 +1,5 @@
 import { spokenAus, zaehleWoerter } from '@/lib/youtube/stock-race/stock-race-format'
+import { STOCK_RACE_STIMME_TEMPO_MIN } from '@/lib/youtube/stock-race/stock-race-stimme'
 import {
   STOCK_RACE_FPS,
   STOCK_RACE_MAX_SECONDS,
@@ -78,11 +79,22 @@ function captionsAus(worte: StockRaceVoiceWort[]): StockRaceCaption[] {
   })
 }
 
+function mitTempo(worte: StockRaceVoiceWort[], tempo: number): StockRaceVoiceWort[] {
+  const faktor = 1 / tempo
+  return worte.map((w) => ({
+    text: w.text,
+    startMs: Math.round(w.startMs * faktor),
+    endMs: Math.round(w.endMs * faktor),
+  }))
+}
+
 export function berechneStockRaceTimeline(props: StockRaceProps): StockRaceTimeline {
   const gesprochen = props.spoken.trim() || spokenAus(props.start, props.turn, props.finish)
-  const letzte = props.voiceAlignment?.length ? props.voiceAlignment[props.voiceAlignment.length - 1]! : null
+  const tempo = props.voiceAlignment?.length ? Math.max(1, props.stimmeTempo || 1) : STOCK_RACE_STIMME_TEMPO_MIN
+  const angepasst = props.voiceAlignment?.length ? mitTempo(props.voiceAlignment, tempo) : null
+  const letzte = angepasst?.length ? angepasst[angepasst.length - 1]! : null
   const stimmeFrames = letzte ? Math.ceil((letzte.endMs / 1000) * STOCK_RACE_FPS) : null
-  const schaetzung = Math.round((Math.max(zaehleWoerter(gesprochen), 1) / 2.55) * STOCK_RACE_FPS)
+  const schaetzung = Math.round((Math.max(zaehleWoerter(gesprochen), 1) / (2.55 * STOCK_RACE_STIMME_TEMPO_MIN)) * STOCK_RACE_FPS)
   const sprache = stimmeFrames ?? schaetzung
   const roh = sprache + Math.round(STOCK_RACE_OUTRO_SECONDS * STOCK_RACE_FPS)
   const durationInFrames = Math.max(
@@ -91,7 +103,7 @@ export function berechneStockRaceTimeline(props: StockRaceProps): StockRaceTimel
   )
   const verdictFrom = Math.max(0, durationInFrames - Math.round(STOCK_RACE_VERDICT_SECONDS * STOCK_RACE_FPS))
   const chartBis = Math.max(1, verdictFrom)
-  const quelle = props.voiceAlignment?.length ? props.voiceAlignment : schaetze(gesprochen, Math.max(1, sprache))
+  const quelle = angepasst?.length ? angepasst : schaetze(gesprochen, Math.max(1, sprache))
   return {
     durationInFrames,
     verdictFrom,

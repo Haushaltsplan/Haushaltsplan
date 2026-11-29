@@ -8,6 +8,8 @@ import 'server-only'
 import { resolveGeminiFreeTierProvider, runCoachCompletion } from '@/lib/ki-coach-backend'
 import { findeMoatShortLogo } from '@/lib/youtube/moat-short-logo-server'
 import {
+  STOCK_RACE_EINSATZ,
+  STOCK_RACE_EINSATZ_GESPROCHEN,
   beschreibungFuerRennen,
   fallbackSkript,
   saubererEventLabel,
@@ -25,7 +27,7 @@ import { STOCK_RACE_GOLD, STOCK_RACE_GRUEN, type StockRaceProps } from '@/remoti
 
 const MODELL = 'gemini-3.5-flash-lite'
 
-const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second YouTube Short. Two stocks. One thousand dollars each. A calm tactics commentary, like a cycling mountain stage called by an analyst. Quiet. Precise. No shouting.
+const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second YouTube Short. Two stocks. Ten thousand dollars each. A calm tactics commentary, like a cycling mountain stage called by an analyst. Quiet. Precise. No shouting.
 
 ## Length
 45 to 55 words total, across start + turn + finish. Count every word. 4 to 8 words per sentence. If a sentence would run longer, split it.
@@ -34,7 +36,7 @@ const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second You
 Short sentences. Use an em dash (—) exactly twice: once in turn, in the phrase "Then YEAR —", and once in finish, in the phrase "Today —". Nowhere else. No exclamation marks.
 
 ## Three acts
-start (about 4 seconds): the stake. One thousand dollars. Both names. They start even. Do not say who wins. Do not say either finishing dollar amount.
+start (about 4 seconds): the stake. Ten thousand dollars. Both names. They start even. Do not say who wins. Do not say either finishing dollar amount.
 turn (about 8 seconds): who leads early, then the one year we give you. That year is the only catalyst. Do not invent a second year, a percent, or a dollar figure.
 finish (about 8 seconds): resolve both ending amounts with the exact sentences we give you, then the fundamental sentence if we give one, then one short question.
 
@@ -77,7 +79,7 @@ function userPrompt(f: StockRaceFakten): string {
   return [
     `Company A: ${f.nameA} (${f.tickerA}), ending value ${usdKurz(f.endA)}.`,
     `Company B: ${f.nameB} (${f.tickerB}), ending value ${usdKurz(f.endB)}.`,
-    `Stake: $1,000 each, spoken as "One thousand dollars."`,
+    `Stake: ${usdKurz(STOCK_RACE_EINSATZ)} each, spoken as "${STOCK_RACE_EINSATZ_GESPROCHEN}"`,
     `Turning year: ${f.jahr}. Use it only as "Then ${f.jahr} —".`,
     lage,
     `Finish must contain these sentences verbatim: "${siegerSatz}" "${verliererSatz}"`,
@@ -158,15 +160,15 @@ export async function generiereStockRace(opts: {
     farbeB: STOCK_RACE_GRUEN,
     zeitraum: opts.zeitraum,
     zeitraumLabel: roh.zeitraumLabel,
-    investUsd: 1000,
+    investUsd: STOCK_RACE_EINSATZ,
     punkte: roh.punkte,
     eventIndex: roh.eventIndex,
     eventLabel: skript.eventLabel,
     flipped: f.flipped,
     endA: f.endA,
     endB: f.endB,
-    pctA: (f.endA / 1000 - 1) * 100,
-    pctB: (f.endB / 1000 - 1) * 100,
+    pctA: (f.endA / STOCK_RACE_EINSATZ - 1) * 100,
+    pctB: (f.endB / STOCK_RACE_EINSATZ - 1) * 100,
     fundamentalSatz: f.fundamentalSatz,
     start: skript.start,
     turn: skript.turn,
@@ -174,6 +176,7 @@ export async function generiereStockRace(opts: {
     spoken,
     voiceSrc: null,
     voiceAlignment: null,
+    stimmeTempo: 1,
     musicSrc: null,
     musicGain: STOCK_RACE_MUSIK_VOLUME,
     backgroundImageUrl: null,

@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { spokenAus, usdKurz, zaehleWoerter } from '@/lib/youtube/stock-race/stock-race-format'
+import { tempoFuerStimme } from '@/lib/youtube/stock-race/stock-race-stimme'
 import { rendereStockRaceImBrowser } from '@/lib/youtube/stock-race/stock-race-render-web'
 import { berechneStockRaceTimeline } from '@/remotion/stock-race-timeline'
 import type { StockRaceProps, StockRaceVoiceWort } from '@/remotion/stock-race-types'
@@ -22,7 +23,7 @@ function mitSkript(p: StockRaceProps, teil: Partial<Pick<StockRaceProps, 'start'
   const start = teil.start ?? p.start
   const turn = teil.turn ?? p.turn
   const finish = teil.finish ?? p.finish
-  return { ...p, start, turn, finish, spoken: spokenAus(start, turn, finish), voiceSrc: null, voiceAlignment: null }
+  return { ...p, start, turn, finish, spoken: spokenAus(start, turn, finish), voiceSrc: null, voiceAlignment: null, stimmeTempo: 1 }
 }
 
 export function StockRaceStudio() {
@@ -97,9 +98,13 @@ export function StockRaceStudio() {
       if (res.status === 401) throw new Error('Anmeldung erforderlich.')
       if (!res.ok || !j.ok || !j.audioBase64 || !j.woerter) throw new Error(j.fehler || j.error || 'Stimme fehlgeschlagen')
       const ms = j.woerter[j.woerter.length - 1]?.endMs ?? 0
-      setProps((aktuell) => (aktuell ? { ...aktuell, voiceSrc: `data:audio/mpeg;base64,${j.audioBase64}`, voiceAlignment: j.woerter ?? null } : aktuell))
-      if (ms > 20_500) toast.error(`Stimme ist ${(ms / 1000).toFixed(1)}s. Das Video kappt bei 22s.`)
-      else toast.success(`Stimme ${(ms / 1000).toFixed(1)}s.`)
+      const tempo = tempoFuerStimme(ms)
+      const gespielt = ms / tempo
+      setProps((aktuell) =>
+        aktuell ? { ...aktuell, voiceSrc: `data:audio/mpeg;base64,${j.audioBase64}`, voiceAlignment: j.woerter ?? null, stimmeTempo: tempo } : aktuell,
+      )
+      if (gespielt > 20_500) toast.error(`Stimme ist ${(gespielt / 1000).toFixed(1)}s bei ${tempo.toFixed(2)}×. Das Video kappt bei 22s.`)
+      else toast.success(`Stimme ${(gespielt / 1000).toFixed(1)}s bei ${tempo.toFixed(2)}×.`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Stimme fehlgeschlagen')
     } finally {
@@ -162,7 +167,7 @@ export function StockRaceStudio() {
               {laedt ? 'Kurse und Skript…' : 'Rennen berechnen'}
             </button>
             <p className="text-xs text-[var(--app-text-muted)]">
-              $1.000 je Aktie, monatliche adjclose-Kurse. Ein Wendepunkt. Stimme und Bild bleiben bei 18–22 Sekunden.
+              $10.000 je Aktie, monatliche adjclose-Kurse. Ein Wendepunkt. Die Stimme läuft mindestens 1,25× schneller, Tonhöhe bleibt.
             </p>
           </div>
         </section>
@@ -179,7 +184,8 @@ export function StockRaceStudio() {
                 {Math.round(props.pctB)}%) · {props.eventLabel}
               </p>
               <p className={`text-sm ${worte >= 45 && worte <= 55 ? 'text-[var(--app-text-muted)]' : 'text-red-500'}`}>
-                {worte} Wörter · Video {sekunden.toFixed(1)}s · Ziel 45–55 Wörter und maximal 22s
+                {worte} Wörter · Video {sekunden.toFixed(1)}s
+                {props.stimmeTempo > 1 ? ` · Stimme ${props.stimmeTempo.toFixed(2)}×` : ''} · Ziel 45–55 Wörter und maximal 22s
               </p>
               {warnungen.map((w) => (
                 <p key={w} className="text-sm text-amber-600">

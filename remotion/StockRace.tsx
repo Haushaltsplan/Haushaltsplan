@@ -83,6 +83,7 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
           farbeA={props.farbeA}
           farbeB={props.farbeB}
           label={props.zeitraumLabel}
+          einsatz={props.investUsd}
         />
         <RennChart
           punkte={props.punkte}
@@ -93,6 +94,7 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
           eventIndex={props.eventIndex}
           eventLabel={props.eventLabel}
           chartBis={chartBis}
+          einsatz={props.investUsd}
         />
         {frame < verdictFrom ? (
           <GapPill
@@ -122,6 +124,7 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
         musicSrc={props.musicSrc}
         musicGain={props.musicGain}
         voiceSrc={props.voiceSrc}
+        stimmeTempo={props.stimmeTempo}
         dauer={durationInFrames}
         stimmeFrames={timeline.stimmeFrames}
       />
@@ -140,7 +143,7 @@ function gapFarbe(props: StockRaceProps, frame: number, chartBis: number): strin
 }
 
 function spitze(punkte: StockRaceProps['punkte'], frame: number, chartBis: number): { a: number; b: number; index: number } {
-  if (punkte.length < 2) return { a: punkte[0]?.a ?? 1000, b: punkte[0]?.b ?? 1000, index: 0 }
+  if (punkte.length < 2) return { a: punkte[0]?.a ?? 10_000, b: punkte[0]?.b ?? 10_000, index: 0 }
   const p = Math.min(1, Math.max(0, frame / Math.max(1, chartBis)))
   const pos = p * (punkte.length - 1)
   const i = Math.min(punkte.length - 2, Math.floor(pos))
@@ -211,6 +214,7 @@ function SplitHeader(props: {
   farbeA: string
   farbeB: string
   label: string
+  einsatz: number
 }) {
   return (
     <div style={{ position: 'absolute', top: SAFE_TOP + 78, left: SAFE_X, right: SAFE_X }}>
@@ -220,7 +224,7 @@ function SplitHeader(props: {
         <Firma logo={props.logoB} ticker={props.tickerB} name={props.nameB} farbe={props.farbeB} rechts />
       </div>
       <div style={{ marginTop: 18, textAlign: 'center', fontFamily: MONO, fontSize: 26, letterSpacing: 1.5, color: MUTED }}>
-        $1,000 invested · {props.label}
+        {usdKurz(props.einsatz)} invested · {props.label}
       </div>
     </div>
   )
@@ -263,6 +267,7 @@ function RennChart({
   eventIndex,
   eventLabel,
   chartBis,
+  einsatz,
 }: {
   punkte: StockRaceProps['punkte']
   farbeA: string
@@ -272,6 +277,7 @@ function RennChart({
   eventIndex: number
   eventLabel: string
   chartBis: number
+  einsatz: number
 }) {
   const frame = useCurrentFrame()
   const n = punkte.length
@@ -280,9 +286,9 @@ function RennChart({
   const X1 = 1080 - SAFE_X - 16
   const Y0 = SAFE_TOP + 280
   const Y1 = 1160
-  const werte = punkte.flatMap((p) => [p.a, p.b, 1000])
+  const werte = punkte.flatMap((p) => [p.a, p.b, einsatz])
   const max = Math.max(...werte) * 1.08
-  const min = Math.min(...werte, 1000) * 0.92
+  const min = Math.min(...werte, einsatz) * 0.92
   const x = (i: number) => X0 + ((X1 - X0) * i) / (n - 1)
   const y = (v: number) => Y1 - ((Y1 - Y0) * (v - min)) / Math.max(1, max - min)
   const pos = spitze(punkte, frame, chartBis).index
@@ -297,7 +303,7 @@ function RennChart({
   }
   const a = pfad('a')
   const b = pfad('b')
-  const basisY = y(1000)
+  const basisY = y(einsatz)
   const eventX = x(Math.max(0, Math.min(n - 1, eventIndex)))
   const eventT = eventIndex / (n - 1)
   const eventEin = Math.min(1, Math.max(0, (pos / (n - 1) - eventT) * 16))
@@ -307,7 +313,7 @@ function RennChart({
       <svg width={1080} height={1920} style={{ position: 'absolute', inset: 0 }}>
         <line x1={X0} x2={X1} y1={basisY} y2={basisY} stroke="rgba(243,241,236,0.28)" strokeDasharray="8 10" strokeWidth={2} />
         <text x={X0} y={basisY - 10} fill={MUTED} fontFamily={MONO} fontSize={22}>
-          $1,000
+          {usdKurz(einsatz)}
         </text>
         <path d={a.d} fill="none" stroke={farbeA} strokeWidth={8} strokeLinejoin="round" strokeLinecap="round" />
         <path d={b.d} fill="none" stroke={farbeB} strokeWidth={8} strokeLinejoin="round" strokeLinecap="round" />
@@ -317,8 +323,8 @@ function RennChart({
           <line x1={eventX} x2={eventX} y1={Y0} y2={Y1} stroke="rgba(245,166,35,0.85)" strokeWidth={3} opacity={eventEin} />
         ) : null}
       </svg>
-      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={a.x} y={a.y} />
-      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={b.x} y={Math.abs(a.y - b.y) < 78 ? b.y + (b.y >= a.y ? 54 : -54) : b.y} />
+      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={a.x} y={a.y} einsatz={einsatz} />
+      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={b.x} y={Math.abs(a.y - b.y) < 78 ? b.y + (b.y >= a.y ? 54 : -54) : b.y} einsatz={einsatz} />
       {eventEin > 0 ? (
         <div
           style={{
@@ -348,7 +354,7 @@ function RennChart({
   )
 }
 
-function Tip({ ticker, wert, farbe, x, y }: { ticker: string; wert: number; farbe: string; x: number; y: number }) {
+function Tip({ ticker, wert, farbe, x, y, einsatz }: { ticker: string; wert: number; farbe: string; x: number; y: number; einsatz: number }) {
   const links = x > 860
   return (
     <div
@@ -362,7 +368,7 @@ function Tip({ ticker, wert, farbe, x, y }: { ticker: string; wert: number; farb
       }}
     >
       <div style={{ fontSize: 28, fontWeight: 700 }}>{usdKurz(wert)}</div>
-      <div style={{ fontSize: 22, color: TEXT }}>{pctKurz((wert / 1000 - 1) * 100)}</div>
+      <div style={{ fontSize: 22, color: TEXT }}>{pctKurz((wert / einsatz - 1) * 100)}</div>
       <div style={{ fontSize: 18, letterSpacing: 1, color: MUTED }}>${ticker}</div>
     </div>
   )
@@ -520,17 +526,20 @@ function Ton({
   musicSrc,
   musicGain,
   voiceSrc,
+  stimmeTempo,
   dauer,
   stimmeFrames,
 }: {
   musicSrc: string | null
   musicGain: number
   voiceSrc: string | null
+  stimmeTempo: number
   dauer: number
   stimmeFrames: number | null
 }) {
   const pegel = Math.max(MUSIK_MIN, Math.min(MUSIK_MAX, musicGain || 0.15))
   const stimmeBis = Math.max(1, Math.min(dauer, stimmeFrames ?? dauer))
+  const tempo = Math.max(1, stimmeTempo || 1)
   return (
     <>
       {musicSrc ? (
@@ -540,7 +549,7 @@ function Ton({
       ) : null}
       {voiceSrc ? (
         <Sequence durationInFrames={stimmeBis} layout="none">
-          <Audio src={audioSrc(voiceSrc)} volume={1} />
+          <Audio src={audioSrc(voiceSrc)} volume={1} playbackRate={tempo} preservePitch />
         </Sequence>
       ) : null}
     </>
