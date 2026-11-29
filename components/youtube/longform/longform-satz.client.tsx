@@ -339,7 +339,7 @@ export function LongformSatzEditor({
                 setSuche(v)
               }}
               rows={2}
-              placeholder='z. B. "wide shot of semiconductor cleanroom workers in bunny suits, no logos"'
+              placeholder='z. B. "wide shot of ASML lithography tool in a cleanroom, accurate ASML logo only, no faces"'
               className={`${LF_FELD} mt-1.5 resize-y text-sm`}
             />
             <p className="mt-1.5 text-[11px] text-[var(--app-text-muted)]">
