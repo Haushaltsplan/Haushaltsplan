@@ -386,6 +386,8 @@ export type LongformProjektZustand = {
   bilder: Record<string, LongformBild | null>
   varianten: LongformVarianten
   musik: { aktiv: boolean; pegel: number }
+  /** Instrumentales Bett pro Abschnitt. Der Schlüssel ist der Abschnitt, der Fingerprint der Text plus Länge. */
+  musikStuecke?: Partial<Record<LongformAbschnittId, LongformMusikStueck>>
   denkstufe: 'low' | 'medium' | 'high'
   /** null = noch nicht gewählt. true = investiert, false = nicht investiert. */
   investiert: boolean | null
@@ -398,6 +400,8 @@ export type LongformProjektZustand = {
 }
 
 export type LongformKapitelDatei = { pfad: string; url?: string; dauerMs: number }
+
+export type LongformMusikStueck = { pfad: string; fp: string; url?: string }
 
 export type LongformProjektKurz = {
   id: string

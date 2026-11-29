@@ -1,10 +1,10 @@
 /** Long-Form-Aktienanalyse 16:9: Szenenblöcke, satzweise Stimme, Musik mit Ducking, Abo-Einblendung. */
 import { Audio } from '@remotion/media'
-import { useMemo } from 'react'
-import { AbsoluteFill, Img, Sequence, interpolate, useCurrentFrame } from 'remotion'
+import { useEffect, useMemo } from 'react'
+import { AbsoluteFill, Easing, Img, Sequence, interpolate, prefetch, useCurrentFrame } from 'remotion'
 import { Hintergrund, Korn, easeOut, oeffentlichSrc, type SzeneProps } from './long-bausteine'
-import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from './long-look'
-import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongTimeline } from './long-timeline'
+import { LONG_MUSIK_UNTER_STIMME } from './long-look'
+import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongFamilie, type LongTimeline } from './long-timeline'
 import type { AktienAnalyseProps } from './long-types'
 import { LongAbo } from './LongAbo'
 import { LongBild, LongBumper, LongTitelKarte } from './LongBild'
@@ -42,43 +42,49 @@ function Szene(sp: SzeneProps) {
   }
 }
 
-/** Langsame Drift plus kurzer Zoom-Impuls auf dem betonten Wort. Richtung hängt vom Kamera-Seed ab. */
-function Kamera({ p, t, block, children }: SzeneProps & { children: React.ReactNode }) {
-  const frame = useCurrentFrame()
-  const impulse = block.saetze.map((i) => t.saetze[i]!.betonungFrame).filter((f): f is number => f != null).map((f) => f - block.from)
-  let punch = 0
-  for (const f of impulse) {
-    const d = frame - f
-    if (d >= -4 && d < 40) punch = Math.max(punch, interpolate(d, [-4, 6, 40], [0, 1, 0.55], { extrapolateRight: 'clamp' }))
-  }
-  // Chart/B-Roll: kaum Punch — sonst „zucken“ die Linien und Fotos.
-  if (block.familie === 'chart' || block.familie === 'reihe') punch = 0
-  if (block.familie === 'bild' || block.familie === 'moat' || block.familie === 'kapitel') punch *= 0.25
-  if (block.familie === 'hook' && frame + block.from < 90) {
-    return <AbsoluteFill>{children}</AbsoluteFill>
-  }
-  const drift = interpolate(frame, [0, Math.max(1, block.dauer)], [1, block.familie === 'chart' ? 1.008 : 1.018], {
-    extrapolateRight: 'clamp',
-  })
-  const seed = p.varianten.kameraSeed + block.from
-  const ox = 40 + (seed % 3) * 10
-  const oy = 42 + ((seed >> 2) % 3) * 8
-  return <AbsoluteFill style={{ transform: `scale(${drift + punch * 0.02})`, transformOrigin: `${ox}% ${oy}%` }}>{children}</AbsoluteFill>
+/** Fotos tragen ihre Fahrt selbst. Charts, Jahreslinien und Karten bleiben stehen. */
+function Kamera({ children }: { children: React.ReactNode }) {
+  return <AbsoluteFill>{children}</AbsoluteFill>
 }
 
-function musikVolumen(f: number, t: LongTimeline, basis: number, von: number, bis: number): number {
-  let abstand = Infinity
-  for (const [a, b] of t.sprechen) {
-    if (f >= a && f <= b) {
-      abstand = 0
-      break
-    }
-    abstand = Math.min(abstand, f < a ? a - f : f - b)
+const SCHNITT = 5
+
+function bildOderHook(f: LongFamilie): boolean {
+  return f === 'bild' || f === 'hook'
+}
+
+function grafikFamilie(f: LongFamilie): boolean {
+  return f === 'chart' || f === 'reihe' || f === 'moat' || f === 'kapitel'
+}
+
+function weicherSchnitt(a: LongFamilie, b: LongFamilie): boolean {
+  return (bildOderHook(a) && (bildOderHook(b) || grafikFamilie(b))) || (grafikFamilie(a) && bildOderHook(b))
+}
+
+function szeneBei(p: AktienAnalyseProps, t: LongTimeline, frame: number): string | null {
+  for (const z of t.saetze) {
+    if (frame >= z.from && frame < z.from + z.dauer) return p.saetze[z.index]?.visual.szene ?? null
   }
-  const frei = Math.min(1, abstand / 6)
-  const pegel = LONG_MUSIK_UNTER_STIMME + (LONG_MUSIK_FREI - LONG_MUSIK_UNTER_STIMME) * frei
-  const kante = Math.min(1, (f - von) / 20, (bis - f) / 30)
-  return Math.max(0, pegel * basis * Math.max(0, kante))
+  return null
+}
+
+function musikZiel(p: AktienAnalyseProps, t: LongTimeline, frame: number): number {
+  if (t.bumper.some((b) => frame >= b.from && frame < b.from + b.dauer)) return LONG_MUSIK_UNTER_STIMME
+  const szene = szeneBei(p, t, frame)
+  if (!szene) return 0
+  if (szene.startsWith('hook_') || szene === 'bild' || szene === 'abo_karte' || szene === 'schluss') return LONG_MUSIK_UNTER_STIMME
+  return 0
+}
+
+function musikVolumen(f: number, p: AktienAnalyseProps, t: LongTimeline, basis: number, von: number, bis: number): number {
+  const jetzt = musikZiel(p, t, f)
+  const satz = t.saetze.find((z) => f >= z.from && f < z.from + z.dauer)
+  const vorher = satz ? t.saetze[t.saetze.indexOf(satz) - 1] : undefined
+  const start = satz?.from ?? f
+  const alt = vorher ? musikZiel(p, t, vorher.from) : 0
+  const mischung = f - start >= 15 ? jetzt : alt + (jetzt - alt) * ((f - start) / 15)
+  const kante = Math.min(1, (f - von) / 15, (bis - f) / 15)
+  return Math.max(0, mischung * basis * Math.max(0, kante))
 }
 
 /** Satz beginnt, wenn der vorige zu Ende ist. Volle Lautstärke, kein Überlapp. */
@@ -110,7 +116,7 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
         if (!s.audioUrl) return null
         const fenster = satzFenster(t, i)
         return (
-          <Sequence key={s.id} from={fenster.start} durationInFrames={fenster.laenge} layout="none">
+          <Sequence key={s.id} from={fenster.start} durationInFrames={fenster.laenge} premountFor={30} styleWhilePremounted={{ opacity: 0 }}>
             <Audio src={s.audioUrl} volume={1} disallowFallbackToHtml5Audio />
           </Sequence>
         )
@@ -121,7 +127,7 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
             src={oeffentlichSrc(m.src)}
             loop
             trimBefore={m.start > 0 ? Math.round(m.start * 30) : undefined}
-            volume={(f) => musikVolumen(f + m.von, t, basis, m.von, m.bis)}
+            volume={(f) => musikVolumen(f + m.von, p, t, basis, m.von, m.bis)}
           />
         </Sequence>
       ))}
@@ -215,18 +221,58 @@ function KonkurrentenWurf({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) 
   )
 }
 
+function BlockBlende({ rein, raus, dauer, children }: { rein: boolean; raus: boolean; dauer: number; children: React.ReactNode }) {
+  const frame = useCurrentFrame()
+  const einblende = rein ? interpolate(frame, [0, SCHNITT], [0, 1], { easing: Easing.inOut(Easing.cubic), extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) : 1
+  const ausblende = raus
+    ? interpolate(frame, [Math.max(0, dauer - SCHNITT), dauer], [1, 0], { easing: Easing.inOut(Easing.cubic), extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    : 1
+  return <AbsoluteFill style={{ opacity: Math.min(einblende, ausblende) }}>{children}</AbsoluteFill>
+}
+
+/** Während des laufenden Satzes das Foto des nächsten Bildsatzes dekodieren. */
+function NaechstesBild({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
+  const frame = useCurrentFrame()
+  let url: string | null = null
+  const jetzt = t.saetze.findIndex((z) => frame >= z.from && frame < z.from + z.dauer)
+  for (let i = jetzt + 1; i < t.saetze.length; i++) {
+    const kandidat = p.saetze[t.saetze[i]!.index]?.bildUrl
+    if (kandidat) {
+      url = kandidat
+      break
+    }
+  }
+  useEffect(() => {
+    if (!url) return
+    const job = prefetch(url)
+    return () => job.free()
+  }, [url])
+  return null
+}
+
 export function AktienAnalyse(p: AktienAnalyseProps) {
   const t = useMemo(() => berechneLongTimeline(p), [p])
   return (
     <AbsoluteFill style={{ background: '#0C0C0E' }}>
       <Hintergrund akzent={p.varianten.akzent} seed={p.varianten.kameraSeed} />
-      {t.bloecke.map((b: LongBlock, k) => (
-        <Sequence key={k} from={b.from} durationInFrames={b.dauer}>
-          <Kamera p={p} t={t} block={b}>
-            <Szene p={p} t={t} block={b} />
-          </Kamera>
-        </Sequence>
-      ))}
+      <NaechstesBild p={p} t={t} />
+      {t.bloecke.map((b: LongBlock, k) => {
+        const vor = t.bloecke[k - 1]
+        const nach = t.bloecke[k + 1]
+        const rein = Boolean(vor && weicherSchnitt(vor.familie, b.familie))
+        const raus = Boolean(nach && weicherSchnitt(b.familie, nach.familie))
+        const from = Math.max(0, b.from - (rein ? SCHNITT : 0))
+        const dauer = b.dauer + (rein ? SCHNITT : 0) + (raus ? SCHNITT : 0)
+        return (
+          <Sequence key={k} from={from} durationInFrames={Math.max(1, dauer)} premountFor={30} styleWhilePremounted={{ opacity: 0 }}>
+            <BlockBlende rein={rein} raus={raus} dauer={dauer}>
+              <Kamera>
+                <Szene p={p} t={t} block={b} />
+              </Kamera>
+            </BlockBlende>
+          </Sequence>
+        )
+      })}
       {t.bumper.map((b) => (
         <Sequence key={b.from} from={b.from} durationInFrames={b.dauer}>
           <LongBumper

@@ -1,7 +1,8 @@
 /** Who owns it, Valuation, Risiken, Scorecard, Would I buy. Eine Zahl pro Satz, Besitz als Torte. */
-import { AbsoluteFill, Img, Sequence, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, Img, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { dollarImText } from '../../lib/youtube/longform/longform-format'
 import { Blende, ein, Logo, oeffentlichSrc, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { feder } from './long-motion'
 import { besitzBereit, LongBesitz } from './LongBesitz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_SERIF_KURSIV, LONG_TEXT } from './long-look'
 
@@ -147,6 +148,7 @@ function scoreZoom(frame: number, takt: { auf: number; reinEnde: number; rausSta
 
 function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const frame = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const spalten = sp.p.scorecard ?? []
   const satz = sp.p.saetze[lauf.saetze[0]!]
   if (!spalten.length) return <Risiko text={satz?.text ?? ''} />
@@ -197,7 +199,7 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         {spalten.map((s, i) => {
           const id = SCORE_TITEL[s.titel.toLowerCase()] ?? s.titel.toLowerCase()
           const erste = gruppen.find((g) => g.id === id)
-          const zahlAuf = erste && offen.has(id) ? ein(frame, scoreTakt(erste.start, erste.ende).auf, 10) : 0
+          const zahlAuf = erste && offen.has(id) ? feder(frame, fps, scoreTakt(erste.start, erste.ende).auf) : 0
           const weg = i === ziel ? 1 : 1 - zoom
           return (
             <div

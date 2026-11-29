@@ -1,8 +1,9 @@
 /** Burggraben: Geschäft, Pfeiler (Karten oder Balken), Scorecard-Spalte, Umsatzmix. Nur Zahlen und Labels, kein KI-Fließtext. */
-import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
 import { Logo, aktiverSatz, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { feder } from './long-motion'
 import {
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -249,6 +250,7 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
 /** Dieselben vier Pfeiler wie die Einzelkarte, Note von 10. Keine Rohkennzahl daneben. */
 function Scorecard({ sp }: { sp: SzeneProps }) {
   const frame = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const m = sp.p.moat
   if (!m?.pfeiler.length) return null
   const akzent = sp.p.varianten.akzent
@@ -279,7 +281,7 @@ function Scorecard({ sp }: { sp: SzeneProps }) {
           </div>
         </div>
         {m.pfeiler.map((p, k) => {
-          const f = ein(frame, 8 + k * 6, 18)
+          const f = feder(frame, fps, 8 + k * 3)
           return (
             <div key={p.id} style={{ marginBottom: 26, opacity: ein(frame, 6 + k * 6, 10) }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_SANS, fontWeight: 600, fontSize: 28, color: LONG_TEXT, marginBottom: 10 }}>
@@ -299,6 +301,7 @@ function Scorecard({ sp }: { sp: SzeneProps }) {
 
 function Finanzen({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const frame = local + lauf.from
   const i = aktiverSatz(sp, frame)
   const satz = sp.p.saetze[i]!
@@ -306,7 +309,7 @@ function Finanzen({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const fakt = id ? sp.p.fakten[id] : null
   const z = sp.t.saetze[i]!
   const start = z.from - sp.block.from
-  const fort = ein(frame, start, 14)
+  const fort = feder(frame, fps, start)
   const bisher = lauf.saetze
     .filter((k) => sp.t.saetze[k]!.from - sp.block.from <= frame)
     .flatMap((k) => {
@@ -426,6 +429,7 @@ function segmentIndex(sp: SzeneProps, satzIndex: number, namen: string[]): numbe
 
 function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const frame = local + lauf.from
   const seg = sp.p.segmente
   if (!seg) return null
@@ -445,7 +449,7 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       : aktiv
         ? 'share'
         : null
-  const fort = frame >= beton ? ein(frame, beton, 16) : 0
+  const fort = frame >= beton ? feder(frame, fps, beton) : 0
   const satzStart = z.from - sp.block.from
   const flug = ein(frame - satzStart, 0, 16)
   const namen = seg.eintraege.map((e) => e.name)

@@ -2,7 +2,7 @@
 import type { AktienAnalyseProps, LongSatzProps } from '@/remotion/longform/long-types'
 import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform/longform-kanal'
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
-import { waehleMusik, type LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
+import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
 import {
   LONGFORM_ABSCHNITT_TITEL,
   type LongformChart10k,
@@ -46,7 +46,7 @@ function logosMitNachreichung(visual: LongformVisual, manuell: LongformProjektZu
   return out
 }
 
-export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMusikTrack[], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
+export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMusikTrack[], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
   const fb = z.faktenblatt
   const skript = z.skript
   if (!skript) return null
@@ -80,7 +80,6 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
     fakten[f.id] = { text: f.text, label: f.label, wert: f.wert, logoUrl: logo || null }
   }
 
-  const abschnittIds = skript.abschnitte.map((a) => a.id)
   return {
     ticker: fb.ticker,
     firmenname: fb.firmenname,
@@ -108,7 +107,12 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
     musik: {
       aktiv: z.musik.aktiv,
       pegel: z.musik.pegel,
-      tracks: z.musik.aktiv ? waehleMusik(katalog, abschnittIds, z.varianten.kameraSeed) : [],
+      tracks: z.musik.aktiv
+        ? skript.abschnitte.flatMap((a) => {
+            const stueck = z.musikStuecke?.[a.id]
+            return stueck?.url ? [{ abschnittId: a.id, src: stueck.url }] : []
+          })
+        : [],
     },
     sfx: opts?.sfx === true,
     abschnittTitel: LONGFORM_ABSCHNITT_TITEL,

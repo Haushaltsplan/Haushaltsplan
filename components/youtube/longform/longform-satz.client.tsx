@@ -343,7 +343,7 @@ export function LongformSatzEditor({
               className={`${LF_FELD} mt-1.5 resize-y text-sm`}
             />
             <p className="mt-1.5 text-[11px] text-[var(--app-text-muted)]">
-              Qualitäts-Pfad: selbst suchen/hochladen (eigene Fotos, IR, CC mit Credit). Vorschläge unten sind nur Hilfe — Credits landen in der Videobeschreibung.
+              Prompt kopieren, Bild erzeugen, hochladen. Ein fremdes Foto braucht Lizenz und Credit in der Beschreibung.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

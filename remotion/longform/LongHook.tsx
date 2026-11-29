@@ -1,8 +1,10 @@
 /** Hook: cold open — große Zahl, Leitfrage oder Foto. Professioneller Einstieg ohne leere Flächen. */
+import { CameraMotionBlur } from '@remotion/motion-blur'
 import { Video } from '@remotion/media'
-import { AbsoluteFill, Img, Sequence, interpolate, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, Img, Sequence, useCurrentFrame } from 'remotion'
 import { dollarImText, dollarKompakt } from '../../lib/youtube/longform/longform-format'
 import { Blende, Logo, aktiverSatz, ein, oeffentlichSrc, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { fahrtArt, fahrtTransform } from './long-kamera'
 import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_SERIF, LONG_SERIF_KURSIV, LONG_TEXT } from './long-look'
 
 function zahlFakt(sp: SzeneProps, i: number) {
@@ -138,20 +140,51 @@ function HookBild({ sp, lauf, karte }: { sp: SzeneProps; lauf: SatzLauf; karte: 
   const s = sp.p.saetze[lauf.saetze[0]!]
   if (!s?.bildUrl) return <HookRuhe sp={sp} />
   const dauer = Math.max(1, lauf.bis - lauf.from)
-  const zoom = interpolate(frame, [0, dauer], [1.06, 1], { extrapolateRight: 'clamp' })
+  const index = lauf.saetze[0]!
+  const art = fahrtArt(sp.p.varianten.kameraSeed, index, index > 0 ? fahrtArt(sp.p.varianten.kameraSeed, index - 1, null) : null)
+  const z = sp.t.saetze[index]
+  const betonung = z?.betonungFrame != null ? z.betonungFrame - (sp.block.from + lauf.from) : null
+  const transform = fahrtTransform({
+    art,
+    frame,
+    dauer,
+    seed: sp.p.varianten.kameraSeed + index,
+    leicht: s.bildArt === 'video',
+    betonung,
+  })
+  const fakt = s.faktIds.map((id) => sp.p.fakten[id]).find((f) => f && /\d/.test(f.text))
   const src = oeffentlichSrc(s.bildUrl)
   const basis = basisZeile(sp)
   const wertGroesse = !karte ? 64 : karte.wert.length > 22 ? 36 : karte.wert.length > 14 ? 48 : 64
+  const bildStil = { width: '100%', height: '100%', objectFit: 'cover' as const, filter: 'contrast(1.05) saturate(0.92)' }
   return (
-    <AbsoluteFill>
-      <AbsoluteFill style={{ transform: `scale(${zoom})` }}>
-        {s.bildArt === 'video' ? (
-          <Video src={src} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        ) : (
-          <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        )}
-      </AbsoluteFill>
-      <AbsoluteFill style={{ background: 'linear-gradient(to top, rgba(12,12,14,0.82) 0%, rgba(12,12,14,0.05) 42%, rgba(12,12,14,0) 70%)' }} />
+    <AbsoluteFill style={{ overflow: 'hidden' }}>
+      <CameraMotionBlur shutterAngle={120} samples={4}>
+        <AbsoluteFill style={{ transform, overflow: 'hidden' }}>
+          {s.bildArt === 'video' ? <Video src={src} muted loop style={bildStil} /> : <Img src={src} style={bildStil} />}
+        </AbsoluteFill>
+      </CameraMotionBlur>
+      <AbsoluteFill style={{ background: 'linear-gradient(to top, rgba(12,12,14,0.82) 0%, rgba(12,12,14,0.05) 42%, rgba(12,12,14,0) 70%), radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(0,0,0,0.5) 100%)' }} />
+      {fakt ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: karte ? undefined : 80,
+            right: karte ? 80 : undefined,
+            top: karte ? 300 : 140,
+            maxWidth: 900,
+            fontFamily: LONG_DISPLAY,
+            fontWeight: 800,
+            fontSize: fakt.text.length > 16 ? 72 : 108,
+            lineHeight: 0.95,
+            color: LONG_TEXT,
+            textShadow: '0 8px 28px rgba(0,0,0,0.85)',
+            opacity: ein(frame, 6, 12),
+          }}
+        >
+          {fakt.text}
+        </div>
+      ) : null}
       {karte ? (
         <div
           style={{

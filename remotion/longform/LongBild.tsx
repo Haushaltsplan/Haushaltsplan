@@ -1,22 +1,17 @@
 /** Foto/Clip mit Ken-Burns-Fahrt, Zwischentitel und Titelkarte. */
+import { CameraMotionBlur } from '@remotion/motion-blur'
+import { fitText } from '@remotion/layout-utils'
 import { Video } from '@remotion/media'
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from 'remotion'
 import { Logo, ein, oeffentlichSrc, type SzeneProps } from './long-bausteine'
-import { LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_RAND_Y, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
-
-const FAHRTEN = [
-  { von: [1.12, -1.5, -0.8], nach: [1.03, 1.5, 0.8] },
-  { von: [1.03, 1.5, 0], nach: [1.12, -1.5, 0.8] },
-  { von: [1.1, 0, 1.5], nach: [1.03, 0, -1.5] },
-  { von: [1.04, -1.5, 1.5], nach: [1.12, 1.5, -0.8] },
-] as const
+import { fahrtArt, fahrtTransform } from './long-kamera'
+import { LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_RAND_Y, LONG_SERIF, LONG_TEXT } from './long-look'
 
 export function LongBild(sp: SzeneProps) {
   const frame = useCurrentFrame()
   const s = sp.p.saetze[sp.block.saetze[0]!]!
   const akzent = sp.p.varianten.akzent
   if (!s.bildUrl) {
-    // Kein PENDING-Platzhalter: Firmenlogo / Name als sauberer Daten-Fallback.
     return (
       <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', gap: 28 }}>
         <div style={{ opacity: ein(frame, 0, 14) }}>
@@ -31,25 +26,36 @@ export function LongBild(sp: SzeneProps) {
       </AbsoluteFill>
     )
   }
-  const fahrt = FAHRTEN[(sp.p.varianten.kameraSeed + sp.block.saetze[0]!) % FAHRTEN.length]!
-  const k = Math.min(1, frame / Math.max(1, sp.block.dauer))
-  const zoom = interpolate(k, [0, 1], [fahrt.von[0], fahrt.nach[0]])
-  const x = interpolate(k, [0, 1], [fahrt.von[1], fahrt.nach[1]])
-  const y = interpolate(k, [0, 1], [fahrt.von[2], fahrt.nach[2]])
+  const index = sp.block.saetze[0]!
+  const vorherIndex = index > 0 ? index - 1 : null
+  const art = fahrtArt(sp.p.varianten.kameraSeed, index, vorherIndex != null ? fahrtArt(sp.p.varianten.kameraSeed, vorherIndex, null) : null)
+  const z = sp.t.saetze[index]
+  const betonung = z?.betonungFrame != null ? z.betonungFrame - sp.block.from : null
+  const transform = fahrtTransform({
+    art,
+    frame,
+    dauer: sp.block.dauer,
+    seed: sp.p.varianten.kameraSeed + index,
+    leicht: s.bildArt === 'video',
+    betonung,
+  })
   const src = oeffentlichSrc(s.bildUrl)
+  const bildStil = { width: '100%', height: '100%', objectFit: 'cover' as const, filter: 'contrast(1.05) saturate(0.92)' }
   return (
-    <AbsoluteFill>
-      <AbsoluteFill style={{ transform: `scale(${zoom}) translate(${x}%, ${y}%)` }}>
-        {s.bildArt === 'video' ? (
-          <Video src={src} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        ) : (
-          <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        )}
-      </AbsoluteFill>
+    <AbsoluteFill style={{ overflow: 'hidden' }}>
+      <CameraMotionBlur shutterAngle={120} samples={4}>
+        <AbsoluteFill style={{ transform, overflow: 'hidden' }}>
+          {s.bildArt === 'video' ? (
+            <Video src={src} muted loop style={bildStil} />
+          ) : (
+            <Img src={src} style={bildStil} />
+          )}
+        </AbsoluteFill>
+      </CameraMotionBlur>
       <AbsoluteFill
         style={{
           background:
-            'linear-gradient(to top, rgba(12,12,14,0.78) 0%, rgba(12,12,14,0.15) 38%, rgba(12,12,14,0.35) 100%)',
+            'linear-gradient(to top, rgba(12,12,14,0.78) 0%, rgba(12,12,14,0.15) 38%, rgba(12,12,14,0.35) 100%), radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(0,0,0,0.55) 100%)',
         }}
       />
       <div
@@ -105,50 +111,24 @@ export function LongTitelKarte(sp: SzeneProps) {
   )
 }
 
-/** Zwischentitel vor jedem Abschnitt: Nummer, Titel, eine Linie, die sich zieht. */
-export function LongBumper({ nummer, titel, akzent, gesamt = 3, dauer = 15 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
+/** Kapitelname in der Ecke, auf der Szene, die schon läuft. */
+export function LongBumper({ nummer, titel, akzent, gesamt = 3, dauer = 30 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
   const frame = useCurrentFrame()
-  const rein = ein(frame, 0, 10)
-  const raus = interpolate(frame, [Math.max(10, dauer - 10), dauer], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const rein = ein(frame, 0, 8)
+  const raus = interpolate(frame, [Math.max(8, dauer - 8), dauer], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  let schrift = 42
+  try {
+    schrift = Math.min(42, fitText({ text: titel || ' ', withinWidth: 720, fontFamily: LONG_SERIF }).fontSize)
+  } catch {
+    schrift = 42
+  }
   return (
-    <AbsoluteFill style={{ background: '#0C0C0E', opacity: raus }}>
-      <AbsoluteFill
-        style={{
-          background: `radial-gradient(ellipse 50% 40% at 30% 50%, ${mitAlpha(akzent, 0.12)} 0%, rgba(0,0,0,0) 70%)`,
-          opacity: rein,
-        }}
-      />
-      <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, opacity: rein }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 28, letterSpacing: 6, color: akzent, opacity: ein(frame, 0, 4) }}>
-          CHAPTER {String(nummer).padStart(2, '0')}
+    <AbsoluteFill style={{ pointerEvents: 'none', opacity: raus }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 36, opacity: rein, maxWidth: 760 }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 4, color: akzent }}>
+          CHAPTER {String(nummer).padStart(2, '0')} / {String(gesamt).padStart(2, '0')}
         </div>
-        <div
-          style={{
-            fontFamily: LONG_SERIF,
-            fontSize: 132,
-            color: LONG_TEXT,
-            lineHeight: 1.05,
-            marginTop: 8,
-            opacity: ein(frame, 1, 5),
-            transform: `translateX(${(1 - ein(frame, 1, 5)) * -28}px)`,
-          }}
-        >
-          {titel}
-        </div>
-        <div style={{ marginTop: 28, height: 3, width: 480 * ein(frame, 2, 6), background: akzent }} />
-      </AbsoluteFill>
-      <div
-        style={{
-          position: 'absolute',
-          right: LONG_RAND_X,
-          bottom: LONG_RAND_Y,
-          fontFamily: LONG_MONO,
-          fontSize: 22,
-          color: LONG_MUTED,
-          opacity: raus * 0.7,
-        }}
-      >
-        {String(nummer).padStart(2, '0')} / {String(gesamt).padStart(2, '0')}
+        <div style={{ marginTop: 6, fontFamily: LONG_SERIF, fontSize: schrift, lineHeight: 1.05, color: LONG_TEXT }}>{titel}</div>
       </div>
     </AbsoluteFill>
   )

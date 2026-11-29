@@ -47,8 +47,8 @@ function kapitelNummer(id: LongformAbschnittId): number {
 const VORLAUF = 3
 /** Keine Extra-Pause. Die Kapitelkarte ist die einzige Lücke. */
 const LUECKE = 0
-/** Kapitelkarte 1,5 Sekunden, mit Ein- und Ausblendung und Standzeit dazwischen. */
-const BUMPER = 45
+/** Kapitelkarte als Einblendung auf der ersten Sekunde, ohne die Stimme zu verzögern. */
+const KAPITEL_EINBLENDUNG = 30
 export const LONG_ABSPANN = 75
 export const LONG_ABO_DAUER = 150
 
@@ -98,9 +98,8 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
       if (abschnitte.length) abschnitte[abschnitte.length - 1]!.bis = f
       aktuell = s.abschnittId
       if (s.abschnittId !== 'hook') {
-        bumper.push({ abschnittId: s.abschnittId, from: f, dauer: BUMPER, nummer: kapitelNummer(s.abschnittId) })
+        bumper.push({ abschnittId: s.abschnittId, from: f, dauer: KAPITEL_EINBLENDUNG, nummer: kapitelNummer(s.abschnittId) })
         abschnitte.push({ id: s.abschnittId, from: f, bis: f })
-        f += BUMPER
       } else {
         abschnitte.push({ id: s.abschnittId, from: 0, bis: f })
       }
@@ -153,11 +152,10 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
   }
   bloecke.forEach((b, i) => {
     const naechster = bloecke[i + 1]
-    const ende = naechster ? (bumper.find((x) => x.from >= b.from && x.from < naechster.from)?.from ?? naechster.from) : durationInFrames
+    const ende = naechster ? naechster.from : durationInFrames
     b.dauer = Math.max(1, ende - b.from)
   })
-  // Ohne Kapitelkarte beginnt der erste Block bei Frame 0. Mit Karte bleibt sie der erste Frame,
-  // der Chart beginnt erst in ihrer Ausblendung.
+  // Der erste Block beginnt bei Frame 0. Die Kapitelkarte liegt darüber und verschiebt die Stimme nicht.
   if (bloecke[0]) {
     const fuehrend = bumper.filter((b) => b.from <= bloecke[0]!.from).sort((a, b) => a.from - b.from)[0]
     if (fuehrend) {

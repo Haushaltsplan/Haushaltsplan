@@ -197,6 +197,36 @@ export function LongformStudio() {
       .catch(() => undefined)
   }, [ladeListe])
 
+  const musikText = useMemo(() => {
+    if (dirty || !z?.skript) return ''
+    return z.skript.abschnitte.map((a) => `${a.id}\n${a.saetze.map((s) => s.text).join('\n')}`).join('\n\n')
+  }, [dirty, z])
+
+  useEffect(() => {
+    const id = projekt?.id
+    if (!id || !musikText) return
+    let stop = false
+    void (async () => {
+      try {
+        let offen = 1
+        while (offen > 0 && !stop) {
+          const r = await lfApi<ZustandAntwort & { offen: number }>('/api/youtube/longform/musik', { json: { id } })
+          if (stop) return
+          offen = r.offen
+          setProjekt((aktuell) => {
+            if (!aktuell || aktuell.id !== id) return aktuell
+            return { ...aktuell, zustand: { ...aktuell.zustand, musik: r.zustand.musik, musikStuecke: r.zustand.musikStuecke } }
+          })
+        }
+      } catch (e) {
+        if (!stop) toast.error(e instanceof Error ? e.message : 'Musik fehlgeschlagen')
+      }
+    })()
+    return () => {
+      stop = true
+    }
+  }, [projekt?.id, musikText])
+
   async function aktion<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     setLaeuft(name)
     try {
@@ -1026,7 +1056,7 @@ export function LongformStudio() {
                   setDirty(true)
                 }}
               />
-              Musik
+              Musik an
             </label>
             <label className="flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
               Pegel

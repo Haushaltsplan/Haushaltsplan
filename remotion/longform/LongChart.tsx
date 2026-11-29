@@ -1,9 +1,12 @@
 /** 10.000-$-Chart: Aktie (Total + Price), S&P, Sektor-ETF — Zahlen erst beim gesprochenen Fakt. */
 import { useMemo } from 'react'
-import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, interpolate, interpolateColors, useCurrentFrame, useVideoConfig } from 'remotion'
+import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
+import { fitText } from '@remotion/layout-utils'
 import { dollarImText, monatJahr, pct, usd } from '../../lib/youtube/longform/longform-format'
 import { LONGFORM_INVEST_USD } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
+import { feder } from './long-motion'
 import {
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -85,11 +88,22 @@ function hudAusSatz(sp: SzeneProps, satzIndex: number): HudZeile[] {
   return zeilen
 }
 
+function zahlGroesse(text: string): number {
+  try {
+    return Math.max(48, Math.min(128, fitText({ text, withinWidth: 680, fontFamily: LONG_DISPLAY, fontWeight: '900' }).fontSize))
+  } catch {
+    return text.length > 10 ? 64 : 96
+  }
+}
+
 export function LongChart(sp: SzeneProps) {
   const frame = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const c = sp.p.chart
   const akzent = sp.p.varianten.akzent
   const flaeche = sp.p.varianten.chartStil === 'linie_flaeche'
+  const erste = sp.block.saetze[0] ?? 0
+  const schon = sp.p.saetze.slice(0, erste).some((s) => s.abschnittId === sp.p.saetze[erste]?.abschnittId && s.visual.szene.startsWith('chart_'))
 
   const geo = useMemo(() => {
     if (!c || c.punkte.length < 2) return null
@@ -145,7 +159,7 @@ export function LongChart(sp: SzeneProps) {
 
   const i = aktiverSatz(sp, frame)
   const szene = sp.p.saetze[i]!.visual.szene
-  const zeichnen = ein(frame, 8, 360)
+  const zeichnen = schon ? 1 : ein(frame, 8, 120)
 
   const fDd = ersterFrame(sp, 'chart_drawdown')
   const fSpy = ersterFrame(sp, 'chart_vergleich')
@@ -164,7 +178,24 @@ export function LongChart(sp: SzeneProps) {
   const satzHud = hudAusSatz(sp, i)
   const zSatz = sp.t.saetze[i]!
   const betonRel = (zSatz.betonungFrame ?? zSatz.from + 8) - sp.block.from
-  const hudEin = frame >= betonRel ? ein(frame, betonRel, 12) : 0
+  const hudEin = frame >= betonRel ? feder(frame, fps, betonRel) : 0
+  const ids = sp.p.saetze[i]!.faktIds
+  const fokus: 'kurs' | 'spy' | 'sektor' | 'aktie' | 'dd' = ids.some((id) => id.includes('drawdown'))
+    ? 'dd'
+    : ids.some((id) => id.includes('sektor'))
+      ? 'sektor'
+      : ids.some((id) => id.includes('spy'))
+        ? 'spy'
+        : ids.includes('k10.nur_kurs')
+          ? 'kurs'
+          : 'aktie'
+  const anSerie = (name: 'kurs' | 'spy' | 'sektor' | 'aktie' | 'dd') => zeichnen < 1 || fokus === name || (fokus === 'dd' && name === 'aktie')
+  const strich = (an: boolean, farbe: string) => (an ? farbe : interpolateColors(0.7, [0, 1], [farbe, '#3a3a40']))
+  const linie = (d: string, farbe: string, breite: number, dekor: string | null, an: boolean, basis: number) => {
+    const evo = evolvePath(Math.max(0.001, Math.min(1, zeichnen)), d)
+    const fertig = zeichnen >= 0.999
+    return { stroke: strich(an, farbe), width: an ? breite + 1.4 : breite, dash: fertig && dekor ? dekor : evo.strokeDasharray, offset: fertig && dekor ? 0 : evo.strokeDashoffset, opacity: an ? basis : basis * 0.35 }
+  }
 
   const sektLabel = c.sektorEtf ?? 'Sector'
   const ddLabelX = geo.dd ? Math.min(Math.max(LONG_RAND_X, geo.x(geo.dd.b) - 40), 1180) : LONG_RAND_X
@@ -256,35 +287,21 @@ export function LongChart(sp: SzeneProps) {
             </g>
           ) : null}
 
-          <g clipPath="url(#lf-zeichnen)">
-            {geo.sektor ? (
-              <path d={geo.sektor} fill="none" stroke={LONG_SEKTOR} strokeWidth={2.4} strokeDasharray="3 7" strokeLinejoin="round" opacity={0.7} />
-            ) : null}
-            {geo.spy ? (
-              <path
-                d={geo.spy}
-                fill="none"
-                stroke={LONG_SPY}
-                strokeWidth={2.8 + spyBeton * 1.4}
-                strokeDasharray="10 9"
-                strokeLinejoin="round"
-                opacity={0.55 + spyBeton * 0.4}
-              />
-            ) : null}
-            {geo.kursOhneDiv ? (
-              <path d={geo.kursOhneDiv} fill="none" stroke={LONG_PRICE} strokeWidth={3} strokeDasharray="7 8" strokeLinejoin="round" opacity={0.75} />
-            ) : null}
-            {flaeche ? <path d={`${geo.aktie}L${X1},${Y1}L${X0},${Y1}Z`} fill="url(#lf-flaeche)" /> : null}
-            <path d={geo.aktie} fill="none" stroke={akzent} strokeWidth={flaeche ? 5 : 4} strokeLinejoin="round" />
+          <g>
+            {geo.sektor ? (() => { const l = linie(geo.sektor, LONG_SEKTOR, 2.4, '3 7', anSerie('sektor'), 0.7); return <path d={geo.sektor} fill="none" stroke={l.stroke} strokeWidth={l.width} strokeDasharray={l.dash} strokeDashoffset={l.offset} strokeLinejoin="round" opacity={l.opacity} /> })() : null}
+            {geo.spy ? (() => { const l = linie(geo.spy, LONG_SPY, 2.8 + spyBeton * 1.4, '10 9', anSerie('spy'), 0.55 + spyBeton * 0.4); return <path d={geo.spy} fill="none" stroke={l.stroke} strokeWidth={l.width} strokeDasharray={l.dash} strokeDashoffset={l.offset} strokeLinejoin="round" opacity={l.opacity} /> })() : null}
+            {geo.kursOhneDiv ? (() => { const l = linie(geo.kursOhneDiv, LONG_PRICE, 3, '7 8', anSerie('kurs'), 0.75); return <path d={geo.kursOhneDiv} fill="none" stroke={l.stroke} strokeWidth={l.width} strokeDasharray={l.dash} strokeDashoffset={l.offset} strokeLinejoin="round" opacity={l.opacity} /> })() : null}
+            {flaeche ? <path d={`${geo.aktie}L${X1},${Y1}L${X0},${Y1}Z`} fill="url(#lf-flaeche)" opacity={zeichnen} /> : null}
+            {(() => { const l = linie(geo.aktie, akzent, flaeche ? 5 : 4, null, anSerie('aktie'), 1); return <path d={geo.aktie} fill="none" stroke={l.stroke} strokeWidth={l.width} strokeDasharray={l.dash} strokeDashoffset={l.offset} strokeLinejoin="round" /> })()}
           </g>
-          {zeichnen > 0.02 ? (
-            <circle
-              cx={X0 + (X1 - X0) * zeichnen}
-              cy={geo.y(c.punkte[Math.min(c.punkte.length - 1, Math.round(zeichnen * (c.punkte.length - 1)))]!.aktie)}
-              r={9}
-              fill={akzent}
-            />
-          ) : null}
+          {zeichnen > 0.02 ? (() => {
+            const laenge = getLength(geo.aktie)
+            const kopf = fokus === 'dd' && zeichnen >= 1 && geo.dd
+              ? { x: geo.x(geo.dd.b), y: geo.y(c.punkte[geo.dd.b]!.aktie) }
+              : getPointAtLength(geo.aktie, laenge * Math.max(0.001, zeichnen))
+            if (!kopf) return null
+            return <circle cx={kopf.x} cy={kopf.y} r={9} fill={akzent} />
+          })() : null}
         </svg>
 
         {geo.dd && ddAktiv && c.drawdown ? (
@@ -317,14 +334,14 @@ export function LongChart(sp: SzeneProps) {
       </AbsoluteFill>
 
       {satzHud[0] && hudEin > 0 ? (
-        <div style={{ position: 'absolute', right: LONG_RAND_X, top: 88, textAlign: 'right', width: 520 }}>
+        <div style={{ position: 'absolute', right: LONG_RAND_X, top: 88, textAlign: 'right', width: 680 }}>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>{satzHud[0].label.toUpperCase()}</div>
           <div
             style={{
               marginTop: 12,
               fontFamily: LONG_DISPLAY,
               fontWeight: 900,
-              fontSize: satzHud[0].text.length > 10 ? 56 : satzHud[0].text.length > 8 ? 64 : 72,
+              fontSize: zahlGroesse(satzHud[0].text),
               letterSpacing: -2,
               color: satzHud[0].art === 'pct' ? pctFarbe(sp, satzHud[0].id) : LONG_TEXT,
               fontVariantNumeric: 'tabular-nums',

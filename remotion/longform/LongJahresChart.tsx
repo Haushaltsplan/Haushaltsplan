@@ -1,9 +1,11 @@
 /** Jahreschart des Zahlen-Kapitels. Balken, Linien oder zwei Reihen, Schätzjahre blasser. */
 import { useMemo } from 'react'
-import { AbsoluteFill, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, interpolateColors, useCurrentFrame, useVideoConfig } from 'remotion'
+import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
 import { pct, usdKurz } from '../../lib/youtube/longform/longform-format'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
+import { feder } from './long-motion'
 import { aktiveMarke, mitJahre, satzZahlen, type ZahlenMarke } from './long-zahlen-satz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_LINIE, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
 
@@ -229,6 +231,7 @@ function linienStuecke(punkte: LongformJahrespunkt[]): { schaetzung: boolean; pu
 
 export function LongJahresChart(sp: SzeneProps) {
   const frame = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const i = aktiverSatz(sp, frame)
   const reihe = reiheVon(sp, i)
   const geo = useMemo(() => {
@@ -261,7 +264,15 @@ export function LongJahresChart(sp: SzeneProps) {
     }
   }
   const fort = ein(frame, startRel, 22)
-  const zeichnen = ein(frame, startRel, 32)
+  const erste = sp.block.saetze[0] ?? 0
+  const schon = (() => {
+    for (let n = 0; n < erste; n++) {
+      if (sp.p.saetze[n]?.abschnittId !== sp.p.saetze[erste]?.abschnittId) continue
+      if (reiheVon(sp, n)?.id === reihe.id) return true
+    }
+    return false
+  })()
+  const zeichnen = schon ? 1 : ein(frame, startRel, 32)
   const einblend = ein(frame, Math.max(0, startRel - 8), 12)
   const istJahre = reihe.linien.flatMap((l) => l.punkte.filter((p) => !p.schaetzung).map((p) => p.jahr))
   const von = istJahre.length ? Math.min(...istJahre) : geo.jahre[0]!.jahr
@@ -274,7 +285,7 @@ export function LongJahresChart(sp: SzeneProps) {
   const zahlen = satzZahlen(satz.faktIds, sp.p.fakten, reihe)
   const aktiv = aktiveMarke(zahlen.marken, zeit.woerter, zeit.from, zeit.from + zeit.dauer, frame + sp.block.from)
   const hero = aktiv?.marke ?? null
-  const heroEin = hero && aktiv ? ein(frame, aktiv.seit - sp.block.from, 12) : 0
+  const heroEin = hero && aktiv ? feder(frame, fps, aktiv.seit - sp.block.from) : 0
   const fokusJahre = hero?.jahre ?? []
   const mit = hero ? mitJahre(zahlen.marken, hero, zahlen.nebenjahre) : []
   const dimmen = Boolean(hero && fokusJahre.length)
@@ -436,14 +447,32 @@ export function LongJahresChart(sp: SzeneProps) {
                         key={`${linie.id}-${si}`}
                         d={pfad(st.punkte, geo.x, geo.y)}
                         fill="none"
-                        stroke={farbe}
+                        stroke={linieAlpha < 1 ? interpolateColors(0.65, [0, 1], [farbe, '#4a4a50']) : farbe}
                         strokeWidth={3}
                         strokeLinejoin="round"
-                        strokeDasharray={st.schaetzung ? '7 6' : undefined}
-                        opacity={(st.schaetzung ? 0.75 : 1) * linieAlpha}
+                        strokeDasharray={(() => {
+                          const d = pfad(st.punkte, geo.x, geo.y)
+                          const evo = evolvePath(Math.max(0.001, Math.min(1, zeichnen)), d)
+                          return zeichnen >= 0.999 && st.schaetzung ? '7 6' : evo.strokeDasharray
+                        })()}
+                        strokeDashoffset={(() => {
+                          const d = pfad(st.punkte, geo.x, geo.y)
+                          const evo = evolvePath(Math.max(0.001, Math.min(1, zeichnen)), d)
+                          return zeichnen >= 0.999 && st.schaetzung ? 0 : evo.strokeDashoffset
+                        })()}
+                        opacity={(st.schaetzung ? 0.75 : 1) * (linieAlpha < 1 ? 0.45 : 1)}
                       />
                     ),
                   )}
+                  {li === 0 && zeichnen < 0.999
+                    ? linienStuecke(linie.punkte).slice(0, 1).map((st) => {
+                        if (st.punkte.length < 2) return null
+                        const d = pfad(st.punkte, geo.x, geo.y)
+                        const kopf = getPointAtLength(d, getLength(d) * Math.max(0.001, zeichnen))
+                        if (!kopf) return null
+                        return <circle key="kopf" cx={kopf.x} cy={kopf.y} r={7} fill={farbe} />
+                      })
+                    : null}
                   {linie.punkte.map((p) => {
                     const an = stufe(p.jahr) === 'an' && (!hero?.linieId || hero.linieId === linie.id)
                     return (

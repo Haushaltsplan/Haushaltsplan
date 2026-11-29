@@ -98,7 +98,7 @@ export async function erstelleProjekt(eingabe: LongformExportEingabe, thema: str
     stimme: { global: { ...LONGFORM_STIMME_STANDARD }, saetze: {} },
     bilder: {},
     varianten: waehleVarianten(verlauf),
-    musik: { aktiv: false, pegel: 50 },
+    musik: { aktiv: true, pegel: 50 },
     denkstufe: 'medium',
     investiert: depot,
   }

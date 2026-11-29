@@ -145,10 +145,13 @@ function ohneLaufzeitUrls(z: LongformProjektZustand): LongformProjektZustand {
         Object.entries(z.kapitelDateien).flatMap(([k, v]) => (v ? [[k, { pfad: v.pfad, dauerMs: v.dauerMs }]] : [])),
       )
     : undefined
-  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien }
+  const musikStuecke = z.musikStuecke
+    ? Object.fromEntries(Object.entries(z.musikStuecke).flatMap(([k, v]) => (v ? [[k, { pfad: v.pfad, fp: v.fp }]] : [])))
+    : undefined
+  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien, musikStuecke }
 }
 
-export function projektPfad(projektId: string, ordner: 'stimme' | 'quellen' | 'bilder' | 'export' | 'logos', datei: string): string {
+export function projektPfad(projektId: string, ordner: 'stimme' | 'quellen' | 'bilder' | 'export' | 'logos' | 'musik', datei: string): string {
   const owner = requireOwnerUserId()
   return `${owner}/${projektId}/${ordner}/${datei}`
 }
@@ -204,6 +207,7 @@ export async function mitUrls(z: LongformProjektZustand): Promise<LongformProjek
     ...Object.values(z.bilder).flatMap((b) => (b ? [b.pfad] : [])),
     ...Object.values(z.konkurrentLogos ?? {}).map((l) => l.pfad),
     ...Object.values(z.kapitelDateien ?? {}).flatMap((d) => (d ? [d.pfad] : [])),
+    ...Object.values(z.musikStuecke ?? {}).flatMap((d) => (d ? [d.pfad] : [])),
   ]
   const urls = await signiereUrls(pfade)
   const saetze = Object.fromEntries(
@@ -218,7 +222,12 @@ export async function mitUrls(z: LongformProjektZustand): Promise<LongformProjek
         Object.entries(z.kapitelDateien).map(([k, d]) => [k, d ? { ...d, url: urls[d.pfad] } : d]),
       )
     : undefined
-  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien }
+  const musikStuecke = z.musikStuecke
+    ? Object.fromEntries(
+        Object.entries(z.musikStuecke).map(([k, d]) => [k, d ? { ...d, url: urls[d.pfad] } : d]),
+      )
+    : undefined
+  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien, musikStuecke }
 }
 
 /** Upload-Link für eine Kapitel-MP4. Gilt zwei Stunden, ohne die Datei durch die Server-Route zu schicken. */
