@@ -107,6 +107,12 @@ export function chartIndex(frame: number, anzahl: number, eventIndex: number, ta
   return ereignis + (ziel - ereignis) * strecke
 }
 
+function letzterFrame(worte: StockRaceVoiceWort[], gesucht: string): number | null {
+  let frame: number | null = null
+  for (const w of worte) if (nackt(w.text) === gesucht) frame = msZuFrame(w.startMs)
+  return frame
+}
+
 function chartTakt(worte: StockRaceVoiceWort[], sprache: number, jahr: string): StockRaceChartTakt {
   const wende = jahr ? frameVonWort(worte, (wort) => wort === jahr) : null
   const heute = frameVonWort(worte, (wort) => wort === 'today')
@@ -138,12 +144,16 @@ export function berechneStockRaceTimeline(props: StockRaceProps): StockRaceTimel
     Math.round(STOCK_RACE_MIN_SECONDS * STOCK_RACE_FPS),
     Math.min(Math.round(STOCK_RACE_MAX_SECONDS * STOCK_RACE_FPS), roh),
   )
-  const verdictFrom = Math.max(0, durationInFrames - Math.round(STOCK_RACE_VERDICT_SECONDS * STOCK_RACE_FPS))
   const quelle = angepasst?.length ? angepasst : schaetze(gesprochen, Math.max(1, sprache))
+  const takt = chartTakt(quelle, Math.max(1, sprache), eventJahr(props))
+  const spaet = Math.max(0, durationInFrames - Math.round(STOCK_RACE_VERDICT_SECONDS * STOCK_RACE_FPS))
+  const siegerWort = letzterFrame(quelle, 'winner')
+  const vonSatz = siegerWort != null ? Math.max(0, siegerWort - Math.round(0.8 * STOCK_RACE_FPS)) : null
+  const verdictFrom = vonSatz != null && vonSatz >= takt.heuteFrame ? Math.min(spaet, vonSatz) : spaet
   return {
     durationInFrames,
     verdictFrom,
-    chartTakt: chartTakt(quelle, Math.max(1, sprache), eventJahr(props)),
+    chartTakt: takt,
     captions: captionsAus(quelle),
     stimmeFrames,
   }

@@ -33,20 +33,20 @@ const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second You
 45 to 55 words total, across start + turn + finish. Count every word. 4 to 8 words per sentence. If a sentence would run longer, split it.
 
 ## Pacing
-Build pressure. The start names the stake and refuses to say who wins. The turn lets one name look safe, then the em dash breaks it. The finish lands the two amounts, then the cup.
+Build pressure. The start names the stake and refuses to say who wins. The turn lets one name look safe, then the em dash breaks it. The finish lands the two amounts, then names the winner.
 Use an em dash (—) exactly twice: once in turn, in the phrase "Then YEAR —", and once in finish, in the phrase "Today —". Nowhere else. No exclamation marks.
 
 ## Three acts
 start (about 4 seconds): ten thousand dollars, both names, they start even. Do not say who wins. Do not say either finishing dollar amount.
 turn (about 8 seconds): who looks ahead early, then the one year we give you snaps the race. That year is the only catalyst. Do not invent a second year, a percent, or a dollar figure.
-finish (about 8 seconds): resolve both ending amounts with the exact sentences we give you, then the fundamental sentence if we give one, then one short question about who takes the cup.
+finish (about 8 seconds): resolve both ending amounts with the exact sentences we give you, then end with exactly "{Winner} is the winner." No question after that.
 
 ## Voice
 Contractions are fine. Tension comes from the pause and the turn, not from louder words.
 Forbidden: insane, crazy, unbelievable, incredible, massive, explosive, delve, game-changer, unstoppable, groundbreaking.
 
 ## Numbers
-You may only speak numbers that appear in the user message. Copy the two finishing sentences and the fundamental sentence character for character. Do not round them. Do not add a third dollar amount.`
+You may only speak numbers that appear in the user message. Copy the two finishing sentences character for character. Do not round them. Do not add a third dollar amount, a percent, an operating margin, ROE, or ROIC.`
 
 function parseJson(reply: string): Record<string, unknown> | null {
   const t = reply.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '')
@@ -84,10 +84,8 @@ function userPrompt(f: StockRaceFakten): string {
     `Turning year: ${f.jahr}. Use it only as "Then ${f.jahr} —".`,
     lage,
     `Finish must contain these sentences verbatim: "${siegerSatz}" "${verliererSatz}"`,
-    f.fundamentalSatz
-      ? `Finish must also contain this sentence verbatim: "${f.fundamentalSatz}"`
-      : 'No fundamental figure is available. Do not invent a margin, ROIC, or ROE.',
-    'End finish with a question of at most 8 words about who takes the cup.',
+    `End finish with exactly this sentence and nothing after it: "${siegerName} is the winner."`,
+    'Do not mention an operating margin, ROE, ROIC, or any percent.',
     'Return JSON: {"start":"","turn":"","finish":"","eventLabel":""}.',
     `eventLabel starts with "${f.jahr}: " and then 2 to 5 words. No digits except ${f.jahr}. No dollar sign. If you are not sure of a real catalyst that year, use "${f.flipped ? 'the lead flips' : 'the gap breaks open'}".`,
   ].join('\n')
@@ -141,7 +139,6 @@ export async function generiereStockRace(opts: {
   const f = roh.fakten
   const warnungen: string[] = []
   if (roh.waehrungHinweis) warnungen.push(roh.waehrungHinweis)
-  if (!f.fundamentalSatz) warnungen.push('Keine Operating Margin oder ROE beim Sieger. Das Skript nennt keine Kennzahl.')
   const modell = await skriptVomModell(f)
   const skript = modell ?? fallbackSkript(f)
   if (!modell) warnungen.push('Skript aus der Zahlenschablone. Das Modell lag außerhalb der Regeln oder der Free-Key fehlt.')

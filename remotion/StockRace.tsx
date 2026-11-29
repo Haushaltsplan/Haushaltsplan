@@ -114,12 +114,8 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
         ))}
         <Sequence from={verdictFrom} durationInFrames={Math.max(1, durationInFrames - verdictFrom)} layout="none">
           <Verdict
-            sieger={props.endA >= props.endB ? props.tickerA : props.tickerB}
+            name={props.endA >= props.endB ? props.nameA : props.nameB}
             farbe={props.endA >= props.endB ? props.farbeA : props.farbeB}
-            endA={props.endA}
-            endB={props.endB}
-            tickerA={props.tickerA}
-            tickerB={props.tickerB}
           />
         </Sequence>
         <Koernung />
@@ -509,75 +505,33 @@ function Caption({ text, woerter, top }: { text: string; woerter: StockRaceCapti
   )
 }
 
-function Verdict({
-  sieger,
-  farbe,
-  endA,
-  endB,
-  tickerA,
-  tickerB,
-}: {
-  sieger: string
-  farbe: string
-  endA: number
-  endB: number
-  tickerA: string
-  tickerB: string
-}) {
+function Verdict({ name, farbe }: { name: string; farbe: string }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
-  const stempel = spring({ frame, fps, config: { damping: 12, mass: 0.45, stiffness: 220 } })
-  const aufprall = Math.max(0, 1 - Math.abs(frame - 9) / 4)
-  const wackeln = aufprall * Math.sin(frame * 2.3) * 4
-  const zeile = spring({ frame: frame - 12, fps, config: { damping: 16, mass: 0.55, stiffness: 140 } })
+  const stempel = spring({ frame, fps, config: { damping: 11, mass: 0.55, stiffness: 180 } })
+  const aufprall = Math.max(0, 1 - Math.abs(frame - 10) / 5)
+  const wackeln = aufprall * Math.sin(frame * 2.1) * 5
   return (
-    <div style={{ position: 'absolute', top: BAND_TOP, left: SAFE_X, right: SAFE_X, textAlign: 'center', transform: `translateX(${wackeln}px)` }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
-        <div style={{ transform: `scale(${interpolate(stempel, [0, 1], [1.18, 1])})` }}>
-          <Pokal farbe={farbe} />
-        </div>
-        <div style={{ textAlign: 'left' }}>
-          <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 4, color: MUTED }}>WINNER</div>
-          <div style={{ fontSize: 48, fontWeight: 900, letterSpacing: -1, color: farbe, lineHeight: 1 }}>${sieger}</div>
-          <div style={{ marginTop: 8, fontFamily: MONO, fontSize: 26, fontWeight: 700 }}>
-            {usdKurz(endA)} vs {usdKurz(endB)}
-          </div>
-          <div style={{ marginTop: 2, fontFamily: MONO, fontSize: 18, color: MUTED }}>
-            ${tickerA} vs ${tickerB}
-          </div>
-        </div>
+    <div style={{ position: 'absolute', top: 1364, left: SAFE_X, right: SAFE_X, textAlign: 'center', transform: `translateX(${wackeln}px)` }}>
+      <div style={{ display: 'flex', justifyContent: 'center', transform: `scale(${interpolate(stempel, [0, 1], [1.35, 1])})` }}>
+        <Pokal farbe={farbe} />
       </div>
-      <div
-        style={{
-          marginTop: 14,
-          display: 'inline-flex',
-          opacity: interpolate(zeile, [0, 1], [0, 1]),
-          padding: '8px 16px',
-          borderRadius: 999,
-          border: '1px solid #262626',
-          background: 'rgba(10, 10, 10, 0.9)',
-          fontFamily: MONO,
-          fontSize: 20,
-          letterSpacing: 1.4,
-          textTransform: 'uppercase',
-          color: '#E5E5E5',
-        }}
-      >
-        •• Subscribe for daily stock races
-      </div>
+      <div style={{ marginTop: 4, fontSize: 48, fontWeight: 900, letterSpacing: -1, color: farbe, lineHeight: 1 }}>{name}</div>
+      <div style={{ marginTop: 6, fontFamily: MONO, fontSize: 32, fontWeight: 700, letterSpacing: 3, color: TEXT }}>IS THE WINNER</div>
     </div>
   )
 }
 
 function Pokal({ farbe }: { farbe: string }) {
   return (
-    <svg width={92} height={92} viewBox="0 0 92 92" aria-hidden>
-      <path d="M24 14h44v24c0 14-9 24-22 24S24 52 24 38V14z" fill={farbe} />
-      <path d="M24 20H12c0 14 6 20 14 20" fill="none" stroke={farbe} strokeWidth={6} strokeLinecap="round" />
-      <path d="M68 20h12c0 14-6 20-14 20" fill="none" stroke={farbe} strokeWidth={6} strokeLinecap="round" />
-      <path d="M40 62h12v8H40z" fill={farbe} />
-      <path d="M28 70h36v8H28z" fill={farbe} />
-      <path d="M46 28l3 7h7l-6 4 2 7-6-4-6 4 2-7-6-4h7z" fill="#0A0A0A" />
+    <svg width={176} height={168} viewBox="0 0 120 116" aria-hidden>
+      <path d="M26 8h68v36c0 22-14 36-34 36S26 66 26 44V8z" fill={farbe} />
+      <path d="M26 18H8c0 20 9 30 22 30" fill="none" stroke={farbe} strokeWidth={11} strokeLinecap="round" />
+      <path d="M94 18h18c0 20-9 30-22 30" fill="none" stroke={farbe} strokeWidth={11} strokeLinecap="round" />
+      <path d="M50 80h20v10H50z" fill={farbe} />
+      <path d="M34 90h52v10H34z" fill={farbe} />
+      <path d="M22 100h76v10H22z" fill={farbe} />
+      <path d="M60 24l5 12h12l-10 7 4 12-11-7-11 7 4-12-10-7h12z" fill="#0A0A0A" />
     </svg>
   )
 }

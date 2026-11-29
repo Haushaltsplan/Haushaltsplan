@@ -91,16 +91,14 @@ export function fallbackSkript(f: StockRaceFakten): { start: string; turn: strin
     ? `${frueh} holds the early lead. Then ${f.jahr} — the tape snaps. ${siegerName} takes the race and holds.`
     : `${frueh} owns the early lead. Then ${f.jahr} — the gap breaks open. ${siegerName} keeps the crown.`
   const kern = `Today — ${siegerName} finishes at ${usdKurz(betrag(f, sieger))}. ${verliererName} ends at ${usdKurz(betrag(f, verlierer))}.`
-  const frage = 'Which name takes the cup?'
-  const extra = f.fundamentalSatz ?? 'The tape tells the story.'
+  const siegerRuf = `${siegerName} is the winner.`
   const polster = ['', 'The start is level.', 'The start is level. Both names are in.']
   const varianten = polster.flatMap((p) => {
     const start = p ? `${startVoll} ${p}` : startVoll
     const startOhne = p ? `${startKurz} ${p}` : startKurz
     return [
-      { start, finish: `${kern} ${extra} ${frage}` },
-      { start: startOhne, finish: `${kern} ${extra} ${frage}` },
-      { start, finish: `${kern} ${frage}` },
+      { start, finish: `${kern} ${siegerRuf}` },
+      { start: startOhne, finish: `${kern} ${siegerRuf}` },
     ]
   })
   const treffer = varianten.find((v) => skriptIstSauber(v.start, turn, v.finish, f))
@@ -133,17 +131,14 @@ export function skriptIstSauber(
   if (!finish.includes(siegerSatz) || !finish.includes(verliererSatz)) return false
   if (start.includes(usdKurz(f.endA)) || start.includes(usdKurz(f.endB))) return false
   if (!turn.includes(`Then ${f.jahr} —`)) return false
-  if (f.fundamentalSatz && !finish.includes(f.fundamentalSatz)) return false
+  if (!finish.includes(`${name(f, sieger)} is the winner.`)) return false
+  if (/\boperating margin\b|\breturn on equity\b|\broe\b|\broic\b/i.test(text)) return false
   const erlaubt = new Set([usdKurz(f.endA), usdKurz(f.endB), usdKurz(STOCK_RACE_EINSATZ), '$10000'])
   for (const bet of text.match(/\$\d[\d,]*/g) ?? []) {
     if (!erlaubt.has(bet)) return false
   }
-  const prozentErlaubt = new Set<string>()
-  if (f.fundamentalSatz) {
-    for (const p of f.fundamentalSatz.match(/\d+(?:\.\d+)?%/g) ?? []) prozentErlaubt.add(p)
-  }
   for (const p of text.match(/\d+(?:\.\d+)?%/g) ?? []) {
-    if (!prozentErlaubt.has(p)) return false
+    if (p) return false
   }
   for (const jahr of text.match(/\b(?:19|20)\d{2}\b/g) ?? []) {
     if (jahr !== String(f.jahr)) return false
@@ -160,16 +155,6 @@ export function gapText(tickerA: string, a: number, tickerB: string, b: number):
   const mult = Math.max(a, b) / klein
   const multTxt = mult >= 1.35 ? ` · ${mult.toFixed(1)}x` : ''
   return `${lead} LEAD: +${usdKurz(diff)}${multTxt}`
-}
-
-export function fundamentalSatz(name: string, operatingMargin: number | null, roe: number | null): string | null {
-  if (operatingMargin != null && operatingMargin > 0 && operatingMargin < 0.9) {
-    return `${name}'s operating margin is ${Math.round(operatingMargin * 100)}%.`
-  }
-  if (roe != null && roe > 0 && roe < 1.5) {
-    return `${name}'s return on equity is ${Math.round(roe * 100)}%.`
-  }
-  return null
 }
 
 export function titelFuerRennen(tickerA: string, tickerB: string, label: string): string {

@@ -1,14 +1,12 @@
 /** $10.000-Rennen aus Yahoo-Monatskursen (adjclose, Splits und Dividenden drin), in USD. */
 import 'server-only'
 
-import { holeYahooFinanceAuth, YAHOO_FINANCE_FETCH_HEADERS } from '@/lib/portfolio-analyse/yahoo-finance-auth-server'
+import { YAHOO_FINANCE_FETCH_HEADERS } from '@/lib/portfolio-analyse/yahoo-finance-auth-server'
 import {
   STOCK_RACE_EINSATZ,
-  fundamentalSatz,
   kurzName,
   type StockRaceFakten,
   type StockRacePunkt,
-  type StockRaceSeite,
 } from '@/lib/youtube/stock-race/stock-race-format'
 import { findeWendepunkt, frueherFuehrer } from '@/lib/youtube/stock-race/stock-race-wenden'
 
@@ -125,34 +123,6 @@ async function reiheInUsd(symbol: string, range: '10y' | 'max'): Promise<{ reihe
   return { reihe: { ...roh, waehrung: 'USD', monate: inUsd(roh, fxRoh.monate, fxInfo.faktor) }, umgerechnet: true }
 }
 
-async function ladeKennzahl(symbol: string): Promise<{ operatingMargin: number | null; roe: number | null }> {
-  const leer = { operatingMargin: null, roe: null }
-  try {
-    const auth = await holeYahooFinanceAuth()
-    if (!auth) return leer
-    const u = new URL(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}`)
-    u.searchParams.set('modules', 'financialData')
-    u.searchParams.set('crumb', auth.crumb)
-    const res = await fetch(u.toString(), {
-      headers: { ...KOPF, Cookie: auth.cookie },
-      signal: AbortSignal.timeout(12_000),
-      cache: 'no-store',
-    })
-    if (!res.ok) return leer
-    const j = (await res.json()) as {
-      quoteSummary?: { result?: Array<{ financialData?: Record<string, { raw?: number }> }> }
-    }
-    const fd = j.quoteSummary?.result?.[0]?.financialData
-    const num = (k: string) => {
-      const v = fd?.[k]?.raw
-      return v != null && Number.isFinite(v) ? v : null
-    }
-    return { operatingMargin: num('operatingMargins'), roe: num('returnOnEquity') }
-  } catch {
-    return leer
-  }
-}
-
 export function tickerSauber(roh: string): string | null {
   const t = roh.trim().toUpperCase()
   if (!/^[A-Z0-9][A-Z0-9.^=-]{0,14}$/.test(t)) return null
@@ -188,11 +158,6 @@ export async function ladeStockRace(tickerA: string, tickerB: string, zeitraum: 
   const endB = punkte[punkte.length - 1]!.b
   const nameA = kurzName(reiheA.name, a)
   const nameB = kurzName(reiheB.name, b)
-  const sieger: StockRaceSeite = endA >= endB ? 'a' : 'b'
-  const siegerTicker = sieger === 'a' ? a : b
-  const siegerName = sieger === 'a' ? nameA : nameB
-  const kennzahl = await ladeKennzahl(siegerTicker)
-  const satz = fundamentalSatz(siegerName, kennzahl.operatingMargin, kennzahl.roe)
   const jahr = Number(punkte[wende.index]!.d.slice(0, 4))
   const von = gemeinsam[0]!
   const bis = gemeinsam[gemeinsam.length - 1]!
@@ -215,7 +180,7 @@ export async function ladeStockRace(tickerA: string, tickerB: string, zeitraum: 
       frueh,
       endA,
       endB,
-      fundamentalSatz: satz,
+      fundamentalSatz: null,
     },
   }
 }
