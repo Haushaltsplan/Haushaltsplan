@@ -17,7 +17,7 @@ export async function erzeugeStockRaceStimme(text: string): Promise<{ audioBase6
   if (!key || !voice) throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt.')
   const gesprochen = text.replace(/\s+/g, ' ').trim()
   if (gesprochen.length < 20) throw new Error('Kein Sprechtext.')
-  if (gesprochen.length > 900) throw new Error('Sprechtext ist zu lang für 22 Sekunden.')
+  if (gesprochen.length > 900) throw new Error('Sprechtext ist zu lang für 30 Sekunden.')
   const voice_settings = elevenLabsVoiceSettings({ stability: 0.32, similarity: 0.8 })
   const res = await fetch(`${TTS_URL}/${encodeURIComponent(voice)}/with-timestamps`, {
     method: 'POST',

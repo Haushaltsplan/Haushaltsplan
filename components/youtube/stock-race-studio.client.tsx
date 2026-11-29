@@ -103,7 +103,7 @@ export function StockRaceStudio() {
       setProps((aktuell) =>
         aktuell ? { ...aktuell, voiceSrc: `data:audio/mpeg;base64,${j.audioBase64}`, voiceAlignment: j.woerter ?? null, stimmeTempo: tempo } : aktuell,
       )
-      if (gespielt > 20_500) toast.error(`Stimme ist ${(gespielt / 1000).toFixed(1)}s bei ${tempo.toFixed(2)}×. Das Video kappt bei 22s.`)
+      if (gespielt > 28_500) toast.error(`Stimme ist ${(gespielt / 1000).toFixed(1)}s bei ${tempo.toFixed(2)}×. Das Video kappt bei 30s.`)
       else toast.success(`Stimme ${(gespielt / 1000).toFixed(1)}s bei ${tempo.toFixed(2)}×.`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Stimme fehlgeschlagen')
@@ -167,7 +167,7 @@ export function StockRaceStudio() {
               {laedt ? 'Kurse und Skript…' : 'Rennen berechnen'}
             </button>
             <p className="text-xs text-[var(--app-text-muted)]">
-              $10.000 je Aktie, monatliche adjclose-Kurse. Ein Wendepunkt. Die Stimme läuft mindestens 1,25× schneller, Tonhöhe bleibt.
+              $10.000 je Aktie, monatliche adjclose-Kurse. Ein Wendepunkt. Die Stimme bleibt bei normalem Tempo.
             </p>
           </div>
         </section>
@@ -185,7 +185,7 @@ export function StockRaceStudio() {
               </p>
               <p className={`text-sm ${worte >= 45 && worte <= 55 ? 'text-[var(--app-text-muted)]' : 'text-red-500'}`}>
                 {worte} Wörter · Video {sekunden.toFixed(1)}s
-                {props.stimmeTempo > 1 ? ` · Stimme ${props.stimmeTempo.toFixed(2)}×` : ''} · Ziel 45–55 Wörter und maximal 22s
+                {props.stimmeTempo > 1 ? ` · Stimme ${props.stimmeTempo.toFixed(2)}×` : ''} · Ziel 45–55 Wörter und maximal 30s
               </p>
               {warnungen.map((w) => (
                 <p key={w} className="text-sm text-amber-600">

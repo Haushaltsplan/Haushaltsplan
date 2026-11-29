@@ -24,16 +24,15 @@ const { fontFamily: MONO } = loadMono('normal', { weights: ['500', '700'], subse
 const TEXT = '#F3F1EC'
 const MUTED = 'rgba(243, 241, 236, 0.52)'
 const SAFE_TOP = Math.round(STOCK_RACE_HEIGHT * 0.15)
-const SAFE_BOTTOM = Math.round(STOCK_RACE_HEIGHT * 0.22)
 const SAFE_X = Math.round(1080 * 0.15)
-/** Eigene Bahnen: Kopf, Chart, Pokal und Untertitel liegen untereinander. */
+/** Kopf oben, Chart in der Mitte, Pokal darunter, Untertitel am unteren Rand. */
 const BAR_TOP = SAFE_TOP - 28
 const HEADER_TOP = SAFE_TOP
 const SPLIT_TOP = SAFE_TOP + 62
-const CHART_TOP = 560
-const CHART_BOTTOM = 960
-const BAND_TOP = 1044
-const CAPTION_TOP = 1288
+const CHART_TOP = 548
+const CHART_BOTTOM = 1288
+const BAND_TOP = 1388
+const CAPTION_TOP = 1648
 const CAPTION_SIZE = 64
 const CAPTION_LINE = 1.05
 const MUSIK_MIN = 0.12
@@ -430,7 +429,7 @@ function Caption({ text, woerter, top }: { text: string; woerter: StockRaceCapti
     <div
       style={{
         position: 'absolute',
-        top: Math.min(top, STOCK_RACE_HEIGHT - SAFE_BOTTOM - 180),
+        top,
         left: SAFE_X,
         right: SAFE_X,
         display: 'flex',

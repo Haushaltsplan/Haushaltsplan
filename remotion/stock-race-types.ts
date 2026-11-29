@@ -5,8 +5,8 @@ export type { StockRacePunkt }
 export const STOCK_RACE_FPS = 60
 export const STOCK_RACE_WIDTH = 1080
 export const STOCK_RACE_HEIGHT = 1920
-export const STOCK_RACE_MAX_SECONDS = 22
-export const STOCK_RACE_MIN_SECONDS = 18
+export const STOCK_RACE_MAX_SECONDS = 30
+export const STOCK_RACE_MIN_SECONDS = 20
 export const STOCK_RACE_OUTRO_SECONDS = 1.5
 export const STOCK_RACE_VERDICT_SECONDS = 2.5
 
@@ -54,7 +54,7 @@ export type StockRaceProps = {
   spoken: string
   voiceSrc: string | null
   voiceAlignment: StockRaceVoiceWort[] | null
-  /** Wiedergabe der Stimme. 1,25 und mehr, weil v4 keinen Speed-Regler hat. */
+  /** Wiedergabe der Stimme. 1 ist normal, höchstens 1,12 bei einem überlangen Take. */
   stimmeTempo: number
   musicSrc: string | null
   musicGain: number
