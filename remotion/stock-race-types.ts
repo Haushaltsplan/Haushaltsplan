@@ -63,10 +63,10 @@ export type StockRaceProps = {
   description: string
 }
 
-/** Der Chart steht am Wendepunkt, wenn das Jahr fällt, und am Ende, wenn „Today“ fällt. */
+/** Der Chart steht am Wendepunkt, wenn das Jahr fällt, und am Ende, wenn die Gewinnerzahl fällt. */
 export type StockRaceChartTakt = {
   wendeFrame: number
-  heuteFrame: number
+  endeFrame: number
 }
 
 export type StockRaceTimeline = {
