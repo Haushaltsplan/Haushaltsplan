@@ -6,6 +6,7 @@ import toast from 'react-hot-toast'
 import { YoutubeKommentare } from '@/components/youtube/kommentare/youtube-kommentare.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { MoatScriptStudio } from '@/components/youtube/moat-script-studio.client'
+import { StockRaceStudio } from '@/components/youtube/stock-race-studio.client'
 import { YoutubeEigeneTags } from '@/components/youtube/youtube-eigene-tags'
 import { PageChrome, PageHero } from '@/components/page-shell'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
@@ -30,7 +31,7 @@ import { MOAT_SHORT_DEFAULT_PROPS, MOAT_SHORT_FPS, type MoatShortProps } from '@
 
 type YtStatus = { configured: boolean; connected: boolean; channelTitle: string | null }
 type YtPrivacy = 'unlisted' | 'private' | 'public'
-type YoutubeModus = 'moat' | 'analyse' | 'kommentare'
+type YoutubeModus = 'moat' | 'race' | 'analyse' | 'kommentare'
 
 function base64ZuMp3(b64: string): Blob {
   const bin = atob(b64)
@@ -450,7 +451,7 @@ export function YoutubeShortsClient() {
       .catch(() => setStimmeOk(false))
     const sp = new URLSearchParams(window.location.search)
     const modusParam = sp.get('modus')
-    if (modusParam === 'analyse' || modusParam === 'kommentare') setModus(modusParam)
+    if (modusParam === 'analyse' || modusParam === 'kommentare' || modusParam === 'race') setModus(modusParam)
     if (sp.get('yt') === 'connected') {
       toast.success('YouTube verbunden.')
       const next = new URL(window.location.href)
@@ -917,14 +918,18 @@ export function YoutubeShortsClient() {
             ? 'Aktienanalyse (Long-Form)'
             : modus === 'kommentare'
               ? 'YouTube-Kommentare'
-              : 'Moat Check Shorts'
+              : modus === 'race'
+                ? 'Aktienkursentwicklung'
+                : 'Moat Check Shorts'
         }
         description={
           modus === 'analyse'
             ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
             : modus === 'kommentare'
               ? 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
-              : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
+              : modus === 'race'
+                ? 'Zwei Ticker, $1.000 Einsatz, ein Wendepunkt. Daraus entsteht ein Stock-Race-Short von höchstens 22 Sekunden, mit Stimme und eigener Musik.'
+                : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
         }
       />
       <div className="mb-4 flex flex-wrap gap-2 px-1">
@@ -938,6 +943,17 @@ export function YoutubeShortsClient() {
           }`}
         >
           Moat Check
+        </button>
+        <button
+          type="button"
+          onClick={() => wechsleModus('race')}
+          className={`rounded-xl px-4 py-2 text-sm font-medium ${
+            modus === 'race'
+              ? 'bg-red-600 text-white'
+              : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
+          }`}
+        >
+          Aktienkursentwicklung
         </button>
         <button
           type="button"
@@ -1011,6 +1027,8 @@ export function YoutubeShortsClient() {
         </div>
       </section>
       ) : null}
+
+      {modus === 'race' ? <StockRaceStudio /> : null}
 
       {modus === 'analyse' ? <LongformStudio /> : null}
 
