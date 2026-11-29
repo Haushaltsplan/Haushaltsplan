@@ -3,7 +3,7 @@ import 'server-only'
 
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import { KOMMENTAR_KANAL_HANDLES } from '@/lib/youtube/kommentare/handles'
+import { KOMMENTAR_HANDLE_ERSETZEN, KOMMENTAR_KANAL_HANDLES } from '@/lib/youtube/kommentare/handles'
 import type {
   KommentarAnsicht,
   KommentarEntwuerfe,
@@ -88,12 +88,45 @@ function videoAus(z: VideoZeile): KommentarVideo | null {
   }
 }
 
+/** Fehl-Handles umbenennen und die alte Channel-Auflösung verwerfen, damit der nächste Lauf den echten Feed liest. */
+async function ersetzeFalscheHandles(owner: string, zeilen: KanalZeile[]): Promise<void> {
+  const admin = createSupabaseAdmin()
+  const nachHandle = new Map(zeilen.map((z) => [z.handle, z]))
+  for (const [alt, neu] of Object.entries(KOMMENTAR_HANDLE_ERSETZEN)) {
+    const altZeile = nachHandle.get(alt)
+    if (!altZeile) continue
+    if (nachHandle.has(neu)) {
+      const { error } = await admin.from(KANAL).delete().eq('owner_user_id', owner).eq('id', altZeile.id)
+      if (error) dbFehler('Fehl-Handle entfernen', error.message)
+      continue
+    }
+    const { error } = await admin
+      .from(KANAL)
+      .update({
+        handle: neu,
+        channel_id: null,
+        playlist_id: null,
+        kanal_name: null,
+        initial_sync_am: null,
+        letzter_fehler: null,
+        aktualisiert_am: new Date().toISOString(),
+      })
+      .eq('owner_user_id', owner)
+      .eq('id', altZeile.id)
+    if (error) dbFehler('Handle korrigieren', error.message)
+    nachHandle.set(neu, altZeile)
+  }
+}
+
 export async function stelleKanaeleSicher(): Promise<GespeicherterKanal[]> {
   const owner = requireOwnerUserId()
   const admin = createSupabaseAdmin()
   const { data, error } = await admin.from(KANAL).select('*').eq('owner_user_id', owner)
   if (error) dbFehler('Kanäle laden', error.message)
-  const vorhanden = new Set(((data ?? []) as KanalZeile[]).map((z) => z.handle))
+  await ersetzeFalscheHandles(owner, (data ?? []) as KanalZeile[])
+  const nachErsetzen = await admin.from(KANAL).select('handle').eq('owner_user_id', owner)
+  if (nachErsetzen.error) dbFehler('Kanäle laden', nachErsetzen.error.message)
+  const vorhanden = new Set(((nachErsetzen.data ?? []) as Array<{ handle: string }>).map((z) => z.handle))
   const fehlend = KOMMENTAR_KANAL_HANDLES.filter((handle) => !vorhanden.has(handle))
   if (fehlend.length) {
     const { error: insertFehler } = await admin.from(KANAL).insert(
