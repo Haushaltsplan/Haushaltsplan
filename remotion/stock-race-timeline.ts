@@ -1,5 +1,6 @@
 import { spokenAus, zaehleWoerter } from '@/lib/youtube/stock-race/stock-race-format'
 import { STOCK_RACE_STIMME_TEMPO_MIN } from '@/lib/youtube/stock-race/stock-race-stimme'
+import { indexFrueheFuehrung } from '@/lib/youtube/stock-race/stock-race-wenden'
 import {
   STOCK_RACE_FPS,
   STOCK_RACE_MAX_SECONDS,
@@ -96,15 +97,23 @@ function eventJahr(props: StockRaceProps): string {
   return props.punkte[index]?.d.slice(0, 4) ?? ''
 }
 
-/** Chart-Position 0…letzter Punkt. Am gesprochenen Jahr liegt der Wendepunkt, bei der Gewinnerzahl das Ende. */
+/** Chart-Position 0…letzter Punkt. Die frühe Führung wird gehalten, das Jahr ist der Bruch, die Gewinnerzahl das Ende. */
 export function chartIndex(frame: number, anzahl: number, eventIndex: number, takt: StockRaceChartTakt): number {
   const ziel = Math.max(1, anzahl - 1)
   const ereignis = Math.max(0, Math.min(ziel, eventIndex))
+  const frueh = Math.max(0, Math.min(ereignis, takt.fruehIndex))
   if (frame <= 0) return 0
   if (frame >= takt.endeFrame) return ziel
-  if (frame <= takt.wendeFrame) return (ereignis * frame) / Math.max(1, takt.wendeFrame)
-  const strecke = (frame - takt.wendeFrame) / Math.max(1, takt.endeFrame - takt.wendeFrame)
-  return ereignis + (ziel - ereignis) * strecke
+  if (frame <= takt.fruehFrame) {
+    return takt.fruehFrame <= 0 ? frueh : (frueh * frame) / takt.fruehFrame
+  }
+  if (frame <= takt.fruehHaltFrame) return frueh
+  if (frame <= takt.wendeFrame) {
+    const t = (frame - takt.fruehHaltFrame) / Math.max(1, takt.wendeFrame - takt.fruehHaltFrame)
+    return frueh + (ereignis - frueh) * t
+  }
+  const t = (frame - takt.wendeFrame) / Math.max(1, takt.endeFrame - takt.wendeFrame)
+  return ereignis + (ziel - ereignis) * t
 }
 
 function letzterFrame(worte: StockRaceVoiceWort[], gesucht: string): number | null {
@@ -127,13 +136,44 @@ function frameDerGewinnerzahl(worte: StockRaceVoiceWort[], betrag: number): numb
   return null
 }
 
-function chartTakt(worte: StockRaceVoiceWort[], sprache: number, jahr: string, siegerBetrag: number): StockRaceChartTakt {
+function frameFrueheFuehrung(worte: StockRaceVoiceWort[]): { start: number; halt: number } | null {
+  const i = worte.findIndex((w) => {
+    const wort = nackt(w.text)
+    return wort === 'holds' || wort === 'owns'
+  })
+  if (i < 0) return null
+  const anfang = i > 0 ? worte[i - 1]! : worte[i]!
+  const dann = worte.findIndex((w, stelle) => stelle > i && nackt(w.text) === 'then')
+  return {
+    start: msZuFrame(anfang.startMs),
+    halt: dann >= 0 ? msZuFrame(worte[dann]!.startMs) : msZuFrame(worte[i]!.endMs),
+  }
+}
+
+function chartTakt(
+  worte: StockRaceVoiceWort[],
+  sprache: number,
+  jahr: string,
+  siegerBetrag: number,
+  punkte: StockRaceProps['punkte'],
+  eventIndex: number,
+): StockRaceChartTakt {
   const wende = jahr ? frameVonWort(worte, (wort) => wort === jahr) : null
   const zahl = frameDerGewinnerzahl(worte, siegerBetrag)
   const wendeFrame = Math.min(Math.max(1, wende ?? Math.round(sprache * 0.42)), Math.max(1, sprache - STOCK_RACE_FPS))
   const endeRoh = zahl != null && zahl > wendeFrame ? zahl : Math.round(sprache * 0.86)
   const endeFrame = Math.max(wendeFrame + 1, Math.min(sprache, endeRoh))
-  return { wendeFrame, endeFrame }
+  const gesagt = frameFrueheFuehrung(worte)
+  const fruehFrame = Math.min(Math.max(1, gesagt?.start ?? Math.round(wendeFrame * 0.55)), Math.max(1, wendeFrame - 2))
+  const haltRoh = gesagt != null && gesagt.halt > fruehFrame ? gesagt.halt : wendeFrame
+  const fruehHaltFrame = Math.min(wendeFrame, Math.max(fruehFrame, haltRoh))
+  return {
+    fruehFrame,
+    fruehHaltFrame,
+    fruehIndex: indexFrueheFuehrung(punkte, eventIndex),
+    wendeFrame,
+    endeFrame,
+  }
 }
 
 function mitTempo(worte: StockRaceVoiceWort[], tempo: number): StockRaceVoiceWort[] {
@@ -160,7 +200,7 @@ export function berechneStockRaceTimeline(props: StockRaceProps): StockRaceTimel
   )
   const quelle = angepasst?.length ? angepasst : schaetze(gesprochen, Math.max(1, sprache))
   const siegerBetrag = props.endA >= props.endB ? props.endA : props.endB
-  const takt = chartTakt(quelle, Math.max(1, sprache), eventJahr(props), siegerBetrag)
+  const takt = chartTakt(quelle, Math.max(1, sprache), eventJahr(props), siegerBetrag, props.punkte, props.eventIndex)
   const spaet = Math.max(0, durationInFrames - Math.round(STOCK_RACE_VERDICT_SECONDS * STOCK_RACE_FPS))
   const siegerWort = letzterFrame(quelle, 'winner')
   const vonSatz = siegerWort != null ? Math.max(0, siegerWort - Math.round(0.8 * STOCK_RACE_FPS)) : null

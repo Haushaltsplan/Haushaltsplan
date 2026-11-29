@@ -83,16 +83,19 @@ export function fallbackSkript(f: StockRaceFakten): { start: string; turn: strin
   const frueh = name(f, f.frueh)
   const sieger = siegerSeite(f)
   const siegerName = name(f, sieger)
-  const verlierer: StockRaceSeite = sieger === 'a' ? 'b' : 'a'
-  const verliererName = name(f, verlierer)
   const startVoll = `${STOCK_RACE_EINSATZ_GESPROCHEN} ${f.nameA} and ${f.nameB} start even. No winner yet.`
   const startKurz = `${STOCK_RACE_EINSATZ_GESPROCHEN} ${f.nameA} and ${f.nameB} start even.`
   const turn = f.flipped
     ? `${frueh} holds the early lead. Then ${f.jahr} — the tape snaps. ${siegerName} takes the race and holds.`
     : `${frueh} owns the early lead. Then ${f.jahr} — the gap breaks open. ${siegerName} keeps the crown.`
-  const kern = `Today — ${siegerName} finishes at ${usdKurz(betrag(f, sieger))}. ${verliererName} ends at ${usdKurz(betrag(f, verlierer))}.`
+  const kern = `Today — ${siegerName} finishes at ${usdKurz(betrag(f, sieger))}.`
   const siegerRuf = `${siegerName} is the winner.`
-  const polster = ['', 'The start is level.', 'The start is level. Both names are in.']
+  const polster = [
+    '',
+    'The start is level.',
+    'The start is level. Both names are in.',
+    'The start is level. Both names are in. The stake is set.',
+  ]
   const varianten = polster.flatMap((p) => {
     const start = p ? `${startVoll} ${p}` : startVoll
     const startOhne = p ? `${startKurz} ${p}` : startKurz
@@ -128,12 +131,12 @@ export function skriptIstSauber(
   const verlierer: StockRaceSeite = sieger === 'a' ? 'b' : 'a'
   const siegerSatz = `${name(f, sieger)} finishes at ${usdKurz(betrag(f, sieger))}.`
   const verliererSatz = `${name(f, verlierer)} ends at ${usdKurz(betrag(f, verlierer))}.`
-  if (!finish.includes(siegerSatz) || !finish.includes(verliererSatz)) return false
+  if (!finish.includes(siegerSatz) || finish.includes(verliererSatz)) return false
   if (start.includes(usdKurz(f.endA)) || start.includes(usdKurz(f.endB))) return false
   if (!turn.includes(`Then ${f.jahr} —`)) return false
   if (!finish.includes(`${name(f, sieger)} is the winner.`)) return false
   if (/\boperating margin\b|\breturn on equity\b|\broe\b|\broic\b/i.test(text)) return false
-  const erlaubt = new Set([usdKurz(f.endA), usdKurz(f.endB), usdKurz(STOCK_RACE_EINSATZ), '$10000'])
+  const erlaubt = new Set([usdKurz(betrag(f, sieger)), usdKurz(STOCK_RACE_EINSATZ), '$10000'])
   for (const bet of text.match(/\$\d[\d,]*/g) ?? []) {
     if (!erlaubt.has(bet)) return false
   }

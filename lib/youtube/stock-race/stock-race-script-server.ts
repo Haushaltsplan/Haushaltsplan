@@ -33,20 +33,20 @@ const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second You
 45 to 55 words total, across start + turn + finish. Count every word. 4 to 8 words per sentence. If a sentence would run longer, split it.
 
 ## Pacing
-Build pressure. The start names the stake and refuses to say who wins. The turn lets one name look safe, then the em dash breaks it. The finish lands the two amounts, then names the winner.
+Build pressure. The start names the stake and refuses to say who wins. The turn lets one name look safe, then the em dash breaks it. The finish speaks only the winner's amount, then names the winner. Do not speak the loser's ending amount.
 Use an em dash (—) exactly twice: once in turn, in the phrase "Then YEAR —", and once in finish, in the phrase "Today —". Nowhere else. No exclamation marks.
 
 ## Three acts
 start (about 4 seconds): ten thousand dollars, both names, they start even. Do not say who wins. Do not say either finishing dollar amount.
 turn (about 8 seconds): who looks ahead early, then the one year we give you snaps the race. That year is the only catalyst. Do not invent a second year, a percent, or a dollar figure.
-finish (about 8 seconds): resolve both ending amounts with the exact sentences we give you, then end with exactly "{Winner} is the winner." No question after that.
+finish (about 6 seconds): one sentence for the winner's ending amount, exactly as given, then immediately "{Winner} is the winner." Do not say what the loser finishes at. No question after that.
 
 ## Voice
 Contractions are fine. Tension comes from the pause and the turn, not from louder words.
 Forbidden: insane, crazy, unbelievable, incredible, massive, explosive, delve, game-changer, unstoppable, groundbreaking.
 
 ## Numbers
-You may only speak numbers that appear in the user message. Copy the two finishing sentences character for character. Do not round them. Do not add a third dollar amount, a percent, an operating margin, ROE, or ROIC.`
+You may only speak numbers that appear in the user message. Copy the winner's finishing sentence character for character. Do not round it. Do not speak the loser's ending dollars. Do not add a percent, an operating margin, ROE, or ROIC.`
 
 function parseJson(reply: string): Record<string, unknown> | null {
   const t = reply.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '')
@@ -68,12 +68,9 @@ function name(f: StockRaceFakten, seite: StockRaceSeite): string {
 
 function userPrompt(f: StockRaceFakten): string {
   const sieger = siegerSeite(f)
-  const verlierer: StockRaceSeite = sieger === 'a' ? 'b' : 'a'
   const frueh = name(f, f.frueh)
   const siegerName = name(f, sieger)
-  const verliererName = name(f, verlierer)
   const siegerSatz = `${siegerName} finishes at ${usdKurz(sieger === 'a' ? f.endA : f.endB)}.`
-  const verliererSatz = `${verliererName} ends at ${usdKurz(verlierer === 'a' ? f.endA : f.endB)}.`
   const lage = f.flipped
     ? `${frueh} leads in the early months. The lead changes. ${siegerName} is ahead at the end.`
     : `${frueh} leads from the early months through the end. The gap widens. Nobody takes the lead away.`
@@ -83,7 +80,8 @@ function userPrompt(f: StockRaceFakten): string {
     `Stake: ${usdKurz(STOCK_RACE_EINSATZ)} each, spoken as "${STOCK_RACE_EINSATZ_GESPROCHEN}"`,
     `Turning year: ${f.jahr}. Use it only as "Then ${f.jahr} —".`,
     lage,
-    `Finish must contain these sentences verbatim: "${siegerSatz}" "${verliererSatz}"`,
+    `Finish must contain this sentence verbatim: "${siegerSatz}"`,
+    `Do not speak ${name(f, sieger === 'a' ? 'b' : 'a')}'s ending dollar amount.`,
     `End finish with exactly this sentence and nothing after it: "${siegerName} is the winner."`,
     'Do not mention an operating margin, ROE, ROIC, or any percent.',
     'Return JSON: {"start":"","turn":"","finish":"","eventLabel":""}.',

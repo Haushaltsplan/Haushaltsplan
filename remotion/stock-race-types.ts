@@ -6,8 +6,8 @@ export const STOCK_RACE_FPS = 60
 export const STOCK_RACE_WIDTH = 1080
 export const STOCK_RACE_HEIGHT = 1920
 export const STOCK_RACE_MAX_SECONDS = 30
-export const STOCK_RACE_MIN_SECONDS = 20
-export const STOCK_RACE_OUTRO_SECONDS = 1.5
+export const STOCK_RACE_MIN_SECONDS = 14
+export const STOCK_RACE_OUTRO_SECONDS = 1
 export const STOCK_RACE_VERDICT_SECONDS = 2.5
 
 export const STOCK_RACE_BG = '#0A0A0A'
@@ -63,8 +63,11 @@ export type StockRaceProps = {
   description: string
 }
 
-/** Der Chart steht am Wendepunkt, wenn das Jahr fällt, und am Ende, wenn die Gewinnerzahl fällt. */
+/** Frühe Führung wird gehalten, solange der Satz läuft. Danach das Jahr, am Schluss die Gewinnerzahl. */
 export type StockRaceChartTakt = {
+  fruehFrame: number
+  fruehHaltFrame: number
+  fruehIndex: number
   wendeFrame: number
   endeFrame: number
 }
@@ -124,8 +127,8 @@ export const STOCK_RACE_DEFAULT_PROPS: StockRaceProps = {
   fundamentalSatz: null,
   start: 'Ten thousand dollars. Microsoft and Alphabet start even. No winner yet.',
   turn: 'Microsoft leads the first stretch. Then 2019 — the lead flips. Alphabet pulls away.',
-  finish: `Today — Alphabet finishes at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 16.027))}. Microsoft ends at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 3.072))}. Alphabet is the winner.`,
-  spoken: `Ten thousand dollars. Microsoft and Alphabet start even. No winner yet. Microsoft leads the first stretch. Then 2019 — the lead flips. Alphabet pulls away. Today — Alphabet finishes at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 16.027))}. Microsoft ends at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 3.072))}. Alphabet is the winner.`,
+  finish: `Today — Alphabet finishes at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 16.027))}. Alphabet is the winner.`,
+  spoken: `Ten thousand dollars. Microsoft and Alphabet start even. No winner yet. Microsoft leads the first stretch. Then 2019 — the lead flips. Alphabet pulls away. Today — Alphabet finishes at ${usdKurz(Math.round(STOCK_RACE_EINSATZ * 16.027))}. Alphabet is the winner.`,
   voiceSrc: null,
   voiceAlignment: null,
   stimmeTempo: 1,

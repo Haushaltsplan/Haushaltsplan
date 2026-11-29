@@ -80,6 +80,32 @@ export function findeWendepunkt(punkte: RennPunkt[]): Wendepunkt {
   return { index: bestI, flipped: false, fuehrer: endFuehrer }
 }
 
+/** Monat vor dem Wendepunkt, an dem der frühe Führer am klarsten vorn liegt. */
+export function indexFrueheFuehrung(punkte: RennPunkt[], eventIndex: number): number {
+  const n = punkte.length
+  if (n < 2) return 0
+  const bisSumme = Math.max(1, Math.min(n, Math.round(n * 0.2)))
+  let sa = 0
+  let sb = 0
+  for (let i = 0; i < bisSumme; i++) {
+    sa += punkte[i]!.a
+    sb += punkte[i]!.b
+  }
+  const aFuehrt = sa >= sb
+  const fenster = Math.max(1, Math.min(n - 1, bisSumme - 1))
+  const bis = Math.max(1, Math.min(fenster, Math.max(0, eventIndex)))
+  let best = 1
+  let bestLead = -Infinity
+  for (let i = 1; i <= bis; i++) {
+    const lead = aFuehrt ? punkte[i]!.a - punkte[i]!.b : punkte[i]!.b - punkte[i]!.a
+    if (lead > bestLead) {
+      bestLead = lead
+      best = i
+    }
+  }
+  return best
+}
+
 /** Wer in den ersten 20 % der Monate vorn liegt. */
 export function frueherFuehrer(punkte: RennPunkt[]): 'a' | 'b' {
   const bis = Math.max(1, Math.min(punkte.length, Math.round(punkte.length * 0.2)))
