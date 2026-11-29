@@ -88,10 +88,10 @@ export function fallbackSkript(f: StockRaceFakten): { start: string; turn: strin
   const startVoll = `${STOCK_RACE_EINSATZ_GESPROCHEN} ${f.nameA} and ${f.nameB} start even. No winner yet.`
   const startKurz = `${STOCK_RACE_EINSATZ_GESPROCHEN} ${f.nameA} and ${f.nameB} start even.`
   const turn = f.flipped
-    ? `${frueh} leads the first stretch. Then ${f.jahr} — the lead flips. ${siegerName} pulls away and holds.`
-    : `${frueh} leads from the open. Then ${f.jahr} — the gap breaks open. ${siegerName} keeps the lead.`
+    ? `${frueh} holds the early lead. Then ${f.jahr} — the tape snaps. ${siegerName} takes the race and holds.`
+    : `${frueh} owns the early lead. Then ${f.jahr} — the gap breaks open. ${siegerName} keeps the crown.`
   const kern = `Today — ${siegerName} finishes at ${usdKurz(betrag(f, sieger))}. ${verliererName} ends at ${usdKurz(betrag(f, verlierer))}.`
-  const frage = 'Which name would you have held?'
+  const frage = 'Which name takes the cup?'
   const extra = f.fundamentalSatz ?? 'The tape tells the story.'
   const polster = ['', 'The start is level.', 'The start is level. Both names are in.']
   const varianten = polster.flatMap((p) => {

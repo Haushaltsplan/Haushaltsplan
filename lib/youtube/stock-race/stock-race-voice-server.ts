@@ -1,4 +1,4 @@
-/** ElevenLabs-Stimme für Stock Race. Ruhige Einstellungen, gleicher Key wie die Moat-Shorts. */
+/** ElevenLabs-Stimme für Stock Race. Niedrige Stability = mehr Spannung, gleicher Key wie die Moat-Shorts. */
 import 'server-only'
 
 import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
@@ -18,7 +18,7 @@ export async function erzeugeStockRaceStimme(text: string): Promise<{ audioBase6
   const gesprochen = text.replace(/\s+/g, ' ').trim()
   if (gesprochen.length < 20) throw new Error('Kein Sprechtext.')
   if (gesprochen.length > 900) throw new Error('Sprechtext ist zu lang für 22 Sekunden.')
-  const voice_settings = elevenLabsVoiceSettings({ stability: 0.62, similarity: 0.82 })
+  const voice_settings = elevenLabsVoiceSettings({ stability: 0.32, similarity: 0.8 })
   const res = await fetch(`${TTS_URL}/${encodeURIComponent(voice)}/with-timestamps`, {
     method: 'POST',
     headers: {

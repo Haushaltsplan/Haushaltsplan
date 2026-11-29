@@ -58,8 +58,8 @@ export async function erzeugeStockRaceMusik(
     const bytes = await fs.readFile(absPfad(relativ))
     return { relativ, audioBase64: bytes.toString('base64'), cached: true }
   }
-  const key = process.env.ELEVENLABS_API_KEY?.trim()
-  if (!key) throw new Error('ELEVENLABS_API_KEY fehlt.')
+  const key = process.env.ELEVENLABS_MUSIC_API_KEY?.trim() || process.env.ELEVENLABS_API_KEY?.trim()
+  if (!key) throw new Error('ELEVENLABS_MUSIC_API_KEY oder ELEVENLABS_API_KEY fehlt.')
   const bytes = await erzeuge(key, prompt, sekunden)
   if (!process.env.VERCEL && existsSync(path.join(process.cwd(), 'public'))) {
     const ziel = absPfad(relativ)

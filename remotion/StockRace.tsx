@@ -26,7 +26,15 @@ const MUTED = 'rgba(243, 241, 236, 0.52)'
 const SAFE_TOP = Math.round(STOCK_RACE_HEIGHT * 0.15)
 const SAFE_BOTTOM = Math.round(STOCK_RACE_HEIGHT * 0.22)
 const SAFE_X = Math.round(1080 * 0.15)
-const CAPTION_SIZE = 76
+/** Eigene Bahnen: Kopf, Chart, Pokal und Untertitel liegen untereinander. */
+const BAR_TOP = SAFE_TOP - 28
+const HEADER_TOP = SAFE_TOP
+const SPLIT_TOP = SAFE_TOP + 62
+const CHART_TOP = 560
+const CHART_BOTTOM = 960
+const BAND_TOP = 1044
+const CAPTION_TOP = 1288
+const CAPTION_SIZE = 64
 const CAPTION_LINE = 1.05
 const MUSIK_MIN = 0.12
 const MUSIK_MAX = 0.18
@@ -66,7 +74,6 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
   const timeline = useMemo(() => berechneStockRaceTimeline(props), [props])
   const { durationInFrames, verdictFrom, chartBis, captions } = timeline
   const fortschritt = frame / Math.max(1, durationInFrames - 1)
-  const captionTop = Math.min(1340, STOCK_RACE_HEIGHT - SAFE_BOTTOM - 180)
 
   return (
     <AbsoluteFill style={{ backgroundColor: STOCK_RACE_BG, color: TEXT, fontFamily: DISPLAY }}>
@@ -97,15 +104,11 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
           einsatz={props.investUsd}
         />
         {frame < verdictFrom ? (
-          <GapPill
-            text={gapAmFrame(props, frame, chartBis)}
-            farbe={gapFarbe(props, frame, chartBis)}
-            top={captionTop - 120}
-          />
+          <GapPill text={gapAmFrame(props, frame, chartBis)} farbe={gapFarbe(props, frame, chartBis)} top={BAND_TOP} />
         ) : null}
         {captions.map((c, i) => (
           <Sequence key={i} from={c.from} durationInFrames={c.duration} layout="none">
-            <Caption text={c.text} woerter={c.woerter} top={captionTop} />
+            <Caption text={c.text} woerter={c.woerter} top={CAPTION_TOP} />
           </Sequence>
         ))}
         <Sequence from={verdictFrom} durationInFrames={Math.max(1, durationInFrames - verdictFrom)} layout="none">
@@ -168,13 +171,13 @@ function Kopf({
 }) {
   return (
     <>
-      <div style={{ position: 'absolute', top: SAFE_TOP - 36, left: 0, right: 0, height: 8, background: 'rgba(243,241,236,0.1)' }}>
+      <div style={{ position: 'absolute', top: BAR_TOP, left: 0, right: 0, height: 8, background: 'rgba(243,241,236,0.1)' }}>
         <div style={{ width: `${Math.min(1, fortschritt) * 100}%`, height: '100%', background: '#F5A623' }} />
       </div>
       <div
         style={{
           position: 'absolute',
-          top: SAFE_TOP,
+          top: HEADER_TOP,
           left: SAFE_X,
           right: SAFE_X,
           display: 'flex',
@@ -217,7 +220,7 @@ function SplitHeader(props: {
   einsatz: number
 }) {
   return (
-    <div style={{ position: 'absolute', top: SAFE_TOP + 78, left: SAFE_X, right: SAFE_X }}>
+    <div style={{ position: 'absolute', top: SPLIT_TOP, left: SAFE_X, right: SAFE_X }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <Firma logo={props.logoA} ticker={props.tickerA} name={props.nameA} farbe={props.farbeA} />
         <div style={{ fontFamily: MONO, fontSize: 28, letterSpacing: 4, color: MUTED }}>VS</div>
@@ -246,12 +249,12 @@ function Firma({
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexDirection: rechts ? 'row-reverse' : 'row', textAlign: rechts ? 'right' : 'left' }}>
       {logo ? (
-        <Img src={logoSrc(logo)} style={{ width: 72, height: 72, objectFit: 'contain', borderRadius: 16, background: '#FFFFFF', padding: 6 }} />
+        <Img src={logoSrc(logo)} style={{ width: 64, height: 64, objectFit: 'contain', borderRadius: 14, background: '#FFFFFF', padding: 5 }} />
       ) : (
-        <div style={{ width: 72, height: 72, borderRadius: 16, background: 'rgba(255,255,255,0.08)' }} />
+        <div style={{ width: 64, height: 64, borderRadius: 14, background: 'rgba(255,255,255,0.08)' }} />
       )}
       <div>
-        <div style={{ fontSize: 40, fontWeight: 800, letterSpacing: -1, color: farbe }}>${ticker}</div>
+        <div style={{ fontSize: 36, fontWeight: 800, letterSpacing: -1, color: farbe }}>${ticker}</div>
         <div style={{ fontFamily: SANS, fontSize: 22, color: MUTED }}>{name}</div>
       </div>
     </div>
@@ -284,8 +287,8 @@ function RennChart({
   if (n < 2) return null
   const X0 = SAFE_X + 16
   const X1 = 1080 - SAFE_X - 16
-  const Y0 = SAFE_TOP + 280
-  const Y1 = 1160
+  const Y0 = CHART_TOP
+  const Y1 = CHART_BOTTOM
   const werte = punkte.flatMap((p) => [p.a, p.b, einsatz])
   const max = Math.max(...werte) * 1.08
   const min = Math.min(...werte, einsatz) * 0.92
@@ -323,14 +326,14 @@ function RennChart({
           <line x1={eventX} x2={eventX} y1={Y0} y2={Y1} stroke="rgba(245,166,35,0.85)" strokeWidth={3} opacity={eventEin} />
         ) : null}
       </svg>
-      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={a.x} y={a.y} einsatz={einsatz} />
-      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={b.x} y={Math.abs(a.y - b.y) < 78 ? b.y + (b.y >= a.y ? 54 : -54) : b.y} einsatz={einsatz} />
+      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={spitzenX(a.x, X0, X1)} y={spitzenY(a.y, b.y)} einsatz={einsatz} />
+      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={spitzenX(b.x, X0, X1)} y={spitzenY(b.y, a.y)} einsatz={einsatz} />
       {eventEin > 0 ? (
         <div
           style={{
             position: 'absolute',
             left: Math.min(Math.max(eventX - 150, X0), X1 - 320),
-            top: Y0 - 8,
+            top: CHART_TOP - 52,
             opacity: eventEin,
             fontFamily: MONO,
             fontSize: 24,
@@ -345,7 +348,7 @@ function RennChart({
           {eventLabel}
         </div>
       ) : null}
-      <div style={{ position: 'absolute', left: X0, top: Y1 + 16, width: X1 - X0, display: 'flex', justifyContent: 'space-between', fontFamily: MONO, fontSize: 22, color: MUTED }}>
+      <div style={{ position: 'absolute', left: X0, top: CHART_BOTTOM + 12, width: X1 - X0, display: 'flex', justifyContent: 'space-between', fontFamily: MONO, fontSize: 22, color: MUTED }}>
         {jahre.map((j, i) => (
           <span key={`${j}-${i}`}>{j}</span>
         ))}
@@ -354,17 +357,31 @@ function RennChart({
   )
 }
 
+function spitzenX(x: number, x0: number, x1: number): number {
+  if (x > x1 - 200) return Math.max(x0, x - 200)
+  return Math.min(x + 16, x1 - 180)
+}
+
+function spitzenY(y: number, andere: number): number {
+  const oben = CHART_TOP + 8
+  const unten = CHART_BOTTOM - 92
+  let top = Math.min(Math.max(y - 46, oben), unten)
+  if (Math.abs(y - andere) < 78) {
+    top = y >= andere ? Math.min(unten, top + 70) : Math.max(oben, top - 70)
+  }
+  return top
+}
+
 function Tip({ ticker, wert, farbe, x, y, einsatz }: { ticker: string; wert: number; farbe: string; x: number; y: number; einsatz: number }) {
-  const links = x > 860
   return (
     <div
       style={{
         position: 'absolute',
-        left: links ? x - 210 : x + 16,
-        top: y - 46,
+        left: x,
+        top: y,
         fontFamily: MONO,
         color: farbe,
-        textAlign: links ? 'right' : 'left',
+        textAlign: 'left',
       }}
     >
       <div style={{ fontSize: 28, fontWeight: 700 }}>{usdKurz(wert)}</div>
@@ -473,45 +490,34 @@ function Verdict({
   const wackeln = aufprall * Math.sin(frame * 2.3) * 4
   const zeile = spring({ frame: frame - 12, fps, config: { damping: 16, mass: 0.55, stiffness: 140 } })
   return (
-    <div style={{ position: 'absolute', top: 760, left: SAFE_X, right: SAFE_X, textAlign: 'center', transform: `translateX(${wackeln}px)` }}>
-      <div style={{ fontFamily: MONO, fontSize: 28, letterSpacing: 8, color: MUTED }}>VERDICT</div>
-      <div
-        style={{
-          display: 'inline-block',
-          marginTop: 22,
-          padding: '18px 32px',
-          border: `8px solid ${farbe}`,
-          borderRadius: 24,
-          color: farbe,
-          fontSize: 64,
-          fontWeight: 900,
-          letterSpacing: -1,
-          lineHeight: 1,
-          background: 'rgba(10,10,10,0.88)',
-          transform: `rotate(-5deg) scale(${interpolate(stempel, [0, 1], [1.12, 1])})`,
-        }}
-      >
-        WINNER: ${sieger}
-      </div>
-      <div style={{ marginTop: 22, fontFamily: MONO, fontSize: 36, fontWeight: 700 }}>
-        {usdKurz(endA)} vs {usdKurz(endB)}
-      </div>
-      <div style={{ marginTop: 8, fontFamily: MONO, fontSize: 22, color: MUTED }}>
-        ${tickerA} vs ${tickerB}
+    <div style={{ position: 'absolute', top: BAND_TOP, left: SAFE_X, right: SAFE_X, textAlign: 'center', transform: `translateX(${wackeln}px)` }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+        <div style={{ transform: `scale(${interpolate(stempel, [0, 1], [1.18, 1])})` }}>
+          <Pokal farbe={farbe} />
+        </div>
+        <div style={{ textAlign: 'left' }}>
+          <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: 4, color: MUTED }}>WINNER</div>
+          <div style={{ fontSize: 48, fontWeight: 900, letterSpacing: -1, color: farbe, lineHeight: 1 }}>${sieger}</div>
+          <div style={{ marginTop: 8, fontFamily: MONO, fontSize: 26, fontWeight: 700 }}>
+            {usdKurz(endA)} vs {usdKurz(endB)}
+          </div>
+          <div style={{ marginTop: 2, fontFamily: MONO, fontSize: 18, color: MUTED }}>
+            ${tickerA} vs ${tickerB}
+          </div>
+        </div>
       </div>
       <div
         style={{
-          marginTop: 22,
+          marginTop: 14,
           display: 'inline-flex',
           opacity: interpolate(zeile, [0, 1], [0, 1]),
-          transform: `scale(${interpolate(zeile, [0, 1], [0.94, 1])})`,
-          padding: '10px 18px',
+          padding: '8px 16px',
           borderRadius: 999,
           border: '1px solid #262626',
           background: 'rgba(10, 10, 10, 0.9)',
           fontFamily: MONO,
-          fontSize: 24,
-          letterSpacing: 1.5,
+          fontSize: 20,
+          letterSpacing: 1.4,
           textTransform: 'uppercase',
           color: '#E5E5E5',
         }}
@@ -519,6 +525,19 @@ function Verdict({
         •• Subscribe for daily stock races
       </div>
     </div>
+  )
+}
+
+function Pokal({ farbe }: { farbe: string }) {
+  return (
+    <svg width={92} height={92} viewBox="0 0 92 92" aria-hidden>
+      <path d="M24 14h44v24c0 14-9 24-22 24S24 52 24 38V14z" fill={farbe} />
+      <path d="M24 20H12c0 14 6 20 14 20" fill="none" stroke={farbe} strokeWidth={6} strokeLinecap="round" />
+      <path d="M68 20h12c0 14-6 20-14 20" fill="none" stroke={farbe} strokeWidth={6} strokeLinecap="round" />
+      <path d="M40 62h12v8H40z" fill={farbe} />
+      <path d="M28 70h36v8H28z" fill={farbe} />
+      <path d="M46 28l3 7h7l-6 4 2 7-6-4-6 4 2-7-6-4h7z" fill="#0A0A0A" />
+    </svg>
   )
 }
 

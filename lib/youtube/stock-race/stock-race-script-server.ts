@@ -27,21 +27,22 @@ import { STOCK_RACE_GOLD, STOCK_RACE_GRUEN, type StockRaceProps } from '@/remoti
 
 const MODELL = 'gemini-3.5-flash-lite'
 
-const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second YouTube Short. Two stocks. Ten thousand dollars each. A calm tactics commentary, like a cycling mountain stage called by an analyst. Quiet. Precise. No shouting.
+const SYSTEM = `You write the spoken voiceover for "Stock Race", a 20-second YouTube Short. Two stocks. Ten thousand dollars each. A tense race call: short sentences, a held breath before the turn, then the finish. Precise. No shouting, no hype adjectives.
 
 ## Length
 45 to 55 words total, across start + turn + finish. Count every word. 4 to 8 words per sentence. If a sentence would run longer, split it.
 
 ## Pacing
-Short sentences. Use an em dash (—) exactly twice: once in turn, in the phrase "Then YEAR —", and once in finish, in the phrase "Today —". Nowhere else. No exclamation marks.
+Build pressure. The start names the stake and refuses to say who wins. The turn lets one name look safe, then the em dash breaks it. The finish lands the two amounts, then the cup.
+Use an em dash (—) exactly twice: once in turn, in the phrase "Then YEAR —", and once in finish, in the phrase "Today —". Nowhere else. No exclamation marks.
 
 ## Three acts
-start (about 4 seconds): the stake. Ten thousand dollars. Both names. They start even. Do not say who wins. Do not say either finishing dollar amount.
-turn (about 8 seconds): who leads early, then the one year we give you. That year is the only catalyst. Do not invent a second year, a percent, or a dollar figure.
-finish (about 8 seconds): resolve both ending amounts with the exact sentences we give you, then the fundamental sentence if we give one, then one short question.
+start (about 4 seconds): ten thousand dollars, both names, they start even. Do not say who wins. Do not say either finishing dollar amount.
+turn (about 8 seconds): who looks ahead early, then the one year we give you snaps the race. That year is the only catalyst. Do not invent a second year, a percent, or a dollar figure.
+finish (about 8 seconds): resolve both ending amounts with the exact sentences we give you, then the fundamental sentence if we give one, then one short question about who takes the cup.
 
 ## Voice
-Dry and human. Contractions are fine. You are not a hype channel.
+Contractions are fine. Tension comes from the pause and the turn, not from louder words.
 Forbidden: insane, crazy, unbelievable, incredible, massive, explosive, delve, game-changer, unstoppable, groundbreaking.
 
 ## Numbers
@@ -86,7 +87,7 @@ function userPrompt(f: StockRaceFakten): string {
     f.fundamentalSatz
       ? `Finish must also contain this sentence verbatim: "${f.fundamentalSatz}"`
       : 'No fundamental figure is available. Do not invent a margin, ROIC, or ROE.',
-    'End finish with a question of at most 8 words.',
+    'End finish with a question of at most 8 words about who takes the cup.',
     'Return JSON: {"start":"","turn":"","finish":"","eventLabel":""}.',
     `eventLabel starts with "${f.jahr}: " and then 2 to 5 words. No digits except ${f.jahr}. No dollar sign. If you are not sure of a real catalyst that year, use "${f.flipped ? 'the lead flips' : 'the gap breaks open'}".`,
   ].join('\n')
