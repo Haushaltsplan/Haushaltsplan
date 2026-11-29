@@ -7,13 +7,14 @@ import { useMemo } from 'react'
 import { AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import { gapText, pctKurz, usdKurz } from '@/lib/youtube/stock-race/stock-race-format'
 import { logoPlaySrc } from '@/lib/youtube/moat-short-media-src'
-import { berechneStockRaceTimeline } from '@/remotion/stock-race-timeline'
+import { berechneStockRaceTimeline, chartIndex } from '@/remotion/stock-race-timeline'
 import {
   STOCK_RACE_BG,
   STOCK_RACE_CAPTION_YELLOW,
   STOCK_RACE_FPS,
   STOCK_RACE_HEIGHT,
   type StockRaceCaptionWort,
+  type StockRaceChartTakt,
   type StockRaceProps,
 } from '@/remotion/stock-race-types'
 
@@ -31,6 +32,8 @@ const HEADER_TOP = SAFE_TOP
 const SPLIT_TOP = SAFE_TOP + 62
 const CHART_TOP = 548
 const CHART_BOTTOM = 1288
+const PLOT_LINKS = 176
+const PLOT_RECHTS = 1080 - 156
 const BAND_TOP = 1388
 const CAPTION_TOP = 1648
 const CAPTION_SIZE = 64
@@ -71,7 +74,7 @@ function musikPegel(frame: number, dauer: number, basis: number): number {
 export const StockRace: React.FC<StockRaceProps> = (props) => {
   const frame = useCurrentFrame()
   const timeline = useMemo(() => berechneStockRaceTimeline(props), [props])
-  const { durationInFrames, verdictFrom, chartBis, captions } = timeline
+  const { durationInFrames, verdictFrom, chartTakt, captions } = timeline
   const fortschritt = frame / Math.max(1, durationInFrames - 1)
 
   return (
@@ -98,12 +101,11 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
           tickerA={props.tickerA}
           tickerB={props.tickerB}
           eventIndex={props.eventIndex}
-          eventLabel={props.eventLabel}
-          chartBis={chartBis}
+          takt={chartTakt}
           einsatz={props.investUsd}
         />
         {frame < verdictFrom ? (
-          <GapPill text={gapAmFrame(props, frame, chartBis)} farbe={gapFarbe(props, frame, chartBis)} top={BAND_TOP} />
+          <GapPill text={gapAmFrame(props, frame, chartTakt)} farbe={gapFarbe(props, frame, chartTakt)} top={BAND_TOP} />
         ) : null}
         {captions.map((c, i) => (
           <Sequence key={i} from={c.from} durationInFrames={c.duration} layout="none">
@@ -134,22 +136,26 @@ export const StockRace: React.FC<StockRaceProps> = (props) => {
   )
 }
 
-function gapAmFrame(props: StockRaceProps, frame: number, chartBis: number): string {
-  const { a, b } = spitze(props.punkte, frame, chartBis)
+function gapAmFrame(props: StockRaceProps, frame: number, takt: StockRaceChartTakt): string {
+  const { a, b } = spitze(props.punkte, frame, props.eventIndex, takt)
   return gapText(props.tickerA, a, props.tickerB, b)
 }
 
-function gapFarbe(props: StockRaceProps, frame: number, chartBis: number): string {
-  const { a, b } = spitze(props.punkte, frame, chartBis)
+function gapFarbe(props: StockRaceProps, frame: number, takt: StockRaceChartTakt): string {
+  const { a, b } = spitze(props.punkte, frame, props.eventIndex, takt)
   return a >= b ? props.farbeA : props.farbeB
 }
 
-function spitze(punkte: StockRaceProps['punkte'], frame: number, chartBis: number): { a: number; b: number; index: number } {
+function spitze(
+  punkte: StockRaceProps['punkte'],
+  frame: number,
+  eventIndex: number,
+  takt: StockRaceChartTakt,
+): { a: number; b: number; index: number } {
   if (punkte.length < 2) return { a: punkte[0]?.a ?? 10_000, b: punkte[0]?.b ?? 10_000, index: 0 }
-  const p = Math.min(1, Math.max(0, frame / Math.max(1, chartBis)))
-  const pos = p * (punkte.length - 1)
+  const pos = chartIndex(frame, punkte.length, eventIndex, takt)
   const i = Math.min(punkte.length - 2, Math.floor(pos))
-  const f = pos - i
+  const f = Math.min(1, Math.max(0, pos - i))
   const links = punkte[i]!
   const rechts = punkte[i + 1]!
   return {
@@ -267,8 +273,7 @@ function RennChart({
   tickerA,
   tickerB,
   eventIndex,
-  eventLabel,
-  chartBis,
+  takt,
   einsatz,
 }: {
   punkte: StockRaceProps['punkte']
@@ -277,23 +282,22 @@ function RennChart({
   tickerA: string
   tickerB: string
   eventIndex: number
-  eventLabel: string
-  chartBis: number
+  takt: StockRaceChartTakt
   einsatz: number
 }) {
   const frame = useCurrentFrame()
   const n = punkte.length
   if (n < 2) return null
-  const X0 = SAFE_X + 16
-  const X1 = 1080 - SAFE_X - 16
+  const X0 = PLOT_LINKS
+  const X1 = PLOT_RECHTS
   const Y0 = CHART_TOP
   const Y1 = CHART_BOTTOM
   const werte = punkte.flatMap((p) => [p.a, p.b, einsatz])
-  const max = Math.max(...werte) * 1.08
-  const min = Math.min(...werte, einsatz) * 0.92
+  const max = Math.max(...werte) * 1.06
+  const min = Math.min(...werte, einsatz) * 0.94
   const x = (i: number) => X0 + ((X1 - X0) * i) / (n - 1)
   const y = (v: number) => Y1 - ((Y1 - Y0) * (v - min)) / Math.max(1, max - min)
-  const pos = spitze(punkte, frame, chartBis).index
+  const pos = spitze(punkte, frame, eventIndex, takt).index
   const pfad = (key: 'a' | 'b') => {
     const last = Math.min(n - 2, Math.floor(pos))
     const frac = Math.min(1, Math.max(0, pos - last))
@@ -305,55 +309,95 @@ function RennChart({
   }
   const a = pfad('a')
   const b = pfad('b')
-  const basisY = y(einsatz)
-  const eventX = x(Math.max(0, Math.min(n - 1, eventIndex)))
-  const eventT = eventIndex / (n - 1)
-  const eventEin = Math.min(1, Math.max(0, (pos / (n - 1) - eventT) * 16))
-  const jahre = [punkte[0]!.d.slice(0, 4), punkte[Math.floor((n - 1) / 2)]!.d.slice(0, 4), punkte[n - 1]!.d.slice(0, 4)]
+  const stufen = yStufen(min, max, einsatz)
+  const jahre = jahresMarken(punkte, x)
   return (
     <div style={{ position: 'absolute', inset: 0 }}>
       <svg width={1080} height={1920} style={{ position: 'absolute', inset: 0 }}>
-        <line x1={X0} x2={X1} y1={basisY} y2={basisY} stroke="rgba(243,241,236,0.28)" strokeDasharray="8 10" strokeWidth={2} />
-        <text x={X0} y={basisY - 10} fill={MUTED} fontFamily={MONO} fontSize={22}>
-          {usdKurz(einsatz)}
-        </text>
+        {stufen.map((v) => (
+          <g key={v}>
+            <line x1={X0} x2={X1} y1={y(v)} y2={y(v)} stroke={v === einsatz ? 'rgba(243,241,236,0.38)' : 'rgba(243,241,236,0.14)'} strokeDasharray={v === einsatz ? '7 8' : '0'} strokeWidth={v === einsatz ? 2 : 1} />
+            <text x={X0 - 16} y={y(v) + 8} fill="#F3F1EC" fontFamily={MONO} fontSize={26} textAnchor="end">
+              {achseGeld(v)}
+            </text>
+          </g>
+        ))}
+        <path d={a.d} fill="none" stroke="#0A0A0A" strokeWidth={14} strokeLinejoin="round" strokeLinecap="round" />
+        <path d={b.d} fill="none" stroke="#0A0A0A" strokeWidth={14} strokeLinejoin="round" strokeLinecap="round" />
         <path d={a.d} fill="none" stroke={farbeA} strokeWidth={8} strokeLinejoin="round" strokeLinecap="round" />
         <path d={b.d} fill="none" stroke={farbeB} strokeWidth={8} strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={a.x} cy={a.y} r={10} fill={farbeA} />
-        <circle cx={b.x} cy={b.y} r={10} fill={farbeB} />
-        {eventEin > 0 ? (
-          <line x1={eventX} x2={eventX} y1={Y0} y2={Y1} stroke="rgba(245,166,35,0.85)" strokeWidth={3} opacity={eventEin} />
-        ) : null}
-      </svg>
-      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={spitzenX(a.x, X0, X1)} y={spitzenY(a.y, b.y)} einsatz={einsatz} />
-      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={spitzenX(b.x, X0, X1)} y={spitzenY(b.y, a.y)} einsatz={einsatz} />
-      {eventEin > 0 ? (
-        <div
-          style={{
-            position: 'absolute',
-            left: Math.min(Math.max(eventX - 150, X0), X1 - 320),
-            top: CHART_TOP - 52,
-            opacity: eventEin,
-            fontFamily: MONO,
-            fontSize: 24,
-            letterSpacing: 0.5,
-            color: '#F5A623',
-            background: 'rgba(10,10,10,0.82)',
-            border: '1px solid rgba(245,166,35,0.45)',
-            borderRadius: 10,
-            padding: '6px 12px',
-          }}
-        >
-          {eventLabel}
-        </div>
-      ) : null}
-      <div style={{ position: 'absolute', left: X0, top: CHART_BOTTOM + 12, width: X1 - X0, display: 'flex', justifyContent: 'space-between', fontFamily: MONO, fontSize: 22, color: MUTED }}>
-        {jahre.map((j, i) => (
-          <span key={`${j}-${i}`}>{j}</span>
+        <circle cx={a.x} cy={a.y} r={11} fill={farbeA} stroke="#0A0A0A" strokeWidth={3} />
+        <circle cx={b.x} cy={b.y} r={11} fill={farbeB} stroke="#0A0A0A" strokeWidth={3} />
+        {jahre.map((m, i) => (
+          <text
+            key={`${m.jahr}-${i}`}
+            x={m.x}
+            y={Y1 + 40}
+            fill="#F3F1EC"
+            fontFamily={MONO}
+            fontSize={26}
+            textAnchor={i === 0 ? 'start' : i === jahre.length - 1 ? 'end' : 'middle'}
+          >
+            {m.jahr}
+          </text>
         ))}
-      </div>
+      </svg>
+      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={spitzenX(a.x, X0, X1)} y={spitzenY(a.y, b.y, true)} einsatz={einsatz} />
+      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={spitzenX(b.x, X0, X1)} y={spitzenY(b.y, a.y, false)} einsatz={einsatz} />
     </div>
   )
+}
+
+function yStufen(min: number, max: number, einsatz: number): number[] {
+  const spanne = Math.max(1, max - min)
+  const roh = spanne / 4
+  const potenz = Math.pow(10, Math.floor(Math.log10(roh)))
+  const schritt = [1, 2, 2.5, 5, 10].map((s) => s * potenz).find((s) => s >= roh * 0.9) ?? roh
+  const out: number[] = []
+  for (let v = Math.ceil(min / schritt) * schritt; v <= max + schritt * 0.01 && out.length < 5; v += schritt) {
+    if (v >= min - schritt * 0.05 && v <= max) out.push(Math.round(v))
+  }
+  if (!out.some((v) => Math.abs(v - einsatz) < schritt * 0.35)) out.push(einsatz)
+  return out.sort((a, b) => a - b)
+}
+
+function achseGeld(v: number): string {
+  const abs = Math.abs(v)
+  if (abs >= 1000) {
+    const k = v / 1000
+    const text = Math.abs(k - Math.round(k)) < 0.05 ? String(Math.round(k)) : (Math.round(k * 10) / 10).toFixed(1)
+    return `$${text}k`
+  }
+  return usdKurz(v)
+}
+
+function jahresMarken(punkte: StockRaceProps['punkte'], x: (i: number) => number): { jahr: string; x: number }[] {
+  const erste = Number(punkte[0]!.d.slice(0, 4))
+  const letzte = Number(punkte[punkte.length - 1]!.d.slice(0, 4))
+  const schritt = letzte - erste > 8 ? 2 : 1
+  const roh: { i: number; jahr: string }[] = []
+  let gesehen = ''
+  for (let i = 0; i < punkte.length; i++) {
+    const jahr = punkte[i]!.d.slice(0, 4)
+    if (jahr === gesehen) continue
+    gesehen = jahr
+    if ((Number(jahr) - erste) % schritt === 0) roh.push({ i, jahr })
+  }
+  const ende = punkte.length - 1
+  const endJahr = punkte[ende]!.d.slice(0, 4)
+  if (!roh.some((m) => m.jahr === endJahr)) roh.push({ i: ende, jahr: endJahr })
+  const sichtbar: { jahr: string; x: number }[] = []
+  for (const m of roh) {
+    const px = x(m.i)
+    const vorher = sichtbar[sichtbar.length - 1]
+    const istEnde = m.i === ende
+    if (vorher && px - vorher.x < 84) {
+      if (istEnde) sichtbar.pop()
+      else continue
+    }
+    sichtbar.push({ jahr: m.jahr, x: px })
+  }
+  return sichtbar
 }
 
 function spitzenX(x: number, x0: number, x1: number): number {
@@ -361,14 +405,12 @@ function spitzenX(x: number, x0: number, x1: number): number {
   return Math.min(x + 16, x1 - 180)
 }
 
-function spitzenY(y: number, andere: number): number {
+function spitzenY(y: number, andere: number, obenBevorzugt: boolean): number {
   const oben = CHART_TOP + 8
-  const unten = CHART_BOTTOM - 92
-  let top = Math.min(Math.max(y - 46, oben), unten)
-  if (Math.abs(y - andere) < 78) {
-    top = y >= andere ? Math.min(unten, top + 70) : Math.max(oben, top - 70)
-  }
-  return top
+  const unten = CHART_BOTTOM - 108
+  let top = Math.min(Math.max(y - 52, oben), unten)
+  if (Math.abs(y - andere) < 108) top = obenBevorzugt ? Math.max(oben, top - 96) : Math.min(unten, top + 96)
+  return Math.min(Math.max(top, oben), unten)
 }
 
 function Tip({ ticker, wert, farbe, x, y, einsatz }: { ticker: string; wert: number; farbe: string; x: number; y: number; einsatz: number }) {

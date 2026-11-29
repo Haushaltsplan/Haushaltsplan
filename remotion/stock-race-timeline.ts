@@ -8,6 +8,7 @@ import {
   STOCK_RACE_VERDICT_SECONDS,
   type StockRaceCaption,
   type StockRaceProps,
+  type StockRaceChartTakt,
   type StockRaceTimeline,
   type StockRaceVoiceWort,
 } from '@/remotion/stock-race-types'
@@ -79,6 +80,42 @@ function captionsAus(worte: StockRaceVoiceWort[]): StockRaceCaption[] {
   })
 }
 
+function nackt(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function frameVonWort(worte: StockRaceVoiceWort[], passt: (wort: string) => boolean): number | null {
+  const treffer = worte.find((w) => passt(nackt(w.text)))
+  return treffer ? msZuFrame(treffer.startMs) : null
+}
+
+function eventJahr(props: StockRaceProps): string {
+  const ausLabel = /^((?:19|20)\d{2})/.exec(props.eventLabel)?.[1]
+  if (ausLabel) return ausLabel
+  const index = Math.max(0, Math.min(props.punkte.length - 1, props.eventIndex))
+  return props.punkte[index]?.d.slice(0, 4) ?? ''
+}
+
+/** Chart-Position 0…letzter Punkt. Am gesprochenen Jahr liegt der Wendepunkt, bei „Today“ das Ende. */
+export function chartIndex(frame: number, anzahl: number, eventIndex: number, takt: StockRaceChartTakt): number {
+  const ziel = Math.max(1, anzahl - 1)
+  const ereignis = Math.max(0, Math.min(ziel, eventIndex))
+  if (frame <= 0) return 0
+  if (frame >= takt.heuteFrame) return ziel
+  if (frame <= takt.wendeFrame) return (ereignis * frame) / Math.max(1, takt.wendeFrame)
+  const strecke = (frame - takt.wendeFrame) / Math.max(1, takt.heuteFrame - takt.wendeFrame)
+  return ereignis + (ziel - ereignis) * strecke
+}
+
+function chartTakt(worte: StockRaceVoiceWort[], sprache: number, jahr: string): StockRaceChartTakt {
+  const wende = jahr ? frameVonWort(worte, (wort) => wort === jahr) : null
+  const heute = frameVonWort(worte, (wort) => wort === 'today')
+  const wendeFrame = Math.min(Math.max(1, wende ?? Math.round(sprache * 0.42)), Math.max(1, sprache - STOCK_RACE_FPS))
+  const heuteRoh = heute != null && heute > wendeFrame ? heute : Math.round(sprache * 0.74)
+  const heuteFrame = Math.max(wendeFrame + 1, Math.min(sprache, heuteRoh))
+  return { wendeFrame, heuteFrame }
+}
+
 function mitTempo(worte: StockRaceVoiceWort[], tempo: number): StockRaceVoiceWort[] {
   const faktor = 1 / tempo
   return worte.map((w) => ({
@@ -102,12 +139,11 @@ export function berechneStockRaceTimeline(props: StockRaceProps): StockRaceTimel
     Math.min(Math.round(STOCK_RACE_MAX_SECONDS * STOCK_RACE_FPS), roh),
   )
   const verdictFrom = Math.max(0, durationInFrames - Math.round(STOCK_RACE_VERDICT_SECONDS * STOCK_RACE_FPS))
-  const chartBis = Math.max(1, verdictFrom)
   const quelle = angepasst?.length ? angepasst : schaetze(gesprochen, Math.max(1, sprache))
   return {
     durationInFrames,
     verdictFrom,
-    chartBis,
+    chartTakt: chartTakt(quelle, Math.max(1, sprache), eventJahr(props)),
     captions: captionsAus(quelle),
     stimmeFrames,
   }
