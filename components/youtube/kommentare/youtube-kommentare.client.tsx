@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
+import {
+  aktiviereKommentarHinweise,
+  hinweiseAktiv,
+  KOMMENTAR_HINWEIS_EVENT,
+  starteKommentarPruefung,
+} from '@/lib/youtube/kommentare/hinweis-client'
 import type {
   KommentarAnsicht,
   KommentarEntwuerfe,
@@ -35,6 +41,8 @@ export function YoutubeKommentare() {
   const [hinweise, setHinweise] = useState<string[]>([])
   const [filter, setFilter] = useState<Filter>('offen')
   const [kopiert, setKopiert] = useState<string | null>(null)
+  const [hinweisAn, setHinweisAn] = useState(false)
+  const [hinweisFehler, setHinweisFehler] = useState<string | null>(null)
 
   const laden = useCallback(async () => {
     setLaedt(true)
@@ -59,6 +67,13 @@ export function YoutubeKommentare() {
     void laden()
   }, [laden])
 
+  useEffect(() => {
+    const sync = () => setHinweisAn(hinweiseAktiv())
+    sync()
+    window.addEventListener(KOMMENTAR_HINWEIS_EVENT, sync)
+    return () => window.removeEventListener(KOMMENTAR_HINWEIS_EVENT, sync)
+  }, [])
+
   async function pruefen() {
     setPrueft(true)
     setHinweise([])
@@ -73,6 +88,7 @@ export function YoutubeKommentare() {
       setHinweise(json.hinweise ?? [])
       toast.success(zusammenfassung(json as SyncBericht))
       await laden()
+      void starteKommentarPruefung()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Prüfung fehlgeschlagen.')
     } finally {
@@ -125,25 +141,52 @@ export function YoutubeKommentare() {
             Long-Form der beobachteten Kanäle, ohne Shorts. Entwürfe über gemini-3.8-flash.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={prueft}
-          onClick={() => void pruefen()}
-          className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
-        >
-          {prueft ? 'Prüfe…' : 'Jetzt prüfen'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void aktiviereKommentarHinweise().then((erg) => {
+                setHinweisAn(erg === 'an')
+                setHinweisFehler(
+                  erg === 'verweigert'
+                    ? 'Benachrichtigungen sind blockiert. In den Einstellungen von Browser oder App erlauben.'
+                    : erg === 'unsupported'
+                      ? 'Dieses Gerät kann keine System-Benachrichtigung anzeigen.'
+                      : null,
+                )
+              })
+            }}
+            className={`rounded-xl px-4 py-2 text-sm font-medium ${
+              hinweisAn
+                ? 'border border-[var(--app-border)] text-[var(--app-text-muted)]'
+                : 'border border-red-600 text-red-600 hover:bg-red-600/10'
+            }`}
+          >
+            {hinweisAn ? 'Benachrichtigungen an' : 'Benachrichtigungen erlauben'}
+          </button>
+          <button
+            type="button"
+            disabled={prueft}
+            onClick={() => void pruefen()}
+            className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
+          >
+            {prueft ? 'Prüfe…' : 'Jetzt prüfen'}
+          </button>
+        </div>
       </div>
       <div className="space-y-4 px-4 py-3 sm:px-5 sm:py-4">
         <p className="text-sm leading-relaxed text-[var(--app-text-muted)]">
-          Der erste Lauf speichert die aktuell gelisteten Videos nur als gesehen. Kommentar-Entwürfe gibt es für Videos,
-          die danach neu im Feed auftauchen.
+          Nach dem Erlauben prüft das Handy auch bei geschlossener App weiter, etwa alle 20 Minuten, und meldet neue
+          Entwürfe. Auf dem Laptop kommt die Meldung auch bei geschlossenem Tab. Der erste Lauf speichert die aktuell
+          gelisteten Videos nur als gesehen.
+          Kommentar-Entwürfe gibt es für Videos, die danach neu im Feed auftauchen.
           {ansicht ? ` ${ansicht.gesehenAnzahl} bereits gesehen.` : ''}
         </p>
         {prueft ? (
           <p className="text-sm text-[var(--app-text)]">Kanäle werden gelesen. Bei neuen Videos kann das einige Minuten dauern.</p>
         ) : null}
         {fehler ? <p className="text-sm text-red-600">{fehler}</p> : null}
+        {hinweisFehler ? <p className="text-sm text-red-600">{hinweisFehler}</p> : null}
         {hinweise.length ? (
           <ul className="space-y-1 text-sm text-[var(--app-text-muted)]">
             {hinweise.map((h, i) => (

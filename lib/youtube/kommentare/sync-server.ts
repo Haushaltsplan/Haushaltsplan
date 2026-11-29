@@ -14,6 +14,7 @@ import {
   stelleKanaeleSicher,
   type GespeicherterKanal,
 } from '@/lib/youtube/kommentare/db-server'
+import { beendeLauf, beansprucheLauf, merkeHinweise } from '@/lib/youtube/kommentare/hinweis-server'
 import { ladeLongformFeed, type RssVideo } from '@/lib/youtube/kommentare/rss'
 import { textFuerVideo } from '@/lib/youtube/kommentare/transkript'
 import type { SyncBericht } from '@/lib/youtube/kommentare/types'
@@ -32,9 +33,29 @@ type Auftrag = {
 }
 
 export async function pruefeYoutubeKommentare(): Promise<SyncBericht> {
+  if (!(await beansprucheLauf())) {
+    return { ok: true, gesehen: 0, analysiert: 0, fehlgeschlagen: 0, uebrig: 0, hinweise: [], neue: [] }
+  }
   const start = Date.now()
+  const bericht: SyncBericht = { ok: true, gesehen: 0, analysiert: 0, fehlgeschlagen: 0, uebrig: 0, hinweise: [], neue: [] }
+  try {
+    return await pruefeGesperrt(start, bericht)
+  } finally {
+    try {
+      if (bericht.neue.length) await merkeHinweise(bericht.neue)
+    } catch (e) {
+      merke(bericht, e instanceof Error ? e.message : 'Hinweis fehlgeschlagen')
+    }
+    try {
+      await beendeLauf()
+    } catch {
+      /* nächster Lauf nach der Sperrfrist */
+    }
+  }
+}
+
+async function pruefeGesperrt(start: number, bericht: SyncBericht): Promise<SyncBericht> {
   const kanaele = await stelleKanaeleSicher()
-  const bericht: SyncBericht = { ok: true, gesehen: 0, analysiert: 0, fehlgeschlagen: 0, uebrig: 0, hinweise: [] }
   const auftraege: Auftrag[] = []
 
   for (const kanal of kanaele) {
@@ -125,6 +146,11 @@ export async function pruefeYoutubeKommentare(): Promise<SyncBericht> {
           versuche: auftrag.versuche + 1,
         })
         bericht.analysiert += 1
+        bericht.neue.push({
+          videoId: auftrag.videoId,
+          titel: auftrag.titel,
+          kanalName: auftrag.kanalName,
+        })
       } else {
         await speichereAnalyse({
           ...analyseBasis(auftrag),

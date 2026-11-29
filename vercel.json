@@ -12,6 +12,9 @@
     "app/api/youtube/kommentare/cron/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/kommentare/hinweis/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/portfolio-analyse/nachkaeufe/scan/route.ts": {
       "maxDuration": 300
     },

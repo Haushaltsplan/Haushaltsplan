@@ -7,8 +7,10 @@ const os = require('os')
 const { execSync } = require('child_process')
 
 const root = path.join(__dirname, '..')
-const sqlFile = '20261128190000_youtube_kommentare.sql'
-const sqlPath = path.join(root, 'supabase', 'migrations', sqlFile)
+const sqlFiles = [
+  '20261128190000_youtube_kommentare.sql',
+  '20261128201000_youtube_kommentar_hinweis.sql',
+]
 
 function loadEnvLocal() {
   const envPath = path.join(root, '.env.local')
@@ -51,7 +53,9 @@ function copySqlToClipboard(sql) {
 
 async function main() {
   const env = { ...process.env, ...loadEnvLocal() }
-  const sql = fs.readFileSync(sqlPath, 'utf8')
+  const sql = sqlFiles
+    .map((file) => fs.readFileSync(path.join(root, 'supabase', 'migrations', file), 'utf8'))
+    .join('\n')
   const dbUrl = env.DATABASE_URL || env.SUPABASE_DB_URL || env.DIRECT_URL
 
   if (dbUrl) {
@@ -66,14 +70,14 @@ async function main() {
     await client.connect()
     await client.query(sql)
     await client.end()
-    console.log('Fertig — youtube_kommentar_kanal und youtube_kommentar_video sind angelegt.')
+    console.log('Fertig — YouTube-Kommentar-Tabellen inklusive Hinweise sind angelegt.')
     return
   }
 
   const ref = projectRefFromUrl(env.NEXT_PUBLIC_SUPABASE_URL || '')
   const dash = ref ? `https://supabase.com/dashboard/project/${ref}/sql/new` : 'https://supabase.com/dashboard'
   console.log('Kein DATABASE_URL in .env.local — SQL manuell im Editor ausführen.')
-  console.log('Datei:', sqlPath)
+  console.log('Dateien:', sqlFiles.join(', '))
   if (copySqlToClipboard(sql)) console.log('SQL liegt in der Zwischenablage.')
   console.log('Editor:', dash)
 }

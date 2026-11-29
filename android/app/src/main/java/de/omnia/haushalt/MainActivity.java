@@ -1,5 +1,7 @@
 package de.omnia.haushalt;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
@@ -15,6 +17,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(KommentarHinweisPlugin.class);
         super.onCreate(savedInstanceState);
 
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -35,5 +38,29 @@ public class MainActivity extends BridgeActivity {
         try {
             WhoopBleStore.setKeepalive(this, false);
         } catch (Exception ignored) {}
+        oeffneKommentarFallsNoetig(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        oeffneKommentarFallsNoetig(intent);
+    }
+
+    private void oeffneKommentarFallsNoetig(Intent intent) {
+        if (intent == null || intent.getData() == null) {
+            return;
+        }
+        Uri data = intent.getData();
+        String path = data.getPath();
+        if (path == null || !path.startsWith("/youtube")) {
+            return;
+        }
+        String url = data.toString();
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        getBridge().getWebView().post(() -> getBridge().getWebView().loadUrl(url));
     }
 }

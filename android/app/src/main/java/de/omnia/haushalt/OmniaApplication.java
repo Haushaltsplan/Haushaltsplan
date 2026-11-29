@@ -14,5 +14,8 @@ public class OmniaApplication extends Application {
         try {
             WhoopBleStore.setKeepalive(this, false);
         } catch (Exception ignored) {}
+        try {
+            KommentarHinweisPlaner.plane(this, false);
+        } catch (Exception ignored) {}
     }
 }

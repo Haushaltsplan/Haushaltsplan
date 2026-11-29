@@ -37,6 +37,12 @@ export type KommentarAnsicht = {
   gesehenAnzahl: number
 }
 
+export type KommentarHinweis = {
+  videoId: string
+  titel: string
+  kanalName: string
+}
+
 export type SyncBericht = {
   ok: true
   gesehen: number
@@ -44,4 +50,5 @@ export type SyncBericht = {
   fehlgeschlagen: number
   uebrig: number
   hinweise: string[]
+  neue: KommentarHinweis[]
 }

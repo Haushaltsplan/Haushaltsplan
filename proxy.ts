@@ -49,7 +49,8 @@ function oeffentlicheApi(pathname: string): boolean {
     pathname === '/api/youtube/musik' ||
     pathname === '/api/youtube/logo' ||
     pathname === '/api/youtube/auth/callback' ||
-    pathname === '/api/youtube/kommentare/cron'
+    pathname === '/api/youtube/kommentare/cron' ||
+    pathname === '/api/youtube/kommentare/hinweis'
   )
 }
 

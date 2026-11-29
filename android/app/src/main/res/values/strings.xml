@@ -9,4 +9,8 @@
     <string name="whoop_fg_channel_desc">Legacy — nicht mehr genutzt.</string>
     <string name="whoop_fg_title">Omnia</string>
     <string name="whoop_fg_body">WHOOP · nicht mehr in Omnia</string>
+    <string name="kommentar_channel">YouTube-Kommentare</string>
+    <string name="kommentar_channel_desc">Neue Videos mit Kommentar-Entwürfen</string>
+    <string name="kommentar_lauf">YouTube-Kommentare</string>
+    <string name="kommentar_lauf_desc">Prüfung läuft im Hintergrund</string>
 </resources>
