@@ -144,7 +144,6 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const akzent = p.varianten.akzent
   const rollen = kundenRollen(sp, geschaeftSaetze[0] ?? i)
   const chips = produktChips(sp)
-  const unter = p.branche && !/[äöüÄÖÜß]/.test(p.branche) ? p.branche.toUpperCase() : null
 
   const whoEin = phase === 0 ? ein(frame, satzStart, 14) : 0
   const logoEin = phase === 1 ? ein(frame, satzStart, 12) : 0
@@ -152,15 +151,13 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
 
   return (
     <AbsoluteFill>
-      <Ueberschrift titel="How they get paid" unter={unter} frame={frame} />
-
       {phase === 0 ? (
         <div
           style={{
             position: 'absolute',
             left: LONG_RAND_X,
             right: LONG_RAND_X,
-            top: 280,
+            top: 200,
             opacity: whoEin,
             transform: `translateY(${(1 - whoEin) * 24}px)`,
           }}

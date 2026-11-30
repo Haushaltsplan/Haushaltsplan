@@ -1,11 +1,10 @@
 /** Foto/Clip mit Ken-Burns-Fahrt, Zwischentitel und Titelkarte. */
 import { CameraMotionBlur } from '@remotion/motion-blur'
-import { fitText } from '@remotion/layout-utils'
 import { Video } from '@remotion/media'
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from 'remotion'
 import { Logo, ein, oeffentlichSrc, type SzeneProps } from './long-bausteine'
 import { fahrtArt, fahrtTransform } from './long-kamera'
-import { LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_RAND_Y, LONG_SERIF, LONG_TEXT } from './long-look'
+import { LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_RAND_Y, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
 
 export function LongBild(sp: SzeneProps) {
   const frame = useCurrentFrame()
@@ -111,24 +110,51 @@ export function LongTitelKarte(sp: SzeneProps) {
   )
 }
 
-/** Kapitelname in der Ecke, auf der Szene, die schon läuft. */
-export function LongBumper({ nummer, titel, akzent, gesamt = 3, dauer = 30 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
+/** Volle Kapitel-Einleitungsfolie vor Stimme und Szene. */
+export function LongBumper({ nummer, titel, akzent, gesamt = 3, dauer = 45 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
   const frame = useCurrentFrame()
   const rein = ein(frame, 0, 8)
   const raus = interpolate(frame, [Math.max(8, dauer - 8), dauer], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-  let schrift = 42
-  try {
-    schrift = Math.min(42, fitText({ text: titel || ' ', withinWidth: 720, fontFamily: LONG_SERIF }).fontSize)
-  } catch {
-    schrift = 42
-  }
+  const o = rein * raus
   return (
-    <AbsoluteFill style={{ pointerEvents: 'none', opacity: raus }}>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 36, opacity: rein, maxWidth: 760 }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 4, color: akzent }}>
-          CHAPTER {String(nummer).padStart(2, '0')} / {String(gesamt).padStart(2, '0')}
+    <AbsoluteFill style={{ background: '#0C0C0E', opacity: o }}>
+      <AbsoluteFill
+        style={{
+          background: `radial-gradient(ellipse 50% 40% at 30% 50%, ${mitAlpha(akzent, 0.12)} 0%, rgba(0,0,0,0) 70%)`,
+          opacity: raus,
+        }}
+      />
+      <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, opacity: raus }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 28, letterSpacing: 6, color: akzent, opacity: ein(frame, 0, 4) }}>
+          CHAPTER {String(nummer).padStart(2, '0')}
         </div>
-        <div style={{ marginTop: 6, fontFamily: LONG_SERIF, fontSize: schrift, lineHeight: 1.05, color: LONG_TEXT }}>{titel}</div>
+        <div
+          style={{
+            fontFamily: LONG_SERIF,
+            fontSize: 132,
+            color: LONG_TEXT,
+            lineHeight: 1.05,
+            marginTop: 8,
+            opacity: ein(frame, 1, 5),
+            transform: `translateX(${(1 - ein(frame, 1, 5)) * -28}px)`,
+          }}
+        >
+          {titel}
+        </div>
+        <div style={{ marginTop: 28, height: 3, width: 480 * ein(frame, 2, 6), background: akzent }} />
+      </AbsoluteFill>
+      <div
+        style={{
+          position: 'absolute',
+          right: LONG_RAND_X,
+          bottom: LONG_RAND_Y,
+          fontFamily: LONG_MONO,
+          fontSize: 22,
+          color: LONG_MUTED,
+          opacity: raus * 0.7,
+        }}
+      >
+        {String(nummer).padStart(2, '0')} / {String(gesamt).padStart(2, '0')}
       </div>
     </AbsoluteFill>
   )
