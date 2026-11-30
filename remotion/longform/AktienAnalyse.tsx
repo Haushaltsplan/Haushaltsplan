@@ -73,7 +73,11 @@ function musikZiel(p: AktienAnalyseProps, t: LongTimeline, frame: number): numbe
   const szene = szeneBei(p, t, frame)
   if (!szene) return 0
   if (szene.startsWith('hook_') || szene === 'bild' || szene === 'abo_karte' || szene === 'schluss') return LONG_MUSIK_UNTER_STIMME
-  return 0
+  // Erklärkapitel: leises Bett unter der Stimme, nicht tote Stille nach dem Bumper.
+  if (szene.startsWith('moat_') || szene.startsWith('chart_') || szene === 'zahl_reihe' || szene === 'fazit_antwort') {
+    return LONG_MUSIK_UNTER_STIMME
+  }
+  return LONG_MUSIK_UNTER_STIMME * 0.7
 }
 
 function musikVolumen(f: number, p: AktienAnalyseProps, t: LongTimeline, basis: number, von: number, bis: number): number {
@@ -118,7 +122,13 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
         const fenster = satzFenster(t, i)
         return (
           <Sequence key={s.id} from={fenster.start} durationInFrames={fenster.laenge} premountFor={30} styleWhilePremounted={{ opacity: 0 }}>
-            <Audio src={s.audioUrl} volume={1} playbackRate={tempo} disallowFallbackToHtml5Audio />
+            <Audio
+              src={s.audioUrl}
+              volume={1}
+              playbackRate={tempo}
+              preservePitch={tempo !== 1}
+              disallowFallbackToHtml5Audio
+            />
           </Sequence>
         )
       })}
@@ -128,6 +138,7 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
             src={oeffentlichSrc(m.src)}
             loop
             playbackRate={tempo}
+            preservePitch={tempo !== 1}
             trimBefore={m.start > 0 ? Math.round(m.start * 30) : undefined}
             volume={(f) => musikVolumen(f + m.von, p, t, basis, m.von, m.bis)}
           />

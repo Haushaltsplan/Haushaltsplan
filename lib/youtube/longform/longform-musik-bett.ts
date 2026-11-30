@@ -45,13 +45,20 @@ export function musikPrompt(z: LongformProjektZustand, abschnitt: LongformAbschn
     .filter(Boolean)
     .join(' ')
     .slice(0, 900)
+  const geschaeftExtra =
+    abschnitt.id === 'geschaeft'
+      ? 'Explanatory chapter: soft clear pulse, warm and steady, teaching pace. No trailer drama, no tension stabs, no dark drones, no cinematic hits. Space for concrete business examples under a calm narrator.'
+      : ''
   return [
     'Instrumental underscore for a finance documentary.',
     `Mood: ${stimmung}.`,
+    geschaeftExtra,
     'No vocals, no lyrics, no sung words, no drops, no voiceover.',
     'Leave clear room for a spoken narrator.',
     `The chapter that is spoken over this bed: ${erzählt}`,
-  ].join(' ')
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 export function musikFingerprint(prompt: string, ms: number): string {

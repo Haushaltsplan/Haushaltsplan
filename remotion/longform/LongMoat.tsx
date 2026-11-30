@@ -1,5 +1,4 @@
 /** Burggraben: Geschäft, Pfeiler (Karten oder Balken), Scorecard-Spalte, Umsatzmix. Nur Zahlen und Labels, kein KI-Fließtext. */
-import { evolvePath } from '@remotion/paths'
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
@@ -84,21 +83,29 @@ function Ueberschrift({ titel, unter, frame }: { titel: string; unter?: string |
   )
 }
 
-/** Kundenrolle aus dem gesprochenen Satz — kurz, englisch, kein Generic-„Customer“. */
-function kundenRolle(sp: SzeneProps, satzIndex: number): string {
-  const text = sp.p.saetze[satzIndex]?.text ?? ''
-  const m =
-    text.match(/\b((?:asset|fund|portfolio|index|bank|banks|insurer|insurers|retail|institutional|corporate|enterprise|hospital|hospitals|investor|investors|client|clients|licensee|licensees|subscriber|subscribers|trader|traders|manufacturer|manufacturers|oem|oems)[^.]{0,48})/i) ??
-    text.match(/\b([A-Z][a-z]+(?:\s+[a-z]+){0,3})\s+(?:pay|pays|buy|buys|license|licenses|use|uses)\b/)
-  if (m?.[1]) {
-    const r = m[1].replace(/\s+/g, ' ').trim()
-    return r.length > 42 ? `${r.slice(0, 39).trim()}…` : r
+/** 2–3 Rollen-Chips aus dem Cold-Open-Satz — volle Wörter, kein Ellipsis mitten in der Phrase. */
+function kundenRollen(sp: SzeneProps, satzIndex: number): string[] {
+  const text = (sp.p.saetze[satzIndex]?.text ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) {
+    const b = sp.p.branche?.split('·')[0]?.trim()
+    return b ? [b] : ['Who pays']
   }
-  if (sp.p.branche) return sp.p.branche.split('·')[0]?.trim() || 'Who pays'
-  return 'Who pays'
+  const kern = text
+    .replace(/^[^.]*?\b(when|as|if|once)\b/i, '')
+    .replace(/\b(pay|pays|paying|buy|buys|license|licenses|use|uses|hire|hires)\b.*$/i, '')
+    .replace(/^[^a-zA-Z]+/, '')
+    .trim()
+  const teile = (kern || text)
+    .split(/\s*(?:,|;|\band\b|\bor\b)\s*/i)
+    .map((t) => t.replace(/[.,;:]+$/g, '').trim())
+    .filter((t) => t.length >= 3 && t.length <= 48 && !/^\d/.test(t))
+  const chips = teile.slice(0, 3)
+  if (chips.length) return chips
+  const satz = ganzeSaetze(text)[0] ?? text
+  return [satz.length > 56 ? `${satz.slice(0, 53).trim()}` : satz]
 }
 
-/** Produktchips = Top-Segmente aus JSON, nicht der IR-Absatz. */
+/** Produktchips = Top-Segmente aus JSON. */
 function produktChips(sp: SzeneProps): string[] {
   const segs = sp.p.segmente?.eintraege ?? []
   if (segs.length) {
@@ -107,45 +114,12 @@ function produktChips(sp: SzeneProps): string[] {
       .slice(0, 4)
       .map((e) => e.name)
   }
-  const en = englischOderLeer(sp.p.moat?.geschaeftsmodell)
-  if (en) {
-    const satz = ganzeSaetze(en)[0] ?? en
-    const kurz = satz.length > 48 ? `${satz.slice(0, 45).trim()}…` : satz
-    return [kurz]
-  }
   return sp.p.branche ? [sp.p.branche.split('·').pop()?.trim() || 'Products'] : ['What they sell']
 }
 
-function GeldPfeil({
-  d,
-  fortschritt,
-  farbe,
-  breite = 7,
-}: {
-  d: string
-  fortschritt: number
-  farbe: string
-  breite?: number
-}) {
-  const evo = evolvePath(Math.max(0.001, Math.min(1, fortschritt)), d)
-  return (
-    <path
-      d={d}
-      fill="none"
-      stroke={farbe}
-      strokeWidth={breite}
-      strokeLinecap="round"
-      strokeDasharray={evo.strokeDasharray}
-      strokeDashoffset={evo.strokeDashoffset}
-      markerEnd={fortschritt > 0.88 ? 'url(#geldfluss-pfeil)' : undefined}
-    />
-  )
-}
-
-/** Große Typo-Beats: WHO PAYS → Logo → Produktchips, getaktet an die Stimme. */
+/** Drei Vollbild-Beats: WHO PAYS → Logo → FOR. Keine Pfeile durch Text, keine vorab ausgegrauten Chips. */
 function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
-  const { fps } = useVideoConfig()
   const frame = local + lauf.from
   const { p } = sp
   const i = aktiverSatz(sp, frame)
@@ -154,102 +128,124 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const beton = z ? (z.betonungFrame ?? z.from + 8) - sp.block.from : 10
   const geschaeftSaetze = sp.block.saetze.filter((k) => sp.p.saetze[k]?.visual.szene === 'moat_geschaeft')
   const schritt = Math.max(0, geschaeftSaetze.indexOf(i))
+  // Beat 0 = who pays (Satz 1), Beat 1 = logo kurz am Ende von Satz 1, Beat 2 = FOR (Satz 2+)
+  const phase: 0 | 1 | 2 =
+    geschaeftSaetze.length <= 1
+      ? frame - satzStart < 40
+        ? 0
+        : frame - satzStart < 70
+          ? 1
+          : 2
+      : schritt <= 0
+        ? frame - satzStart < Math.max(24, ((z?.dauer ?? 40) as number) * 0.55)
+          ? 0
+          : 1
+        : 2
   const akzent = p.varianten.akzent
-  const rolle = kundenRolle(sp, geschaeftSaetze[0] ?? i)
+  const rollen = kundenRollen(sp, geschaeftSaetze[0] ?? i)
   const chips = produktChips(sp)
   const unter = p.branche && !/[äöüÄÖÜß]/.test(p.branche) ? p.branche.toUpperCase() : null
 
-  const whoEin = ein(frame, satzStart, 12)
-  const pfeil1 = feder(frame, fps, Math.max(satzStart + 4, beton - 6))
-  const logoEin = ein(frame, satzStart + (schritt === 0 ? 8 : 0), 14)
-  const pfeil2 = schritt >= 1 ? feder(frame, fps, beton) : Math.max(0, (pfeil1 - 0.75) / 0.25) * 0.35
-  const chipsEin = schritt >= 1 ? ein(frame, beton, 12) : ein(frame, satzStart + 22, 10) * 0.35
-
-  const y = 480
-  const leftX = 200
-  const logoX = 960
-  const rightX = 1520
-  const d1 = `M ${leftX + 220} ${y} C ${leftX + 380} ${y - 50}, ${logoX - 260} ${y - 50}, ${logoX - 130} ${y}`
-  const d2 = `M ${logoX + 130} ${y} C ${logoX + 280} ${y - 44}, ${rightX - 120} ${y - 44}, ${rightX} ${y}`
+  const whoEin = phase === 0 ? ein(frame, satzStart, 14) : 0
+  const logoEin = phase === 1 ? ein(frame, satzStart, 12) : 0
+  const forEin = phase === 2 ? ein(frame, beton, 14) : 0
 
   return (
     <AbsoluteFill>
       <Ueberschrift titel="How they get paid" unter={unter} frame={frame} />
-      <svg width={1920} height={1080} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
-        <defs>
-          <marker id="geldfluss-pfeil" markerWidth="12" markerHeight="12" refX="9" refY="4" orient="auto" markerUnits="strokeWidth">
-            <path d="M0,0 L10,4 L0,8 Z" fill={akzent} />
-          </marker>
-        </defs>
-        <GeldPfeil d={d1} fortschritt={pfeil1} farbe={akzent} />
-        <GeldPfeil d={d2} fortschritt={pfeil2} farbe={akzent} />
-      </svg>
 
-      <div
-        style={{
-          position: 'absolute',
-          left: LONG_RAND_X,
-          top: y - 160,
-          width: 420,
-          opacity: whoEin,
-          transform: `translateY(${(1 - whoEin) * 28}px)`,
-        }}
-      >
-        <div style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 5, color: LONG_MUTED }}>WHO PAYS</div>
-        <div style={{ marginTop: 14, fontFamily: LONG_SERIF, fontSize: 64, lineHeight: 1.05, color: LONG_TEXT }}>{rolle}</div>
-      </div>
-
-      <div
-        style={{
-          position: 'absolute',
-          left: logoX - 160,
-          top: y - 150,
-          width: 320,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          opacity: logoEin,
-          transform: `scale(${0.9 + 0.1 * logoEin})`,
-        }}
-      >
-        <Logo url={p.logoUrl} groesse={140} ticker={p.ticker} />
-        <div style={{ marginTop: 18, fontFamily: LONG_SERIF, fontSize: 42, color: LONG_TEXT, textAlign: 'center', lineHeight: 1.05 }}>
-          {p.firmenname}
+      {phase === 0 ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: LONG_RAND_X,
+            right: LONG_RAND_X,
+            top: 280,
+            opacity: whoEin,
+            transform: `translateY(${(1 - whoEin) * 24}px)`,
+          }}
+        >
+          <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 5, color: LONG_MUTED }}>WHO PAYS</div>
+          <div style={{ marginTop: 36, display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 1100 }}>
+            {rollen.map((r, k) => (
+              <div
+                key={`${r}-${k}`}
+                style={{
+                  padding: '22px 32px',
+                  borderRadius: 18,
+                  background: LONG_PANEL,
+                  border: `1px solid ${mitAlpha(akzent, 0.4)}`,
+                  fontFamily: LONG_SERIF,
+                  fontSize: rollen.length > 2 ? 48 : 58,
+                  lineHeight: 1.15,
+                  color: LONG_TEXT,
+                  opacity: ein(frame, satzStart + 6 + k * 5, 12),
+                }}
+              >
+                {r}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
 
-      <div
-        style={{
-          position: 'absolute',
-          left: rightX - 40,
-          top: y - 170,
-          width: 360,
-          opacity: chipsEin,
-          transform: `translateX(${(1 - Math.min(1, chipsEin)) * 40}px)`,
-        }}
-      >
-        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 3, color: LONG_MUTED, marginBottom: 16 }}>FOR</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {chips.map((name, k) => (
-            <div
-              key={name}
-              style={{
-                padding: '16px 22px',
-                borderRadius: 16,
-                background: LONG_PANEL,
-                border: `1px solid ${mitAlpha(akzent, 0.35 + k * 0.08)}`,
-                fontFamily: LONG_SANS,
-                fontWeight: 700,
-                fontSize: chips.length > 2 ? 28 : 34,
-                color: LONG_TEXT,
-                opacity: ein(frame, beton + k * 3, 10) * (schritt >= 1 ? 1 : 0.5),
-              }}
-            >
-              {name}
-            </div>
-          ))}
+      {phase === 1 ? (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: logoEin,
+            transform: `scale(${0.92 + 0.08 * logoEin})`,
+          }}
+        >
+          <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 4, color: LONG_MUTED, marginBottom: 28 }}>
+            WHO PAYS <span style={{ color: akzent }}>→</span> {p.ticker}
+          </div>
+          <Logo url={p.logoUrl} groesse={168} ticker={p.ticker} />
+          <div style={{ marginTop: 28, fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, textAlign: 'center' }}>{p.firmenname}</div>
         </div>
-      </div>
+      ) : null}
+
+      {phase === 2 ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: LONG_RAND_X,
+            right: LONG_RAND_X,
+            top: 260,
+            opacity: forEin,
+            transform: `translateY(${(1 - forEin) * 20}px)`,
+          }}
+        >
+          <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 5, color: LONG_MUTED }}>
+            {p.ticker} <span style={{ color: akzent }}>→</span> FOR
+          </div>
+          <div style={{ marginTop: 36, display: 'flex', flexWrap: 'wrap', gap: 16, maxWidth: 1400 }}>
+            {chips.map((name, k) => (
+              <div
+                key={name}
+                style={{
+                  padding: '20px 28px',
+                  borderRadius: 18,
+                  background: LONG_PANEL,
+                  border: `1px solid ${mitAlpha(akzent, 0.45)}`,
+                  fontFamily: LONG_SANS,
+                  fontWeight: 700,
+                  fontSize: chips.length > 3 ? 32 : 40,
+                  color: LONG_TEXT,
+                  opacity: ein(frame, beton + k * 4, 12),
+                }}
+              >
+                {name}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </AbsoluteFill>
   )
 }
@@ -465,26 +461,32 @@ function Finanzen({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
 function SegmentKarte({
   eintrag,
   gloss,
+  beispiel,
   menge,
   modus,
   fort,
   akzent,
+  nurBeispiel,
 }: {
   eintrag: { name: string; anteilPct: number; margePct: number | null; wachstumPct: number | null }
   gloss: string | null
+  beispiel: string | null
   menge: number
   modus: 'share' | 'marge' | 'wachstum'
   fort: number
   akzent: string
+  /** Beispielsatz ohne Share — Zahl noch nicht betonen. */
+  nurBeispiel?: boolean
 }) {
   if (menge <= 0.02) return null
+  const zeile = beispiel || gloss
   return (
     <div
       style={{
         position: 'absolute',
         right: LONG_RAND_X,
-        top: 240,
-        width: 600,
+        top: 220,
+        width: 620,
         padding: '36px 40px',
         borderRadius: 24,
         background: 'rgba(20,20,23,0.96)',
@@ -495,9 +497,15 @@ function SegmentKarte({
       }}
     >
       <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 3, color: LONG_MUTED }}>{eintrag.name.toUpperCase()}</div>
-      {gloss ? <div style={{ marginTop: 8, fontFamily: LONG_SERIF_KURSIV, fontSize: 26, lineHeight: 1.3, color: LONG_TEXT }}>{gloss}</div> : null}
-      <SegmentZeile label="Share" text={pct(eintrag.anteilPct)} breite={eintrag.anteilPct} laut={modus === 'share'} fort={fort} akzent={akzent} />
-      {eintrag.margePct != null ? (
+      {zeile ? (
+        <div style={{ marginTop: 14, fontFamily: LONG_SERIF, fontSize: 30, lineHeight: 1.3, color: LONG_TEXT }}>{zeile}</div>
+      ) : null}
+      {!nurBeispiel ? (
+        <SegmentZeile label="Share" text={pct(eintrag.anteilPct)} breite={eintrag.anteilPct} laut={modus === 'share'} fort={fort} akzent={akzent} />
+      ) : (
+        <div style={{ marginTop: 28, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>EXAMPLE</div>
+      )}
+      {!nurBeispiel && eintrag.margePct != null ? (
         <SegmentZeile
           label="Operating margin"
           text={pct(eintrag.margePct)}
@@ -507,7 +515,7 @@ function SegmentKarte({
           akzent={eintrag.margePct >= 15 ? LONG_GRUEN : akzent}
         />
       ) : null}
-      {eintrag.wachstumPct != null ? (
+      {!nurBeispiel && eintrag.wachstumPct != null ? (
         <div style={{ marginTop: 22, opacity: modus === 'wachstum' ? 1 : 0.55 }}>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>REVENUE VS LAST YEAR</div>
           <div
@@ -526,6 +534,38 @@ function SegmentKarte({
       ) : null}
     </div>
   )
+}
+
+function istSegmentBeispielSatz(sp: SzeneProps, satzIndex: number): boolean {
+  const s = sp.p.saetze[satzIndex]!
+  if (s.visual.szene !== 'moat_segmente') return false
+  return !s.faktIds.some((id) => id === 'seg.other' || /^seg\.\d+/.test(id))
+}
+
+function segmentBeispielText(sp: SzeneProps, satzIndex: number): string | null {
+  if (istSegmentBeispielSatz(sp, satzIndex)) {
+    const t = sp.p.saetze[satzIndex]!.text.trim()
+    return t.length > 120 ? `${t.slice(0, 117).trim()}…` : t
+  }
+  const pos = sp.block.saetze.indexOf(satzIndex)
+  if (pos > 0) {
+    const vor = sp.block.saetze[pos - 1]!
+    if (istSegmentBeispielSatz(sp, vor)) {
+      const t = sp.p.saetze[vor]!.text.trim()
+      return t.length > 120 ? `${t.slice(0, 117).trim()}…` : t
+    }
+  }
+  return null
+}
+
+function segmentIndexMitBeispiel(sp: SzeneProps, satzIndex: number, namen: string[]): number | null {
+  const direkt = segmentIndex(sp, satzIndex, namen)
+  if (direkt != null) return direkt
+  if (!istSegmentBeispielSatz(sp, satzIndex)) return null
+  const pos = sp.block.saetze.indexOf(satzIndex)
+  const next = pos >= 0 ? sp.block.saetze[pos + 1] : undefined
+  if (next == null) return null
+  return segmentIndex(sp, next, namen)
 }
 
 function segmentIndex(sp: SzeneProps, satzIndex: number, namen: string[]): number | null {
@@ -556,8 +596,11 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const akzent = sp.p.varianten.akzent
   const stufen = [1, 0.7, 0.5, 0.36, 0.26, 0.18, 0.12]
   const i = aktiverSatz(sp, frame)
-  const idx = segmentIndex(sp, i, seg.eintraege.map((e) => e.name))
+  const namen = seg.eintraege.map((e) => e.name)
+  const idx = segmentIndexMitBeispiel(sp, i, namen)
   const aktiv = idx != null ? seg.eintraege[idx] : null
+  const beispielSatz = istSegmentBeispielSatz(sp, i)
+  const beispiel = segmentBeispielText(sp, i)
   const z = sp.t.saetze[i]!
   const beton = (z.betonungFrame ?? z.from + 8) - sp.block.from
   const fokusId = sp.p.saetze[i]!.visual.fokus ?? ''
@@ -569,16 +612,15 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       : aktiv
         ? 'share'
         : null
-  const fort = frame >= beton ? feder(frame, fps, beton) : 0
+  const fort = !beispielSatz && frame >= beton ? feder(frame, fps, beton) : 0
   const satzStart = z.from - sp.block.from
   const flug = ein(frame - satzStart, 0, 16)
-  const namen = seg.eintraege.map((e) => e.name)
   const vorgaenger = (() => {
     const pos = sp.block.saetze.indexOf(i)
     if (pos <= 0) return null
     const vor = sp.block.saetze[pos - 1]!
     if (sp.p.saetze[vor]!.visual.szene !== 'moat_segmente') return null
-    const alt = segmentIndex(sp, vor, namen)
+    const alt = segmentIndexMitBeispiel(sp, vor, namen)
     return alt != null && alt !== idx ? alt : null
   })()
   const gewachsen = ein(local, 8, 20)
@@ -589,11 +631,11 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         unter={`REVENUE MIX${seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}`}
         frame={frame}
       />
-      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 720 : LONG_RAND_X, top: 280, height: 96, borderRadius: 18, overflow: 'hidden', display: 'flex', background: 'rgba(243,241,236,0.05)' }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 700 : LONG_RAND_X, top: 280, height: 96, borderRadius: 18, overflow: 'hidden', display: 'flex', background: 'rgba(243,241,236,0.05)' }}>
         {seg.eintraege.map((s, k) => {
           const w = s.anteilPct * gewachsen
           const draus = k === idx ? flug : k === vorgaenger ? 1 - flug : 0
-          const hell = !aktiv || k === idx ? 1 - draus * 0.35 : 0.32
+          const hell = !aktiv || k === idx ? 1 - draus * 0.25 : 0.55
           return (
             <div
               key={s.name}
@@ -609,17 +651,14 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           )
         })}
       </div>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 740 : LONG_RAND_X, top: 410, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 720 : LONG_RAND_X, top: 410, display: 'flex', flexDirection: 'column', gap: 12 }}>
         {seg.eintraege.map((s, k) => {
           const an = aktiv != null && k === idx
           return (
-            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 16, opacity: aktiv && !an ? 0.28 : ein(frame, 10 + k * 3, 10) }}>
+            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 16, opacity: aktiv && !an ? 0.55 : ein(frame, 10 + k * 3, 10) }}>
               <div style={{ width: 14, height: 14, borderRadius: 4, background: mitAlpha(akzent, stufen[k] ?? 0.1), boxShadow: an ? `0 0 0 2px ${akzent}` : undefined }} />
               <div style={{ flex: 1 }}>
                 <div style={{ fontFamily: LONG_SANS, fontWeight: an ? 800 : 600, fontSize: an ? 36 : 24, color: LONG_TEXT }}>{s.name}</div>
-                {glossAusSkript(sp, s.name) ? (
-                  <div style={{ fontFamily: LONG_SERIF_KURSIV, fontSize: an ? 22 : 18, color: LONG_MUTED, marginTop: 2 }}>{glossAusSkript(sp, s.name)}</div>
-                ) : null}
               </div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: an ? 40 : 22, color: LONG_TEXT }}>{pct(s.anteilPct)}</div>
             </div>
@@ -627,10 +666,27 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         })}
       </div>
       {vorgaenger != null && seg.eintraege[vorgaenger] ? (
-        <SegmentKarte eintrag={seg.eintraege[vorgaenger]!} gloss={glossAusSkript(sp, seg.eintraege[vorgaenger]!.name)} menge={1 - flug} modus="share" fort={1} akzent={akzent} />
+        <SegmentKarte
+          eintrag={seg.eintraege[vorgaenger]!}
+          gloss={glossAusSkript(sp, seg.eintraege[vorgaenger]!.name)}
+          beispiel={null}
+          menge={1 - flug}
+          modus="share"
+          fort={1}
+          akzent={akzent}
+        />
       ) : null}
       {aktiv && modus ? (
-        <SegmentKarte eintrag={aktiv} gloss={glossAusSkript(sp, aktiv.name)} menge={flug} modus={modus} fort={fort} akzent={akzent} />
+        <SegmentKarte
+          eintrag={aktiv}
+          gloss={glossAusSkript(sp, aktiv.name)}
+          beispiel={beispiel}
+          menge={flug}
+          modus={modus}
+          fort={fort}
+          akzent={akzent}
+          nurBeispiel={beispielSatz}
+        />
       ) : null}
     </AbsoluteFill>
   )
