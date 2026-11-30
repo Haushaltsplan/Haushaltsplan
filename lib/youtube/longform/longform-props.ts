@@ -47,7 +47,7 @@ function logosMitNachreichung(visual: LongformVisual, manuell: LongformProjektZu
 }
 
 /** Takes bleiben 1.0; Export verkürzt Timeline und spielt Audio schneller. */
-function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs: number; endeMs: number }[] }>(
+function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs: number; endMs: number }[] }>(
   saetze: T[],
   tempo: number,
 ): T[] {
@@ -58,7 +58,7 @@ function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs:
     woerter: s.woerter.map((w) => ({
       ...w,
       startMs: Math.round(w.startMs / tempo),
-      endeMs: Math.round(w.endeMs / tempo),
+      endMs: Math.round(w.endMs / tempo),
     })),
   }))
 }
