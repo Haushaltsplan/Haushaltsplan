@@ -1,19 +1,19 @@
 /**
  * POST { id, aktion }:
- * - hooks: drei Hook-Vorschläge (gesperrte Typen der letzten Videos ausgenommen)
- * - skript { hookIndex }: Skript schreiben, Zahlen prüfen (Code), Behauptungen prüfen (Carbon)
+ * - leitfrage: eine Leitfrage ohne gerenderten Foto-Hook (Video startet beim Chart)
+ * - kapitel: einzelnes Kapitel schreiben
  * - pruefen: Prüfung erneut laufen lassen
  * - chat { abschnittId, satzId?, anweisung }: Abschnitt oder Satz nach Anweisung umschreiben
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
-import { gesperrteHookTypen } from '@/lib/youtube/longform/longform-abwechslung'
 import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { ergaenzeKapitelAusExport, erneuereChart10k, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
-import { erzeugeHooks, erzeugeSkript, haengeLikeAnMoat, haengeSchlussAn, kapitelMitDokumenten, logosFuerKonkurrenten, pruefeBehauptungen, setzeFazit, ueberarbeite } from '@/lib/youtube/longform/longform-skript-server'
+import { erzeugeLeitfrage, erzeugeSkript, haengeLikeAnMoat, haengeSchlussAn, kapitelMitDokumenten, logosFuerKonkurrenten, pruefeBehauptungen, setzeFazit, ueberarbeite } from '@/lib/youtube/longform/longform-skript-server'
 import {
   LONGFORM_ABSCHNITTE,
+  LONGFORM_AKTIVE_ABSCHNITTE,
   type LongformAbschnittId,
   type LongformProjektZustand,
   type LongformSkript,
@@ -70,28 +70,20 @@ export async function POST(req: Request) {
       const ctx = { faktenblatt: z.faktenblatt, frueher }
 
       switch (body.aktion) {
+        case 'leitfrage':
         case 'hooks': {
-          const hooks = await erzeugeHooks({
+          const hook = await erzeugeLeitfrage({
             zustand: z,
-            gesperrt: gesperrteHookTypen(verlauf),
             fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
             dokumente: await ladeDokumente(z),
           })
-          if (!hooks.length) return { ok: false as const, fehler: 'Gemini hat keine Hooks geliefert.' }
-          z = { ...z, hooks, gewaehlterHook: null }
-          break
-        }
-        case 'skript': {
-          const idx = Number(body.hookIndex)
-          const hook = z.hooks?.[idx]
-          if (!hook) return { ok: false as const, fehler: 'Bitte zuerst einen Hook wählen.' }
-          const dokumente = await ladeDokumente(z)
-          const neu = await erzeugeSkript({ zustand: z, hook, dokumente, nur: 'hook' })
-          const behalten = (z.skript?.abschnitte ?? []).filter((a) => a.id !== 'hook')
-          let skript = pruefeSkript({ ...neu, abschnitte: [...neu.abschnitte, ...behalten] }, ctx)
-          const probleme = await pruefeBehauptungen({ zustand: z, skript, dokumente, nur: 'hook' }).catch(() => ({}))
-          skript = mitBehauptungen(skript, probleme, 'hook')
-          z = aufraeumen({ ...z, gewaehlterHook: idx, skript })
+          const skript: LongformSkript = {
+            leitfrage: hook.leitfrage,
+            hookTyp: hook.typ,
+            abschnitte: (z.skript?.abschnitte ?? []).filter((a) => a.id !== 'hook'),
+            kernphrasen: z.skript?.kernphrasen ?? [],
+          }
+          z = aufraeumen({ ...z, hooks: [hook], gewaehlterHook: 0, skript })
           break
         }
         case 'chart10k-neu': {
@@ -100,10 +92,12 @@ export async function POST(req: Request) {
         }
         case 'kapitel': {
           const abschnittId = String(body.abschnittId) as LongformAbschnittId
-          if (!(LONGFORM_ABSCHNITTE as readonly string[]).includes(abschnittId)) return { ok: false as const, fehler: 'Unbekannter Abschnitt.' }
+          if (!(LONGFORM_AKTIVE_ABSCHNITTE as readonly string[]).includes(abschnittId)) {
+            return { ok: false as const, fehler: abschnittId === 'hook' ? 'Der Foto-Hook entfällt — der Film startet beim Chart.' : 'Unbekannter Abschnitt.' }
+          }
           const idx = z.gewaehlterHook
           const hook = idx != null ? z.hooks?.[idx] : null
-          if (!hook) return { ok: false as const, fehler: 'Bitte zuerst einen Hook wählen.' }
+          if (!hook) return { ok: false as const, fehler: 'Bitte zuerst eine Leitfrage erzeugen.' }
           z = await ergaenzeKapitelAusExport(id, z)
           const kontext = { faktenblatt: z.faktenblatt, frueher }
           const dokumente = kapitelMitDokumenten(abschnittId) ? await ladeDokumente(z) : []

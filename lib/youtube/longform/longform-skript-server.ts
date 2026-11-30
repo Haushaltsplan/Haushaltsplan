@@ -190,7 +190,7 @@ type SatzRoh = { text: string; faktIds?: string[]; szene?: string; fokus?: strin
 const SZENEN_JE_ABSCHNITT: Partial<Record<LongformAbschnittId, LongformSzenenTyp[]>> = {
   hook: ['hook_zahl', 'hook_frage', 'hook_bild', 'titel_karte'],
   chart10k: ['chart_linie', 'chart_endwert', 'chart_drawdown', 'chart_vergleich', 'bild'],
-  geschaeft: ['moat_geschaeft', 'moat_segmente', 'bild'],
+  geschaeft: ['moat_geschaeft', 'moat_segmente'],
   burggraben: ['moat_pfeiler', 'moat_scorecard', 'moat_finanzen', 'bild'],
   zahlen: ['zahl_reihe', 'bild'],
   inhaber: ['inhaber_anteile', 'bild'],
@@ -218,6 +218,7 @@ function satzAusRoh(r: SatzRoh, abschnitt: LongformAbschnittId, fb: LongformFakt
   const text = r.text.replace(/\s+/g, ' ').trim()
   const faktIds = [...new Set(r.faktIds ?? [])].filter((id) => !id.startsWith('hook.'))
   if (abschnitt === 'burggraben' && faktIds.some((id) => id.startsWith('km.'))) szene = 'moat_finanzen'
+  const bildSzene = szene === 'bild' || szene === 'hook_bild'
   return {
     id: neueSatzId(abschnitt),
     text,
@@ -226,7 +227,7 @@ function satzAusRoh(r: SatzRoh, abschnitt: LongformAbschnittId, fb: LongformFakt
       szene,
       fokus: r.fokus?.trim() || null,
       betonung: r.betonung?.trim() || null,
-      bildWunsch: r.bildWunsch?.trim() || null,
+      bildWunsch: abschnitt === 'geschaeft' || !bildSzene ? null : r.bildWunsch?.trim() || null,
       konkurrenten: konkurrentenAusRoh(r.konkurrenten, text),
       konkurrentLogos: [],
     },
@@ -338,6 +339,53 @@ begruendung: one German sentence for the creator (studio only) explaining why th
     .filter((h) => h.saetze?.length && !opts.gesperrt.includes(h.typ))
     .slice(0, 3)
     .map((h) => ({ ...h, saetze: h.saetze.map((s) => ({ text: s.text.trim(), faktIds: s.faktIds ?? [] })) }))
+}
+
+/** Leitfrage ohne gerenderten Foto-Hook. Das Video startet beim Chart. */
+export async function erzeugeLeitfrage(opts: {
+  zustand: LongformProjektZustand
+  fruehereLeitfragen: string[]
+  dokumente: LongformDokument[]
+}): Promise<LongformHookVorschlag> {
+  const fb = opts.zustand.faktenblatt
+  const nutzer = [
+    kontext(fb, opts.zustand.thema, { abschnitt: 'chart10k' }),
+    opts.fruehereLeitfragen.length
+      ? `GUIDING QUESTIONS OF RECENT VIDEOS (do not reuse their angle or wording):\n${opts.fruehereLeitfragen.map((q) => `- ${q}`).join('\n')}`
+      : '',
+    opts.zustand.hookHinweis?.trim()
+      ? `CREATOR NOTES FOR THE ANGLE (shape the guiding question. They do not add facts):\n${opts.zustand.hookHinweis.trim()}`
+      : '',
+    `TASK: Propose exactly one ENGLISH guiding question (leitfrage) that the whole video will answer in the final chapter. No spoken hook sentences. The video opens on the 10-year chart, not a photo cold open. typ: pick one of ${LONGFORM_HOOK_TYPEN.join(', ')}. begruendung: one German sentence for the creator.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+  const schema = {
+    type: 'object',
+    properties: {
+      typ: { type: 'string', enum: [...LONGFORM_HOOK_TYPEN] },
+      leitfrage: { type: 'string' },
+      begruendung: { type: 'string' },
+    },
+    required: ['typ', 'leitfrage', 'begruendung'],
+  }
+  const { daten } = await frage<{ typ: LongformHookTyp; leitfrage: string; begruendung: string }>({
+    rolle: 'schreiben',
+    system: STIL,
+    nutzer,
+    dokumente: opts.dokumente,
+    schema,
+    denkstufe: opts.zustand.denkstufe ?? 'medium',
+    maxTokens: 2_048,
+  })
+  const leitfrage = daten.leitfrage?.trim()
+  if (!leitfrage) throw new Error('Gemini hat keine Leitfrage geliefert.')
+  return {
+    typ: LONGFORM_HOOK_TYPEN.includes(daten.typ) ? daten.typ : 'offene_frage',
+    leitfrage,
+    begruendung: daten.begruendung?.trim() || '',
+    saetze: [],
+  }
 }
 
 const ZAHLEN_FOKUS = ['marge', 'roic', 'schulden', 'aktien', 'umsatz', 'gewinn', 'fcf', 'capex'] as const
@@ -502,9 +550,9 @@ function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt): str
     case 'hook':
       return `hook: Keep the chosen opening almost word for word. 2 to 3 spoken English sentences. Every sentence is scene hook_bild. ${bildWunschRegel(fb)}. Show a moment from this company's real business, not a headquarters facade and not a logo poster alone. If the sentence cites a fact id, that number may appear on the picture. Do not invent a founding year, a headcount, a CEO or any number that is not in the fact sheet. Do not use hook_zahl or hook_frage. Do not describe an image as if it were already chosen.`
     case 'chart10k':
-      return `chart10k (core beats only, one sentence per number, no extra tour): ONE chart chapter. Order: (1) chart_linie while the lines draw — S&P and sector ETF are already on screen; (2) one sentence per core number with matching faktIds: k10.nur_kurs (price only), then k10.dividenden_usd if present, then k10.endwert (total with dividends), then one of k10.rendite or k10.cagr; (3) ${fb.chart?.drawdown ? 'chart_drawdown for the last completed correction before the rise (k10.drawdown, k10.drawdown_wert). Say that holding through it was required and that the rise came afterwards. Never call a price a bottom, and do not describe the unfinished drop after the final high.' : 'Do not describe a correction, a crash, or a bottom. k10.drawdown is not available.'} (4) one chart_vergleich sentence for S&P${fb.chart?.endwertSektor != null ? ' and, if you need a second comparison sentence, the sector ETF (k10.sektor_endwert / k10.sektor_rendite / k10.vs_sektor)' : ''}. ${fb.chart?.endwertSpy != null ? 'Include k10.spy_endwert or k10.spy_rendite or k10.vs_spy in the comparison. ' : ''}Do not add sentences beyond these beats. A scene bild may follow the endwert sentence and the drawdown sentence. Never place bild between two chart_linie sentences. ${bildWunschRegel(fb)} Each chart sentence = exactly one core number; faktIds and betonung must point at that number.`
+      return `chart10k (spoken cold open, about 90 seconds, core beats only, one sentence per number): This is the video opening — no photo hook before it. Order: (1) chart_linie while the lines draw — S&P and sector ETF are already on screen; (2) one sentence per core number with matching faktIds: k10.nur_kurs (price only), then k10.dividenden_usd if present, then k10.endwert (total with dividends), then one of k10.rendite or k10.cagr; (3) ${fb.chart?.drawdown ? 'chart_drawdown for the last completed correction before the rise (k10.drawdown, k10.drawdown_wert). Say that holding through it was required and that the rise came afterwards. Never call a price a bottom, and do not describe the unfinished drop after the final high.' : 'Do not describe a correction, a crash, or a bottom. k10.drawdown is not available.'} (4) one chart_vergleich sentence for S&P${fb.chart?.endwertSektor != null ? ' and, if you need a second comparison sentence, the sector ETF (k10.sektor_endwert / k10.sektor_rendite / k10.vs_sektor)' : ''}. ${fb.chart?.endwertSpy != null ? 'Include k10.spy_endwert or k10.spy_rendite or k10.vs_spy in the comparison. ' : ''}Do not add sentences beyond these beats. At most ONE scene bild in the whole chapter (optional, after endwert or after drawdown). Never place bild between two chart_linie sentences. ${bildWunschRegel(fb)} Each chart sentence = exactly one core number; faktIds and betonung must point at that number.`
     case 'geschaeft':
-      return `geschaeft (about 70 to 90 seconds): how the company gets paid, in everyday English a non-investor understands. First 2 sentences: scene moat_geschaeft, who the customer is and what they pay for. If a segment name is only an acronym, put a short gloss immediately after it, taken from the business description already in the fact sheet, in the form "CMBU, the memory sold to phone makers". If you cannot ground that gloss, keep the acronym and do not invent a long name. No scores, no moat theory.${fb.segmente ? ` Then scene moat_segmente: one overview sentence with no fokus${fb.fakten.some((f) => f.id === 'seg.other') ? ', and that overview must mention faktId seg.other: the rest of revenue comes from other businesses, without inventing their names' : ''}, then 2 or 3 sentences on the largest segments. Each of those carries exactly one faktId (seg.N or seg.N.marge or seg.N.wachstum), fokus set to that same id, betonung on the spoken number. Never three numbers in one sentence.` : ' No revenue mix is available, do not use moat_segmente.'} After the sentences about who pays, one scene bild. After the last segment sentence, one scene bild. ${bildWunschRegel(fb)}`
+      return `geschaeft (about 70 to 90 seconds): how the company gets paid, in everyday English a non-investor understands. Remotion draws the money flow and revenue mix on screen — do NOT use scene bild anywhere in this chapter. First 2 sentences: scene moat_geschaeft, who the customer is and what they pay for (the on-screen diagram will draw customer → company → product with the voice). If a segment name is only an acronym, put a short gloss immediately after it, taken from the business description already in the fact sheet, in the form "CMBU, the memory sold to phone makers". If you cannot ground that gloss, keep the acronym and do not invent a long name. No scores, no moat theory.${fb.segmente ? ` Then scene moat_segmente: one overview sentence with no fokus${fb.fakten.some((f) => f.id === 'seg.other') ? ', and that overview must mention faktId seg.other: the rest of revenue comes from other businesses, without inventing their names' : ''}, then 2 or 3 sentences on the largest segments. Each of those carries exactly one faktId (seg.N or seg.N.marge or seg.N.wachstum), fokus set to that same id, betonung on the spoken number. Never three numbers in one sentence.` : ' No revenue mix is available, do not use moat_segmente.'}`
     case 'burggraben':
       return `burggraben (about 100 to 140 seconds): ONLY the moat. The previous chapter already explained how the company gets paid. Do not repeat it. Forbidden here: customers, what they buy, a product tour, revenue mix, segments, seg.* facts, scene moat_geschaeft, scene moat_segmente. Do not open with the business. Start at the first pillar.
 Say "moat", never the German word. Overall score is moat.score, said once. One sentence per pillar, scene moat_pfeiler, fokus = exactly one pillar id (preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte). A pillar sentence names the advantage, not the product line. Between two pillars, write exactly one sentence with scene bild. It is one complete English sentence, about 8 to 16 words, with a subject and a verb. It makes the advantage of the pillar just finished concrete, and it uses only wording from that pillar's reason in the moat check. No new number, no new company, no image caption, and do not restart who pays for what. ${bildWunschRegel(fb)} Then one moat_scorecard sentence for the overall score. If you cite a km.* fact (operating margin, ROIC, net cash, interest coverage), that sentence is scene moat_finanzen with exactly one km.* id, and it must support the moat, not describe a division. Never leave those numbers on moat_scorecard. End on one threat, a single sentence. Do not add a like or subscribe sentence.`
@@ -545,19 +593,21 @@ export async function erzeugeSkript(opts: {
 }): Promise<LongformSkript> {
   const z = opts.zustand
   const fb = z.faktenblatt
+  const nur = opts.nur ?? 'chart10k'
   const nutzer = [
-    kontext(fb, z.thema, { abschnitt: opts.nur ?? 'hook' }),
-    `CHOSEN OPENING (type ${opts.hook.typ}):\nGuiding question: ${opts.hook.leitfrage}\n${opts.hook.saetze.map((s) => `- ${s.text} [${s.faktIds.join(', ')}]`).join('\n')}`,
-    `PREFERRED HOOK SCENE: ${z.varianten.hookSzene}`,
-    (opts.nur ?? 'hook') === 'hook' && z.hookHinweis?.trim()
+    kontext(fb, z.thema, { abschnitt: nur }),
+    `GUIDING QUESTION (type ${opts.hook.typ}, answered only in the final chapter — do not answer it here):\n${opts.hook.leitfrage}`,
+    opts.hook.saetze.length
+      ? `REFERENCE OPENING LINES (photo hook is not rendered; keep the angle only if useful):\n${opts.hook.saetze.map((s) => `- ${s.text} [${s.faktIds.join(', ')}]`).join('\n')}`
+      : 'The video opens on the 10-year chart. There is no spoken photo hook.',
+    nur === 'hook' && z.hookHinweis?.trim()
       ? `CREATOR NOTES FOR THIS OPENING (shape the spoken lines to these notes. Every number still needs a fact id. Leave out any number the notes ask for that is not in the fact sheet):\n${z.hookHinweis.trim()}`
       : '',
-    `TASK: Write only this section. ${opts.nur && opts.nur !== 'fazit' ? 'Keep the guiding question alive without answering it.' : opts.nur === 'fazit' ? 'This is the final section. Do not write the verdict sentence.' : 'Keep the guiding question alive without answering it.'}\n- ${abschnittAuftrag(opts.nur ?? 'hook', fb)}${(opts.nur ?? 'hook') === 'hook' && z.hookHinweis?.trim() ? ' The creator notes outrank keeping the opening word for word: keep its angle, change the lines so the notes are met.' : ''}
-For every sentence choose the scene that best shows what is being said. Consecutive sentences may share a scene. For moat: between pillars, exactly one scene bild, one complete English sentence of about 8 to 16 words with a subject and a verb, about the advantage of the pillar just finished, using only that pillar's reason. No new number, no new company, no caption, and do not restart who pays for what. ${bildWunschRegel(fb)} Pillar sentences, the closing threat, and the like line stay as they are. For chart10k: one sentence per core beat. A scene bild may follow the endwert sentence and the drawdown sentence, never between two chart_linie sentences. One core number per chart sentence; faktIds + betonung must match that spoken number so on-screen HUD syncs with the voice. Every bild / hook_bild sentence MUST include a concrete English bildWunsch for an image generator.
+    `TASK: Write only this section. ${nur !== 'fazit' ? 'Keep the guiding question alive without answering it.' : 'This is the final section. Do not write the verdict sentence.'}\n- ${abschnittAuftrag(nur, fb)}${nur === 'hook' && z.hookHinweis?.trim() ? ' The creator notes outrank keeping the opening word for word: keep its angle, change the lines so the notes are met.' : ''}
+For every sentence choose the scene that best shows what is being said. Consecutive sentences may share a scene. For moat: between pillars, exactly one scene bild, one complete English sentence of about 8 to 16 words with a subject and a verb, about the advantage of the pillar just finished, using only that pillar's reason. No new number, no new company, no caption, and do not restart who pays for what. ${bildWunschRegel(fb)} Pillar sentences, the closing threat, and the like line stay as they are. For chart10k: one sentence per core beat; at most one scene bild in the chapter, never between two chart_linie sentences. One core number per chart sentence; faktIds + betonung must match that spoken number so on-screen HUD syncs with the voice. For geschaeft: never use scene bild — only moat_geschaeft and moat_segmente. Every bild / hook_bild sentence MUST include a concrete English bildWunsch for an image generator.
 Never cite a hook.* fact in any section. When a sentence names rival companies, set konkurrenten to those exact spoken names, at most four, and repeat that same list on the following sentences while you are still talking about them. Otherwise leave konkurrenten empty. Do not add a company you do not say.
 kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks in later videos).`,
   ].join('\n\n')
-  const nur = opts.nur ?? 'hook'
   const schema = {
     type: 'object',
     properties: { abschnitte: { type: 'array', items: abschnittSchema(nur) }, kernphrasen: { type: 'array', items: { type: 'string' } } },
@@ -627,13 +677,13 @@ function brancheZeile(fb: LongformFaktenblatt): string {
 /** Abschluss jedes Bildprompts: Firma und korrekte Logos, keine Kartenszenen und keine fremden Marken. */
 function bildEnde(fb: LongformFaktenblatt): string {
   const firma = firmaName(fb)
-  return `Wide frame with margin around the subject. No faces. No readable text except accurate logos of ${firma}. If a logo appears it must match the real ${firma} mark exactly — never invent, distort, or substitute another brand.`
+  return `Wide frame with margin around the subject. No faces. No readable text except accurate logos of ${firma}. If a logo appears it must match the real ${firma} mark exactly — never invent, distort, or substitute another brand. No fake dashboards, charts with invented numbers, monitor UI, or readable interface text.`
 }
 
 /** Regel für Gemini: Prompt gehört zu dieser Firma, nicht zu Mastercard oder einer Branchen-Schablone. */
 function bildWunschRegel(fb: LongformFaktenblatt): string {
   const firma = firmaName(fb)
-  return `bildWunsch is an English image-generator sentence about ${firma} and its real business (${brancheZeile(fb)}), never a generic payment-card scene and never another company: one action from what this company actually does, one camera, wide frame with margin. End with "no faces; no readable text except accurate logos of ${firma}; if a logo appears it must match the real ${firma} mark exactly — never invent, distort, or substitute another brand"`
+  return `bildWunsch is an English image-generator sentence about ${firma} and its real business (${brancheZeile(fb)}), never a generic payment-card scene and never another company: one action from what this company actually does, one camera, wide frame with margin. Forbidden: fake dashboards, stock tickers, charts with invented numbers, monitor UI text, HUD overlays, spreadsheet screens, or any readable interface text. End with "no faces; no readable text except accurate logos of ${firma}; if a logo appears it must match the real ${firma} mark exactly — never invent, distort, or substitute another brand"`
 }
 
 function bildPromptFest(roh: string, fb: LongformFaktenblatt): string {
@@ -708,17 +758,18 @@ function stelleBrollSicher(abschnitte: LongformAbschnitt[], fb: LongformFaktenbl
           s.visual.bildWunsch = null
         }
       }
-      const nachSzene = (szene: string, text: string) => {
-        const i = letzteSzene(a, szene)
-        if (i < 0 || a.saetze[i + 1]?.visual.szene === 'bild') return
-        a.saetze.splice(i + 1, 0, bildSatz(a.id, text, fb, pool++))
-      }
-      nachSzene('chart_endwert', 'That is the decade, held in one line.')
-      if (fb.chart?.drawdown) nachSzene('chart_drawdown', 'Holding through that drop was part of the result.')
-      else {
-        const v = a.saetze.findIndex((s) => s.visual.szene === 'chart_vergleich')
-        if (v > 0 && a.saetze[v - 1]?.visual.szene !== 'bild') {
-          a.saetze.splice(v, 0, bildSatz(a.id, 'Set that line beside the wider market.', fb, pool++))
+      // Höchstens ein Bildsatz im Chart-Kapitel (Cold Open bleibt auf dem Chart).
+      const bilder = a.saetze
+        .map((s, i) => ({ s, i }))
+        .filter((x) => x.s.visual.szene === 'bild')
+      if (bilder.length > 1) {
+        for (const extra of bilder.slice(1).reverse()) {
+          a.saetze.splice(extra.i, 1)
+        }
+      } else if (bilder.length === 0) {
+        const anker = fb.chart?.drawdown ? letzteSzene(a, 'chart_drawdown') : letzteSzene(a, 'chart_endwert')
+        if (anker >= 0 && a.saetze[anker + 1]?.visual.szene !== 'bild') {
+          a.saetze.splice(anker + 1, 0, bildSatz(a.id, 'That is the decade, held in one line.', fb, pool++))
         }
       }
       for (const s of a.saetze) promptAufSatz(s, fb, pool++)
@@ -726,15 +777,11 @@ function stelleBrollSicher(abschnitte: LongformAbschnitt[], fb: LongformFaktenbl
     }
 
     if (a.id === 'geschaeft') {
-      const g = letzteSzene(a, 'moat_geschaeft')
-      if (g >= 0 && a.saetze[g + 1]?.visual.szene !== 'bild') {
-        a.saetze.splice(g + 1, 0, bildSatz(a.id, 'Someone pays for that, in ordinary life.', fb, pool++))
+      // Nur gezeichnete Szenen — KI-Fotos fliegen raus.
+      a.saetze = a.saetze.filter((s) => s.visual.szene !== 'bild' && s.visual.szene !== 'hook_bild')
+      for (const s of a.saetze) {
+        s.visual.bildWunsch = null
       }
-      const seg = letzteSzene(a, 'moat_segmente')
-      if (seg >= 0 && a.saetze[seg + 1]?.visual.szene !== 'bild') {
-        a.saetze.splice(seg + 1, 0, bildSatz(a.id, 'The largest piece of the business sits in front of you.', fb, pool++))
-      }
-      for (const s of a.saetze) promptAufSatz(s, fb, pool++)
       continue
     }
 

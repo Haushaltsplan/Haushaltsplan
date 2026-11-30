@@ -1,4 +1,5 @@
 /** Burggraben: Geschäft, Pfeiler (Karten oder Balken), Scorecard-Spalte, Umsatzmix. Nur Zahlen und Labels, kein KI-Fließtext. */
+import { evolvePath } from '@remotion/paths'
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
@@ -83,53 +84,163 @@ function Ueberschrift({ titel, unter, frame }: { titel: string; unter?: string |
   )
 }
 
-function Geschaeft({ sp }: { sp: SzeneProps }) {
-  const frame = useCurrentFrame()
-  const { p } = sp
-  const seg = p.segmente?.eintraege.slice(0, 4) ?? []
-  const en = englischOderLeer(p.moat?.geschaeftsmodell)
-  const business = en && en.length > 140 ? `${en.slice(0, 137).trim()}…` : en
+/** Kurzer Produkt-Hinweis aus Geschäftsmodell oder gesprochenem Satz — keine KI-Bilder. */
+function produktKurz(sp: SzeneProps, satzIndex: number): string {
+  const en = englischOderLeer(sp.p.moat?.geschaeftsmodell)
+  if (en) {
+    const satz = ganzeSaetze(en)[0] ?? en
+    return satz.length > 72 ? `${satz.slice(0, 69).trim()}…` : satz
+  }
+  const gesprochen = sp.p.saetze[satzIndex]?.text?.trim()
+  if (gesprochen) {
+    const teil = ganzeSaetze(gesprochen)[0] ?? gesprochen
+    return teil.length > 72 ? `${teil.slice(0, 69).trim()}…` : teil
+  }
+  return sp.p.branche ? `What ${sp.p.firmenname} sells in ${sp.p.branche}` : `What customers pay ${sp.p.firmenname} for`
+}
+
+function GeldPfeil({
+  d,
+  fortschritt,
+  farbe,
+  breite = 5,
+}: {
+  d: string
+  fortschritt: number
+  farbe: string
+  breite?: number
+}) {
+  const evo = evolvePath(Math.max(0.001, Math.min(1, fortschritt)), d)
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 44, opacity: ein(frame, 0, 18), transform: `translateY(${(1 - ein(frame, 0, 18)) * 20}px)` }}>
-        <Logo url={p.logoUrl} groesse={168} ticker={p.ticker} />
-        <div style={{ maxWidth: 1280 }}>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 96, color: LONG_TEXT, lineHeight: 1 }}>{p.firmenname}</div>
-          {p.branche ? (
-            <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 2, color: LONG_MUTED, marginTop: 14 }}>
-              {p.branche.toUpperCase()}
-            </div>
-          ) : null}
-          {business ? (
-            <div
-              style={{
-                fontFamily: LONG_SERIF_KURSIV,
-                fontSize: 36,
-                color: LONG_TEXT,
-                marginTop: 28,
-                lineHeight: 1.35,
-                maxWidth: 1100,
-                opacity: ein(frame, 14, 16),
-              }}
-            >
-              {business}
-            </div>
-          ) : null}
+    <path
+      d={d}
+      fill="none"
+      stroke={farbe}
+      strokeWidth={breite}
+      strokeLinecap="round"
+      strokeDasharray={evo.strokeDasharray}
+      strokeDashoffset={evo.strokeDashoffset}
+      markerEnd={fortschritt > 0.92 ? 'url(#geldfluss-pfeil)' : undefined}
+    />
+  )
+}
+
+/** Erklärstil: Kunde → Firma → wofür gezahlt wird, getaktet an die Stimme. */
+function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
+  const local = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const frame = local + lauf.from
+  const { p } = sp
+  const i = aktiverSatz(sp, frame)
+  const z = sp.t.saetze[i]
+  const satzStart = z ? z.from - sp.block.from : 0
+  const beton = z ? (z.betonungFrame ?? z.from + 8) - sp.block.from : 12
+  const geschaeftSaetze = sp.block.saetze.filter((k) => sp.p.saetze[k]?.visual.szene === 'moat_geschaeft')
+  const schritt = Math.max(0, geschaeftSaetze.indexOf(i))
+  const akzent = p.varianten.akzent
+  const produkt = produktKurz(sp, i)
+
+  const kundeEin = ein(frame, satzStart, 14)
+  const pfeil1 = schritt >= 0 ? feder(frame, fps, Math.max(satzStart + 6, beton - 4)) : 0
+  const logoEin = ein(frame, satzStart + (schritt === 0 ? 10 : 0), 16)
+  const pfeil2 = schritt >= 1 ? feder(frame, fps, beton) : schritt === 0 ? Math.max(0, (pfeil1 - 0.85) / 0.15) * 0.15 : 0
+  const produktEin = schritt >= 1 ? ein(frame, beton, 14) : 0
+
+  const y = 520
+  const kundeX = 220
+  const logoX = 960
+  const produktX = 1580
+  const d1 = `M ${kundeX + 150} ${y} C ${kundeX + 280} ${y - 40}, ${logoX - 220} ${y - 40}, ${logoX - 110} ${y}`
+  const d2 = `M ${logoX + 110} ${y} C ${logoX + 240} ${y - 36}, ${produktX - 200} ${y - 36}, ${produktX - 90} ${y}`
+
+  return (
+    <AbsoluteFill>
+      <Ueberschrift titel="How they get paid" unter={p.branche ? p.branche.toUpperCase() : null} frame={frame} />
+      <svg width={1920} height={1080} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
+        <defs>
+          <marker id="geldfluss-pfeil" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+            <path d="M0,0 L8,3 L0,6 Z" fill={akzent} />
+          </marker>
+        </defs>
+        <GeldPfeil d={d1} fortschritt={pfeil1} farbe={akzent} />
+        <GeldPfeil d={d2} fortschritt={pfeil2} farbe={akzent} />
+      </svg>
+
+      <div
+        style={{
+          position: 'absolute',
+          left: kundeX - 40,
+          top: y - 120,
+          width: 280,
+          textAlign: 'center',
+          opacity: kundeEin,
+          transform: `translateY(${(1 - kundeEin) * 24}px)`,
+        }}
+      >
+        <div
+          style={{
+            margin: '0 auto',
+            width: 96,
+            height: 96,
+            borderRadius: 48,
+            border: `3px solid ${mitAlpha(akzent, 0.55)}`,
+            background: 'rgba(243,241,236,0.06)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontFamily: LONG_DISPLAY,
+            fontWeight: 800,
+            fontSize: 36,
+            color: LONG_TEXT,
+          }}
+        >
+          $
+        </div>
+        <div style={{ marginTop: 18, fontFamily: LONG_SANS, fontWeight: 700, fontSize: 32, color: LONG_TEXT }}>Customer</div>
+        <div style={{ marginTop: 6, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 1, color: LONG_MUTED }}>PAYS</div>
+      </div>
+
+      <div
+        style={{
+          position: 'absolute',
+          left: logoX - 140,
+          top: y - 140,
+          width: 280,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          opacity: logoEin,
+          transform: `scale(${0.92 + 0.08 * logoEin})`,
+        }}
+      >
+        <Logo url={p.logoUrl} groesse={120} ticker={p.ticker} />
+        <div style={{ marginTop: 16, fontFamily: LONG_SERIF, fontSize: 36, color: LONG_TEXT, textAlign: 'center', lineHeight: 1.1 }}>
+          {p.firmenname}
         </div>
       </div>
-      {seg.length ? (
-        <div style={{ display: 'flex', gap: 28, marginTop: business ? 64 : 90 }}>
-          {seg.map((s, k) => (
-            <div key={s.name} style={{ flex: 1, borderTop: `3px solid ${k === 0 ? p.varianten.akzent : LONG_LINIE}`, paddingTop: 22, opacity: ein(frame, 24 + k * 8, 14) }}>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 64, color: LONG_TEXT }}>{pct(s.anteilPct)}</div>
-              <div style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 28, color: LONG_MUTED, marginTop: 6 }}>{s.name}</div>
-              {glossAusSkript(sp, s.name) ? (
-                <div style={{ fontFamily: LONG_SERIF_KURSIV, fontSize: 22, color: LONG_MUTED, marginTop: 8, lineHeight: 1.3 }}>{glossAusSkript(sp, s.name)}</div>
-              ) : null}
-            </div>
-          ))}
+
+      <div
+        style={{
+          position: 'absolute',
+          left: produktX - 160,
+          top: y - 130,
+          width: 340,
+          opacity: produktEin,
+          transform: `translateX(${(1 - produktEin) * 36}px)`,
+        }}
+      >
+        <div
+          style={{
+            padding: '28px 30px',
+            borderRadius: 24,
+            background: LONG_PANEL,
+            border: `1px solid ${mitAlpha(akzent, 0.4)}`,
+          }}
+        >
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>FOR</div>
+          <div style={{ marginTop: 10, fontFamily: LONG_SERIF, fontSize: 34, lineHeight: 1.25, color: LONG_TEXT }}>{produkt}</div>
         </div>
-      ) : null}
+      </div>
     </AbsoluteFill>
   )
 }
@@ -567,7 +678,7 @@ export function LongMoat(sp: SzeneProps) {
       ) : szene === 'moat_segmente' ? (
         <Segmente sp={sp} lauf={gezeigt} />
       ) : (
-        <Geschaeft sp={sp} />
+        <Geschaeft sp={sp} lauf={gezeigt} />
       )}
     </Sequence>
   )

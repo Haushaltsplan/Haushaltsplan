@@ -3,17 +3,15 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { HOOK_KATALOG } from '@/lib/youtube/longform/longform-abwechslung'
 import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { rendereAktienAnalyseImBrowser } from '@/lib/youtube/longform/longform-render-web'
 import {
-  LONGFORM_ABSCHNITTE,
+  LONGFORM_AKTIVE_ABSCHNITTE,
   LONGFORM_ABSCHNITT_TITEL,
   type LongformAbschnitt,
   type LongformAbschnittId,
   type LongformFakt,
-  type LongformHookVorschlag,
   type LongformProjekt,
   type LongformProjektKurz,
   type LongformProjektZustand,
@@ -26,15 +24,14 @@ import { HalterLogos, LongformSatzEditor, StimmRegler } from './longform-satz.cl
 
 const LongformVorschau = dynamic(() => import('./longform-vorschau.client'), { ssr: false })
 
-type Schritt = 'start' | 'fakten' | 'hooks' | 'skript' | 'stimme' | 'vorschau'
+type Schritt = 'start' | 'fakten' | 'skript' | 'stimme' | 'vorschau'
 
 const SCHRITTE: { id: Schritt; label: string }[] = [
   { id: 'start', label: '1 · Export' },
   { id: 'fakten', label: '2 · Fakten' },
-  { id: 'hooks', label: '3 · Hook' },
-  { id: 'skript', label: '4 · Skript' },
-  { id: 'stimme', label: '5 · Stimme' },
-  { id: 'vorschau', label: '6 · Video' },
+  { id: 'skript', label: '3 · Skript' },
+  { id: 'stimme', label: '4 · Stimme' },
+  { id: 'vorschau', label: '5 · Video' },
 ]
 
 const SCHLUSS_SZENEN = new Set(['abo_karte', 'disclaimer', 'schluss'])
@@ -86,7 +83,7 @@ function filmStartFuerKapitel(zustand: LongformProjektZustand, abschnittId: Long
   const skript = zustand.skript
   if (!skript) return null
   let frames = 0
-  for (const id of LONGFORM_ABSCHNITTE) {
+  for (const id of LONGFORM_AKTIVE_ABSCHNITTE) {
     if (id === abschnittId) return frames
     const datei = zustand.kapitelDateien?.[id]
     if (datei?.dauerMs) {
@@ -105,7 +102,7 @@ function filmStartFuerKapitel(zustand: LongformProjektZustand, abschnittId: Long
 function kapitelStimmenFertig(zustand: LongformProjektZustand): boolean {
   const skript = zustand.skript
   if (!skript) return false
-  return LONGFORM_ABSCHNITTE.every((id) => {
+  return LONGFORM_AKTIVE_ABSCHNITTE.every((id) => {
     const abschnitt = skript.abschnitte.find((a) => a.id === id)
     return !!abschnitt?.saetze.length && abschnitt.saetze.every((s) => zustand.stimme.saetze[s.id]?.aktiv)
   })
@@ -163,7 +160,7 @@ export function LongformStudio() {
     void lfApi('/api/youtube/longform', { method: 'PATCH', json: { id, zustand: neu } }).catch(() => undefined)
   }, [projekt])
   const naechstesKapitel: LongformAbschnittId | null = z
-    ? (LONGFORM_ABSCHNITTE.find((id) => !(z.freigegeben ?? []).includes(id)) ?? null)
+    ? (LONGFORM_AKTIVE_ABSCHNITTE.find((id) => !(z.freigegeben ?? []).includes(id)) ?? null)
     : null
   const alleFrei = z != null && naechstesKapitel == null
   const sichtZustand = useMemo(() => {
@@ -251,7 +248,7 @@ export function LongformStudio() {
       setProjekt(r.projekt)
       setThema(r.projekt.zustand.thema)
       setDirty(false)
-      setSchritt(r.projekt.zustand.skript ? 'skript' : r.projekt.zustand.hooks?.length ? 'hooks' : 'fakten')
+      setSchritt(r.projekt.zustand.skript?.leitfrage ? 'skript' : 'fakten')
     })
 
   const anlegen = () =>
@@ -307,15 +304,16 @@ export function LongformStudio() {
     })
   }
 
-  const hooksErzeugen = () =>
-    aktion('hooks', async () => {
+  const leitfrageErzeugen = () =>
+    aktion('leitfrage', async () => {
       await speichereLokal()
       const r = await lfApi<ZustandAntwort>('/api/youtube/longform/skript', {
-        json: { id: projekt!.id, aktion: 'hooks', thema, hookHinweis: z!.hookHinweis ?? '', denkstufe: z!.denkstufe },
+        json: { id: projekt!.id, aktion: 'leitfrage', thema, hookHinweis: z!.hookHinweis ?? '', denkstufe: z!.denkstufe },
       })
       setProjekt({ ...projekt!, zustand: r.zustand })
       setDirty(false)
-      setSchritt('hooks')
+      setSchritt('skript')
+      toast.success('Leitfrage gesetzt. Als Nächstes das Chart-Kapitel schreiben.')
     })
 
   const brollLaden = async (projektId: string) => {
@@ -332,28 +330,6 @@ export function LongformStudio() {
       if (!projekt) return
       const n = await brollLaden(projekt.id)
       toast.success(n ? `${n} B-Roll-Bilder geladen.` : 'Keine offenen B-Roll-Sätze.')
-    })
-
-  const skriptErzeugen = (hookIndex: number) =>
-    aktion('skript', async () => {
-      await speichereLokal()
-      const r = await lfApi<ZustandAntwort>('/api/youtube/longform/skript', {
-        json: { id: projekt!.id, aktion: 'skript', hookIndex, thema, hookHinweis: z!.hookHinweis ?? '', denkstufe: z!.denkstufe },
-      })
-      setProjekt({ ...projekt!, zustand: r.zustand })
-      setDirty(false)
-      setSchritt('skript')
-      toast.success('Skript fertig — optionale B-Roll-Vorschläge…')
-      try {
-        const n = await brollLaden(projekt!.id)
-        toast.success(
-          n
-            ? `${n} Vorschläge vorbelegt — Bildbrief prüfen und bei Bedarf am Satz hochladen.`
-            : 'Skript ok — Bildbriefe am Satz prüfen / hochladen.',
-        )
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : 'B-Roll-Vorschläge fehlgeschlagen — am Satz hochladen.')
-      }
     })
 
   const abschnittUmschreiben = (abschnittId: string) =>
@@ -624,10 +600,10 @@ export function LongformStudio() {
   /** Fertige Kapitel bis einschließlich `bis` ausblenden, damit das nächste direkt dran ist. */
   const ueberspringe = (bis: LongformAbschnittId) => {
     if (!projekt || !z?.skript) return
-    const ende = LONGFORM_ABSCHNITTE.indexOf(bis)
+    const ende = LONGFORM_AKTIVE_ABSCHNITTE.indexOf(bis)
     const ids: LongformAbschnittId[] = []
     for (let i = 0; i <= ende; i++) {
-      const id = LONGFORM_ABSCHNITTE[i]!
+      const id = LONGFORM_AKTIVE_ABSCHNITTE[i]!
       const hat = z.skript.abschnitte.some((a) => a.id === id && a.saetze.length > 0)
       if (!hat) return
       ids.push(id)
@@ -666,7 +642,7 @@ export function LongformStudio() {
           </div>
           <div className="space-y-3 px-4 py-3 sm:px-5 sm:py-4">
             <p className="text-sm text-[var(--app-text-muted)]">
-              Testausbau: Hook, 10.000-$-Chart und Burggraben (~3–4 Min). Die restlichen Abschnitte folgen später, die Architektur ist schon dafür ausgelegt.
+              Einstieg ist der 10-Jahres-Chart (~90 Sek.). Danach Geschäft (gezeichnet), Burggraben und die weiteren Kapitel.
             </p>
             <textarea
               value={rohText}
@@ -776,9 +752,9 @@ export function LongformStudio() {
               Freigabe zurück
             </button>
           ) : null}
-          {LONGFORM_ABSCHNITTE.flatMap((id, index) => {
+          {LONGFORM_AKTIVE_ABSCHNITTE.flatMap((id, index) => {
             if ((z.freigegeben ?? []).includes(id)) return []
-            const erreichbar = LONGFORM_ABSCHNITTE.slice(0, index + 1).every((vorher) =>
+            const erreichbar = LONGFORM_AKTIVE_ABSCHNITTE.slice(0, index + 1).every((vorher) =>
               z.skript?.abschnitte.some((a) => a.id === vorher && a.saetze.length > 0),
             )
             if (!erreichbar) return []
@@ -817,8 +793,8 @@ export function LongformStudio() {
         <section className="app-section-shell">
           <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
             <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Faktenblatt</h2>
-            <button type="button" className={LF_KNOPF_PRIMAER} disabled={laeuft != null} onClick={() => void hooksErzeugen()}>
-              {laeuft === 'hooks' ? 'Schreibt Hooks…' : '3 Hooks erzeugen'}
+            <button type="button" className={LF_KNOPF_PRIMAER} disabled={laeuft != null} onClick={() => void leitfrageErzeugen()}>
+              {laeuft === 'leitfrage' ? 'Schreibt Leitfrage…' : 'Leitfrage erzeugen → Skript'}
             </button>
           </div>
           <div className="space-y-4 px-4 py-3 sm:px-5 sm:py-4">
@@ -903,31 +879,6 @@ export function LongformStudio() {
                 setDirty(true)
               }}
             />
-          </div>
-        </section>
-      ) : null}
-
-      {projekt && z && schritt === 'hooks' ? (
-        <section className="app-section-shell">
-          <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Hook wählen</h2>
-            <button type="button" className={LF_KNOPF} disabled={laeuft != null} onClick={() => void hooksErzeugen()}>
-              {laeuft === 'hooks' ? 'Neu…' : 'Neu erzeugen'}
-            </button>
-          </div>
-          <div className="space-y-3 px-4 py-3 sm:px-5 sm:py-4">
-            <HookHinweisFeld
-              wert={z.hookHinweis ?? ''}
-              onChange={(hookHinweis) => {
-                setProjekt({ ...projekt, zustand: { ...z, hookHinweis } })
-                setDirty(true)
-              }}
-            />
-            {!z.hooks?.length ? (
-              <p className="text-sm text-[var(--app-text-muted)]">Noch keine Hooks. Zurück zu Fakten und erzeugen.</p>
-            ) : (
-              z.hooks.map((h, i) => <HookKarte key={i} hook={h} index={i} gewaehlt={z.gewaehlterHook === i} busy={laeuft != null} onWaehlen={() => void skriptErzeugen(i)} />)
-            )}
           </div>
         </section>
       ) : null}
@@ -1100,7 +1051,7 @@ export function LongformStudio() {
               }}
             />
             <div className="space-y-2">
-              {LONGFORM_ABSCHNITTE.map((id) => {
+              {LONGFORM_AKTIVE_ABSCHNITTE.map((id) => {
                 const abschnitt = z.skript?.abschnitte.find((a) => a.id === id)
                 const stimmeDa = !!abschnitt?.saetze.length && abschnitt.saetze.every((s) => z.stimme.saetze[s.id]?.aktiv)
                 const datei = z.kapitelDateien?.[id]
@@ -1161,13 +1112,13 @@ export function LongformStudio() {
 function HookHinweisFeld({ wert, onChange }: { wert: string; onChange: (wert: string) => void }) {
   return (
     <label className="block text-sm text-[var(--app-text-muted)]">
-      So soll der Hook sein
+      Winkel für die Leitfrage (optional)
       <textarea
         value={wert}
         onChange={(e) => onChange(e.target.value.slice(0, 2000))}
         rows={3}
         maxLength={2000}
-        placeholder="z. B. kalt mit der Rendite starten, keine Frage, maximal drei Sätze, Micron gegen den Speicherzyklus."
+        placeholder="z. B. Fokus auf Preismacht und ob der AI-Boom schon eingepreist ist."
         className={`${LF_FELD} mt-1`}
       />
     </label>
@@ -1179,39 +1130,6 @@ function Meta({ label, wert }: { label: string; wert: string }) {
     <div className="rounded-lg border border-[var(--app-border)] px-3 py-2">
       <div className="text-[10px] uppercase tracking-wide text-[var(--app-text-muted)]">{label}</div>
       <div className="text-sm text-[var(--app-text)]">{wert}</div>
-    </div>
-  )
-}
-
-function HookKarte({
-  hook,
-  index,
-  gewaehlt,
-  busy,
-  onWaehlen,
-}: {
-  hook: LongformHookVorschlag
-  index: number
-  gewaehlt: boolean
-  busy: boolean
-  onWaehlen: () => void
-}) {
-  return (
-    <div className={`rounded-xl border p-4 ${gewaehlt ? 'border-red-500/60 bg-red-500/5' : 'border-[var(--app-border)]'}`}>
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="rounded-md bg-[var(--app-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--app-text)]">{hook.typ}</span>
-        <span className="text-xs text-[var(--app-text-muted)]">{HOOK_KATALOG[hook.typ]}</span>
-      </div>
-      <p className="mb-2 text-sm font-medium text-[var(--app-text)]">{hook.leitfrage}</p>
-      <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm text-[var(--app-text-muted)]">
-        {hook.saetze.map((s, i) => (
-          <li key={i}>{s.text}</li>
-        ))}
-      </ol>
-      <p className="mb-3 text-xs text-[var(--app-text-muted)]">{hook.begruendung}</p>
-      <button type="button" className={LF_KNOPF_PRIMAER} disabled={busy} onClick={onWaehlen}>
-        {busy ? 'Schreibt Skript…' : `Hook ${index + 1} wählen & Skript schreiben`}
-      </button>
     </div>
   )
 }

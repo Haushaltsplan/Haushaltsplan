@@ -10,9 +10,9 @@ Englische Long-Form-Aktienanalysen (~15 Min, 16:9) im YouTube-Tab **Aktienanalys
 Eingabe: Fundamentaldaten-Export-JSON + optionale PDFs/Bilder + Thema-Text.
 Ausgabe: faktengeprüftes Skript, satzweise ElevenLabs-Stimme, Remotion-Video.
 
-## Testausbau (aktuell)
-Nur Abschnitte `hook` · `chart10k` · `burggraben` (`LONGFORM_AKTIVE_ABSCHNITTE`).
-Composition: `AktienAnalyse` in `remotion/Root.tsx`.
+## Einstieg (aktuell)
+Kein Foto-Hook. Film startet mit `chart10k` (~90 Sek.). Kapitel `geschaeft` zeichnet Remotion (Geldfluss + Segmente), keine KI-Bilder.
+`LONGFORM_AKTIVE_ABSCHNITTE` = alle außer `hook`. Composition: `AktienAnalyse` in `remotion/Root.tsx`.
 
 ## Gemini-Keys — nicht vermischen
 

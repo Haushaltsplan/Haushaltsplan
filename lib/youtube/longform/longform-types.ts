@@ -17,8 +17,8 @@ export const LONGFORM_ABSCHNITTE = [
 ] as const
 export type LongformAbschnittId = (typeof LONGFORM_ABSCHNITTE)[number]
 
-/** Alle Kapitel. Das Studio schreibt und zeigt sie einzeln. */
-export const LONGFORM_AKTIVE_ABSCHNITTE: LongformAbschnittId[] = [...LONGFORM_ABSCHNITTE]
+/** Kapitel im Studio und im Film. Der Foto-Hook entfällt; Leitfrage bleibt unsichtbar fürs Fazit. */
+export const LONGFORM_AKTIVE_ABSCHNITTE: LongformAbschnittId[] = LONGFORM_ABSCHNITTE.filter((id) => id !== 'hook')
 
 export const LONGFORM_ABSCHNITT_TITEL: Record<LongformAbschnittId, string> = {
   hook: 'Hook',
