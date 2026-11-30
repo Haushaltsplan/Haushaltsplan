@@ -83,7 +83,15 @@ export async function POST(req: Request) {
             abschnitte: (z.skript?.abschnitte ?? []).filter((a) => a.id !== 'hook'),
             kernphrasen: z.skript?.kernphrasen ?? [],
           }
-          z = aufraeumen({ ...z, hooks: [hook], gewaehlterHook: 0, skript })
+          z = aufraeumen({
+            ...z,
+            hooks: [hook],
+            gewaehlterHook: 0,
+            skript,
+            aktivesKapitel: z.aktivesKapitel && (LONGFORM_AKTIVE_ABSCHNITTE as readonly string[]).includes(z.aktivesKapitel)
+              ? z.aktivesKapitel
+              : LONGFORM_AKTIVE_ABSCHNITTE[0] ?? null,
+          })
           break
         }
         case 'chart10k-neu': {

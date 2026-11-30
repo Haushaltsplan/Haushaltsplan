@@ -159,17 +159,21 @@ export function LongformStudio() {
     setDirty(false)
     void lfApi('/api/youtube/longform', { method: 'PATCH', json: { id, zustand: neu } }).catch(() => undefined)
   }, [projekt])
-  const naechstesKapitel: LongformAbschnittId | null = z
-    ? (LONGFORM_AKTIVE_ABSCHNITTE.find((id) => !(z.freigegeben ?? []).includes(id)) ?? null)
-    : null
-  const alleFrei = z != null && naechstesKapitel == null
+  const aktivesKapitel: LongformAbschnittId | null = (() => {
+    if (!z) return null
+    const gewaehlt = z.aktivesKapitel
+    if (gewaehlt && (LONGFORM_AKTIVE_ABSCHNITTE as readonly string[]).includes(gewaehlt)) return gewaehlt
+    return LONGFORM_AKTIVE_ABSCHNITTE.find((id) => !(z.freigegeben ?? []).includes(id)) ?? LONGFORM_AKTIVE_ABSCHNITTE[0] ?? null
+  })()
+  const alleFrei =
+    z != null && LONGFORM_AKTIVE_ABSCHNITTE.every((id) => (z.freigegeben ?? []).includes(id))
   const sichtZustand = useMemo(() => {
-    if (!z?.skript || alleFrei || !naechstesKapitel) return z
+    if (!z?.skript || !aktivesKapitel) return z
     return {
       ...z,
-      skript: { ...z.skript, abschnitte: z.skript.abschnitte.filter((a) => a.id === naechstesKapitel) },
+      skript: { ...z.skript, abschnitte: z.skript.abschnitte.filter((a) => a.id === aktivesKapitel) },
     }
-  }, [z, alleFrei, naechstesKapitel])
+  }, [z, aktivesKapitel])
 
   const ladeListe = useCallback(async () => {
     try {
@@ -521,14 +525,14 @@ export function LongformStudio() {
     })
 
   const vorschauProps = useMemo(() => {
-    if (!z?.skript || !naechstesKapitel) return null
-    const abschnitt = z.skript.abschnitte.find((a) => a.id === naechstesKapitel)
+    if (!z?.skript || !aktivesKapitel) return null
+    const abschnitt = z.skript.abschnitte.find((a) => a.id === aktivesKapitel)
     if (!abschnitt?.saetze.length) return null
     const props = baueAnalyseProps({ ...z, skript: { ...z.skript, abschnitte: [abschnitt] } }, katalog)
     if (!props) return null
-    const start = filmStartFuerKapitel(z, naechstesKapitel, katalog)
+    const start = filmStartFuerKapitel(z, aktivesKapitel, katalog)
     return { ...props, filmStartFrame: start ?? -1 }
-  }, [z, naechstesKapitel, katalog])
+  }, [z, aktivesKapitel, katalog])
 
   const chart10kNeu = () => {
     if (!projekt) return
@@ -544,18 +548,6 @@ export function LongformStudio() {
     })
   }
 
-  const kapitelSchreiben = () =>
-    aktion('kapitel', async () => {
-      if (!projekt || !naechstesKapitel) return
-      await speichereLokal()
-      const r = await lfApi<ZustandAntwort>('/api/youtube/longform/skript', {
-        json: { id: projekt.id, aktion: 'kapitel', abschnittId: naechstesKapitel, denkstufe: z?.denkstufe },
-      })
-      setProjekt({ ...projekt, zustand: r.zustand })
-      setDirty(false)
-      toast.success('Kapitel geschrieben.')
-    })
-
   const speichereZustand = (zustand: LongformProjektZustand) =>
     aktion('speichern', async () => {
       if (!projekt) return
@@ -564,18 +556,37 @@ export function LongformStudio() {
       setDirty(false)
     })
 
+  const waehleKapitel = (id: LongformAbschnittId) => {
+    if (!projekt || !z) return
+    void speichereZustand({ ...z, aktivesKapitel: id })
+  }
+
+  const kapitelSchreiben = () =>
+    aktion('kapitel', async () => {
+      if (!projekt || !aktivesKapitel) return
+      await speichereLokal()
+      const r = await lfApi<ZustandAntwort>('/api/youtube/longform/skript', {
+        json: { id: projekt.id, aktion: 'kapitel', abschnittId: aktivesKapitel, denkstufe: z?.denkstufe },
+      })
+      setProjekt({ ...projekt, zustand: { ...r.zustand, aktivesKapitel } })
+      setDirty(false)
+      toast.success('Kapitel geschrieben.')
+    })
+
   const gibFrei = () => {
-    if (!projekt || !z || !naechstesKapitel) return
-    const da = z.skript?.abschnitte.some((a) => a.id === naechstesKapitel && a.saetze.length)
+    if (!projekt || !z || !aktivesKapitel) return
+    const da = z.skript?.abschnitte.some((a) => a.id === aktivesKapitel && a.saetze.length)
     if (!da) return
-    void speichereZustand({ ...z, freigegeben: [...(z.freigegeben ?? []), naechstesKapitel] })
+    const frei = new Set(z.freigegeben ?? [])
+    frei.add(aktivesKapitel)
+    void speichereZustand({ ...z, freigegeben: [...frei], aktivesKapitel })
   }
 
   const verwerfeSkript = () => {
-    if (!projekt || !z?.skript || !naechstesKapitel) return
-    const abschnitt = z.skript.abschnitte.find((a) => a.id === naechstesKapitel)
+    if (!projekt || !z?.skript || !aktivesKapitel) return
+    const abschnitt = z.skript.abschnitte.find((a) => a.id === aktivesKapitel)
     if (!abschnitt?.saetze.length) return
-    const titel = LONGFORM_ABSCHNITT_TITEL[naechstesKapitel]
+    const titel = LONGFORM_ABSCHNITT_TITEL[aktivesKapitel]
     if (!window.confirm(`Das Skript von „${titel}“ wird gelöscht. Die anderen Kapitel bleiben. Danach kannst du es neu schreiben lassen.`)) return
     const weg = new Set(abschnitt.saetze.map((s) => s.id))
     const saetze = { ...z.stimme.saetze }
@@ -584,31 +595,25 @@ export function LongformStudio() {
       delete saetze[id]
       delete bilder[id]
     }
+    const frei = (z.freigegeben ?? []).filter((id) => id !== aktivesKapitel)
     void speichereZustand({
       ...z,
-      skript: { ...z.skript, abschnitte: z.skript.abschnitte.filter((a) => a.id !== naechstesKapitel) },
+      freigegeben: frei,
+      aktivesKapitel,
+      skript: { ...z.skript, abschnitte: z.skript.abschnitte.filter((a) => a.id !== aktivesKapitel) },
       stimme: { ...z.stimme, saetze },
       bilder,
     })
   }
 
   const nimmZurueck = () => {
-    if (!projekt || !z || !(z.freigegeben ?? []).length) return
-    void speichereZustand({ ...z, freigegeben: (z.freigegeben ?? []).slice(0, -1) })
-  }
-
-  /** Fertige Kapitel bis einschließlich `bis` ausblenden, damit das nächste direkt dran ist. */
-  const ueberspringe = (bis: LongformAbschnittId) => {
-    if (!projekt || !z?.skript) return
-    const ende = LONGFORM_AKTIVE_ABSCHNITTE.indexOf(bis)
-    const ids: LongformAbschnittId[] = []
-    for (let i = 0; i <= ende; i++) {
-      const id = LONGFORM_AKTIVE_ABSCHNITTE[i]!
-      const hat = z.skript.abschnitte.some((a) => a.id === id && a.saetze.length > 0)
-      if (!hat) return
-      ids.push(id)
-    }
-    void speichereZustand({ ...z, freigegeben: ids })
+    if (!projekt || !z || !aktivesKapitel) return
+    if (!(z.freigegeben ?? []).includes(aktivesKapitel)) return
+    void speichereZustand({
+      ...z,
+      freigegeben: (z.freigegeben ?? []).filter((id) => id !== aktivesKapitel),
+      aktivesKapitel,
+    })
   }
 
   const satzAnzahl = z?.skript?.abschnitte.reduce((n, a) => n + a.saetze.length, 0) ?? 0
@@ -722,9 +727,34 @@ export function LongformStudio() {
               }}
             />
           </label>
-          <span className="text-[var(--app-text-muted)]">
-            {alleFrei ? 'Alle Kapitel frei' : `Kapitel: ${naechstesKapitel ? LONGFORM_ABSCHNITT_TITEL[naechstesKapitel] : ''}`}
-          </span>
+          <span className="text-[var(--app-text-muted)]">{alleFrei ? 'Alle Kapitel frei' : 'Kapitelwahl frei'}</span>
+          <div className="flex flex-wrap gap-1.5">
+            {LONGFORM_AKTIVE_ABSCHNITTE.map((id) => {
+              const hat = z.skript?.abschnitte.some((a) => a.id === id && a.saetze.length > 0)
+              const frei = (z.freigegeben ?? []).includes(id)
+              const dran = id === aktivesKapitel
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={laeuft != null}
+                  onClick={() => waehleKapitel(id)}
+                  title={frei ? 'freigegeben' : hat ? 'Skript da' : 'noch offen'}
+                  className={`rounded-lg px-2.5 py-1 text-xs ${
+                    dran
+                      ? 'bg-red-600 text-white'
+                      : frei
+                        ? 'border border-emerald-600/50 bg-emerald-500/10 text-emerald-200'
+                        : hat
+                          ? 'border border-[var(--app-border)] bg-[var(--app-surface-muted)] text-[var(--app-text)]'
+                          : 'border border-dashed border-[var(--app-border)] text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  {LONGFORM_ABSCHNITT_TITEL[id]}
+                </button>
+              )
+            })}
+          </div>
           <button
             type="button"
             className={LF_KNOPF_PRIMAER}
@@ -733,37 +763,26 @@ export function LongformStudio() {
           >
             {laeuft === 'film' ? `Ganzes Video… ${renderProzent ?? 0}%` : 'Ganzes Video laden'}
           </button>
-          {naechstesKapitel && !z.skript?.abschnitte.some((a) => a.id === naechstesKapitel && a.saetze.length) ? (
+          {aktivesKapitel && !z.skript?.abschnitte.some((a) => a.id === aktivesKapitel && a.saetze.length) ? (
             <button type="button" className={LF_KNOPF_PRIMAER} disabled={laeuft != null || z.gewaehlterHook == null} onClick={() => void kapitelSchreiben()}>
-              {laeuft === 'kapitel' ? 'Schreibt…' : 'Kapitel schreiben'}
+              {laeuft === 'kapitel' ? 'Schreibt…' : `${LONGFORM_ABSCHNITT_TITEL[aktivesKapitel]} schreiben`}
             </button>
-          ) : naechstesKapitel ? (
+          ) : aktivesKapitel ? (
             <>
-              <button type="button" className={LF_KNOPF_PRIMAER} disabled={laeuft != null} onClick={gibFrei}>
-                Kapitel freigeben
-              </button>
+              {(z.freigegeben ?? []).includes(aktivesKapitel) ? (
+                <button type="button" className={LF_KNOPF} disabled={laeuft != null} onClick={nimmZurueck}>
+                  Freigabe zurück
+                </button>
+              ) : (
+                <button type="button" className={LF_KNOPF_PRIMAER} disabled={laeuft != null} onClick={gibFrei}>
+                  Kapitel freigeben
+                </button>
+              )}
               <button type="button" className={LF_KNOPF} disabled={laeuft != null} onClick={verwerfeSkript}>
                 Skript entfernen
               </button>
             </>
           ) : null}
-          {(z.freigegeben ?? []).length ? (
-            <button type="button" className={LF_KNOPF} disabled={laeuft != null} onClick={nimmZurueck}>
-              Freigabe zurück
-            </button>
-          ) : null}
-          {LONGFORM_AKTIVE_ABSCHNITTE.flatMap((id, index) => {
-            if ((z.freigegeben ?? []).includes(id)) return []
-            const erreichbar = LONGFORM_AKTIVE_ABSCHNITTE.slice(0, index + 1).every((vorher) =>
-              z.skript?.abschnitte.some((a) => a.id === vorher && a.saetze.length > 0),
-            )
-            if (!erreichbar) return []
-            return [
-              <button key={id} type="button" className={LF_KNOPF} disabled={laeuft != null} onClick={() => ueberspringe(id)}>
-                {LONGFORM_ABSCHNITT_TITEL[id]} überspringen
-              </button>,
-            ]
-          })}
           <label className="ml-auto flex items-center gap-2 text-[var(--app-text-muted)]">
             Denkstufe
             <select
@@ -901,9 +920,9 @@ export function LongformStudio() {
             </button>
           </div>
           <div className="space-y-6 px-4 py-3 sm:px-5 sm:py-4">
-            {naechstesKapitel && !(sichtZustand?.skript?.abschnitte.length) ? (
+            {aktivesKapitel && !(sichtZustand?.skript?.abschnitte.length) ? (
               <p className="text-sm text-[var(--app-text-muted)]">
-                Für {LONGFORM_ABSCHNITT_TITEL[naechstesKapitel]} liegt kein Skript. Oben auf Kapitel schreiben.
+                Für {LONGFORM_ABSCHNITT_TITEL[aktivesKapitel]} liegt kein Skript. Oben „{LONGFORM_ABSCHNITT_TITEL[aktivesKapitel]} schreiben“ — oder ein anderes Kapitel wählen.
               </p>
             ) : null}
             {(sichtZustand?.skript?.abschnitte ?? []).map((a) => (
@@ -1055,16 +1074,23 @@ export function LongformStudio() {
                 const abschnitt = z.skript?.abschnitte.find((a) => a.id === id)
                 const stimmeDa = !!abschnitt?.saetze.length && abschnitt.saetze.every((s) => z.stimme.saetze[s.id]?.aktiv)
                 const datei = z.kapitelDateien?.[id]
-                const dran = id === naechstesKapitel
+                const dran = id === aktivesKapitel
+                const frei = (z.freigegeben ?? []).includes(id)
                 return (
                   <div
                     key={id}
                     className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 ${dran ? 'border-red-600' : 'border-[var(--app-border)]'}`}
                   >
-                    <div className="min-w-40 text-sm text-[var(--app-text)]">
+                    <button
+                      type="button"
+                      className="min-w-40 text-left text-sm text-[var(--app-text)]"
+                      disabled={laeuft != null}
+                      onClick={() => waehleKapitel(id)}
+                    >
                       {LONGFORM_ABSCHNITT_TITEL[id]}
                       {dran ? <span className="ml-2 text-xs text-red-400">dran</span> : null}
-                    </div>
+                      {frei ? <span className="ml-2 text-xs text-emerald-400">frei</span> : null}
+                    </button>
                     <div className="text-xs text-[var(--app-text-muted)]">
                       {datei ? `hochgeladen · ${formatDauer(datei.dauerMs)}` : stimmeDa ? 'bereit zum Laden' : 'noch keine Stimme'}
                     </div>

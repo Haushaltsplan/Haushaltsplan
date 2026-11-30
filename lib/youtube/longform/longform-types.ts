@@ -393,8 +393,10 @@ export type LongformProjektZustand = {
   investiert: boolean | null
   /** Nachgereichte Konkurrenten-Logos. Schlüssel ist der Firmenname in Kleinbuchstaben. */
   konkurrentLogos?: Record<string, { name: string; pfad: string; url?: string }>
-  /** Kapitel, die geprüft und freigegeben sind, in fester Reihenfolge. */
+  /** Kapitel, die geprüft und freigegeben sind (Reihenfolge egal). */
   freigegeben?: LongformAbschnittId[]
+  /** Welches Kapitel gerade bearbeitet wird. Beliebige Reihenfolge. */
+  aktivesKapitel?: LongformAbschnittId | null
   /** Fertige Kapitel-MP4s. Der Schlussfilm setzt nur diese Dateien aneinander. */
   kapitelDateien?: Partial<Record<LongformAbschnittId, LongformKapitelDatei>>
 }
