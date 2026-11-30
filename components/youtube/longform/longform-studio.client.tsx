@@ -783,6 +783,22 @@ export function LongformStudio() {
               </button>
             </>
           ) : null}
+          <label className="flex items-center gap-2 text-[var(--app-text-muted)]">
+            Export
+            <select
+              value={z.wiedergabeTempo === 1.1 ? '1.1' : '1'}
+              onChange={(e) => {
+                const wiedergabeTempo = e.target.value === '1.1' ? (1.1 as const) : (1 as const)
+                setProjekt({ ...projekt, zustand: { ...z, wiedergabeTempo } })
+                setDirty(true)
+              }}
+              className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[var(--app-text)]"
+              title="Nur beim Rendern. Takes bleiben bei 1,0."
+            >
+              <option value="1">1,0×</option>
+              <option value="1.1">1,1×</option>
+            </select>
+          </label>
           <label className="ml-auto flex items-center gap-2 text-[var(--app-text-muted)]">
             Denkstufe
             <select

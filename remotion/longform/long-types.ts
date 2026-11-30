@@ -64,6 +64,8 @@ export type AktienAnalyseProps = {
    * null = die Sätze sind schon der ganze Film. −1 = Position unbekannt, keine Abo-Karte.
    */
   filmStartFrame?: number | null
+  /** 1 = normal, 1.1 = Export etwas knapper (Timeline + Audio). */
+  wiedergabeTempo?: 1 | 1.1
 }
 
 export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
@@ -111,4 +113,5 @@ export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
   investiert: null,
   hookKarten: [],
   hookBasis: { marketCap: null, wkn: null, isin: null },
+  wiedergabeTempo: 1,
 }

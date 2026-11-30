@@ -397,6 +397,8 @@ export type LongformProjektZustand = {
   freigegeben?: LongformAbschnittId[]
   /** Welches Kapitel gerade bearbeitet wird. Beliebige Reihenfolge. */
   aktivesKapitel?: LongformAbschnittId | null
+  /** Export-Tempo: 1 = normal, 1.1 = etwas knapper (Stimme+Bild). Takes bleiben 1.0. */
+  wiedergabeTempo?: 1 | 1.1
   /** Fertige Kapitel-MP4s. Der Schlussfilm setzt nur diese Dateien aneinander. */
   kapitelDateien?: Partial<Record<LongformAbschnittId, LongformKapitelDatei>>
 }

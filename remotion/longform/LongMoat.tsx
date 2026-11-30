@@ -84,26 +84,43 @@ function Ueberschrift({ titel, unter, frame }: { titel: string; unter?: string |
   )
 }
 
-/** Kurzer Produkt-Hinweis aus Geschäftsmodell oder gesprochenem Satz — keine KI-Bilder. */
-function produktKurz(sp: SzeneProps, satzIndex: number): string {
+/** Kundenrolle aus dem gesprochenen Satz — kurz, englisch, kein Generic-„Customer“. */
+function kundenRolle(sp: SzeneProps, satzIndex: number): string {
+  const text = sp.p.saetze[satzIndex]?.text ?? ''
+  const m =
+    text.match(/\b((?:asset|fund|portfolio|index|bank|banks|insurer|insurers|retail|institutional|corporate|enterprise|hospital|hospitals|investor|investors|client|clients|licensee|licensees|subscriber|subscribers|trader|traders|manufacturer|manufacturers|oem|oems)[^.]{0,48})/i) ??
+    text.match(/\b([A-Z][a-z]+(?:\s+[a-z]+){0,3})\s+(?:pay|pays|buy|buys|license|licenses|use|uses)\b/)
+  if (m?.[1]) {
+    const r = m[1].replace(/\s+/g, ' ').trim()
+    return r.length > 42 ? `${r.slice(0, 39).trim()}…` : r
+  }
+  if (sp.p.branche) return sp.p.branche.split('·')[0]?.trim() || 'Who pays'
+  return 'Who pays'
+}
+
+/** Produktchips = Top-Segmente aus JSON, nicht der IR-Absatz. */
+function produktChips(sp: SzeneProps): string[] {
+  const segs = sp.p.segmente?.eintraege ?? []
+  if (segs.length) {
+    return segs
+      .filter((e) => e.name.toLowerCase() !== 'other')
+      .slice(0, 4)
+      .map((e) => e.name)
+  }
   const en = englischOderLeer(sp.p.moat?.geschaeftsmodell)
   if (en) {
     const satz = ganzeSaetze(en)[0] ?? en
-    return satz.length > 72 ? `${satz.slice(0, 69).trim()}…` : satz
+    const kurz = satz.length > 48 ? `${satz.slice(0, 45).trim()}…` : satz
+    return [kurz]
   }
-  const gesprochen = sp.p.saetze[satzIndex]?.text?.trim()
-  if (gesprochen) {
-    const teil = ganzeSaetze(gesprochen)[0] ?? gesprochen
-    return teil.length > 72 ? `${teil.slice(0, 69).trim()}…` : teil
-  }
-  return sp.p.branche ? `What ${sp.p.firmenname} sells in ${sp.p.branche}` : `What customers pay ${sp.p.firmenname} for`
+  return sp.p.branche ? [sp.p.branche.split('·').pop()?.trim() || 'Products'] : ['What they sell']
 }
 
 function GeldPfeil({
   d,
   fortschritt,
   farbe,
-  breite = 5,
+  breite = 7,
 }: {
   d: string
   fortschritt: number
@@ -120,12 +137,12 @@ function GeldPfeil({
       strokeLinecap="round"
       strokeDasharray={evo.strokeDasharray}
       strokeDashoffset={evo.strokeDashoffset}
-      markerEnd={fortschritt > 0.92 ? 'url(#geldfluss-pfeil)' : undefined}
+      markerEnd={fortschritt > 0.88 ? 'url(#geldfluss-pfeil)' : undefined}
     />
   )
 }
 
-/** Erklärstil: Kunde → Firma → wofür gezahlt wird, getaktet an die Stimme. */
+/** Große Typo-Beats: WHO PAYS → Logo → Produktchips, getaktet an die Stimme. */
 function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
   const { fps } = useVideoConfig()
@@ -134,32 +151,34 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const i = aktiverSatz(sp, frame)
   const z = sp.t.saetze[i]
   const satzStart = z ? z.from - sp.block.from : 0
-  const beton = z ? (z.betonungFrame ?? z.from + 8) - sp.block.from : 12
+  const beton = z ? (z.betonungFrame ?? z.from + 8) - sp.block.from : 10
   const geschaeftSaetze = sp.block.saetze.filter((k) => sp.p.saetze[k]?.visual.szene === 'moat_geschaeft')
   const schritt = Math.max(0, geschaeftSaetze.indexOf(i))
   const akzent = p.varianten.akzent
-  const produkt = produktKurz(sp, i)
+  const rolle = kundenRolle(sp, geschaeftSaetze[0] ?? i)
+  const chips = produktChips(sp)
+  const unter = p.branche && !/[äöüÄÖÜß]/.test(p.branche) ? p.branche.toUpperCase() : null
 
-  const kundeEin = ein(frame, satzStart, 14)
-  const pfeil1 = schritt >= 0 ? feder(frame, fps, Math.max(satzStart + 6, beton - 4)) : 0
-  const logoEin = ein(frame, satzStart + (schritt === 0 ? 10 : 0), 16)
-  const pfeil2 = schritt >= 1 ? feder(frame, fps, beton) : schritt === 0 ? Math.max(0, (pfeil1 - 0.85) / 0.15) * 0.15 : 0
-  const produktEin = schritt >= 1 ? ein(frame, beton, 14) : 0
+  const whoEin = ein(frame, satzStart, 12)
+  const pfeil1 = feder(frame, fps, Math.max(satzStart + 4, beton - 6))
+  const logoEin = ein(frame, satzStart + (schritt === 0 ? 8 : 0), 14)
+  const pfeil2 = schritt >= 1 ? feder(frame, fps, beton) : Math.max(0, (pfeil1 - 0.75) / 0.25) * 0.35
+  const chipsEin = schritt >= 1 ? ein(frame, beton, 12) : ein(frame, satzStart + 22, 10) * 0.35
 
-  const y = 520
-  const kundeX = 220
+  const y = 480
+  const leftX = 200
   const logoX = 960
-  const produktX = 1580
-  const d1 = `M ${kundeX + 150} ${y} C ${kundeX + 280} ${y - 40}, ${logoX - 220} ${y - 40}, ${logoX - 110} ${y}`
-  const d2 = `M ${logoX + 110} ${y} C ${logoX + 240} ${y - 36}, ${produktX - 200} ${y - 36}, ${produktX - 90} ${y}`
+  const rightX = 1520
+  const d1 = `M ${leftX + 220} ${y} C ${leftX + 380} ${y - 50}, ${logoX - 260} ${y - 50}, ${logoX - 130} ${y}`
+  const d2 = `M ${logoX + 130} ${y} C ${logoX + 280} ${y - 44}, ${rightX - 120} ${y - 44}, ${rightX} ${y}`
 
   return (
     <AbsoluteFill>
-      <Ueberschrift titel="How they get paid" unter={p.branche ? p.branche.toUpperCase() : null} frame={frame} />
+      <Ueberschrift titel="How they get paid" unter={unter} frame={frame} />
       <svg width={1920} height={1080} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
         <defs>
-          <marker id="geldfluss-pfeil" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
-            <path d="M0,0 L8,3 L0,6 Z" fill={akzent} />
+          <marker id="geldfluss-pfeil" markerWidth="12" markerHeight="12" refX="9" refY="4" orient="auto" markerUnits="strokeWidth">
+            <path d="M0,0 L10,4 L0,8 Z" fill={akzent} />
           </marker>
         </defs>
         <GeldPfeil d={d1} fortschritt={pfeil1} farbe={akzent} />
@@ -169,52 +188,32 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       <div
         style={{
           position: 'absolute',
-          left: kundeX - 40,
-          top: y - 120,
-          width: 280,
-          textAlign: 'center',
-          opacity: kundeEin,
-          transform: `translateY(${(1 - kundeEin) * 24}px)`,
+          left: LONG_RAND_X,
+          top: y - 160,
+          width: 420,
+          opacity: whoEin,
+          transform: `translateY(${(1 - whoEin) * 28}px)`,
         }}
       >
-        <div
-          style={{
-            margin: '0 auto',
-            width: 96,
-            height: 96,
-            borderRadius: 48,
-            border: `3px solid ${mitAlpha(akzent, 0.55)}`,
-            background: 'rgba(243,241,236,0.06)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontFamily: LONG_DISPLAY,
-            fontWeight: 800,
-            fontSize: 36,
-            color: LONG_TEXT,
-          }}
-        >
-          $
-        </div>
-        <div style={{ marginTop: 18, fontFamily: LONG_SANS, fontWeight: 700, fontSize: 32, color: LONG_TEXT }}>Customer</div>
-        <div style={{ marginTop: 6, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 1, color: LONG_MUTED }}>PAYS</div>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 5, color: LONG_MUTED }}>WHO PAYS</div>
+        <div style={{ marginTop: 14, fontFamily: LONG_SERIF, fontSize: 64, lineHeight: 1.05, color: LONG_TEXT }}>{rolle}</div>
       </div>
 
       <div
         style={{
           position: 'absolute',
-          left: logoX - 140,
-          top: y - 140,
-          width: 280,
+          left: logoX - 160,
+          top: y - 150,
+          width: 320,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           opacity: logoEin,
-          transform: `scale(${0.92 + 0.08 * logoEin})`,
+          transform: `scale(${0.9 + 0.1 * logoEin})`,
         }}
       >
-        <Logo url={p.logoUrl} groesse={120} ticker={p.ticker} />
-        <div style={{ marginTop: 16, fontFamily: LONG_SERIF, fontSize: 36, color: LONG_TEXT, textAlign: 'center', lineHeight: 1.1 }}>
+        <Logo url={p.logoUrl} groesse={140} ticker={p.ticker} />
+        <div style={{ marginTop: 18, fontFamily: LONG_SERIF, fontSize: 42, color: LONG_TEXT, textAlign: 'center', lineHeight: 1.05 }}>
           {p.firmenname}
         </div>
       </div>
@@ -222,23 +221,33 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       <div
         style={{
           position: 'absolute',
-          left: produktX - 160,
-          top: y - 130,
-          width: 340,
-          opacity: produktEin,
-          transform: `translateX(${(1 - produktEin) * 36}px)`,
+          left: rightX - 40,
+          top: y - 170,
+          width: 360,
+          opacity: chipsEin,
+          transform: `translateX(${(1 - Math.min(1, chipsEin)) * 40}px)`,
         }}
       >
-        <div
-          style={{
-            padding: '28px 30px',
-            borderRadius: 24,
-            background: LONG_PANEL,
-            border: `1px solid ${mitAlpha(akzent, 0.4)}`,
-          }}
-        >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>FOR</div>
-          <div style={{ marginTop: 10, fontFamily: LONG_SERIF, fontSize: 34, lineHeight: 1.25, color: LONG_TEXT }}>{produkt}</div>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 3, color: LONG_MUTED, marginBottom: 16 }}>FOR</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {chips.map((name, k) => (
+            <div
+              key={name}
+              style={{
+                padding: '16px 22px',
+                borderRadius: 16,
+                background: LONG_PANEL,
+                border: `1px solid ${mitAlpha(akzent, 0.35 + k * 0.08)}`,
+                fontFamily: LONG_SANS,
+                fontWeight: 700,
+                fontSize: chips.length > 2 ? 28 : 34,
+                color: LONG_TEXT,
+                opacity: ein(frame, beton + k * 3, 10) * (schritt >= 1 ? 1 : 0.5),
+              }}
+            >
+              {name}
+            </div>
+          ))}
         </div>
       </div>
     </AbsoluteFill>
@@ -474,14 +483,14 @@ function SegmentKarte({
       style={{
         position: 'absolute',
         right: LONG_RAND_X,
-        top: 260,
-        width: 560,
-        padding: '32px 36px',
+        top: 240,
+        width: 600,
+        padding: '36px 40px',
         borderRadius: 24,
-        background: 'rgba(20,20,23,0.94)',
-        border: `1px solid ${mitAlpha(akzent, 0.35)}`,
+        background: 'rgba(20,20,23,0.96)',
+        border: `1px solid ${mitAlpha(akzent, 0.45)}`,
         opacity: menge,
-        transform: `translateX(${(1 - menge) * -340}px) scale(${0.62 + 0.38 * menge})`,
+        transform: `translateX(${(1 - menge) * -340}px) scale(${0.7 + 0.3 * menge})`,
         transformOrigin: 'left center',
       }}
     >
@@ -580,11 +589,11 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         unter={`REVENUE MIX${seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}`}
         frame={frame}
       />
-      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 760 : LONG_RAND_X, top: 300, height: 72, borderRadius: 16, overflow: 'hidden', display: 'flex', background: 'rgba(243,241,236,0.05)' }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 720 : LONG_RAND_X, top: 280, height: 96, borderRadius: 18, overflow: 'hidden', display: 'flex', background: 'rgba(243,241,236,0.05)' }}>
         {seg.eintraege.map((s, k) => {
           const w = s.anteilPct * gewachsen
           const draus = k === idx ? flug : k === vorgaenger ? 1 - flug : 0
-          const hell = !aktiv || k === idx ? 1 - draus * 0.45 : 0.4
+          const hell = !aktiv || k === idx ? 1 - draus * 0.35 : 0.32
           return (
             <div
               key={s.name}
@@ -593,24 +602,26 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                 height: '100%',
                 background: mitAlpha(akzent, (stufen[k] ?? 0.1) * hell),
                 borderRight: '2px solid #0C0C0E',
+                transform: k === idx ? `scaleY(${1 + 0.08 * fort})` : undefined,
+                transformOrigin: 'center bottom',
               }}
             />
           )
         })}
       </div>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 780 : LONG_RAND_X, top: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 740 : LONG_RAND_X, top: 410, display: 'flex', flexDirection: 'column', gap: 12 }}>
         {seg.eintraege.map((s, k) => {
           const an = aktiv != null && k === idx
           return (
-            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 16, opacity: aktiv && !an ? 0.35 : ein(frame, 12 + k * 4, 10) }}>
+            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 16, opacity: aktiv && !an ? 0.28 : ein(frame, 10 + k * 3, 10) }}>
               <div style={{ width: 14, height: 14, borderRadius: 4, background: mitAlpha(akzent, stufen[k] ?? 0.1), boxShadow: an ? `0 0 0 2px ${akzent}` : undefined }} />
               <div style={{ flex: 1 }}>
-                <div style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: an ? 32 : 24, color: LONG_TEXT }}>{s.name}</div>
+                <div style={{ fontFamily: LONG_SANS, fontWeight: an ? 800 : 600, fontSize: an ? 36 : 24, color: LONG_TEXT }}>{s.name}</div>
                 {glossAusSkript(sp, s.name) ? (
                   <div style={{ fontFamily: LONG_SERIF_KURSIV, fontSize: an ? 22 : 18, color: LONG_MUTED, marginTop: 2 }}>{glossAusSkript(sp, s.name)}</div>
                 ) : null}
               </div>
-              <div style={{ fontFamily: LONG_MONO, fontSize: an ? 28 : 22, color: LONG_TEXT }}>{pct(s.anteilPct)}</div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: an ? 40 : 22, color: LONG_TEXT }}>{pct(s.anteilPct)}</div>
             </div>
           )
         })}
@@ -644,7 +655,7 @@ function SegmentZeile({
     <div style={{ marginTop: 18, opacity: laut ? 1 : 0.55 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>
         <span>{label.toUpperCase()}</span>
-        <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: laut ? 64 : 28, color: LONG_TEXT, letterSpacing: 0 }}>
+        <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: laut ? 88 : 28, color: LONG_TEXT, letterSpacing: 0 }}>
           {laut ? zaehleText(text, fort) : text}
         </span>
       </div>

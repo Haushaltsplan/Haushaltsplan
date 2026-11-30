@@ -552,7 +552,7 @@ function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt): str
     case 'chart10k':
       return `chart10k (spoken cold open, about 90 seconds, core beats only, one sentence per number): This is the video opening — no photo hook before it. Order: (1) chart_linie while the lines draw — S&P and sector ETF are already on screen; (2) one sentence per core number with matching faktIds: k10.nur_kurs (price only), then k10.dividenden_usd if present, then k10.endwert (total with dividends), then one of k10.rendite or k10.cagr; (3) ${fb.chart?.drawdown ? 'chart_drawdown for the last completed correction before the rise (k10.drawdown, k10.drawdown_wert). Say that holding through it was required and that the rise came afterwards. Never call a price a bottom, and do not describe the unfinished drop after the final high.' : 'Do not describe a correction, a crash, or a bottom. k10.drawdown is not available.'} (4) one chart_vergleich sentence for S&P${fb.chart?.endwertSektor != null ? ' and, if you need a second comparison sentence, the sector ETF (k10.sektor_endwert / k10.sektor_rendite / k10.vs_sektor)' : ''}. ${fb.chart?.endwertSpy != null ? 'Include k10.spy_endwert or k10.spy_rendite or k10.vs_spy in the comparison. ' : ''}Do not add sentences beyond these beats. At most ONE scene bild in the whole chapter (optional, after endwert or after drawdown). Never place bild between two chart_linie sentences. ${bildWunschRegel(fb)} Each chart sentence = exactly one core number; faktIds and betonung must point at that number.`
     case 'geschaeft':
-      return `geschaeft (about 70 to 90 seconds): how the company gets paid, in everyday English a non-investor understands. Remotion draws the money flow and revenue mix on screen — do NOT use scene bild anywhere in this chapter. First 2 sentences: scene moat_geschaeft, who the customer is and what they pay for (the on-screen diagram will draw customer → company → product with the voice). If a segment name is only an acronym, put a short gloss immediately after it, taken from the business description already in the fact sheet, in the form "CMBU, the memory sold to phone makers". If you cannot ground that gloss, keep the acronym and do not invent a long name. No scores, no moat theory.${fb.segmente ? ` Then scene moat_segmente: one overview sentence with no fokus${fb.fakten.some((f) => f.id === 'seg.other') ? ', and that overview must mention faktId seg.other: the rest of revenue comes from other businesses, without inventing their names' : ''}, then 2 or 3 sentences on the largest segments. Each of those carries exactly one faktId (seg.N or seg.N.marge or seg.N.wachstum), fokus set to that same id, betonung on the spoken number. Never three numbers in one sentence.` : ' No revenue mix is available, do not use moat_segmente.'}`
+      return `geschaeft (about 55 to 75 seconds, tight): how the company gets paid, in everyday English. Remotion draws typography + segment chips — do NOT use scene bild. Exactly 2 sentences scene moat_geschaeft: (1) who pays (name the customer type, not "customers" alone), (2) what they pay for in plain words. No IR brochure prose. No scores, no moat theory. If a segment name is only an acronym, gloss it from the fact sheet ("CMBU, the memory sold to phone makers") or keep the acronym.${fb.segmente ? ` Then scene moat_segmente: skip a long overview — go straight to the LARGEST segments first (by share). 2 or 3 sentences on the biggest pieces, each with exactly one faktId (seg.N / seg.N.marge / seg.N.wachstum), fokus = that id, betonung on the spoken number. ${fb.fakten.some((f) => f.id === 'seg.other') ? 'Mention seg.other only in the LAST mix sentence, never first.' : ''} Never three numbers in one sentence.` : ' No revenue mix is available, do not use moat_segmente.'}`
     case 'burggraben':
       return `burggraben (about 100 to 140 seconds): ONLY the moat. The previous chapter already explained how the company gets paid. Do not repeat it. Forbidden here: customers, what they buy, a product tour, revenue mix, segments, seg.* facts, scene moat_geschaeft, scene moat_segmente. Do not open with the business. Start at the first pillar.
 Say "moat", never the German word. Overall score is moat.score, said once. One sentence per pillar, scene moat_pfeiler, fokus = exactly one pillar id (preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte). A pillar sentence names the advantage, not the product line. Between two pillars, write exactly one sentence with scene bild. It is one complete English sentence, about 8 to 16 words, with a subject and a verb. It makes the advantage of the pillar just finished concrete, and it uses only wording from that pillar's reason in the moat check. No new number, no new company, no image caption, and do not restart who pays for what. ${bildWunschRegel(fb)} Then one moat_scorecard sentence for the overall score. If you cite a km.* fact (operating margin, ROIC, net cash, interest coverage), that sentence is scene moat_finanzen with exactly one km.* id, and it must support the moat, not describe a division. Never leave those numbers on moat_scorecard. End on one threat, a single sentence. Do not add a like or subscribe sentence.`
@@ -631,6 +631,7 @@ kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks
   stelleHookBildSicher(abschnitte, fb)
   stelleBrollSicher(abschnitte, fb)
   stelleSegmentFokusSicher(abschnitte)
+  stelleGeschaeftSegmenteReihenfolge(abschnitte)
   stellePfeilerFokusSicher(abschnitte)
   stelleZahlenFokusSicher(abschnitte)
   kappeZahlenSaetze(abschnitte, fb)
@@ -848,6 +849,25 @@ function stelleSegmentFokusSicher(abschnitte: LongformAbschnitt[]) {
       if (id && !s.visual.fokus) s.visual.fokus = id
     }
   }
+}
+
+/** Mix: seg.other und Fokus-lose Übersichtssätze ans Ende, nummerierte Segmente nach Index. */
+function stelleGeschaeftSegmenteReihenfolge(abschnitte: LongformAbschnitt[]) {
+  const a = abschnitte.find((x) => x.id === 'geschaeft')
+  if (!a?.saetze.length) return
+  const geschaeft = a.saetze.filter((s) => s.visual.szene === 'moat_geschaeft')
+  const mix = a.saetze.filter((s) => s.visual.szene === 'moat_segmente')
+  const rest = a.saetze.filter((s) => s.visual.szene !== 'moat_geschaeft' && s.visual.szene !== 'moat_segmente')
+  if (mix.length < 2) return
+  const rang = (s: (typeof mix)[0]) => {
+    const id = s.faktIds.find((x) => x === 'seg.other' || /^seg\.\d+/.test(x)) ?? s.visual.fokus ?? ''
+    if (id === 'seg.other' || id.startsWith('seg.other.')) return 900
+    const m = /^seg\.(\d+)/.exec(id)
+    if (m) return Number(m[1])
+    return 800
+  }
+  mix.sort((x, y) => rang(x) - rang(y))
+  a.saetze = [...geschaeft, ...mix, ...rest]
 }
 
 /** Sätze, die im Moat-Kapitel das Geschäft oder den Umsatzmix erzählen, fliegen raus. */

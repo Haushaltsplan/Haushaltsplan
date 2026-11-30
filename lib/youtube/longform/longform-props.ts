@@ -46,12 +46,30 @@ function logosMitNachreichung(visual: LongformVisual, manuell: LongformProjektZu
   return out
 }
 
+/** Takes bleiben 1.0; Export verkürzt Timeline und spielt Audio schneller. */
+function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs: number; endeMs: number }[] }>(
+  saetze: T[],
+  tempo: number,
+): T[] {
+  if (tempo === 1) return saetze
+  return saetze.map((s) => ({
+    ...s,
+    dauerMs: Math.max(1, Math.round(s.dauerMs / tempo)),
+    woerter: s.woerter.map((w) => ({
+      ...w,
+      startMs: Math.round(w.startMs / tempo),
+      endeMs: Math.round(w.endeMs / tempo),
+    })),
+  }))
+}
+
 export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMusikTrack[], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
   const fb = z.faktenblatt
   const skript = z.skript
   if (!skript) return null
+  const tempo: 1 | 1.1 = z.wiedergabeTempo === 1.1 ? 1.1 : 1
 
-  const saetze: LongSatzProps[] = skript.abschnitte.flatMap((a) =>
+  const saetzeRoh: LongSatzProps[] = skript.abschnitte.flatMap((a) =>
     a.saetze.map((s) => {
       const st = z.stimme.saetze[s.id]
       const takes = st?.takes ?? []
@@ -72,6 +90,7 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
       }
     }),
   )
+  const saetze = mitTempo(saetzeRoh, tempo)
 
   const fakten: AktienAnalyseProps['fakten'] = {}
   for (const f of fb.fakten) {
@@ -121,6 +140,7 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
     investiert: z.investiert ?? null,
     hookKarten: fb.hookKarten ?? [],
     hookBasis: fb.hookBasis ?? { marketCap: null, wkn: null, isin: fb.isin },
+    wiedergabeTempo: tempo,
   }
 }
 

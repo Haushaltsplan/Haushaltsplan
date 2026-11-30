@@ -10,6 +10,7 @@ import { jsonMitOwner } from '@/lib/request-owner'
 import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { ergaenzeKapitelAusExport, erneuereChart10k, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { erzeugeLeitfrage, erzeugeSkript, haengeLikeAnMoat, haengeSchlussAn, kapitelMitDokumenten, logosFuerKonkurrenten, pruefeBehauptungen, setzeFazit, ueberarbeite } from '@/lib/youtube/longform/longform-skript-server'
 import {
   LONGFORM_ABSCHNITTE,
@@ -72,6 +73,8 @@ export async function POST(req: Request) {
       switch (body.aktion) {
         case 'leitfrage':
         case 'hooks': {
+          const faktenblatt = await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt)
+          z = { ...z, faktenblatt }
           const hook = await erzeugeLeitfrage({
             zustand: z,
             fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
@@ -107,6 +110,7 @@ export async function POST(req: Request) {
           const hook = idx != null ? z.hooks?.[idx] : null
           if (!hook) return { ok: false as const, fehler: 'Bitte zuerst eine Leitfrage erzeugen.' }
           z = await ergaenzeKapitelAusExport(id, z)
+          z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
           const kontext = { faktenblatt: z.faktenblatt, frueher }
           const dokumente = kapitelMitDokumenten(abschnittId) ? await ladeDokumente(z) : []
           const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })

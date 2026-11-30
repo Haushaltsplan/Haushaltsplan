@@ -95,6 +95,7 @@ function satzFenster(t: LongTimeline, i: number) {
 
 function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
   const basis = Math.max(0, p.musik.pegel) / 50
+  const tempo = p.wiedergabeTempo === 1.1 ? 1.1 : 1
   const musikTeile = useMemo(() => {
     if (!p.musik.aktiv) return []
     const teile: { src: string; von: number; bis: number; start: number }[] = []
@@ -117,7 +118,7 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
         const fenster = satzFenster(t, i)
         return (
           <Sequence key={s.id} from={fenster.start} durationInFrames={fenster.laenge} premountFor={30} styleWhilePremounted={{ opacity: 0 }}>
-            <Audio src={s.audioUrl} volume={1} disallowFallbackToHtml5Audio />
+            <Audio src={s.audioUrl} volume={1} playbackRate={tempo} disallowFallbackToHtml5Audio />
           </Sequence>
         )
       })}
@@ -126,6 +127,7 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
           <Audio
             src={oeffentlichSrc(m.src)}
             loop
+            playbackRate={tempo}
             trimBefore={m.start > 0 ? Math.round(m.start * 30) : undefined}
             volume={(f) => musikVolumen(f + m.von, p, t, basis, m.von, m.bis)}
           />
