@@ -7,7 +7,7 @@ import { istAktiendividendeAlsKauf } from '@/lib/portfolio-analyse/dividenden-bu
 import { gebuehrIndex, kaufEinstandBetragEur } from '@/lib/portfolio-analyse/parqet-einstand'
 import { cashBetragEur } from '@/lib/portfolio-analyse/parqet-handelswerte'
 import { rundePositionStueck } from '@/lib/portfolio-analyse/berechnung'
-import { alleKalendertage } from '@/lib/portfolio-analyse/wertentwicklung-tage'
+import { alleKalendertage, heuteIso } from '@/lib/portfolio-analyse/wertentwicklung-tage'
 import type { PortfolioBuchung, PortfolioDbSnapshot, PortfolioPositionSnapshot } from '@/lib/portfolio-analyse/types'
 
 function standZuPositionen(stand: DepotStand): PortfolioPositionSnapshot[] {
@@ -33,7 +33,10 @@ export function bestandAusBuchungen(buchungen: PortfolioBuchung[]): PortfolioPos
   if (buchungen.length === 0) return []
   const sortiert = [...buchungen].sort((a, b) => a.datum.localeCompare(b.datum))
   const von = sortiert[0].datum
-  const bis = sortiert[sortiert.length - 1].datum
+  const letzteBuchung = sortiert[sortiert.length - 1].datum
+  // Splits/Spin-offs nach dem letzten Trade sonst nie — Bestand muss bis heute laufen.
+  const heute = heuteIso()
+  const bis = letzteBuchung > heute ? letzteBuchung : heute
   const tage = alleKalendertage(von, bis)
   const stand = depotStandProTag(buchungen, tage).get(bis)
   if (!stand) return []

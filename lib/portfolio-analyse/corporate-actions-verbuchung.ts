@@ -34,6 +34,30 @@ function yahooSymbol(isin: string): string | null {
 }
 
 async function ladeSplitsFuerIsins(isins: string[]): Promise<AktienSplit[]> {
+  // Browser: Yahoo-CORS blockiert Direktzugriff → Server-API.
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/portfolio-analyse/corporate-actions/splits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isins }),
+      })
+      const j = (await res.json()) as {
+        ok?: boolean
+        splits?: Array<{ isin: string; datum: string; faktor: number }>
+      }
+      if (!j.ok || !Array.isArray(j.splits)) return []
+      return j.splits.map((s) => ({
+        isin: s.isin.toUpperCase(),
+        datum: s.datum,
+        faktor: s.faktor,
+        quelle: 'yahoo' as const,
+      }))
+    } catch {
+      return []
+    }
+  }
+
   const out: AktienSplit[] = []
   const tasks = isins.map(async (isin) => {
     const sym = yahooSymbol(isin)

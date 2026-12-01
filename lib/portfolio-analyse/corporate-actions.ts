@@ -32,6 +32,8 @@ export type SpinOff = {
 /** Bekannte Splits — ergänzt durch Yahoo beim Import. */
 export const AKTIEN_SPLITS: AktienSplit[] = [
   { isin: 'US81762P1021', datum: '2025-12-18', faktor: 5, quelle: 'manuell' },
+  /** Amundi NASDAQ-100 SWAP UCITS ETF EUR Acc — 1:60 am 23.11.2026 */
+  { isin: 'LU1681038243', datum: '2026-11-23', faktor: 60, quelle: 'manuell' },
 ]
 
 /** Spin-offs — Yahoo liefert diese selten; Katalog + FMV-Fallback. */

@@ -107,9 +107,18 @@ export function PaDataProvider({ children }: { children: ReactNode }) {
     void neuLaden()
   }, [neuLaden])
 
+  const [splitEpoch, setSplitEpoch] = useState(0)
+
   useEffect(() => {
     if (buchungen.length === 0) return
-    void aktualisiereYahooSplitsFuerDepot(buchungen)
+    let cancelled = false
+    void aktualisiereYahooSplitsFuerDepot(buchungen).then((neu) => {
+      // Neu erkannte Splits → Live-Bewertung neu rechnen (Stück × post-split Kurs).
+      if (!cancelled && neu > 0) setSplitEpoch((n) => n + 1)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [buchungen])
 
   useEffect(() => {
@@ -157,7 +166,7 @@ export function PaDataProvider({ children }: { children: ReactNode }) {
       cancelled = true
       clearInterval(t)
     }
-  }, [buchungen, snapshot, meta])
+  }, [buchungen, snapshot, meta, splitEpoch])
 
   const etfIsinKey = useMemo(() => {
     if (!live?.positionen.length) return ''
