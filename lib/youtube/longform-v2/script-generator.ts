@@ -155,14 +155,19 @@ INSTRUCTIONS:
         },
       }
 
-    case 'ch02_business_model':
+    case 'ch02_business_model': {
+      const enr = data.enrichment
+      const moatBiz = enr?.moatKiNotes?.businessModel ? `\nAPP MOAT BUSINESS MODEL NOTE (translate meaning into crisp English):\n${enr.moatKiNotes.businessModel}` : ''
+      const ecText = enr?.earningsCallHighlights?.length
+        ? `\nRECENT EARNINGS CALL GROWTH CONTEXT (translate meaning, never quote German, never invent extra numbers):\n${enr.earningsCallHighlights.map((e) => `- ${e.quarter}: ${e.summary}`).join('\n')}`
+        : ''
       return {
         allowedVisuals: ['value_flow_diagram', 'stacked_segments_geo'],
         prompt: `${header}
 OPEN LOOP TO KEEP ALIVE (do not answer yet): ${openLoopQuestion}
 
 BUSINESS DESCRIPTION:
-${data.businessSummary || '(Use sector/industry and segment data only)'}
+${data.businessSummary || '(Use sector/industry and segment data only)'}${moatBiz}${ecText}
 
 SEGMENTS DATA:
 ${JSON.stringify(data.chapter2.segments)}
@@ -209,8 +214,19 @@ INSTRUCTIONS:
           required: ['scriptText', 'valueFlow', 'faktIds', 'beats'],
         },
       }
+    }
 
-    case 'ch03_economic_moat':
+    case 'ch03_economic_moat': {
+      const enr = data.enrichment
+      const moatHints = enr?.moatKiNotes?.pillarReasons
+        ? `\nAPP MOAT-CHECK QUALITATIVE NOTES (translate into sharp English, keep hard-computed scores below):\n${JSON.stringify(enr.moatKiNotes.pillarReasons)}`
+        : ''
+      const peerHints = enr?.peers?.length
+        ? `\nKEY COMPETITORS / PEERS:\n${enr.peers.map((p) => `- ${p.name} (${p.ticker})`).join('\n')}`
+        : ''
+      const secHints = enr?.secRiskHighlights?.length
+        ? `\nREAL 10-K / SEC FILING CONSTRAINTS:\n${enr.secRiskHighlights.map((s) => `- ${s.filing}: ${s.summary}`).join('\n')}`
+        : ''
       return {
         allowedVisuals: ['moat_radar_pillars'],
         prompt: `${header}
@@ -220,7 +236,7 @@ HARD-COMPUTED 4-PILLAR MOAT SCORES (use these exact scores, DO NOT alter them):
 ${JSON.stringify(data.chapter3)}
 
 BUSINESS SUMMARY:
-${data.businessSummary.slice(0, 1400)}
+${data.businessSummary.slice(0, 1400)}${moatHints}${peerHints}${secHints}
 
 FACT SHEET (Chapter 3):
 ${factBlock(data, 'ch3.')}
@@ -257,6 +273,7 @@ INSTRUCTIONS:
           required: ['scriptText', 'pillarDetails', 'faktIds', 'beats'],
         },
       }
+    }
 
     case 'ch04_cash_machine':
       return {
@@ -302,7 +319,10 @@ INSTRUCTIONS:
         },
       }
 
-    case 'ch05_capital_allocation':
+    case 'ch05_capital_allocation': {
+      const capNotes = data.enrichment?.capitalAllocationNotes
+        ? `\nADDITIONAL CAPITAL ALLOCATION CONTEXT (translate meaning to English):\n${data.enrichment.capitalAllocationNotes}`
+        : ''
       return {
         allowedVisuals: ['share_count_area', 'balance_sheet_pill', 'ownership_split'],
         prompt: `${header}
@@ -321,7 +341,7 @@ ${JSON.stringify({
   netDebtStatus: data.chapter5.netDebtStatus,
   interestCoverage: data.chapter5.interestCoverage,
   ownership: data.chapter5.ownership,
-})}
+})}${capNotes}
 
 FACT SHEET (Chapter 5):
 ${factBlock(data, 'ch5.')}
@@ -341,9 +361,15 @@ INSTRUCTIONS:
           required: ['scriptText', 'faktIds', 'beats'],
         },
       }
+    }
 
     case 'ch06_valuation_corridor': {
       const mIds = data.chapter6.metrics.map((m) => m.id)
+      const enr = data.enrichment
+      const peerVal = enr?.peers?.length
+        ? `\nPEER VALUATION CONTEXT (optional reference; primary focus remains ${data.companyName}'s own 10Y corridor):\n${JSON.stringify(enr.peers)}`
+        : ''
+      const beatMiss = enr?.beatMissSummary ? `\nEARNINGS EXECUTION: ${enr.beatMissSummary}` : ''
       return {
         allowedVisuals: ['valuation_corridor'],
         prompt: `${header}
@@ -359,7 +385,7 @@ ${JSON.stringify(
     deltaVsAvgPct: m.deltaVsAvgPct,
     isCheaperThanAvg: m.isCheaperThanAvg,
   })),
-)}
+)}${peerVal}${beatMiss}
 
 FACT SHEET (Chapter 6):
 ${factBlock(data, 'ch6.')}
@@ -381,6 +407,20 @@ INSTRUCTIONS:
     }
 
     case 'ch07_risks_scorecard_action': {
+      const enr = data.enrichment
+      const realEvidence = [
+        enr?.moatKiNotes?.destructionScenarios?.length
+          ? `MOAT DESTRUCTION SCENARIOS:\n${enr.moatKiNotes.destructionScenarios.map((x) => `- ${x}`).join('\n')}`
+          : '',
+        enr?.secRiskHighlights?.length
+          ? `SEC 10-K / 10-Q FILING HIGHLIGHTS (translate into crisp English):\n${enr.secRiskHighlights.map((s) => `- ${s.filing}: ${s.summary}`).join('\n')}`
+          : '',
+        enr?.earningsCallHighlights?.length
+          ? `EARNINGS CALL CATALYSTS & GUIDANCE (translate into crisp English):\n${enr.earningsCallHighlights.map((e) => `- ${e.quarter}: ${e.summary}`).join('\n')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n')
       const disclosureLine =
         owned === true
           ? `Disclosure: I currently own shares of ${data.companyName}.`
@@ -397,6 +437,7 @@ ${JSON.stringify(data.chapter7.scorecard)}
 
 ACTION ZONE & VERDICT (use exact numbers & exact verdict):
 ${JSON.stringify(data.chapter7.actionZone)}
+${realEvidence ? `\nCOMPANY-SPECIFIC FILING & EARNINGS EVIDENCE (ground your 3 Bull & 3 Bear arguments here!):\n${realEvidence}` : ''}
 
 POSITION DISCLOSURE (must appear briefly at the very end):
 ${disclosureLine}

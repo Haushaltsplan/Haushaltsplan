@@ -22,6 +22,8 @@ export async function POST(req: Request) {
       ok: true,
       earningsCalls: anreicherung.earningsCalls,
       secBerichte: anreicherung.secBerichte,
+      moatKi: anreicherung.moatKi,
+      aktienanalyse: anreicherung.aktienanalyse,
     }
   })
   if (out instanceof NextResponse) return out

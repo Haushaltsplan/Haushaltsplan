@@ -9,6 +9,7 @@ import type {
   FundamentaldatenPaket,
   FundamentalMetrikZeile,
 } from '@/lib/portfolio-analyse/fundamentaldaten-types'
+import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecard'
 import {
   ladeEarningsCallAusLocalCache,
   ladeEarningsCallClient,
@@ -82,10 +83,17 @@ export type FundamentaldatenExportPayload = {
     quartalszahlen: {
       /** Earnings inkl. zusammenfassung + transcriptText (Server-Cache angereichert) */
       earningsCalls: unknown | null
-      /** SEC inkl. KI-zusammenfassung */
+      /** SEC inkl. KI-zusammenfassung (gemergt mit Live-Filing-Metadaten) */
       secBerichte: unknown | null
       beatMiss: unknown | null
+      earningsSchaetzungen: unknown | null
       quartalsKiDiffs: unknown[]
+    }
+    analyse: {
+      scorecard: unknown | null
+      moatKi: unknown | null
+      aktienanalyse: unknown | null
+      dividendenAnkuendig: unknown | null
     }
     news: FundamentaldatenPaket['news']
   }
@@ -196,8 +204,8 @@ export async function baueFundamentaldatenExportVollstaendig(
     isin,
   }
 
-  // --- Parallel: Tab-Satelliten + Server-Anreicherung (Transkripte + KI) ---
-  const [capAllocRes, insiderRes, peerRes, beatMissRes, anreicherRes] = await Promise.all([
+  // --- Parallel: Tab-Satelliten + Server-Anreicherung (Transkripte, KI, Moat, Aktienanalyse, Schätzungen, Dividenden) ---
+  const [capAllocRes, insiderRes, peerRes, beatMissRes, anreicherRes, schaetzungenRes, dividendenRes] = await Promise.all([
     fetchJson('/api/portfolio-analyse/capital-allocation', { ticker, symbolYahoo }, 60_000),
     fetchJson(
       '/api/portfolio-analyse/insider-transaktionen',
@@ -211,13 +219,35 @@ export async function baueFundamentaldatenExportVollstaendig(
       60_000,
     ),
     fetchJson('/api/portfolio-analyse/fundamentaldaten/export-anreichern', { ticker }, 90_000),
+    fetchJson(
+      '/api/portfolio-analyse/earnings/schaetzungen',
+      { isin, name: firmenname, symbolYahoo, symbolCandidates: [ticker, symbolYahoo].filter(Boolean) },
+      60_000,
+    ),
+    fetchJson(
+      '/api/portfolio-analyse/dividenden/ankuendig',
+      {
+        positionen: [
+          {
+            isin,
+            name: firmenname,
+            stueck: 1,
+            symbolYahoo,
+            symbolCandidates: [ticker, symbolYahoo].filter(Boolean),
+          },
+        ],
+      },
+      60_000,
+    ),
   ])
 
   if (!capAllocRes.ok) hinweise.push(`Capital Allocation: ${capAllocRes.fehler}`)
   if (!insiderRes.ok) hinweise.push(`Insider: ${insiderRes.fehler}`)
   if (!peerRes.ok) hinweise.push(`Peer: ${peerRes.fehler}`)
   if (!beatMissRes.ok) hinweise.push(`Beat/Miss: ${beatMissRes.fehler}`)
-  if (!anreicherRes.ok) hinweise.push(`Earnings/SEC-Volltext: ${anreicherRes.fehler}`)
+  if (!anreicherRes.ok) hinweise.push(`Earnings/SEC/Moat-Cache: ${anreicherRes.fehler}`)
+  if (!schaetzungenRes.ok) hinweise.push(`Earnings-Schätzungen: ${schaetzungenRes.fehler}`)
+  if (!dividendenRes.ok) hinweise.push(`Dividenden-Ankündigungen: ${dividendenRes.fehler}`)
 
   // Earnings Call: Cache → sonst API
   let earningsCalls: unknown | null = null
@@ -269,21 +299,49 @@ export async function baueFundamentaldatenExportVollstaendig(
   if (!paket.mantra) hinweise.push('Mantra fehlt im Paket')
   if (!paket.erweitert) hinweise.push('Struktur/erweitert fehlt im Paket — Seite neu laden')
 
-  // Server-Volltext/KI hat Vorrang; Client-Cache als Fallback
+  // Server-Volltext/KI mergen statt Live-Metadaten zu überschreiben
   const anreicher =
     anreicherRes.ok && anreicherRes.data && typeof anreicherRes.data === 'object'
       ? (anreicherRes.data as {
           earningsCalls?: unknown
-          secBerichte?: unknown
+          secBerichte?: { berichte?: Array<{ id?: string; accession?: string | null; zusammenfassung?: string | null; textAuszug?: string | null }> } | null
+          moatKi?: unknown
+          aktienanalyse?: unknown
         })
       : null
   if (anreicher?.earningsCalls) {
     earningsCalls = anreicher.earningsCalls
     hinweise.push('Earnings: Transkripte + KI-Zusammenfassungen aus Server-Cache übernommen')
   }
-  if (anreicher?.secBerichte) {
-    secBerichte = anreicher.secBerichte
-    hinweise.push('SEC: KI-Zusammenfassungen aus Server-Cache übernommen')
+  if (anreicher?.secBerichte?.berichte?.length) {
+    const kiList = anreicher.secBerichte.berichte
+    if (secBerichte && typeof secBerichte === 'object' && Array.isArray((secBerichte as { berichte?: unknown[] }).berichte)) {
+      const live = secBerichte as { berichte: Array<Record<string, unknown>> }
+      const byAcc = new Map(kiList.filter((k) => k.accession).map((k) => [String(k.accession), k]))
+      const byId = new Map(kiList.filter((k) => k.id).map((k) => [String(k.id), k]))
+      const matchedIds = new Set<string>()
+      const merged = live.berichte.map((b) => {
+        const hit = (b.accession ? byAcc.get(String(b.accession)) : null) ?? (b.id ? byId.get(String(b.id)) : null)
+        if (hit?.id) matchedIds.add(String(hit.id))
+        return hit
+          ? { ...b, zusammenfassung: hit.zusammenfassung ?? b.zusammenfassung ?? null, textAuszug: hit.textAuszug ?? b.textAuszug ?? null }
+          : b
+      })
+      for (const k of kiList) {
+        if (k.id && !matchedIds.has(String(k.id))) merged.push(k as Record<string, unknown>)
+      }
+      secBerichte = { ...live, berichte: merged }
+    } else {
+      secBerichte = anreicher.secBerichte
+    }
+    hinweise.push('SEC: KI-Zusammenfassungen mit Filing-Metadaten zusammengeführt')
+  }
+
+  let scorecard: unknown | null = null
+  try {
+    scorecard = baueScorecard(paket, isin)
+  } catch {
+    hinweise.push('Scorecard konnte beim Export nicht berechnet werden')
   }
 
   const bewertungZeilen = filterZeilen(paket.zeilen ?? [], BEWERTUNG_GRUPPEN)
@@ -348,7 +406,14 @@ export async function baueFundamentaldatenExportVollstaendig(
         earningsCalls,
         secBerichte,
         beatMiss: beatMissRes.ok ? beatMissRes.data : null,
+        earningsSchaetzungen: schaetzungenRes.ok ? schaetzungenRes.data : null,
         quartalsKiDiffs,
+      },
+      analyse: {
+        scorecard,
+        moatKi: anreicher?.moatKi ?? null,
+        aktienanalyse: anreicher?.aktienanalyse ?? null,
+        dividendenAnkuendig: dividendenRes.ok ? dividendenRes.data : null,
       },
       news: paket.news ?? [],
     },

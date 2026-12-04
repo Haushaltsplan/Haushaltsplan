@@ -186,6 +186,21 @@ export function LongformStudio() {
 
   useEffect(() => {
     void ladeListe()
+    const sp = new URLSearchParams(window.location.search)
+    const projektParam = sp.get('projekt')?.trim()
+    if (projektParam) {
+      const next = new URL(window.location.href)
+      next.searchParams.delete('projekt')
+      window.history.replaceState({}, '', next.pathname + next.search)
+      void aktion('laden', async () => {
+        const r = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(projektParam)}`)
+        setProjekt(r.projekt)
+        setThema(r.projekt.zustand.thema)
+        setDirty(false)
+        setSchritt(r.projekt.zustand.skript?.leitfrage ? 'skript' : 'fakten')
+        toast.success(`${r.projekt.ticker} aus Fundamentaldaten übernommen.`)
+      })
+    }
     void fetch('/api/youtube/longform/bilder', { method: 'GET', cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) return
@@ -524,6 +539,18 @@ export function LongformStudio() {
       await ladeListe()
     })
 
+  const loescheAusListe = (p: LongformProjektKurz) =>
+    aktion(`loeschen-${p.id}`, async () => {
+      if (!window.confirm(`${p.ticker} · ${p.firmenname} wirklich dauerhaft entfernen?`)) return
+      await lfApi(`/api/youtube/longform?id=${encodeURIComponent(p.id)}`, { method: 'DELETE' })
+      if (projekt?.id === p.id) {
+        setProjekt(null)
+        setSchritt('start')
+      }
+      await ladeListe()
+      toast.success(`${p.ticker} entfernt.`)
+    })
+
   const vorschauProps = useMemo(() => {
     if (!z?.skript || !aktivesKapitel) return null
     const abschnitt = z.skript.abschnitte.find((a) => a.id === aktivesKapitel)
@@ -689,12 +716,21 @@ export function LongformStudio() {
             {projekte.length ? (
               <div className="border-t border-[var(--app-border)] pt-3">
                 <h3 className="mb-2 text-sm font-medium text-[var(--app-text)]">Letzte Projekte</h3>
-                <ul className="space-y-1">
+                <ul className="space-y-1.5">
                   {projekte.map((p) => (
-                    <li key={p.id}>
-                      <button type="button" className="text-sm text-red-400 hover:underline" onClick={() => void oeffne(p.id)}>
+                    <li key={p.id} className="flex items-center justify-between gap-3 rounded-lg px-2 py-1 hover:bg-[var(--app-surface-muted)]/60">
+                      <button type="button" className="text-left text-sm text-red-400 hover:underline" onClick={() => void oeffne(p.id)}>
                         {p.ticker} · {p.firmenname}
                         <span className="ml-2 text-[var(--app-text-muted)]">{new Date(p.aktualisiertAm).toLocaleString('de-DE')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={laeuft != null}
+                        onClick={() => void loescheAusListe(p)}
+                        className="shrink-0 rounded-md border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-muted)] transition hover:border-red-500/60 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-40"
+                        title="Projekt inkl. Dateien dauerhaft löschen"
+                      >
+                        {laeuft === `loeschen-${p.id}` ? 'Löscht…' : 'Entfernen'}
                       </button>
                     </li>
                   ))}

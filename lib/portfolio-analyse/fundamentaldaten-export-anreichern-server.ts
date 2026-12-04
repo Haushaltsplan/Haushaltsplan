@@ -9,6 +9,10 @@ import {
   ladeEarningsCallKiCacheFuerTicker,
   ladeUnternehmenCache,
 } from '@/lib/portfolio-analyse/earnings-call-unternehmen-cache-server'
+import { ladeAktienanalyseEintraege } from '@/lib/portfolio-analyse/aktienanalyse-server'
+import type { AktienanalyseEintrag } from '@/lib/portfolio-analyse/aktienanalyse-prompt'
+import { ladeMoatKiCache } from '@/lib/portfolio-analyse/moat-ki-server'
+import type { MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { ladeSecBerichtKiCacheFuerTicker } from '@/lib/portfolio-analyse/sec-berichte-ki-cache-server'
 import { parseQuartalAusText, sortiereQuartale } from '@/lib/portfolio-analyse/earnings-call-quartal'
 
@@ -60,6 +64,8 @@ export type SecExportPaket = {
 export type FundamentalExportAnreicherung = {
   earningsCalls: EarningsExportPaket | null
   secBerichte: SecExportPaket | null
+  moatKi: MoatKiBewertung | null
+  aktienanalyse: AktienanalyseEintrag | null
 }
 
 function tickerNorm(t: string): string {
@@ -70,14 +76,21 @@ export async function ladeFundamentalExportAnreicherung(opts: {
   ticker: string
 }): Promise<FundamentalExportAnreicherung> {
   const ticker = tickerNorm(opts.ticker)
-  if (!ticker) return { earningsCalls: null, secBerichte: null }
+  if (!ticker) return { earningsCalls: null, secBerichte: null, moatKi: null, aktienanalyse: null }
 
-  const [earningsCalls, secBerichte] = await Promise.all([
+  const [earningsCalls, secBerichte, moatKi, analysen] = await Promise.all([
     ladeEarningsExportVoll(ticker),
     ladeSecExportVoll(ticker),
+    ladeMoatKiCache(ticker).catch(() => null),
+    ladeAktienanalyseEintraege(ticker).catch(() => []),
   ])
 
-  return { earningsCalls, secBerichte }
+  return {
+    earningsCalls,
+    secBerichte,
+    moatKi,
+    aktienanalyse: analysen[0] ?? null,
+  }
 }
 
 async function ladeEarningsExportVoll(ticker: string): Promise<EarningsExportPaket | null> {

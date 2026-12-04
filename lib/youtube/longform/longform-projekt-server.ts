@@ -27,9 +27,13 @@ export type LongformExportEingabe = {
   paket: FundamentaldatenPaket
   isin: string | null
   exportDatum: string
+  /** Vollständige Export-JSON inkl. tabs (Capital Allocation, Peers, Earnings Calls, SEC, Scorecard, Moat-KI, Aktienanalyse, News). */
+  vollExport: Record<string, unknown>
+  /** Bereits im Export enthaltene Moat-KI-Bewertung, falls vorhanden. */
+  exportMoatKi: MoatKiBewertung | null
 }
 
-/** Akzeptiert den v2-Export (mit fundamentaldatenRoh) oder ein nacktes Paket. */
+/** Akzeptiert den v2-Export (mit fundamentaldatenRoh + tabs) oder ein nacktes Paket. */
 export function leseLongformExport(j: unknown): LongformExportEingabe | string {
   if (!j || typeof j !== 'object') return 'Kein gültiges JSON.'
   const o = j as Record<string, unknown>
@@ -38,10 +42,14 @@ export function leseLongformExport(j: unknown): LongformExportEingabe | string {
     return 'Kein Fundamentaldaten-Export erkannt (fundamentaldatenRoh mit Kennzahlen fehlt).'
   }
   const meta = (o.meta ?? {}) as { isin?: string | null }
+  const tabs = (o.tabs ?? {}) as { analyse?: { moatKi?: MoatKiBewertung | null } }
+  const exportMoatKi = tabs.analyse?.moatKi && Array.isArray(tabs.analyse.moatKi.pfeiler) ? tabs.analyse.moatKi : null
   return {
-    paket: { ...paket, news: [] },
+    paket,
     isin: typeof meta.isin === 'string' && meta.isin.trim() ? meta.isin.trim().toUpperCase() : null,
     exportDatum: typeof o.exportiertAm === 'string' ? o.exportiertAm : paket.geladenAm || new Date().toISOString(),
+    vollExport: o,
+    exportMoatKi,
   }
 }
 
@@ -72,7 +80,7 @@ export async function erstelleProjekt(eingabe: LongformExportEingabe, thema: str
     paket.symbolYahoo
       ? ladeChart10k(paket.symbolYahoo, 10, paket.sektor).catch(() => null)
       : Promise.resolve(null),
-    moatFuer(paket, isin),
+    eingabe.exportMoatKi ? Promise.resolve(eingabe.exportMoatKi) : moatFuer(paket, isin),
     findeMoatShortLogo({ ticker, firmenname: paket.firmenname, isin, website: paket.website, symbolYahoo: paket.symbolYahoo }).catch(() => null),
     imDepot(isin),
     ladeVerlauf(),
@@ -103,7 +111,7 @@ export async function erstelleProjekt(eingabe: LongformExportEingabe, thema: str
     investiert: depot,
   }
   const projekt = await legeProjektAn(zustand)
-  await ladeHoch(projektPfad(projekt.id, 'export', 'fundamentaldaten.json'), JSON.stringify(paket), 'application/json')
+  await ladeHoch(projektPfad(projekt.id, 'export', 'fundamentaldaten.json'), JSON.stringify(eingabe.vollExport), 'application/json')
   return projekt
 }
 
@@ -146,7 +154,7 @@ export async function ersetzeExport(id: string, eingabe: LongformExportEingabe):
   if (!neuTicker || neuTicker !== alt.ticker.trim().toUpperCase()) {
     throw new Error(`Die JSON gehört zu ${neuTicker || 'einem anderen Ticker'}, dieses Projekt ist ${alt.ticker}.`)
   }
-  await ladeHoch(projektPfad(id, 'export', 'fundamentaldaten.json'), JSON.stringify(eingabe.paket), 'application/json')
+  await ladeHoch(projektPfad(id, 'export', 'fundamentaldaten.json'), JSON.stringify(eingabe.vollExport), 'application/json')
   const z = await ergaenzeKapitelAusExport(id, alt.zustand)
   z.faktenblatt.exportDatum = eingabe.exportDatum
   if (eingabe.isin) z.faktenblatt.isin = eingabe.isin

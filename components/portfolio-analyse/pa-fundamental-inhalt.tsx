@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { PaFundamentalQuartalszahlen } from '@/components/portfolio-analyse/pa-fundamental-quartalszahlen'
 import { PaFundamentalMantra } from '@/components/portfolio-analyse/pa-fundamental-mantra'
 import { PaFundamentalNews } from '@/components/portfolio-analyse/pa-fundamental-news'
@@ -35,6 +36,7 @@ import {
 import type { FundamentalKeyMetric } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { bewerteChartInfoFuerAktie } from '@/lib/portfolio-analyse/fundamental-chart-info-check'
 import {
+  baueFundamentaldatenExportVollstaendig,
   downloadFundamentaldatenJson,
   downloadFundamentaldatenKennzahlenCsv,
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-client'
@@ -437,6 +439,9 @@ export function PaFundamentalInhalt({
     }
   }, [alleLaeuft, aktualisiere, scrapeUmfang])
 
+  const router = useRouter()
+  const [youtubeUebergabeLaeuft, setYoutubeUebergabeLaeuft] = useState(false)
+
   const starteJsonExport = useCallback(async () => {
     if (!daten?.ok || exportLaeuft) return
     setExportLaeuft(true)
@@ -453,6 +458,33 @@ export function PaFundamentalInhalt({
       setExportLaeuft(false)
     }
   }, [daten, anfrage, exportLaeuft])
+
+  const uebergebeAnYoutubeLongform = useCallback(async () => {
+    if (!daten?.ok || exportLaeuft || youtubeUebergabeLaeuft) return
+    setYoutubeUebergabeLaeuft(true)
+    try {
+      const exportPayload = await baueFundamentaldatenExportVollstaendig(daten, anfrage)
+      const res = await fetch('/api/youtube/longform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ export: exportPayload, thema: '' }),
+      })
+      const j = (await res.json()) as { ok?: boolean; projekt?: { id: string }; fehler?: string }
+      if (!res.ok || !j.ok || !j.projekt?.id) {
+        throw new Error(j.fehler || `Übergabe fehlgeschlagen (HTTP ${res.status})`)
+      }
+      router.push(`/youtube?modus=analyse&projekt=${encodeURIComponent(j.projekt.id)}`)
+    } catch (e) {
+      console.error('[youtube-longform-handoff]', e)
+      window.alert(
+        e instanceof Error
+          ? `Übergabe an YouTube-Longform fehlgeschlagen: ${e.message}`
+          : 'Übergabe an YouTube-Longform fehlgeschlagen.',
+      )
+    } finally {
+      setYoutubeUebergabeLaeuft(false)
+    }
+  }, [daten, anfrage, exportLaeuft, youtubeUebergabeLaeuft, router])
 
   const zeilenBereinigt = useMemo(() => {
     if (!daten?.ok) return daten?.zeilen ?? []
@@ -673,11 +705,20 @@ export function PaFundamentalInhalt({
                 <button
                   type="button"
                   onClick={() => void starteJsonExport()}
-                  disabled={exportLaeuft}
+                  disabled={exportLaeuft || youtubeUebergabeLaeuft}
                   className="rounded-md border border-teal-500/25 bg-teal-500/10 px-2 py-1 text-[11px] font-medium text-teal-300 transition hover:bg-teal-500/20 disabled:opacity-50"
-                  title="Alle Tabs: Mantra, Kennzahlen, Struktur, Quartalszahlen (+ CapAlloc/Insider/Peer/Beat-Miss/Earnings/SEC)"
+                  title="Alle Tabs: Mantra, Kennzahlen, Struktur, Quartalszahlen, Scorecard, Moat-KI, Aktienanalyse, Schätzungen & Dividenden"
                 >
                   {exportLaeuft ? 'Export …' : 'Export JSON'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void uebergebeAnYoutubeLongform()}
+                  disabled={exportLaeuft || youtubeUebergabeLaeuft}
+                  className="rounded-md border border-red-500/35 bg-red-500/15 px-2 py-1 text-[11px] font-medium text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
+                  title="Erstellt direkt ein neues YouTube-Longform-Projekt mit allen vollständigen Fundamentaldaten"
+                >
+                  {youtubeUebergabeLaeuft ? 'Übergebe …' : '→ YouTube Longform'}
                 </button>
                 <button
                   type="button"

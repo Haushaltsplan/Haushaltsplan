@@ -219,7 +219,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     hinweise.push('Kein Moat-Check vorhanden — die Pfeiler-Szene entfällt.')
   }
 
-  const segmente = segmenteAus(paket)
+  const { produkt: segmente, geo: geografien } = beideSegmenteAus(paket)
   if (segmente) {
     const s = { stichtag: exportTag, quelle: `SEC-Segmente ${segmente.art === 'geo' ? 'nach Region' : 'nach Produkt'}${segmente.jahr ? ` FY${segmente.jahr}` : ''}` }
     segmente.eintraege.forEach((x, i) => {
@@ -242,6 +242,12 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     })
   } else {
     hinweise.push('Kein Umsatzmix im Export (bei EU/CH/UK üblich). Lade ein IR-Dokument hoch, sonst entfällt die Segmentgrafik.')
+  }
+  if (geografien && geografien !== segmente) {
+    const sg = { stichtag: exportTag, quelle: `SEC-Segmente nach Region${geografien.jahr ? ` FY${geografien.jahr}` : ''}` }
+    geografien.eintraege.forEach((x, i) => {
+      add({ id: `geo.${i}`, label: `Region share: ${x.name}`, wert: x.anteilPct, text: pct(x.anteilPct), einheit: 'pct' }, sg)
+    })
   }
 
   const reihen = reihenAusZeilen(paket)
@@ -270,6 +276,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     burggraben,
     scorecard,
     segmente,
+    geografien,
     reihen,
     logoUrl: e.logoUrl,
     imDepot: e.imDepot,
@@ -426,39 +433,43 @@ function wachstumYoY(historie: SecSegmentHistorie | null | undefined, name: stri
   return Math.round(((n.umsatzMio - a.umsatzMio) / a.umsatzMio) * 1000) / 10
 }
 
-function segmenteAus(paket: FundamentaldatenPaket): LongformSegmente | null {
-  const st = paket.erweitert?.secStruktur
-  if (!st) return null
-  const hist = paket.erweitert?.secSegmentHistorie
-  const kandidaten: { art: 'produkt' | 'geo'; liste: SecSegmentEintrag[]; historie: SecSegmentHistorie | null }[] = [
-    { art: 'produkt', liste: st.segmenteProdukt ?? [], historie: hist?.produkt ?? null },
-    { art: 'geo', liste: st.segmenteGeo ?? [], historie: hist?.geo ?? null },
-  ]
-  for (const k of kandidaten) {
-    const eintraege: LongformSegmentEintrag[] = k.liste
-      .filter((x) => x.anteilPct != null && x.anteilPct > 0 && x.name?.trim() && !istMuellSegmentName(x.name))
-      .map((x) => ({
-        name: x.name.trim(),
-        anteilPct: Math.round(x.anteilPct! * 10) / 10,
-        margePct: margeVon(x),
-        wachstumPct: wachstumYoY(k.historie, x.name),
-      }))
-      .sort((a, b) => b.anteilPct - a.anteilPct)
-    if (eintraege.length >= 2) {
-      const top = eintraege.slice(0, 6)
-      const rest = eintraege.slice(6).reduce((a, x) => a + x.anteilPct, 0)
-      if (rest > 0.5) top.push({ name: 'Other', anteilPct: Math.round(rest * 10) / 10, margePct: null, wachstumPct: null })
-      const summe = top.reduce((a, x) => a + x.anteilPct, 0)
-      const luecke = Math.round((100 - summe) * 10) / 10
-      if (luecke > 0.5) {
-        const other = top.find((x) => x.name === 'Other')
-        if (other) other.anteilPct = Math.round((other.anteilPct + luecke) * 10) / 10
-        else top.push({ name: 'Other', anteilPct: luecke, margePct: null, wachstumPct: null })
-      }
-      return { art: k.art, jahr: st.berichtJahr, eintraege: top }
-    }
+function normSegmentListe(
+  art: 'produkt' | 'geo',
+  jahr: number | null,
+  liste: SecSegmentEintrag[],
+  historie: SecSegmentHistorie | null,
+): LongformSegmente | null {
+  const eintraege: LongformSegmentEintrag[] = liste
+    .filter((x) => x.anteilPct != null && x.anteilPct > 0 && x.name?.trim() && !istMuellSegmentName(x.name))
+    .map((x) => ({
+      name: x.name.trim(),
+      anteilPct: Math.round(x.anteilPct! * 10) / 10,
+      margePct: margeVon(x),
+      wachstumPct: wachstumYoY(historie, x.name),
+    }))
+    .sort((a, b) => b.anteilPct - a.anteilPct)
+  if (eintraege.length < 2) return null
+  const top = eintraege.slice(0, 6)
+  const rest = eintraege.slice(6).reduce((a, x) => a + x.anteilPct, 0)
+  if (rest > 0.5) top.push({ name: 'Other', anteilPct: Math.round(rest * 10) / 10, margePct: null, wachstumPct: null })
+  const summe = top.reduce((a, x) => a + x.anteilPct, 0)
+  const luecke = Math.round((100 - summe) * 10) / 10
+  if (luecke > 0.5) {
+    const other = top.find((x) => x.name === 'Other')
+    if (other) other.anteilPct = Math.round((other.anteilPct + luecke) * 10) / 10
+    else top.push({ name: 'Other', anteilPct: luecke, margePct: null, wachstumPct: null })
   }
-  return null
+  return { art, jahr, eintraege: top }
+}
+
+/** Extrahiert Produkt- UND Geografie-Segmente gleichzeitig (fällt auf Geo zurück, falls Produkt fehlt). */
+function beideSegmenteAus(paket: FundamentaldatenPaket): { produkt: LongformSegmente | null; geo: LongformSegmente | null } {
+  const st = paket.erweitert?.secStruktur
+  if (!st) return { produkt: null, geo: null }
+  const hist = paket.erweitert?.secSegmentHistorie
+  const produkt = normSegmentListe('produkt', st.berichtJahr, st.segmenteProdukt ?? [], hist?.produkt ?? null)
+  const geo = normSegmentListe('geo', st.berichtJahr, st.segmenteGeo ?? [], hist?.geo ?? null)
+  return { produkt: produkt ?? geo, geo }
 }
 
 /** Kompakte Textform fürs KI-Prompt: nur Kennung, Bezeichnung, erlaubter Text. */

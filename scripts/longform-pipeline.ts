@@ -26,6 +26,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { reichereFundamentalsMitAppDatenAn } from '@/lib/youtube/longform-v2/app-data-bridge'
 import { vertoneVideoPlanMitCache } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
@@ -46,6 +47,7 @@ type CliOpts = {
   ticker: string
   mode: 'draft' | 'auto'
   ownedOverride: boolean | null
+  appExportPath: string | null
   skipFetch: boolean
   skipUpload: boolean
   forceTts: boolean
@@ -56,6 +58,7 @@ function parseArgs(argv: string[]): CliOpts {
   const positional: string[] = []
   let mode: 'draft' | 'auto' = 'draft'
   let ownedOverride: boolean | null = null
+  let appExportPath: string | null = null
   let skipFetch = false
   let skipUpload = false
   let forceTts = false
@@ -67,7 +70,9 @@ function parseArgs(argv: string[]): CliOpts {
     else if (arg === '--skip-fetch') skipFetch = true
     else if (arg === '--skip-upload') skipUpload = true
     else if (arg === '--force-tts') forceTts = true
-    else if (arg.startsWith('--owned=')) {
+    else if (arg.startsWith('--app-export=')) {
+      appExportPath = arg.slice('--app-export='.length).trim() || null
+    } else if (arg.startsWith('--owned=')) {
       const v = arg.split('=')[1]?.toLowerCase()
       ownedOverride = v === 'true' || v === '1' ? true : v === 'false' || v === '0' ? false : null
     } else if (arg.startsWith('--privacy=')) {
@@ -80,9 +85,9 @@ function parseArgs(argv: string[]): CliOpts {
 
   const ticker = (positional[0] ?? '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '')
   if (!ticker) {
-    throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto] [--owned=true|false] [--skip-fetch] [--skip-upload]')
+    throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto] [--app-export=pfad.json] [--owned=true|false] [--skip-fetch] [--skip-upload]')
   }
-  return { ticker, mode, ownedOverride, skipFetch, skipUpload, forceTts, privacy }
+  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, privacy }
 }
 
 function runCommandAsync(cmd: string, args: string[]): Promise<void> {
@@ -214,6 +219,10 @@ function druckeReport(plan: VideoPlan) {
   process.stdout.write(`Open Loop:     ${plan.openLoopQuestion}\n`)
   process.stdout.write(`Scorecard:     ${plan.data.chapter7.scorecard.total}/${plan.data.chapter7.scorecard.maxTotal} | Verdict: ${plan.data.chapter7.actionZone.verdict}\n`)
   process.stdout.write(`Position:      ${plan.owned === true ? 'Im Depot (owned)' : plan.owned === false ? 'Nicht im Depot' : 'Unbekannt'}\n`)
+  process.stdout.write(`Segmente/Geo:  ${plan.data.chapter2.segments.length} Segmente, ${plan.data.chapter2.geographies.length} Regionen\n`)
+  if (plan.data.enrichment?.sourcesUsed?.length) {
+    process.stdout.write(`Datenquellen:  ${plan.data.enrichment.sourcesUsed.join(' + ')}\n`)
+  }
   process.stdout.write('\nKapitel-Übersicht:\n')
   for (const ch of plan.chapters) {
     const dur = ch.durationMs ? `${(ch.durationMs / 1000).toFixed(1)}s` : `~${Math.round(ch.wordCount / 2.55)}s`
@@ -250,20 +259,31 @@ async function main() {
     plan = JSON.parse(await fs.readFile(planPath, 'utf8')) as VideoPlan
     if (opts.ownedOverride !== null) plan.owned = opts.ownedOverride
   } else {
-    // 1. Daten per edgartools + sec_data_validator.py + yfinance holen
+    // 1. Daten per edgartools + sec_data_validator.py + yfinance holen (inkl. EU-/App-Export-Fallback)
     if (!opts.skipFetch || !existsSync(fundamentalsPath)) {
       process.stdout.write(`[1/5] Lade SEC EDGAR (edgartools) & Marktdaten für ${opts.ticker}...\n`)
-      await runCommandAsync('python', [
+      const pyArgs = [
         path.join(ROOT, 'scripts', 'longform', 'fetch_edgar_data.py'),
         opts.ticker,
         '--out',
         fundamentalsPath,
-      ])
+        ...(opts.appExportPath ? ['--app-export', opts.appExportPath] : []),
+      ]
+      await runCommandAsync('python', pyArgs)
     } else {
       process.stdout.write(`[1/5] Nutze vorhandene Fundamentaldaten: ${fundamentalsPath}\n`)
     }
 
-    const fundamentals = JSON.parse(await fs.readFile(fundamentalsPath, 'utf8')) as FundamentalsPayload
+    const rawFundamentals = JSON.parse(await fs.readFile(fundamentalsPath, 'utf8')) as FundamentalsPayload
+    // Mit App-Export & Supabase Cloud-Caches anreichern (Segmente, Geo, Moat-KI, Earnings Calls, SEC Summaries, Peers)
+    const fundamentals = await reichereFundamentalsMitAppDatenAn({
+      data: rawFundamentals,
+      appExportPath: opts.appExportPath,
+    })
+    await fs.writeFile(fundamentalsPath, JSON.stringify(fundamentals, null, 2), 'utf8')
+    process.stdout.write(
+      `      -> Daten angereichert: ${fundamentals.chapter2.segments.length} Segmente, ${fundamentals.chapter2.geographies.length} Regionen, ${fundamentals.enrichment?.earningsCallHighlights.length ?? 0} Earnings-Calls, ${fundamentals.enrichment?.secRiskHighlights.length ?? 0} SEC-Summaries, ${fundamentals.enrichment?.peers.length ?? 0} Peers\n`,
+    )
 
     // Depot-Position automatisch prüfen (sofern nicht per --owned überschrieben)
     const owned = opts.ownedOverride !== null ? opts.ownedOverride : await pruefeDepotPositionCli(opts.ticker, fundamentals.companyName)

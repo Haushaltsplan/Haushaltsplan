@@ -1050,7 +1050,73 @@ def compute_scorecard_and_action_zone(
 # ---------------------------------------------------------------------------
 
 
-def build_fundamentals_json(ticker: str) -> dict[str, Any]:
+def load_rows_from_app_export(app_export_path: Path) -> pd.DataFrame:
+    """
+    EU / non-US hybrid fallback: converts exported App Fundamentaldaten JSON
+    (`fundamentaldatenRoh.zeilen` + `perioden`) into the canonical annual DataFrame
+    when SEC EDGAR has no 10-K/20-F history (e.g. Hermes, LVMH, Sika, Straumann).
+    """
+    raw = json.loads(app_export_path.read_text(encoding="utf-8"))
+    paket = raw.get("fundamentaldatenRoh") or raw
+    perioden = paket.get("perioden") or []
+    zeilen = paket.get("zeilen") or []
+    if not perioden or not zeilen:
+        return pd.DataFrame()
+
+    z_by_id = {str(z.get("id")): z.get("werte") or {} for z in zeilen if z.get("id")}
+    # Scale factor: App rows store monetary amounts in millions -> convert to raw USD for validator
+    def val_usd(row_id: str, iso: str, scale: float = 1e6) -> float | None:
+        v = clean_float(z_by_id.get(row_id, {}).get(iso))
+        return v * scale if v is not None else None
+
+    rows = []
+    for p in perioden:
+        iso = str(p.get("iso") or "")
+        if p.get("istLtm") or p.get("istNtm") or p.get("istSchaetzung"):
+            continue
+        m = re.match(r"^(\d{4})-\d{2}-\d{2}$", iso)
+        if not m:
+            continue
+        yr = int(m.group(1))
+        rev = val_usd("umsatz", iso)
+        ebit = val_usd("ebit", iso)
+        ni = val_usd("nettogewinn", iso)
+        ocf = val_usd("ocf", iso)
+        capex_v = val_usd("capex", iso)
+        capex_abs = abs(capex_v) if capex_v is not None else None
+        fcf = val_usd("fcf", iso) or ((ocf - capex_abs) if (ocf is not None and capex_abs is not None) else None)
+        ebitda = val_usd("ebitda", iso)
+        rows.append(
+            {
+                "year": yr,
+                "revenue": rev,
+                "ebit": ebit,
+                "net_income": ni,
+                "ocf": ocf,
+                "capex": capex_abs,
+                "fcf": fcf,
+                "da": (ebitda - ebit) if (ebitda is not None and ebit is not None and ebitda > ebit) else None,
+                "ebitda": ebitda,
+                "total_debt": val_usd("schulden_gesamt", iso) or val_usd("gesamtverschuldung", iso),
+                "cash": val_usd("bargeld", iso) or val_usd("cash", iso),
+                "interest_expense": abs(val_usd("zinsaufwand", iso) or 0) or None,
+                "assets": val_usd("bilanzsumme", iso),
+                "liabilities": None,
+                "equity": val_usd("eigenkapital", iso),
+                "shares": val_usd("aktienanzahl", iso, scale=1e6),
+                "sbc": abs(val_usd("sbc", iso) or 0) or None,
+                "buybacks": abs(val_usd("aktienrueckkaeufe", iso) or 0) or None,
+                "dividends_paid": abs(val_usd("dividenden_gezahlt", iso) or 0) or None,
+                "tax_expense": None,
+                "pretax_income": None,
+            }
+        )
+    if not rows:
+        return pd.DataFrame()
+    return pd.DataFrame(rows).sort_values("year").drop_duplicates(subset=["year"], keep="last").reset_index(drop=True)
+
+
+def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) -> dict[str, Any]:
     ticker = ticker.strip().upper()
     yt = yf.Ticker(ticker)
     info = yt.info or {}
@@ -1066,8 +1132,13 @@ def build_fundamentals_json(ticker: str) -> dict[str, Any]:
         edgar_meta = {"cik": "", "edgarName": clean_name, "sicDescription": "", "segments": [], "geographies": [], "edgarNotes": [f"edgartools error: {exc}"]}
 
     raw_df = enrich_with_yfinance_financials_if_needed(raw_df, yt)
+    if (raw_df.empty or len(raw_df) < 5) and app_export_path and app_export_path.exists():
+        app_df = load_rows_from_app_export(app_export_path)
+        if not app_df.empty:
+            raw_df = pd.concat([raw_df, app_df], ignore_index=True).sort_values("year").drop_duplicates(subset=["year"], keep="first").reset_index(drop=True)
+            edgar_meta["edgarNotes"].append(f"Merged {len(app_df)} annual rows from --app-export fallback (EU/hybrid mode).")
     if raw_df.empty:
-        raise RuntimeError(f"Could not retrieve financial statements for {ticker} from EDGAR or yfinance.")
+        raise RuntimeError(f"Could not retrieve financial statements for {ticker} from EDGAR, yfinance, or --app-export.")
 
     clean_df, qc_report = validate_sec_dataframe(
         raw_df,
@@ -1399,16 +1470,18 @@ def build_fundamentals_json(ticker: str) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch SEC EDGAR (edgartools) + Market Data JSON for Long-Form Stock Analysis")
-    parser.add_argument("ticker", help="US Stock Ticker (e.g. MA, MSFT, NVDA, AAPL)")
+    parser.add_argument("ticker", help="Stock Ticker (e.g. MA, MSFT, NVDA, ASML, RMS.PA)")
     parser.add_argument("--out", help="Output JSON path (default: out/longform/<TICKER>/fundamentals.json)")
+    parser.add_argument("--app-export", help="Optional path to exported App Fundamentaldaten JSON (EU/segment hybrid fallback)")
     args = parser.parse_args()
 
     load_env_local(ROOT)
     ticker = args.ticker.strip().upper()
     out_path = Path(args.out) if args.out else (ROOT / "out" / "longform" / ticker / "fundamentals.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    app_export = Path(args.app_export) if args.app_export else None
 
-    payload = build_fundamentals_json(ticker)
+    payload = build_fundamentals_json(ticker, app_export_path=app_export)
     out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[edgartools] Saved {ticker} fundamentals ({len(payload['facts'])} verified facts) -> {out_path}")
     return 0

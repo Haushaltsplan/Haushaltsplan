@@ -111,7 +111,7 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId): boolean {
     case 'chart10k':
       return id.startsWith('k10.')
     case 'geschaeft':
-      return id.startsWith('seg.')
+      return id.startsWith('seg.') || id.startsWith('geo.')
     case 'burggraben':
       return id.startsWith('moat.') || id.startsWith('km.') || id === 'sc.burggraben'
     case 'zahlen':

@@ -268,6 +268,29 @@ export type Chapter7Data = {
   bearPoints?: BullBearItem[]
 }
 
+export type PeerSnapshot = {
+  ticker: string
+  name: string
+  forwardPe?: number | null
+  evEbitda?: number | null
+  operatingMarginPct?: number | null
+  revenueGrowthPct?: number | null
+}
+
+export type AppEnrichmentContext = {
+  sourcesUsed: string[]
+  peers: PeerSnapshot[]
+  earningsCallHighlights: { quarter: string; summary: string }[]
+  secRiskHighlights: { filing: string; summary: string }[]
+  beatMissSummary: string | null
+  capitalAllocationNotes: string | null
+  moatKiNotes: {
+    businessModel?: string
+    pillarReasons?: Partial<Record<MoatPillarId, string>>
+    destructionScenarios?: string[]
+  } | null
+}
+
 export type FundamentalsPayload = {
   schemaVersion: 2
   generatedAt: string
@@ -297,6 +320,8 @@ export type FundamentalsPayload = {
   chapter5: Chapter5Data
   chapter6: Chapter6Data
   chapter7: Chapter7Data
+  /** Optionale Tiefen-Anreicherung aus App-Export & Supabase-Caches (Peers, Earnings Calls, SEC-Summaries, Moat-KI, Segmente). */
+  enrichment?: AppEnrichmentContext
   facts: Record<string, FactEntry>
 }
 

@@ -193,6 +193,8 @@ export type LongformFaktenblatt = {
   /** Alle vier Scorecard-Spalten. Leer bei alten Projekten. */
   scorecard?: LongformScorecardSpalte[]
   segmente: LongformSegmente | null
+  /** Geografische Umsatzverteilung (zusätzlich zu Produktsegmenten). */
+  geografien?: LongformSegmente | null
   /** Jahresreihen aus paket.zeilen. Leer, wenn der Export sie nicht hat. */
   reihen: LongformJahresreihe[]
   logoUrl: string | null
