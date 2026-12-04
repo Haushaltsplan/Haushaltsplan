@@ -2,7 +2,7 @@
 
 import { Player } from '@remotion/player'
 import { useMemo } from 'react'
-import { AktienAnalyse } from '@/remotion/longform/AktienAnalyse'
+import { AktienAnalyse } from '@/remotion/longform/AktienAnalyseLegacy'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import { LONG_FPS, LONG_HEIGHT, LONG_WIDTH, type AktienAnalyseProps } from '@/remotion/longform/long-types'
 

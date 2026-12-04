@@ -1,6 +1,6 @@
 /** MP4 im Browser — funktioniert auf der Live-Seite (Chrome/Edge), ohne lokalen Remotion-CLI. */
 import { logoPlaySrc, musikPlaySrc } from '@/lib/youtube/moat-short-media-src'
-import { AktienAnalyse } from '@/remotion/longform/AktienAnalyse'
+import { AktienAnalyse } from '@/remotion/longform/AktienAnalyseLegacy'
 import { LongZusammenschnitt, zusammenschnittDauer, type ZusammenschnittProps } from '@/remotion/longform/LongZusammenschnitt'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import {

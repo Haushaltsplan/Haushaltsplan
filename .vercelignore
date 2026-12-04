@@ -17,3 +17,5 @@ tsconfig.tsbuildinfo
 .env*
 !.env.example
 data/investment-portfolio.json
+out
+**/__pycache__

@@ -1,7 +1,8 @@
 import { Composition } from 'remotion'
+import { HIGHEND_FPS, HIGHEND_HEIGHT, HIGHEND_WIDTH, type VideoPlan } from '../lib/youtube/longform-v2/types'
 import { AktienAnalyse } from './longform/AktienAnalyse'
-import { berechneLongTimeline } from './longform/long-timeline'
-import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS, LONG_HEIGHT, LONG_WIDTH, type AktienAnalyseProps } from './longform/long-types'
+import { DEFAULT_VIDEO_PLAN } from './longform/v2/demo-plan'
+import { computeHighEndTimeline } from './longform/v2/timeline-v2'
 import { MoatShort } from './MoatShort'
 import { berechneMoatShortTimeline } from './moat-short-timeline'
 import { StockRace } from './StockRace'
@@ -44,13 +45,13 @@ export const RemotionRoot: React.FC = () => (
     <Composition
       id="AktienAnalyse"
       component={AktienAnalyse}
-      fps={LONG_FPS}
-      width={LONG_WIDTH}
-      height={LONG_HEIGHT}
-      durationInFrames={berechneLongTimeline(AKTIEN_ANALYSE_DEFAULT_PROPS).durationInFrames}
-      defaultProps={AKTIEN_ANALYSE_DEFAULT_PROPS}
-      calculateMetadata={({ props }: { props: AktienAnalyseProps }) => ({
-        durationInFrames: berechneLongTimeline(props).durationInFrames,
+      fps={HIGHEND_FPS}
+      width={HIGHEND_WIDTH}
+      height={HIGHEND_HEIGHT}
+      durationInFrames={computeHighEndTimeline(DEFAULT_VIDEO_PLAN).durationInFrames}
+      defaultProps={DEFAULT_VIDEO_PLAN}
+      calculateMetadata={({ props }: { props: VideoPlan }) => ({
+        durationInFrames: computeHighEndTimeline(props).durationInFrames,
       })}
     />
   </>

@@ -14,8 +14,8 @@ export async function starteYoutubeUpload(opts: {
   dateigroesse: number
   origin: string
 }): Promise<{ uploadUrl: string }> {
-  if (opts.dateigroesse < 8_000 || opts.dateigroesse > 256 * 1024 * 1024) {
-    throw new Error('MP4 fehlt oder ist zu groß.')
+  if (opts.dateigroesse < 8_000 || opts.dateigroesse > 4 * 1024 * 1024 * 1024) {
+    throw new Error('MP4 fehlt oder ist größer als 4 GB.')
   }
   const tokens = await frischesYoutubeAccessToken(opts.ownerUserId)
   const meta = {

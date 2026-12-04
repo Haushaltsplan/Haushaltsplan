@@ -1,0 +1,320 @@
+/**
+ * Kapitel 2: Geschäftsmodell & Wachstumsmotoren (GEMINI.md).
+ * - Teil A: Animiertes Wertschöpfungs-Flussdiagramm (Kunde -> Unternehmen -> Ergebnis inkl. Marge)
+ * - Teil B: Sauberer horizontaler Stacked-Bar-Chart für Produktsegmente UND geografische Umsatzverteilung
+ * - Anti-Monotonie: Aktiver Fokus bei 100 %, inaktive Knoten/Balken auf 30 % Deckkraft gedimmt.
+ */
+import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { activeBeatAt, type TimedBeat } from '../timeline-v2'
+import type { SegmentItem, ValueFlowStep, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
+import {
+  LONG_DISPLAY,
+  LONG_GRUEN,
+  LONG_MONO,
+  LONG_MUTED,
+  LONG_PANEL,
+  LONG_SANS,
+  LONG_SERIF,
+  LONG_TEXT,
+  mitAlpha,
+} from '../../long-look'
+
+const PALETTE = ['#E9B44C', '#6FD39A', '#7FB3FF', '#C49BFF', '#F48C72']
+
+function StackedBarRow({
+  title,
+  items,
+  progress,
+  dimmed,
+  highlightIdx,
+}: {
+  title: string
+  items: SegmentItem[]
+  progress: number
+  dimmed: boolean
+  highlightIdx: number | null
+}) {
+  if (!items.length) return null
+  const total = items.reduce((s, x) => s + x.sharePct, 0) || 100
+
+  return (
+    <div style={{ opacity: dimmed ? 0.3 : 1, transition: 'opacity 0.25s', marginBottom: 42 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+        <span style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>{title.toUpperCase()}</span>
+        <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>100% OF REVENUE</span>
+      </div>
+
+      {/* Horizontal Stacked Bar */}
+      <div
+        style={{
+          display: 'flex',
+          width: '100%',
+          height: 68,
+          borderRadius: 16,
+          overflow: 'hidden',
+          background: 'rgba(243,241,236,0.06)',
+          border: '1px solid rgba(243,241,236,0.1)',
+        }}
+      >
+        {items.map((item, idx) => {
+          const pctW = (item.sharePct / total) * 100 * progress
+          const color = PALETTE[idx % PALETTE.length]!
+          const isMuted = highlightIdx != null && highlightIdx !== idx
+          return (
+            <div
+              key={item.name}
+              style={{
+                width: `${pctW}%`,
+                height: '100%',
+                background: color,
+                opacity: isMuted ? 0.3 : 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRight: idx < items.length - 1 ? '2px solid #0C0C0E' : 'none',
+                overflow: 'hidden',
+              }}
+            >
+              {item.sharePct >= 11 && progress > 0.7 && (
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: '#0C0C0E' }}>
+                  {item.sharePct.toFixed(0)}%
+                </span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Legende mit Marge & Wachstum */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, marginTop: 18 }}>
+        {items.map((item, idx) => {
+          const color = PALETTE[idx % PALETTE.length]!
+          const isMuted = highlightIdx != null && highlightIdx !== idx
+          return (
+            <div
+              key={item.name}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '12px 18px',
+                borderRadius: 14,
+                background: LONG_PANEL,
+                border: `1px solid ${isMuted ? 'rgba(243,241,236,0.06)' : mitAlpha(color, 0.55)}`,
+                opacity: isMuted ? 0.3 : 1,
+              }}
+            >
+              <div style={{ width: 14, height: 14, borderRadius: 4, background: color }} />
+              <div>
+                <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>
+                  {item.name} <span style={{ color, fontFamily: LONG_MONO }}>{item.sharePct.toFixed(1)}%</span>
+                </div>
+                {(item.operatingMarginPct != null || item.growthPct != null) && (
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED, marginTop: 2 }}>
+                    {item.operatingMarginPct != null ? `Op. Margin ${item.operatingMarginPct.toFixed(1)}%` : ''}
+                    {item.operatingMarginPct != null && item.growthPct != null ? ' · ' : ''}
+                    {item.growthPct != null ? `Growth ${item.growthPct > 0 ? '+' : ''}${item.growthPct.toFixed(1)}%` : ''}
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+export function Ch02BusinessModel({
+  plan,
+  beats,
+  durationInFrames,
+}: {
+  plan: VideoPlan
+  beats: TimedBeat[]
+  durationInFrames: number
+}) {
+  const frame = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const d = plan.data.chapter2
+  const accent = plan.accentColor || '#E9B44C'
+  const { beat } = activeBeatAt(beats, frame)
+
+  const hasSegments = d.segments.length > 0 || d.geographies.length > 0
+  const showStacked = hasSegments && (beat?.visualType === 'stacked_segments_geo' || (!beat && frame > durationInFrames * 0.5))
+
+  const flow: ValueFlowStep[] =
+    d.valueFlow && d.valueFlow.length >= 3
+      ? d.valueFlow
+      : [
+          { stage: 'customer', title: 'End Customers', subtitle: `Demand across ${plan.data.industry || 'core markets'}`, metric: null },
+          { stage: 'engine', title: plan.companyName, subtitle: 'Core operating platform & value creation', metric: d.grossMarginPct != null ? `${d.grossMarginPct}% Gross Margin` : null },
+          { stage: 'profit', title: 'Operating Result', subtitle: 'Scalable earnings & free cash flow', metric: d.operatingMarginPct != null ? `${d.operatingMarginPct}% Op. Margin` : null },
+        ]
+
+  if (!showStacked) {
+    // --- TEIL A: ANIMIERTES WERTSCHÖPFUNGS-FLUSSDIAGRAMM ---
+    const focus = beat?.focusTarget ?? 'customer'
+    const activeStageIdx = focus.includes('profit') ? 2 : focus.includes('engine') ? 1 : 0
+    const arrowProgress1 = interpolate(frame, [18, 48], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const arrowProgress2 = interpolate(frame, [45, 75], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+
+    return (
+      <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'space-between' }}>
+        <div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>VALUE CREATION ENGINE</div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
+            How {plan.companyName} Turns Activity Into Profit
+          </div>
+        </div>
+
+        {/* 3-Knoten-Flussdiagramm */}
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 36, marginTop: 20 }}>
+          {flow.map((step, idx) => {
+            const appear = spring({ frame: Math.max(0, frame - idx * 14), fps, config: { damping: 16, mass: 0.7 } })
+            const isActive = idx === activeStageIdx
+            const nodeColor = idx === 2 ? LONG_GRUEN : idx === 1 ? accent : '#7FB3FF'
+            const dimmed = frame > 50 && !isActive && (beat?.dimOthers ?? true)
+            return (
+              <div
+                key={step.stage}
+                style={{
+                  flex: 1,
+                  background: LONG_PANEL,
+                  border: `2px solid ${isActive ? nodeColor : 'rgba(243,241,236,0.10)'}`,
+                  borderRadius: 24,
+                  padding: '34px 32px',
+                  minHeight: 340,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  transform: `translateY(${(1 - appear) * 28}px) scale(${isActive ? 1.02 : 0.98})`,
+                  opacity: appear * (dimmed ? 0.3 : 1),
+                  boxShadow: isActive ? `0 22px 60px ${mitAlpha(nodeColor, 0.16)}` : 'none',
+                }}
+              >
+                <div>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: nodeColor }}>
+                    0{idx + 1} · {step.stage.toUpperCase()}
+                  </div>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 34, color: LONG_TEXT, marginTop: 14, lineHeight: 1.12 }}>
+                    {step.title}
+                  </div>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 22, color: LONG_MUTED, marginTop: 16, lineHeight: 1.4 }}>
+                    {step.subtitle}
+                  </div>
+                </div>
+                {step.metric && (
+                  <div
+                    style={{
+                      marginTop: 24,
+                      alignSelf: 'flex-start',
+                      padding: '10px 18px',
+                      borderRadius: 12,
+                      background: mitAlpha(nodeColor, 0.14),
+                      border: `1px solid ${mitAlpha(nodeColor, 0.45)}`,
+                      fontFamily: LONG_MONO,
+                      fontWeight: 700,
+                      fontSize: 22,
+                      color: nodeColor,
+                    }}
+                  >
+                    {step.metric}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          {/* Animierte Verbindungspfeile */}
+          <svg
+            width={1720}
+            height={120}
+            style={{ position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+          >
+            <line
+              x1={540}
+              y1={60}
+              x2={540 + 52 * arrowProgress1}
+              y2={60}
+              stroke={accent}
+              strokeWidth={4}
+              strokeDasharray="8 6"
+            />
+            <line
+              x1={1130}
+              y1={60}
+              x2={1130 + 52 * arrowProgress2}
+              y2={60}
+              stroke={LONG_GRUEN}
+              strokeWidth={4}
+              strokeDasharray="8 6"
+            />
+          </svg>
+        </div>
+
+        {/* Margin-Durchlauf-Leiste unten */}
+        <div
+          style={{
+            display: 'flex',
+            gap: 24,
+            background: 'rgba(243,241,236,0.03)',
+            border: '1px solid rgba(243,241,236,0.08)',
+            borderRadius: 18,
+            padding: '20px 32px',
+            justifyContent: 'space-around',
+          }}
+        >
+          {[
+            { label: 'GROSS MARGIN', val: d.grossMarginPct, color: '#7FB3FF' },
+            { label: 'OPERATING MARGIN', val: d.operatingMarginPct, color: accent },
+            { label: 'NET PROFIT MARGIN', val: d.netMarginPct, color: LONG_GRUEN },
+          ].map((m) => (
+            <div key={m.label} style={{ textAlign: 'center' }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2, color: LONG_MUTED }}>{m.label}</div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 38, color: m.color, marginTop: 4 }}>
+                {m.val != null ? `${m.val.toFixed(1)}%` : '—'}
+              </div>
+            </div>
+          ))}
+        </div>
+      </AbsoluteFill>
+    )
+  }
+
+  // --- TEIL B: HORIZONTALER STACKED-BAR-CHART FÜR SEGMENTE & REGIONEN ---
+  const segBeatStart = beats.find((b) => b.visualType === 'stacked_segments_geo')?.localFrom ?? 0
+  const barProgress = spring({ frame: Math.max(0, frame - segBeatStart), fps, config: { damping: 18, mass: 0.9 } })
+  const isGeoFocus = (beat?.focusTarget ?? '').includes('geo')
+  const isGrowthFocus = (beat?.focusTarget ?? '').includes('growth')
+  const isCoreFocus = (beat?.focusTarget ?? '').includes('core')
+
+  return (
+    <AbsoluteFill style={{ padding: '110px 110px 80px', justifyContent: 'center' }}>
+      <div style={{ marginBottom: 46 }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
+          REVENUE MIX & GEOGRAPHIC FOOTPRINT
+        </div>
+        <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 8 }}>
+          Core Engine vs. High-Margin Growth Drivers
+        </div>
+      </div>
+
+      <StackedBarRow
+        title="Business Segments"
+        items={d.segments}
+        progress={barProgress}
+        dimmed={isGeoFocus && d.geographies.length > 0}
+        highlightIdx={isCoreFocus ? 0 : isGrowthFocus && d.segments.length > 1 ? 1 : null}
+      />
+
+      <StackedBarRow
+        title="Geographic Distribution"
+        items={d.geographies}
+        progress={barProgress}
+        dimmed={!isGeoFocus && d.segments.length > 0 && (isCoreFocus || isGrowthFocus)}
+        highlightIdx={null}
+      />
+    </AbsoluteFill>
+  )
+}

@@ -1,0 +1,110 @@
+#!/usr/bin/env tsx
+/**
+ * Automatisierte Unit-Tests für die 15-Minuten High-End Aktienanalyse-Pipeline (GEMINI.md).
+ * Aufruf: npm run test:longform-v2
+ */
+import assert from 'node:assert/strict'
+import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
+import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
+import { computeHighEndTimeline } from '@/remotion/longform/v2/timeline-v2'
+
+let passed = 0
+function test(name: string, fn: () => void) {
+  fn()
+  passed += 1
+  process.stdout.write(`  [PASS] ${name}\n`)
+}
+
+process.stdout.write('Starte Longform-V2 Unit-Tests...\n')
+
+test('TTS Sanitizer formatiert Währungen, Suffixe, Vorzeichen und Prozent sauber', () => {
+  const input = 'Revenue hit $906M while share count changed -2.1% and margins grew +3.4% in FY2025.'
+  const out = formatiereFuerElevenLabs(input)
+  assert.ok(out.includes('906 million dollars'), `Erwartet "906 million dollars", erhalten: ${out}`)
+  assert.ok(out.includes('minus 2.1 percent'), `Erwartet "minus 2.1 percent", erhalten: ${out}`)
+  assert.ok(out.includes('plus 3.4 percent'), `Erwartet "plus 3.4 percent", erhalten: ${out}`)
+  assert.ok(out.includes('fiscal year 2025'), `Erwartet "fiscal year 2025", erhalten: ${out}`)
+  assert.equal(pruefeTtsSanity(out).length, 0, `Unerwartete Sanity-Issues: ${JSON.stringify(pruefeTtsSanity(out))}`)
+})
+
+test('TTS Sanitizer formatiert nackte M/B/T, Multiples, Scores und Finanz-Kürzel', () => {
+  const input = '906M shares trade at 28.4x Forward P/E and 24.1x EV/EBITDA vs 10Y Avg, scoring 34/40 on ROIC and FCF.'
+  const out = formatiereFuerElevenLabs(input)
+  assert.ok(out.includes('906 million'), out)
+  assert.ok(out.includes('28.4 times'), out)
+  assert.ok(out.includes('forward P to E'), out)
+  assert.ok(out.includes('E V to EBITDA'), out)
+  assert.ok(out.includes('ten year average'), out)
+  assert.ok(out.includes('34 out of 40'), out)
+  assert.ok(out.includes('R O I C'), out)
+  assert.ok(out.includes('free cash flow'), out)
+  assert.equal(pruefeTtsSanity(out).length, 0, `Sanity-Issues: ${JSON.stringify(pruefeTtsSanity(out))}`)
+})
+
+test('Hash-Caching ist deterministisch und invalidiert nur geänderte Kapitel', () => {
+  const base = { ttsText: 'Imagine investing 10,000 dollars.', voiceId: 'v1', modelId: 'eleven_v4', stability: 0.42, similarity: 0.8 }
+  const h1 = berechneKapitelHash(base)
+  const h2 = berechneKapitelHash({ ...base })
+  const h3 = berechneKapitelHash({ ...base, ttsText: 'Imagine investing 20,000 dollars.' })
+  assert.equal(h1, h2)
+  assert.notEqual(h1, h3)
+  assert.equal(h1.length, 16)
+})
+
+test('TTS Chunking teilt lange Kapitel sauber an Satzgrenzen', () => {
+  const longText = Array.from({ length: 120 }, (_, i) => `Sentence number ${i + 1} explains cash flow quality clearly.`).join(' ')
+  const chunks = teileInTtsChunks(longText, 1200)
+  assert.ok(chunks.length >= 4)
+  for (const c of chunks) {
+    assert.ok(c.length <= 1200)
+    assert.ok(c.endsWith('.'))
+  }
+})
+
+test('Anti-Monotonie erkennt doppelte Chart-Typen ohne Fokus-Wechsel', () => {
+  const text = 'Revenue grows steadily while margins expand and free cash flow compounds over ten years.'
+  const bad = pruefeAntiMonotonie(
+    [
+      { id: 'b1', anchorPhrase: 'Revenue grows', visualType: 'combo_rev_fcf', focusTarget: 'rev' },
+      { id: 'b2', anchorPhrase: 'margins expand', visualType: 'combo_rev_fcf', focusTarget: 'rev' },
+    ],
+    text,
+  )
+  assert.ok(bad.some((m) => m.includes('Anti-Monotonie')), `Erwartete Anti-Monotonie-Meldung, erhalten: ${JSON.stringify(bad)}`)
+})
+
+test('YouTube-Kapitel-Timestamps starten exakt bei 00:00 und summieren Audio-Dauern korrekt', () => {
+  const chapters = DEFAULT_VIDEO_PLAN.chapters.map((ch, idx) => ({
+    ...ch,
+    durationMs: (idx === 0 ? 75 : 120) * 1000,
+  }))
+  const ts = berechneYoutubeKapitelTimestamps(chapters)
+  assert.equal(ts.length, 7)
+  assert.equal(ts[0]!.timestamp, '00:00')
+  assert.equal(ts[1]!.timestamp, '01:15')
+  assert.equal(ts[2]!.timestamp, '03:15')
+})
+
+test('Remotion Timeline startet bei Frame 0 mit Kapitel 1 und setzt stumme Bauchbinde bei ~06:30', () => {
+  const longPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  longPlan.chapters.forEach((ch) => {
+    ch.durationMs = 128_000 // ~14.9 Minuten gesamt
+  })
+  const tl = computeHighEndTimeline(longPlan)
+  assert.equal(tl.chapters.length, 7)
+  assert.equal(tl.chapters[0]!.from, 0)
+  assert.equal(tl.silentBanner.from, 390 * 30) // exakt 06:30 bei 30 FPS
+  assert.equal(tl.silentBanner.durationInFrames, 150)
+})
+
+test('VideoPlan Validator erkennt verbotene Like-&-Subscribe-Sprache', () => {
+  const badPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  badPlan.chapters[2]!.scriptText += ' Please like and subscribe to my channel.'
+  const rep = pruefeVideoPlan(badPlan)
+  assert.equal(rep.ok, false)
+  assert.ok(rep.errors.some((e) => /like and subscribe/i.test(e)))
+})
+
+process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

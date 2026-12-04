@@ -1,0 +1,348 @@
+/**
+ * Zentrale Typen für die 15-Minuten High-End Aktienanalyse-Pipeline (GEMINI.md).
+ * 100 % allgemeingültig für jede beliebige S&P 500 / Nasdaq 100 Aktie.
+ */
+
+export const HIGHEND_FPS = 30
+export const HIGHEND_WIDTH = 1920
+export const HIGHEND_HEIGHT = 1080
+export const CHAPTER_GAP_MS = 400
+
+export const KAPITEL_IDS = [
+  'ch01_reality_check',
+  'ch02_business_model',
+  'ch03_economic_moat',
+  'ch04_cash_machine',
+  'ch05_capital_allocation',
+  'ch06_valuation_corridor',
+  'ch07_risks_scorecard_action',
+] as const
+
+export type KapitelId = (typeof KAPITEL_IDS)[number]
+
+export type KapitelSpec = {
+  id: KapitelId
+  nummer: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  titel: string
+  zielZeit: string
+  zielWoerterMin: number
+  zielWoerterMax: number
+}
+
+export const KAPITEL_SPECS: readonly KapitelSpec[] = [
+  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 01:15', zielWoerterMin: 165, zielWoerterMax: 200 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '01:15 – 03:00', zielWoerterMin: 240, zielWoerterMax: 285 },
+  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '03:00 – 05:00', zielWoerterMin: 280, zielWoerterMax: 325 },
+  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '05:00 – 08:30', zielWoerterMin: 480, zielWoerterMax: 555 },
+  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '08:30 – 10:30', zielWoerterMin: 280, zielWoerterMax: 325 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '10:30 – 12:45', zielWoerterMin: 305, zielWoerterMax: 355 },
+  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '12:45 – 15:00', zielWoerterMin: 305, zielWoerterMax: 355 },
+] as const
+
+export type VisualType =
+  | 'split_race_10y'
+  | 'drawdown_pause'
+  | 'value_flow_diagram'
+  | 'stacked_segments_geo'
+  | 'moat_radar_pillars'
+  | 'combo_rev_fcf'
+  | 'dual_margin_lines'
+  | 'roic_wacc_spread'
+  | 'share_count_area'
+  | 'balance_sheet_pill'
+  | 'ownership_split'
+  | 'valuation_corridor'
+  | 'bull_bear_split'
+  | 'scorecard_action_zone'
+
+export type VisualBeat = {
+  id: string
+  /** Exakte kurze Phrase aus scriptText, bei der der visuelle Fokus-Wechsel auslöst. */
+  anchorPhrase: string
+  visualType: VisualType
+  /** Konkreter Fokus (z. B. Säulen-ID, Multiple-ID, 'segments'|'geo', 'bull'|'bear', 'scorecard'|'slider', 'ttm'|'estimates'). */
+  focusTarget?: string | null
+  /** Optionaler Callout-Badge, der zum Beat aufleuchtet. */
+  highlightBadge?: string | null
+  /** Dimmt nicht-fokussierte Elemente auf 30 % Deckkraft. */
+  dimOthers?: boolean
+}
+
+export type WordTiming = {
+  text: string
+  startMs: number
+  endMs: number
+}
+
+export type FactEntry = {
+  id: string
+  label: string
+  value: number | null
+  text: string
+  unit: string
+}
+
+export type RacePoint = {
+  date: string
+  stockUsd: number
+  spyUsd: number | null
+}
+
+export type Chapter1Data = {
+  initialInvestmentUsd: number
+  startDate: string
+  endDate: string
+  years: number
+  stockEndUsd: number
+  spyEndUsd: number | null
+  stockTotalReturnPct: number
+  spyTotalReturnPct: number | null
+  stockCagrPct: number | null
+  spyCagrPct: number | null
+  outperformanceUsd: number | null
+  maxDrawdown: {
+    peakDate: string
+    troughDate: string
+    pct: number
+    troughPortfolioUsd: number
+    peakIndex: number
+    troughIndex: number
+  } | null
+  points: RacePoint[]
+}
+
+export type SegmentItem = {
+  name: string
+  revenueUsdM: number | null
+  sharePct: number
+  operatingMarginPct: number | null
+  growthPct: number | null
+}
+
+export type ValueFlowStep = {
+  stage: 'customer' | 'engine' | 'profit'
+  title: string
+  subtitle: string
+  metric?: string | null
+}
+
+export type Chapter2Data = {
+  segments: SegmentItem[]
+  geographies: SegmentItem[]
+  grossMarginPct: number | null
+  operatingMarginPct: number | null
+  netMarginPct: number | null
+  /** Vom Skript-Generator aus der echten Wertschöpfung abgeleitete Flussdiagramm-Knoten. */
+  valueFlow?: ValueFlowStep[]
+}
+
+export type MoatPillarId = 'pricing_power' | 'barriers_to_replication' | 'switching_costs' | 'market_control'
+
+export type MoatPillar = {
+  id: MoatPillarId
+  label: string
+  score: number
+  reason?: string
+  weaknessNote?: string | null
+}
+
+export type Chapter3Data = {
+  pillars: MoatPillar[]
+  averageScore: number
+  verdict: 'Wide' | 'Narrow' | 'None'
+  weakestPillarId: MoatPillarId
+}
+
+export type RevFcfPoint = {
+  year: number
+  revenueUsdM: number | null
+  fcfUsdM: number | null
+  isEstimate: boolean
+}
+
+export type MarginPoint = {
+  year: number
+  operatingMarginPct: number | null
+  netMarginPct: number | null
+  isEstimate: boolean
+}
+
+export type RoicPoint = {
+  year: number
+  roicPct: number
+}
+
+export type Chapter4Data = {
+  revenueTtmUsdM: number | null
+  revenueCagr10yPct: number | null
+  fcfTtmUsdM: number | null
+  fcfCagr10yPct: number | null
+  fcfConversionNetIncomePct: number | null
+  fcfMarginTtmPct: number | null
+  operatingMarginTtmPct: number | null
+  netMarginTtmPct: number | null
+  roicTtmPct: number | null
+  waccPct: number
+  valueSpreadPp: number | null
+  capexTtmUsdM: number | null
+  capexPctOfRevenue: number | null
+  seriesRevFcf: RevFcfPoint[]
+  seriesMargins: MarginPoint[]
+  seriesRoic: RoicPoint[]
+}
+
+export type Chapter5Data = {
+  shareCountSeries: { year: number; sharesM: number }[]
+  shareCountCagrPct: number | null
+  buybacksTtmUsdM: number | null
+  sbcTtmUsdM: number | null
+  dividendsPaidTtmUsdM: number | null
+  totalDebtUsdM: number
+  cashUsdM: number
+  netDebtUsdM: number
+  ebitdaTtmUsdM: number | null
+  netDebtToEbitda: number | null
+  netDebtStatus: 'green' | 'yellow' | 'red'
+  interestCoverage: number | null
+  ownership: {
+    institutionalPct: number | null
+    insiderPct: number | null
+    topInstitutions: { name: string; pct: number | null }[]
+  }
+}
+
+export type ValuationMetricSeries = {
+  id: 'forward_pe' | 'ev_ebitda' | 'fcf_yield' | 'ev_sales'
+  label: string
+  unit: 'x' | 'pct'
+  current: number | null
+  tenYearAvg: number | null
+  p25: number | null
+  p75: number | null
+  deltaVsAvgPct: number | null
+  higherIsCheaper: boolean
+  isCheaperThanAvg: boolean | null
+  series: { year: number; value: number }[]
+}
+
+export type Chapter6Data = {
+  isUnprofitableGrowth: boolean
+  metrics: ValuationMetricSeries[]
+}
+
+export type ScorecardCategory = {
+  id: 'dividend_yield' | 'dividend_growth' | 'earnings_growth' | 'competitive_moat'
+  label: string
+  score: number
+  metricText: string
+}
+
+export type ActionZoneData = {
+  verdict: 'BUY' | 'HOLD – WAIT FOR PULLBACK' | 'PASS'
+  currentPrice: number
+  fairValueMid: number
+  targetZoneLow: number
+  targetZoneHigh: number
+  anchorMetricLabel: string
+  currentMultiple: number | null
+  tenYearAvgMultiple: number | null
+  targetMultipleLow: number | null
+  targetMultipleHigh: number | null
+  sliderMin: number
+  sliderMax: number
+}
+
+export type BullBearItem = {
+  title: string
+  detail: string
+}
+
+export type Chapter7Data = {
+  scorecard: {
+    total: number
+    maxTotal: number
+    categories: ScorecardCategory[]
+  }
+  actionZone: ActionZoneData
+  bullPoints?: BullBearItem[]
+  bearPoints?: BullBearItem[]
+}
+
+export type FundamentalsPayload = {
+  schemaVersion: 2
+  generatedAt: string
+  ticker: string
+  companyName: string
+  sector: string
+  industry: string
+  businessSummary: string
+  website: string
+  currency: string
+  marketCapUsd: number | null
+  currentPrice: number
+  cik: string
+  qcSummary: {
+    nYears: number
+    dataFeedErrors: number
+    accountingShifts: number
+    oneTimeEffects: number
+    excludedCagrYears: number[]
+    correctionsApplied: string[]
+    edgarNotes: string[]
+  }
+  chapter1: Chapter1Data
+  chapter2: Chapter2Data
+  chapter3: Chapter3Data
+  chapter4: Chapter4Data
+  chapter5: Chapter5Data
+  chapter6: Chapter6Data
+  chapter7: Chapter7Data
+  facts: Record<string, FactEntry>
+}
+
+export type KapitelPlan = {
+  id: KapitelId
+  nummer: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  titel: string
+  targetWords: [number, number]
+  wordCount: number
+  /** Lesbarer Skripttext (manuell editierbar in video-plan.json). */
+  scriptText: string
+  /** Automatisch durch ElevenLabs-Sanity-Check aufbereiteter Sprechtext. */
+  ttsText: string
+  /** SHA-256 Hash über ttsText + Modell + Voice-ID + Voice-Settings. */
+  textHash: string | null
+  /** Relativer Pfad zur gecachten MP3 (z. B. audio/ch01-<hash>.mp3) oder HTTP-URL beim Remotion-Render. */
+  audioPath: string | null
+  durationMs: number | null
+  wordTimings: WordTiming[]
+  beats: VisualBeat[]
+  faktIds: string[]
+  warnings?: string[]
+}
+
+export type VideoPlan = {
+  schemaVersion: 2
+  ticker: string
+  companyName: string
+  logoUrl: string | null
+  kanalName: string
+  kanalLogoUrl: string | null
+  accentColor: string
+  generatedAt: string
+  updatedAt: string
+  owned: boolean | null
+  openLoopQuestion: string
+  fundamentalsPath: string
+  /** Optionales ruhiges Instrumental-Bett (Relativpfad in public/, z. B. youtube-music/long/long-nachdenklich-1.mp3). */
+  backgroundMusicSrc?: string | null
+  data: FundamentalsPayload
+  chapters: KapitelPlan[]
+  youtubeChapters: { timestamp: string; title: string }[]
+  youtubeMeta: {
+    title: string
+    description: string
+    tags: string[]
+    privacy: 'private' | 'unlisted' | 'public'
+  }
+}
