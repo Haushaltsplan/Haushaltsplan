@@ -6,7 +6,7 @@
  *           klarem Fazit (BUY / HOLD – WAIT FOR PULLBACK / PASS) & dezenter Offenlegung.
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { activeBeatAt, type TimedBeat } from '../timeline-v2'
+import { activeBeatAt, fmtSharePrice, type TimedBeat } from '../timeline-v2'
 import type { BullBearItem, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
   LONG_DISPLAY,
@@ -33,6 +33,7 @@ export function Ch07RisksScorecardAction({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
   const d = plan.data.chapter7
+  const ccy = plan.data.currency
   const accent = plan.accentColor || '#E9B44C'
   const { beat } = activeBeatAt(beats, frame)
   const focus = beat?.focusTarget ?? ''
@@ -324,7 +325,7 @@ export function Ch07RisksScorecardAction({
               <div>
                 <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>CURRENT PRICE</div>
                 <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 46, color: LONG_TEXT }}>
-                  ${az.currentPrice.toFixed(2)}
+                  {fmtSharePrice(az.currentPrice, ccy, 2)}
                 </div>
                 {az.currentMultiple != null && (
                   <div style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>
@@ -335,7 +336,7 @@ export function Ch07RisksScorecardAction({
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_GRUEN }}>TARGET ACCUMULATION ZONE</div>
                 <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 46, color: LONG_GRUEN }}>
-                  ${Math.round(az.targetZoneLow)} – ${Math.round(az.targetZoneHigh)}
+                  {fmtSharePrice(Math.round(az.targetZoneLow), ccy, 0)} – {fmtSharePrice(Math.round(az.targetZoneHigh), ccy, 0)}
                 </div>
                 {az.targetMultipleLow != null && az.targetMultipleHigh != null && (
                   <div style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_GRUEN }}>
@@ -428,7 +429,7 @@ export function Ch07RisksScorecardAction({
                   whiteSpace: 'nowrap',
                 }}
               >
-                NOW ${az.currentPrice.toFixed(0)}
+                NOW {fmtSharePrice(az.currentPrice, ccy, 0)}
               </div>
               <div style={{ width: 4, height: 42, background: '#F3F1EC', marginTop: 4, borderRadius: 2 }} />
             </div>

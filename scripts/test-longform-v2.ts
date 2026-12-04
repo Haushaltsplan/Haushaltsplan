@@ -4,11 +4,12 @@
  * Aufruf: npm run test:longform-v2
  */
 import assert from 'node:assert/strict'
+import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
-import { computeHighEndTimeline } from '@/remotion/longform/v2/timeline-v2'
+import { computeHighEndTimeline, fmtMoneyM, fmtSharePrice } from '@/remotion/longform/v2/timeline-v2'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -105,6 +106,28 @@ test('VideoPlan Validator erkennt verbotene Like-&-Subscribe-Sprache', () => {
   const rep = pruefeVideoPlan(badPlan)
   assert.equal(rep.ok, false)
   assert.ok(rep.errors.some((e) => /like and subscribe/i.test(e)))
+})
+
+test('Multi-Währung TTS Sanitizer & Remotion-Formatter für EU/UK/CH-Aktien', () => {
+  const input = 'Hermes generated €15.2B revenue, trades at €2,150 with P/B of 12.4x, while Sika sits at CHF 240 and Halma at £26.50.'
+  const out = formatiereFuerElevenLabs(input)
+  assert.ok(out.includes('15.2 billion euros'), out)
+  assert.ok(out.includes('2,150 euros'), out)
+  assert.ok(out.includes('price to book'), out)
+  assert.ok(out.includes('240 Swiss francs'), out)
+  assert.ok(out.includes('26.50 pounds'), out)
+  assert.equal(pruefeTtsSanity(out).length, 0, `Sanity-Issues: ${JSON.stringify(pruefeTtsSanity(out))}`)
+
+  assert.equal(fmtMoneyM(15200, 'EUR'), '€15.2B')
+  assert.equal(fmtMoneyM(480, 'GBP'), '£480M')
+  assert.equal(fmtSharePrice(240, 'CHF', 0), 'CHF 240')
+})
+
+test('Ticker-Kandidaten matchen EU-, ADR- und Share-Class-Ticker sauber in Supabase', () => {
+  assert.deepEqual(tickerKandidaten('RMS.PA'), ['RMS.PA', 'RMS'])
+  assert.deepEqual(tickerKandidaten('HLMA.L'), ['HLMA.L', 'HLMA', 'HLMA-L'])
+  assert.ok(tickerKandidaten('BRK-B').includes('BRK.B'))
+  assert.ok(tickerKandidaten('BRK.B').includes('BRK-B'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

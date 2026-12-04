@@ -6,7 +6,7 @@
  *   - Chart C: Value-Spread-Flächendiagramm (WACC rote Basislinie, Fläche darüber bis ROIC leuchtend grün) + CapEx-Pill
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { activeBeatAt, type TimedBeat } from '../timeline-v2'
+import { activeBeatAt, fmtMoneyM, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
   LONG_DISPLAY,
@@ -26,14 +26,6 @@ const X1 = 1750
 const Y0 = 280
 const Y1 = 880
 
-function fmtUsdM(m: number | null): string {
-  if (m == null) return '—'
-  const a = Math.abs(m)
-  const s = m < 0 ? '-' : ''
-  if (a >= 1000) return `${s}$${(a / 1000).toFixed(1)}B`
-  return `${s}$${Math.round(a)}M`
-}
-
 export function Ch04CashMachine({
   plan,
   beats,
@@ -46,6 +38,7 @@ export function Ch04CashMachine({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
   const d = plan.data.chapter4
+  const ccy = plan.data.currency
   const accent = plan.accentColor || '#E9B44C'
   const { beat } = activeBeatAt(beats, frame)
 
@@ -65,9 +58,12 @@ export function Ch04CashMachine({
     const rows = d.seriesRevFcf
     const n = rows.length
     const maxVal = Math.max(...rows.flatMap((r) => [r.revenueUsdM ?? 0, r.fcfUsdM ?? 0]), 100) * 1.15
+    const minVal = Math.min(0, ...rows.map((r) => r.fcfUsdM ?? 0)) * 1.15
+    const spanVal = Math.max(1, maxVal - minVal)
     const xSlot = (i: number) => X0 + ((X1 - X0) * (i + 0.5)) / Math.max(1, n)
     const barW = Math.min(76, ((X1 - X0) / Math.max(1, n)) * 0.54)
-    const y = (v: number) => Y1 - ((Y1 - Y0) * Math.max(0, v)) / maxVal
+    const y = (v: number) => Y1 - ((Y1 - Y0) * (v - minVal)) / spanVal
+    const zeroY = y(0)
 
     const fcfActual = rows
       .map((r, i) => ({ ...r, i }))
@@ -103,13 +99,13 @@ export function Ch04CashMachine({
             <div style={{ background: LONG_PANEL, border: `1px solid ${mitAlpha(accent, 0.4)}`, borderRadius: 16, padding: '14px 22px' }}>
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>REV TTM / 10Y CAGR</div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 30, color: accent, marginTop: 4 }}>
-                {fmtUsdM(d.revenueTtmUsdM)} · {d.revenueCagr10yPct != null ? `${d.revenueCagr10yPct.toFixed(1)}%` : '—'}
+                {fmtMoneyM(d.revenueTtmUsdM, ccy)} · {d.revenueCagr10yPct != null ? `${d.revenueCagr10yPct.toFixed(1)}%` : '—'}
               </div>
             </div>
             <div style={{ background: LONG_PANEL, border: `1px solid ${mitAlpha(LONG_GRUEN, 0.5)}`, borderRadius: 16, padding: '14px 22px' }}>
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>FCF TTM / CONVERSION</div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 30, color: LONG_GRUEN, marginTop: 4 }}>
-                {fmtUsdM(d.fcfTtmUsdM)} · {d.fcfConversionNetIncomePct != null ? `${d.fcfConversionNetIncomePct.toFixed(0)}%` : '—'}
+                {fmtMoneyM(d.fcfTtmUsdM, ccy)} · {d.fcfConversionNetIncomePct != null ? `${d.fcfConversionNetIncomePct.toFixed(0)}%` : '—'}
               </div>
             </div>
           </div>
@@ -117,24 +113,26 @@ export function Ch04CashMachine({
 
         <svg width={1920} height={1080} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
           {[0, 0.25, 0.5, 0.75, 1].map((t, i) => {
-            const val = maxVal * t
+            const val = minVal + spanVal * t
             const yy = y(val)
             return (
               <g key={i}>
                 <line x1={X0} y1={yy} x2={X1} y2={yy} stroke={LONG_LINIE} strokeWidth={1.3} />
                 <text x={X0 - 18} y={yy + 6} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={17}>
-                  {fmtUsdM(val)}
+                  {fmtMoneyM(val, ccy)}
                 </text>
               </g>
             )
           })}
 
+          {minVal < 0 && <line x1={X0} y1={zeroY} x2={X1} y2={zeroY} stroke="rgba(243,241,236,0.28)" strokeWidth={1.6} strokeDasharray="6 4" />}
+
           {/* Umsatz-Balken */}
           {rows.map((r, i) => {
             if (r.revenueUsdM == null) return null
-            const h = (Y1 - y(r.revenueUsdM)) * grow
+            const h = Math.max(0, (zeroY - y(r.revenueUsdM)) * grow)
             const bx = xSlot(i) - barW / 2
-            const by = Y1 - h
+            const by = zeroY - h
             const dimmed = (focusEst && !r.isEstimate) || (focusFcf && !r.isEstimate)
             return (
               <g key={r.year} opacity={dimmed ? 0.3 : 1}>

@@ -146,3 +146,36 @@ export function activeBeatAt(beats: TimedBeat[], localFrame: number): { beat: Ti
   }
   return { beat: beats[0]!, index: 0 }
 }
+
+const CURRENCY_SYM: Record<string, string> = {
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+  CHF: 'CHF ',
+  CAD: 'C$',
+  AUD: 'A$',
+  HKD: 'HK$',
+  DKK: 'DKK ',
+  SEK: 'SEK ',
+  NOK: 'NOK ',
+}
+
+export function currencySymbol(currency?: string | null): string {
+  const code = (currency || 'USD').trim().toUpperCase()
+  return CURRENCY_SYM[code] ?? `${code} `
+}
+
+export function fmtMoneyM(m: number | null | undefined, currency?: string | null): string {
+  if (m == null || !Number.isFinite(m)) return '—'
+  const sym = currencySymbol(currency)
+  const a = Math.abs(m)
+  const s = m < 0 ? '-' : ''
+  if (a >= 1000) return `${s}${sym}${(a / 1000).toFixed(1)}B`
+  return `${s}${sym}${Math.round(a)}M`
+}
+
+export function fmtSharePrice(price: number, currency?: string | null, decimals = 2): string {
+  const sym = currencySymbol(currency)
+  return `${sym}${price.toFixed(decimals)}`
+}

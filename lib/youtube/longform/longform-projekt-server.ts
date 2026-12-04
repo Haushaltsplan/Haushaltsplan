@@ -241,6 +241,8 @@ export async function ergaenzeKapitelAusExport(id: string, z: LongformProjektZus
           ...z.faktenblatt,
           fakten: [...ohneReihe, ...neu.fakten.filter((f) => f.id.startsWith('reihe.') || !ids.has(f.id))],
           reihen: neu.reihen,
+          segmente: neu.segmente ?? z.faktenblatt.segmente,
+          geografien: neu.geografien ?? z.faktenblatt.geografien,
           scorecard: neu.scorecard?.length ? neu.scorecard : z.faktenblatt.scorecard,
         }
       }

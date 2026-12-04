@@ -34,7 +34,7 @@ export async function pruefeDepotPositionCli(ticker: string, companyName: string
     if (error || !data?.length) return null
 
     const needleName = companyName.toLowerCase().split(/\s+/)[0] ?? ''
-    const needleTicker = ticker.toLowerCase()
+    const baseTicker = ticker.split(/[.-]/)[0]?.toLowerCase() ?? ticker.toLowerCase()
     const stueckProIsin = new Map<string, { name: string; stueck: number }>()
 
     for (const row of data as { typ?: string; stueck?: number | null; wertpapier_name?: string | null; isin?: string | null }[]) {
@@ -54,7 +54,7 @@ export async function pruefeDepotPositionCli(ticker: string, companyName: string
     for (const entry of stueckProIsin.values()) {
       if (entry.stueck <= 0.0001) continue
       const low = entry.name.toLowerCase()
-      if ((needleName.length >= 4 && low.includes(needleName)) || new RegExp(`\\b${needleTicker}\\b`, 'i').test(entry.name)) {
+      if ((needleName.length >= 4 && low.includes(needleName)) || new RegExp(`\\b${baseTicker}\\b`, 'i').test(entry.name)) {
         return true
       }
     }

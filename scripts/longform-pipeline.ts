@@ -26,7 +26,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { reichereFundamentalsMitAppDatenAn } from '@/lib/youtube/longform-v2/app-data-bridge'
+import { ladeAutoAppExportFuerTicker, reichereFundamentalsMitAppDatenAn } from '@/lib/youtube/longform-v2/app-data-bridge'
 import { vertoneVideoPlanMitCache } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
@@ -103,22 +103,24 @@ function runCommandAsync(cmd: string, args: string[]): Promise<void> {
 
 /**
  * Startet einen minimalen lokalen HTTP-Server, damit Remotion die gecachten Kapitel-MP3s
- * direkt aus `out/longform/<TICKER>/audio/` streamen kann (ohne Kopieren nach public/).
+ * und das automatisch geladene Firmenlogo direkt aus `out/longform/<TICKER>/` streamen kann.
  */
 async function starteLokalenAudioServer(projectDir: string): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   const server = http.createServer(async (req, res) => {
     try {
       const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]!)
       const rel = urlPath.replace(/^\/+/, '')
-      if (rel.includes('..') || !rel.startsWith('audio/')) {
+      const allowed = rel.startsWith('audio/') || rel === 'logo.png'
+      if (rel.includes('..') || !allowed) {
         res.writeHead(404)
         res.end('Not found')
         return
       }
       const abs = path.join(projectDir, rel)
       const stat = await fs.stat(abs)
+      const contentType = rel.endsWith('.png') ? 'image/png' : 'audio/mpeg'
       const range = req.headers.range
-      if (range) {
+      if (range && contentType === 'audio/mpeg') {
         const m = /bytes=(\d+)-(\d*)/.exec(range)
         const start = m ? Number(m[1]) : 0
         const end = m && m[2] ? Number(m[2]) : stat.size - 1
@@ -127,7 +129,7 @@ async function starteLokalenAudioServer(projectDir: string): Promise<{ baseUrl: 
           const chunk = Buffer.allocUnsafe(end - start + 1)
           await fh.read(chunk, 0, chunk.length, start)
           res.writeHead(206, {
-            'Content-Type': 'audio/mpeg',
+            'Content-Type': contentType,
             'Content-Range': `bytes ${start}-${end}/${stat.size}`,
             'Accept-Ranges': 'bytes',
             'Content-Length': String(chunk.length),
@@ -140,7 +142,7 @@ async function starteLokalenAudioServer(projectDir: string): Promise<{ baseUrl: 
       }
       const buf = await fs.readFile(abs)
       res.writeHead(200, {
-        'Content-Type': 'audio/mpeg',
+        'Content-Type': contentType,
         'Accept-Ranges': 'bytes',
         'Content-Length': String(buf.length),
       })
@@ -160,6 +162,36 @@ async function starteLokalenAudioServer(projectDir: string): Promise<{ baseUrl: 
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+/**
+ * Findet oder lädt automatisch ein Firmenlogo für jede beliebige Aktie
+ * (erst lokaler Ordner `public/youtube-logos/`, sonst Google High-Res Favicon aus `website`).
+ */
+async function loeseFirmenLogoAuf(ticker: string, website: string, projectDir: string): Promise<string | null> {
+  const baseTicker = ticker.split('.')[0] || ticker
+  for (const cand of [ticker, baseTicker]) {
+    if (existsSync(path.join(ROOT, 'public', 'youtube-logos', `${cand}.png`))) {
+      return `youtube-logos/${cand}.png`
+    }
+  }
+  const localLogo = path.join(projectDir, 'logo.png')
+  if (existsSync(localLogo)) return 'logo.png'
+  if (!website) return null
+  try {
+    const host = new URL(website.startsWith('http') ? website : `https://${website}`).hostname.replace(/^www\./, '')
+    if (!host) return null
+    const res = await fetch(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=256`, {
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!res.ok) return null
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length < 300) return null
+    await fs.writeFile(localLogo, buf)
+    return 'logo.png'
+  } catch {
+    return null
   }
 }
 
@@ -184,6 +216,7 @@ async function rendereMitRemotionCli(plan: VideoPlan, projectDir: string, outMp4
 
   const renderPlan: VideoPlan = {
     ...plan,
+    logoUrl: plan.logoUrl === 'logo.png' ? `${srv.baseUrl}/logo.png` : plan.logoUrl,
     chapters: plan.chapters.map((ch) => ({
       ...ch,
       audioPath: ch.audioPath && !/^https?:/i.test(ch.audioPath) ? `${srv.baseUrl}/${ch.audioPath.replace(/^\/+/, '')}` : ch.audioPath,
@@ -259,6 +292,16 @@ async function main() {
     plan = JSON.parse(await fs.readFile(planPath, 'utf8')) as VideoPlan
     if (opts.ownedOverride !== null) plan.owned = opts.ownedOverride
   } else {
+    // 0. Falls kein --app-export angegeben, automatisch gespeicherten App-Export / Cache aus Supabase holen
+    let effectiveAppExport = opts.appExportPath
+    if (!effectiveAppExport) {
+      const autoExportPath = path.join(projectDir, 'app-export-cache.json')
+      effectiveAppExport = await ladeAutoAppExportFuerTicker(opts.ticker, autoExportPath)
+      if (effectiveAppExport) {
+        process.stdout.write(`[0/5] Supabase App-Export / Fundamentaldaten-Cache gefunden für ${opts.ticker}.\n`)
+      }
+    }
+
     // 1. Daten per edgartools + sec_data_validator.py + yfinance holen (inkl. EU-/App-Export-Fallback)
     if (!opts.skipFetch || !existsSync(fundamentalsPath)) {
       process.stdout.write(`[1/5] Lade SEC EDGAR (edgartools) & Marktdaten für ${opts.ticker}...\n`)
@@ -267,7 +310,7 @@ async function main() {
         opts.ticker,
         '--out',
         fundamentalsPath,
-        ...(opts.appExportPath ? ['--app-export', opts.appExportPath] : []),
+        ...(effectiveAppExport ? ['--app-export', effectiveAppExport] : []),
       ]
       await runCommandAsync('python', pyArgs)
     } else {
@@ -278,15 +321,18 @@ async function main() {
     // Mit App-Export & Supabase Cloud-Caches anreichern (Segmente, Geo, Moat-KI, Earnings Calls, SEC Summaries, Peers)
     const fundamentals = await reichereFundamentalsMitAppDatenAn({
       data: rawFundamentals,
-      appExportPath: opts.appExportPath,
+      appExportPath: effectiveAppExport,
     })
     await fs.writeFile(fundamentalsPath, JSON.stringify(fundamentals, null, 2), 'utf8')
     process.stdout.write(
-      `      -> Daten angereichert: ${fundamentals.chapter2.segments.length} Segmente, ${fundamentals.chapter2.geographies.length} Regionen, ${fundamentals.enrichment?.earningsCallHighlights.length ?? 0} Earnings-Calls, ${fundamentals.enrichment?.secRiskHighlights.length ?? 0} SEC-Summaries, ${fundamentals.enrichment?.peers.length ?? 0} Peers\n`,
+      `      -> Daten angereichert (${fundamentals.currency}): ${fundamentals.chapter2.segments.length} Segmente, ${fundamentals.chapter2.geographies.length} Regionen, ${fundamentals.enrichment?.earningsCallHighlights.length ?? 0} Earnings-Calls, ${fundamentals.enrichment?.secRiskHighlights.length ?? 0} SEC-Summaries, ${fundamentals.enrichment?.peers.length ?? 0} Peers\n`,
     )
 
-    // Depot-Position automatisch prüfen (sofern nicht per --owned überschrieben)
-    const owned = opts.ownedOverride !== null ? opts.ownedOverride : await pruefeDepotPositionCli(opts.ticker, fundamentals.companyName)
+    // Depot-Position & Firmenlogo automatisch auflösen (für jede beliebige Aktie)
+    const [owned, logoUrl] = await Promise.all([
+      opts.ownedOverride !== null ? Promise.resolve(opts.ownedOverride) : pruefeDepotPositionCli(opts.ticker, fundamentals.companyName),
+      loeseFirmenLogoAuf(opts.ticker, fundamentals.website, projectDir),
+    ])
 
     // Optionales dezentes Long-Form-Musikbett, falls bereits generiert
     const defaultMusic = 'youtube-music/long/long-nachdenklich-1.mp3'
@@ -297,9 +343,7 @@ async function main() {
     plan = await generiereVideoPlan({
       data: fundamentals,
       fundamentalsPath: path.relative(ROOT, fundamentalsPath).replace(/\\/g, '/'),
-      logoUrl: existsSync(path.join(ROOT, 'public', 'youtube-logos', `${opts.ticker}.png`))
-        ? `youtube-logos/${opts.ticker}.png`
-        : null,
+      logoUrl,
       owned,
       backgroundMusicSrc: bgMusic,
     })

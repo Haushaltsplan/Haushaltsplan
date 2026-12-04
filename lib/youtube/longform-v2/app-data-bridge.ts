@@ -28,6 +28,80 @@ function supabaseAdminCli() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
+/**
+ * Erzeugt alle sinnvollen Ticker-Varianten für Supabase-Lookups über US-, ADR- und EU-Aktien:
+ * z. B. "RMS.PA" -> ["RMS.PA", "RMS"], "BRK-B" -> ["BRK-B", "BRK.B"], "SAP.DE" -> ["SAP.DE", "SAP"].
+ */
+export function tickerKandidaten(rawTicker: string): string[] {
+  const t = rawTicker.trim().toUpperCase()
+  const set = new Set<string>([t])
+  if (t.includes('.')) {
+    const [base, suffix] = t.split('.')
+    if (base && suffix && suffix.length <= 2) {
+      // Share class wie BRK.B <-> BRK-B oder EU-Börsenkürzel wie RMS.PA -> RMS
+      set.add(base)
+      if (suffix.length === 1) set.add(`${base}-${suffix}`)
+    }
+  }
+  if (t.includes('-')) {
+    set.add(t.replace('-', '.'))
+    const base = t.split('-')[0]
+    if (base && base.length >= 2) set.add(base)
+  }
+  return [...set]
+}
+
+/**
+ * Zieht für beliebige Aktien (besonders EU/Non-US wie RMS.PA, HLMA.L, SAP.DE) automatisch
+ * einen vorhandenen App-Export aus Supabase Storage (`youtube_longform_projekte`) ODER das
+ * gespeicherte `fundamentaldaten_paket_cache` und schreibt es als temporäre Fallback-JSON
+ * für `fetch_edgar_data.py --app-export`.
+ */
+export async function ladeAutoAppExportFuerTicker(ticker: string, zielPfad: string): Promise<string | null> {
+  const sb = supabaseAdminCli()
+  if (!sb) return null
+  const kandidaten = tickerKandidaten(ticker)
+  try {
+    // 1. Neuestes gespeichertes Web-Studio-Projekt (enthält vollständige export/fundamentaldaten.json)
+    const { data: proj } = await sb
+      .from('youtube_longform_projekte')
+      .select('id, ticker')
+      .in('ticker', kandidaten)
+      .order('aktualisiert_am', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (proj?.id) {
+      const { data: blob } = await sb.storage.from('youtube-longform').download(`${proj.id}/export/fundamentaldaten.json`)
+      if (blob) {
+        const text = await blob.text()
+        if (text.length > 100) {
+          await fs.writeFile(zielPfad, text, 'utf8')
+          return zielPfad
+        }
+      }
+    }
+
+    // 2. Fallback: `fundamentaldaten_paket_cache` aus der Fundamentaldaten-Seite
+    const { data: pak } = await sb
+      .from('fundamentaldaten_paket_cache')
+      .select('paket_json')
+      .in('ticker', kandidaten)
+      .eq('frequenz', 'jahr')
+      .order('aktualisiert_am', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (pak?.paket_json) {
+      await fs.writeFile(zielPfad, JSON.stringify({ fundamentaldatenRoh: pak.paket_json }), 'utf8')
+      return zielPfad
+    }
+  } catch {
+    /* optionaler Cache — niemals blockieren */
+  }
+  return null
+}
+
 type RohSegment = {
   name?: string
   anteilPct?: number | null
@@ -270,13 +344,14 @@ export async function reichereFundamentalsMitAppDatenAn(opts: {
   // --- 2. Automatischer Supabase-Cache-Lookup (Segmente/Geo, Moat-KI, Earnings Calls, SEC Summaries) ---
   const sb = supabaseAdminCli()
   if (sb) {
+    const kandidaten = tickerKandidaten(ticker)
     const [secSegRes, segStrRes, pakRes, moatRes, ecRes, secKiRes] = await Promise.all([
-      sb.from('sec_segment_historie_cache').select('paket_json').ilike('ticker', ticker).limit(1).maybeSingle(),
-      sb.from('segment_struktur_cache').select('paket_json').ilike('ticker', ticker).order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
-      sb.from('fundamentaldaten_paket_cache').select('paket_json').ilike('ticker', ticker).eq('frequenz', 'jahr').order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
-      sb.from('portfolio_moat_ki').select('payload').ilike('ticker', ticker).limit(1).maybeSingle(),
-      sb.from('portfolio_earnings_call_ki').select('quartal_id, zusammenfassung').ilike('ticker', ticker).order('aktualisiert_am', { ascending: false }).limit(3),
-      sb.from('portfolio_sec_bericht_ki').select('bericht_id, zusammenfassung').ilike('ticker', ticker).order('aktualisiert_am', { ascending: false }).limit(3),
+      sb.from('sec_segment_historie_cache').select('paket_json').in('ticker', kandidaten).limit(1).maybeSingle(),
+      sb.from('segment_struktur_cache').select('paket_json').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
+      sb.from('fundamentaldaten_paket_cache').select('paket_json').in('ticker', kandidaten).eq('frequenz', 'jahr').order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
+      sb.from('portfolio_moat_ki').select('payload').in('ticker', kandidaten).limit(1).maybeSingle(),
+      sb.from('portfolio_earnings_call_ki').select('quartal_id, zusammenfassung').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(3),
+      sb.from('portfolio_sec_bericht_ki').select('bericht_id, zusammenfassung').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(3),
     ])
 
     // 2a) Produkt- & Geo-Segmente aus SEC-Historie / Struktur-Cache / Paket-Cache

@@ -90,18 +90,136 @@ def sanitize_json(obj: Any) -> Any:
     return obj
 
 
-def fmt_usd(n: float | None) -> str:
+CURRENCY_SYMBOLS: dict[str, str] = {
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "JPY": "¥",
+    "CHF": "CHF ",
+    "CAD": "C$",
+    "AUD": "A$",
+    "HKD": "HK$",
+    "DKK": "DKK ",
+    "SEK": "SEK ",
+    "NOK": "NOK ",
+    "TWD": "TWD ",
+    "KRW": "KRW ",
+    "CNY": "CNY ",
+}
+
+SUBUNIT_CURRENCIES: dict[str, tuple[str, float]] = {
+    "GBp": ("GBP", 0.01),
+    "GBX": ("GBP", 0.01),
+    "ZAc": ("ZAR", 0.01),
+    "ZAC": ("ZAR", 0.01),
+    "ILA": ("ILS", 0.01),
+}
+
+_FX_CACHE: dict[tuple[str, str], float] = {}
+
+
+def normalize_currency(raw: str | None) -> tuple[str, float]:
+    """Return (iso_currency, unit_multiplier_to_major). E.g. 'GBp' -> ('GBP', 0.01)."""
+    if not raw:
+        return "USD", 1.0
+    s = str(raw).strip()
+    if s in SUBUNIT_CURRENCIES:
+        return SUBUNIT_CURRENCIES[s]
+    return s.upper(), 1.0
+
+
+def currency_symbol(ccy: str | None) -> str:
+    code = (ccy or "USD").strip().upper()
+    return CURRENCY_SYMBOLS.get(code, f"{code} ")
+
+
+def fetch_fx_rate(from_ccy: str, to_ccy: str) -> float:
+    """Spot FX rate to convert 1 unit of `from_ccy` into `to_ccy` via yfinance."""
+    f_code, f_mult = normalize_currency(from_ccy)
+    t_code, t_mult = normalize_currency(to_ccy)
+    if f_code == t_code:
+        return f_mult / t_mult
+    key = (f_code, t_code)
+    if key in _FX_CACHE:
+        return _FX_CACHE[key] * (f_mult / t_mult)
+    rate: float | None = None
+    try:
+        pair = f"{f_code}{t_code}=X"
+        h = yf.Ticker(pair).history(period="5d")
+        if not h.empty and "Close" in h.columns:
+            rate = clean_float(h["Close"].dropna().iloc[-1])
+    except Exception:
+        pass
+    if rate is None:
+        try:
+            inv = f"{t_code}{f_code}=X"
+            h = yf.Ticker(inv).history(period="5d")
+            if not h.empty and "Close" in h.columns:
+                v = clean_float(h["Close"].dropna().iloc[-1])
+                if v and v > 0:
+                    rate = 1.0 / v
+        except Exception:
+            pass
+    if rate is None or rate <= 0:
+        # Cross via USD if direct pair missing
+        if f_code != "USD" and t_code != "USD":
+            r1 = fetch_fx_rate(f_code, "USD")
+            r2 = fetch_fx_rate("USD", t_code)
+            rate = r1 * r2
+        else:
+            rate = 1.0
+    _FX_CACHE[key] = rate
+    return rate * (f_mult / t_mult)
+
+
+def fetch_fx_history_to_usd(from_ccy: str) -> pd.Series | None:
+    """Weekly 10Y FX series to convert `from_ccy` prices into USD for the $10,000 vs SPY race."""
+    code, mult = normalize_currency(from_ccy)
+    if code == "USD":
+        return None
+    try:
+        h = yf.Ticker(f"{code}USD=X").history(period="10y", interval="1wk")
+        if not h.empty and "Close" in h.columns:
+            s = h["Close"].dropna() * mult
+            s.index = pd.to_datetime(s.index).tz_localize(None)
+            return s.sort_index()
+    except Exception:
+        pass
+    try:
+        h = yf.Ticker(f"USD{code}=X").history(period="10y", interval="1wk")
+        if not h.empty and "Close" in h.columns:
+            s = (1.0 / h["Close"].dropna()) * mult
+            s.index = pd.to_datetime(s.index).tz_localize(None)
+            return s.sort_index()
+    except Exception:
+        pass
+    return None
+
+
+def fmt_money(n: float | None, ccy: str = "USD") -> str:
     if n is None or not math.isfinite(n):
         return "N/A"
+    sym = currency_symbol(ccy)
     sign = "-" if n < 0 else ""
     a = abs(n)
     if a >= 1e12:
-        return f"{sign}${a / 1e12:.2f} trillion"
+        return f"{sign}{sym}{a / 1e12:.2f} trillion"
     if a >= 1e9:
-        return f"{sign}${a / 1e9:.1f} billion"
+        return f"{sign}{sym}{a / 1e9:.1f} billion"
     if a >= 1e6:
-        return f"{sign}${a / 1e6:.0f} million"
-    return f"{sign}${round(a):,}"
+        return f"{sign}{sym}{a / 1e6:.0f} million"
+    return f"{sign}{sym}{round(a):,}"
+
+
+def fmt_price(n: float | None, ccy: str = "USD", decimals: int = 2) -> str:
+    if n is None or not math.isfinite(n):
+        return "N/A"
+    sym = currency_symbol(ccy)
+    return f"{sym}{n:,.{decimals}f}"
+
+
+def fmt_usd(n: float | None) -> str:
+    return fmt_money(n, "USD")
 
 
 def fmt_pct(n: float | None, signed: bool = False) -> str:
@@ -139,8 +257,14 @@ REVENUE_CONCEPTS = [
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueServicesNet",
     "SalesRevenueGoodsNet",
+    "RevenuesNetOfInterestExpense",
+    "TotalRevenuesAndOtherIncome",
+    "InterestAndDividendIncomeOperating",
 ]
-EBIT_CONCEPTS = ["OperatingIncomeLoss"]
+EBIT_CONCEPTS = [
+    "OperatingIncomeLoss",
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+]
 NI_CONCEPTS = ["NetIncomeLoss", "ProfitLoss"]
 OCF_CONCEPTS = [
     "NetCashProvidedByUsedInOperatingActivities",
@@ -296,10 +420,45 @@ def _extract_annual_series_from_companyfacts(
     return {yr: rec[2] for yr, rec in sorted(by_year.items())}
 
 
-def fetch_edgartools_data(ticker: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+def _detect_primary_edgar_currency(facts_df: pd.DataFrame) -> str:
+    """Detect reporting currency in EDGAR CompanyFacts (USD for 10-K, or EUR/GBP/CHF/DKK/TWD etc. for 20-F)."""
+    col_map = {c.lower(): c for c in facts_df.columns}
+    unit_col = col_map.get("unit") or col_map.get("units")
+    concept_col = col_map.get("concept") or col_map.get("tag") or col_map.get("fact")
+    if not unit_col:
+        return "USD"
+    sub = facts_df
+    if concept_col:
+        c_norm = facts_df[concept_col].astype(str).str.replace(r"^[a-zA-Z0-9_-]+:", "", regex=True)
+        rev_sub = facts_df.loc[c_norm.isin(REVENUE_CONCEPTS + NI_CONCEPTS)]
+        if len(rev_sub) > 0:
+            sub = rev_sub
+    units = sub[unit_col].astype(str).str.upper().str.strip()
+    valid_ccys = [u for u in units if re.match(r"^[A-Z]{3}$", u) and u not in {"USD", "PURE"} or u == "USD"]
+    if not valid_ccys:
+        return "USD"
+    counts = pd.Series(valid_ccys).value_counts()
+    # Prefer USD if it accounts for >= 35% of monetary revenue/NI facts; otherwise pick dominant ISO currency (e.g. EUR for ASML/RACE/SAP)
+    if "USD" in counts and counts["USD"] >= counts.iloc[0] * 0.35:
+        return "USD"
+    return str(counts.index[0])
+
+
+def _names_look_related(a: str, b: str) -> bool:
+    """Guard against matching a non-US ticker suffix-stripped to an unrelated US company (e.g. MC.PA LVMH vs MC Moelis)."""
+    stop = {"inc", "corp", "corporation", "company", "co", "ltd", "limited", "plc", "group", "holdings", "holding", "the", "se", "ag", "sa", "nv", "spa", "ab", "as", "international", "intl"}
+    toks = lambda s: {w for w in re.findall(r"[a-z0-9]{3,}", s.lower()) if w not in stop}
+    ta, tb = toks(a), toks(b)
+    if not ta or not tb:
+        return False
+    return bool(ta & tb)
+
+
+def fetch_edgartools_data(ticker: str, expected_name: str = "") -> tuple[pd.DataFrame, dict[str, Any]]:
     """
     Fetch 10-year annual financials + segment/geo hints from SEC EDGAR via edgartools.
-    Returns (annual_df_in_raw_usd, meta_dict).
+    Supports both US 10-K filers (USD) and foreign 20-F ADRs (EUR, CHF, DKK, GBP, TWD, etc.).
+    Guards against false matches on non-US exchange tickers like RMS.PA or MC.PA.
     """
     from edgar import Company, set_identity
 
@@ -310,11 +469,45 @@ def fetch_edgartools_data(ticker: str) -> tuple[pd.DataFrame, dict[str, Any]]:
     ).strip()
     set_identity(identity)
 
-    company = Company(ticker)
+    has_foreign_suffix = bool(re.search(r"\.(DE|PA|SW|L|AS|CO|MI|MC|TO|V|T|HK|AX|ST|OL|HE|BR|LS|VI|SG|KS|TW)$", ticker, re.I))
+    candidates = [ticker]
+    if "-" in ticker and not has_foreign_suffix:
+        candidates.append(ticker.replace("-", "."))
+    elif "." in ticker and not has_foreign_suffix:
+        candidates.append(ticker.replace(".", "-"))
+    elif has_foreign_suffix:
+        # Only test base symbol for 20-F cross-listed companies like SAP.DE -> SAP or ASML.AS -> ASML,
+        # and strictly verify company name match so MC.PA (LVMH) never matches MC (Moelis)!
+        candidates = [ticker.split(".")[0]]
+
+    company = None
+    for cand in candidates:
+        try:
+            c = Company(cand)
+            cname = str(getattr(c, "name", "") or "")
+            if has_foreign_suffix and expected_name and not _names_look_related(cname, expected_name):
+                continue
+            company = c
+            break
+        except Exception:
+            continue
+
+    if company is None:
+        return pd.DataFrame(), {
+            "cik": "",
+            "edgarName": expected_name or ticker,
+            "sicDescription": "",
+            "edgarCurrency": None,
+            "segments": [],
+            "geographies": [],
+            "edgarNotes": [f"No matching SEC EDGAR entity for {ticker} (non-US issuer); using yfinance + App/Supabase data."],
+        }
+
     meta: dict[str, Any] = {
         "cik": str(getattr(company, "cik", "") or ""),
         "edgarName": str(getattr(company, "name", "") or ticker),
         "sicDescription": str(getattr(company, "sic_description", "") or ""),
+        "edgarCurrency": "USD",
         "segments": [],
         "geographies": [],
         "edgarNotes": [],
@@ -332,28 +525,33 @@ def fetch_edgartools_data(ticker: str) -> tuple[pd.DataFrame, dict[str, Any]]:
         meta["edgarNotes"].append("edgartools returned empty CompanyFacts; falling back to yfinance financials.")
         return pd.DataFrame(), meta
 
-    rev = _extract_annual_series_from_companyfacts(facts_df, REVENUE_CONCEPTS, is_instant=False)
-    ebit = _extract_annual_series_from_companyfacts(facts_df, EBIT_CONCEPTS, is_instant=False)
-    ni = _extract_annual_series_from_companyfacts(facts_df, NI_CONCEPTS, is_instant=False)
-    ocf = _extract_annual_series_from_companyfacts(facts_df, OCF_CONCEPTS, is_instant=False)
-    capex = _extract_annual_series_from_companyfacts(facts_df, CAPEX_CONCEPTS, is_instant=False)
-    da = _extract_annual_series_from_companyfacts(facts_df, DA_CONCEPTS, is_instant=False)
-    debt_l = _extract_annual_series_from_companyfacts(facts_df, DEBT_LONG_CONCEPTS, is_instant=True)
-    debt_s = _extract_annual_series_from_companyfacts(facts_df, DEBT_SHORT_CONCEPTS, is_instant=True)
-    cash = _extract_annual_series_from_companyfacts(facts_df, CASH_CONCEPTS, is_instant=True)
-    st_inv = _extract_annual_series_from_companyfacts(facts_df, SHORT_TERM_INV_CONCEPTS, is_instant=True)
-    interest = _extract_annual_series_from_companyfacts(facts_df, INTEREST_CONCEPTS, is_instant=False)
-    assets = _extract_annual_series_from_companyfacts(facts_df, ASSETS_CONCEPTS, is_instant=True)
-    liab = _extract_annual_series_from_companyfacts(facts_df, LIAB_CONCEPTS, is_instant=True)
-    equity = _extract_annual_series_from_companyfacts(facts_df, EQUITY_CONCEPTS, is_instant=True)
+    edgar_ccy = _detect_primary_edgar_currency(facts_df)
+    meta["edgarCurrency"] = edgar_ccy
+    if edgar_ccy != "USD":
+        meta["edgarNotes"].append(f"Detected foreign 20-F reporting currency in SEC EDGAR: {edgar_ccy}.")
+
+    rev = _extract_annual_series_from_companyfacts(facts_df, REVENUE_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    ebit = _extract_annual_series_from_companyfacts(facts_df, EBIT_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    ni = _extract_annual_series_from_companyfacts(facts_df, NI_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    ocf = _extract_annual_series_from_companyfacts(facts_df, OCF_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    capex = _extract_annual_series_from_companyfacts(facts_df, CAPEX_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    da = _extract_annual_series_from_companyfacts(facts_df, DA_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    debt_l = _extract_annual_series_from_companyfacts(facts_df, DEBT_LONG_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
+    debt_s = _extract_annual_series_from_companyfacts(facts_df, DEBT_SHORT_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
+    cash = _extract_annual_series_from_companyfacts(facts_df, CASH_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
+    st_inv = _extract_annual_series_from_companyfacts(facts_df, SHORT_TERM_INV_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
+    interest = _extract_annual_series_from_companyfacts(facts_df, INTEREST_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    assets = _extract_annual_series_from_companyfacts(facts_df, ASSETS_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
+    liab = _extract_annual_series_from_companyfacts(facts_df, LIAB_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
+    equity = _extract_annual_series_from_companyfacts(facts_df, EQUITY_CONCEPTS, is_instant=True, unit_filter=edgar_ccy)
     shares = _extract_annual_series_from_companyfacts(facts_df, SHARES_CONCEPTS, is_instant=False, unit_filter="SHARES")
     if not shares:
         shares = _extract_annual_series_from_companyfacts(facts_df, SHARES_CONCEPTS, is_instant=True, unit_filter="SHARES")
-    sbc = _extract_annual_series_from_companyfacts(facts_df, SBC_CONCEPTS, is_instant=False)
-    buybacks = _extract_annual_series_from_companyfacts(facts_df, BUYBACK_CONCEPTS, is_instant=False)
-    dividends = _extract_annual_series_from_companyfacts(facts_df, DIVIDENDS_PAID_CONCEPTS, is_instant=False)
-    tax = _extract_annual_series_from_companyfacts(facts_df, TAX_EXPENSE_CONCEPTS, is_instant=False)
-    pretax = _extract_annual_series_from_companyfacts(facts_df, PRETAX_INCOME_CONCEPTS, is_instant=False)
+    sbc = _extract_annual_series_from_companyfacts(facts_df, SBC_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    buybacks = _extract_annual_series_from_companyfacts(facts_df, BUYBACK_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    dividends = _extract_annual_series_from_companyfacts(facts_df, DIVIDENDS_PAID_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    tax = _extract_annual_series_from_companyfacts(facts_df, TAX_EXPENSE_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
+    pretax = _extract_annual_series_from_companyfacts(facts_df, PRETAX_INCOME_CONCEPTS, is_instant=False, unit_filter=edgar_ccy)
 
     all_years = sorted(set(rev) | set(ebit) | set(ni) | set(ocf))
     # Keep last 12 years so 10-year CAGR + validation always has context
@@ -426,6 +624,8 @@ def _extract_segments_and_geo_from_latest_10k(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Best-effort XBRL dimensional revenue split (product segments & geographies) from latest 10-K."""
     filings = company.get_filings(form="10-K")
+    if not filings or len(filings) == 0:
+        filings = company.get_filings(form="20-F")
     if not filings or len(filings) == 0:
         return [], []
     latest = filings.latest()
@@ -515,8 +715,8 @@ def _extract_segments_and_geo_from_latest_10k(
 # ---------------------------------------------------------------------------
 
 
-def build_10y_race(ticker: str) -> dict[str, Any]:
-    """10-year weekly Total-Return race ($10,000 invested in stock vs SPY) + max historical drawdown."""
+def build_10y_race(ticker: str, raw_price_currency: str = "USD") -> dict[str, Any]:
+    """10-year weekly Total-Return race ($10,000 invested in stock vs SPY, FX-adjusted to USD) + max historical drawdown."""
     hist_stock = yf.Ticker(ticker).history(period="10y", interval="1wk", auto_adjust=True)
     hist_spy = yf.Ticker("SPY").history(period="10y", interval="1wk", auto_adjust=True)
 
@@ -526,6 +726,12 @@ def build_10y_race(ticker: str) -> dict[str, Any]:
     s_close = hist_stock["Close"].dropna()
     s_close.index = pd.to_datetime(s_close.index).tz_localize(None)
     s_close = s_close.sort_index()
+
+    # Convert non-USD stock series into USD so $10,000 vs S&P 500 (SPY) is apples-to-apples
+    fx_series = fetch_fx_history_to_usd(raw_price_currency)
+    if fx_series is not None and len(fx_series) > 0:
+        fx_aligned = fx_series.reindex(s_close.index, method="ffill").bfill()
+        s_close = (s_close * fx_aligned).dropna()
 
     spy_close = hist_spy["Close"].dropna() if not hist_spy.empty else pd.Series(dtype=float)
     if len(spy_close):
@@ -691,7 +897,13 @@ def enrich_with_yfinance_financials_if_needed(df: pd.DataFrame, yt: yf.Ticker) -
     return combined.sort_values("year").drop_duplicates(subset=["year"], keep="first").reset_index(drop=True)
 
 
-def extract_2y_estimates(yt: yf.Ticker, last_rev_m: float | None, last_fcf_margin: float | None, last_year: int) -> list[dict[str, Any]]:
+def extract_2y_estimates(
+    yt: yf.Ticker,
+    last_rev_m: float | None,
+    last_fcf_margin: float | None,
+    last_year: int,
+    fin_to_price_fx: float = 1.0,
+) -> list[dict[str, Any]]:
     """Extract 2-year forward revenue/EPS estimates from yfinance; project FCF transparently using TTM FCF margin."""
     estimates: list[dict[str, Any]] = []
     try:
@@ -703,7 +915,7 @@ def extract_2y_estimates(yt: yf.Ticker, last_rev_m: float | None, last_fcf_margi
                     r_val = clean_float(rev_est.loc[idx_name, avg_col])
                     if r_val and r_val > 0:
                         yr = last_year + (1 if idx_name == "0y" else 2)
-                        r_m = round(r_val / 1e6, 1)
+                        r_m = round((r_val * fin_to_price_fx) / 1e6, 1)
                         fcf_m = round(r_m * (last_fcf_margin / 100.0), 1) if last_fcf_margin is not None else None
                         estimates.append(
                             {
@@ -718,28 +930,117 @@ def extract_2y_estimates(yt: yf.Ticker, last_rev_m: float | None, last_fcf_margi
     return estimates
 
 
+def adjust_shares_for_splits(df: pd.DataFrame, yt: yf.Ticker, info: dict[str, Any]) -> tuple[pd.DataFrame, list[str]]:
+    """
+    Normalize historical share counts to current split-adjusted basis using yfinance splits.
+    Handles companies like AMZN (20:1), NVDA (4:1 & 10:1), GOOG (20:1), AAPL (4:1), AVGO (10:1)
+    where older 10-K filings report pre-split shares while recent 10-Ks and Yahoo prices are post-split.
+    """
+    notes: list[str] = []
+    if df.empty or "shares" not in df.columns:
+        return df, notes
+
+    out = df.copy()
+    valid_idx = [i for i in out.index if clean_float(out.at[i, "shares"]) and float(out.at[i, "shares"]) > 0]
+    if len(valid_idx) < 2:
+        return out, notes
+
+    # Collect dated splits from yfinance: (split_year, ratio)
+    dated_splits: list[tuple[int, float]] = []
+    try:
+        sp = yt.splits
+        if sp is not None and len(sp) > 0:
+            sp_idx = pd.to_datetime(sp.index).tz_localize(None)
+            for dt, val in zip(sp_idx, sp.values):
+                r = clean_float(val)
+                if r and r > 1.05:
+                    dated_splits.append((int(dt.year), r))
+    except Exception:
+        pass
+
+    def splits_after_year(yr: int) -> list[float]:
+        """Return individual split ratios and cumulative product for splits strictly after fiscal year `yr`."""
+        after = [r for sy, r in dated_splits if sy > yr]
+        if not after:
+            return []
+        cands = list(after)
+        prod = 1.0
+        for r in after:
+            prod *= r
+            if prod not in cands:
+                cands.append(prod)
+        return cands
+
+    # Walk backwards from most recent year so post-split restated 10-K years stay untouched
+    # and any pre-split step-change (e.g. 20x for AMZN, 10x & 40x for NVDA) is scaled cleanly.
+    cur_sh_info = clean_float(info.get("sharesOutstanding"))
+    last_i = valid_idx[-1]
+    last_yr = int(out.at[last_i, "year"])
+    last_val = float(out.at[last_i, "shares"])
+    if cur_sh_info and cur_sh_info > 0:
+        ratio_info = cur_sh_info / last_val
+        for r in splits_after_year(last_yr):
+            if abs(ratio_info / r - 1.0) < 0.22:
+                out.at[last_i, "shares"] = last_val * r
+                notes.append(f"Adjusted latest FY{last_yr} shares by {r:g}x split factor.")
+                break
+
+    for pos in range(len(valid_idx) - 2, -1, -1):
+        i_cur = valid_idx[pos]
+        i_next = valid_idx[pos + 1]
+        yr_cur = int(out.at[i_cur, "year"])
+        s_cur = float(out.at[i_cur, "shares"])
+        s_next = float(out.at[i_next, "shares"])
+        if s_cur <= 0 or s_next <= 0:
+            continue
+        jump = s_next / s_cur
+        if jump < 1.65 and jump > 0.6:
+            continue
+        # Prefer the candidate closest to `jump` among splits occurring strictly after yr_cur
+        candidates = splits_after_year(yr_cur)
+        matched_factor: float | None = None
+        best_err = 0.25
+        for cand in candidates:
+            err = abs(jump / cand - 1.0)
+            if err < best_err:
+                best_err = err
+                matched_factor = cand
+        if matched_factor is None and jump >= 1.8:
+            nearest = round(jump)
+            if nearest in {2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 40, 50} and abs(jump / nearest - 1.0) < 0.18:
+                matched_factor = float(nearest)
+        if matched_factor is not None:
+            out.at[i_cur, "shares"] = s_cur * matched_factor
+            notes.append(f"Split-adjusted FY{yr_cur} shares by {matched_factor:g}x.")
+
+    return out, notes
+
+
 def compute_historical_multiples(
     clean_df: pd.DataFrame,
     ticker: str,
     info: dict[str, Any],
+    price_unit_mult: float = 1.0,
+    fin_to_price_fx: float = 1.0,
 ) -> dict[str, Any]:
     """
-    Build 10-year historical valuation series (P/E, EV/EBITDA, FCF Yield, EV/Sales)
-    from annual year-end prices + cleaned SEC fundamentals, plus current Forward/TTM multiples.
+    Build 10-year historical valuation series (P/E, EV/EBITDA, FCF Yield, EV/Sales, P/B)
+    from annual year-end prices + currency-aligned cleaned fundamentals, plus current Forward/TTM multiples.
     """
     hist = yf.Ticker(ticker).history(period="12y", interval="1mo", auto_adjust=False)
     year_end_price: dict[int, float] = {}
     if not hist.empty and "Close" in hist.columns:
-        h = hist["Close"].dropna()
+        h = hist["Close"].dropna() * price_unit_mult
         h.index = pd.to_datetime(h.index).tz_localize(None)
         for yr, grp in h.groupby(h.index.year):
             year_end_price[int(yr)] = float(grp.iloc[-1])
 
-    pe_pts, ev_ebitda_pts, fcf_yield_pts, ev_sales_pts = [], [], [], []
+    fallback_shares = clean_float(info.get("sharesOutstanding"))
+    pe_pts, ev_ebitda_pts, fcf_yield_pts, ev_sales_pts, pb_pts = [], [], [], [], []
     for _, row in clean_df.iterrows():
         yr = int(row["year"])
         px = year_end_price.get(yr)
-        sh = clean_float(row.get("shares_clean")) or clean_float(row.get("shares"))
+        sh = clean_float(row.get("shares_clean")) or clean_float(row.get("shares")) or fallback_shares
         if not px or not sh or sh <= 0:
             continue
         mcap = px * sh
@@ -750,6 +1051,7 @@ def compute_historical_multiples(
         ebitda = clean_float(row.get("ebitda_clean")) or clean_float(row.get("ebitda"))
         fcf = clean_float(row.get("fcf_clean")) or clean_float(row.get("fcf"))
         rev = clean_float(row.get("revenue"))
+        eq = clean_float(row.get("equity_clean")) or clean_float(row.get("equity"))
 
         if ni and ni > 0:
             pe = mcap / ni
@@ -767,26 +1069,57 @@ def compute_historical_multiples(
             evs = ev / rev
             if 0.2 <= evs <= 60.0:
                 ev_sales_pts.append({"year": yr, "value": round(evs, 2)})
+        if eq and eq > 0:
+            pb = mcap / eq
+            if 0.2 <= pb <= 60.0:
+                pb_pts.append({"year": yr, "value": round(pb, 2)})
 
     # Keep last 10 years
     pe_pts = pe_pts[-10:]
     ev_ebitda_pts = ev_ebitda_pts[-10:]
     fcf_yield_pts = fcf_yield_pts[-10:]
     ev_sales_pts = ev_sales_pts[-10:]
+    pb_pts = pb_pts[-10:]
 
     cur_mcap = clean_float(info.get("marketCap"))
-    cur_ev = clean_float(info.get("enterpriseValue"))
+    yf_td_raw = clean_float(info.get("totalDebt"))
+    yf_cash_raw = clean_float(info.get("totalCash"))
+    td_for_ev = (yf_td_raw * fin_to_price_fx) if yf_td_raw is not None else (clean_float(clean_df["total_debt"].dropna().iloc[-1]) if "total_debt" in clean_df and clean_df["total_debt"].notna().any() else 0.0)
+    cash_for_ev = (yf_cash_raw * fin_to_price_fx) if yf_cash_raw is not None else (clean_float(clean_df["cash"].dropna().iloc[-1]) if "cash" in clean_df and clean_df["cash"].notna().any() else 0.0)
+    calc_ev = (cur_mcap + (td_for_ev or 0.0) - (cash_for_ev or 0.0)) if (cur_mcap and cur_mcap > 0) else None
+    yf_ev = clean_float(info.get("enterpriseValue"))
+    # Guard against corrupt Yahoo Finance ADR enterpriseValue (e.g. ASML $29T glitch)
+    cur_ev = calc_ev if (calc_ev and calc_ev > 0 and (yf_ev is None or abs(yf_ev - calc_ev) / calc_ev > 0.25)) else (yf_ev or calc_ev)
     cur_fwd_pe = clean_float(info.get("forwardPE"), 1) or clean_float(info.get("trailingPE"), 1)
     cur_ev_ebitda = clean_float(info.get("enterpriseToEbitda"), 1)
     cur_ev_sales = clean_float(info.get("enterpriseToRevenue"), 2)
+    cur_pb = clean_float(info.get("priceToBook"), 2)
     edgar_fcf_latest = clean_float(clean_df["fcf_clean"].dropna().iloc[-1]) if clean_df["fcf_clean"].notna().any() else None
-    yf_fcf = clean_float(info.get("freeCashflow"))
-    # Prefer SEC EDGAR FCF whenever yfinance diverges wildly (>35%) or is missing
+    yf_fcf_raw = clean_float(info.get("freeCashflow"))
+    yf_fcf = (yf_fcf_raw * fin_to_price_fx) if yf_fcf_raw is not None else None
+    # Prefer SEC EDGAR / statement FCF whenever yfinance diverges wildly (>35%) or is missing
     if edgar_fcf_latest is not None and (yf_fcf is None or abs(yf_fcf - edgar_fcf_latest) / max(abs(edgar_fcf_latest), 1.0) > 0.35):
         cur_fcf = edgar_fcf_latest
     else:
         cur_fcf = yf_fcf if yf_fcf is not None else edgar_fcf_latest
     cur_fcf_yield = round((cur_fcf / cur_mcap) * 100.0, 2) if (cur_fcf is not None and cur_mcap and cur_mcap > 0) else None
+    # Sanity-check yfinance EV/EBITDA & EV/Sales against currency-aligned calc_ev and statement EBITDA/Revenue
+    yf_ebitda_raw = clean_float(info.get("ebitda"))
+    eb_last = (yf_ebitda_raw * fin_to_price_fx) if yf_ebitda_raw is not None else (clean_float(clean_df["ebitda_clean"].dropna().iloc[-1]) if ("ebitda_clean" in clean_df and clean_df["ebitda_clean"].notna().any()) else None)
+    if cur_ev and cur_ev > 0 and eb_last and eb_last > 0:
+        computed_ev_ebitda = round(cur_ev / eb_last, 1)
+        if (
+            cur_ev_ebitda is None
+            or cur_ev_ebitda <= 0
+            or cur_ev_ebitda > 150.0
+            or abs(cur_ev_ebitda - computed_ev_ebitda) / max(computed_ev_ebitda, 1.0) > 0.35
+        ):
+            cur_ev_ebitda = computed_ev_ebitda
+    rev_last = clean_float(clean_df["revenue"].dropna().iloc[-1]) if ("revenue" in clean_df and clean_df["revenue"].notna().any()) else None
+    if cur_ev and cur_ev > 0 and rev_last and rev_last > 0:
+        computed_ev_sales = round(cur_ev / rev_last, 2)
+        if cur_ev_sales is None or cur_ev_sales <= 0 or cur_ev_sales > 80.0 or abs(cur_ev_sales - computed_ev_sales) / max(computed_ev_sales, 0.1) > 0.45:
+            cur_ev_sales = computed_ev_sales
 
     # Determine whether company is unprofitable (EV/Sales only for unprofitable growth companies)
     latest_ni = clean_float(clean_df["net_income"].dropna().iloc[-1]) if "net_income" in clean_df and clean_df["net_income"].notna().any() else None
@@ -822,14 +1155,22 @@ def compute_historical_multiples(
             "series": pts,
         }
 
+    has_ev_ebitda = bool(ev_ebitda_pts) or (cur_ev_ebitda is not None and cur_ev_ebitda > 0)
     metrics = []
     if is_unprofitable:
         metrics.append(summarize("ev_sales", "EV / Sales", "x", ev_sales_pts, cur_ev_sales, False))
-        metrics.append(summarize("ev_ebitda", "EV / EBITDA", "x", ev_ebitda_pts, cur_ev_ebitda, False))
+        if has_ev_ebitda:
+            metrics.append(summarize("ev_ebitda", "EV / EBITDA", "x", ev_ebitda_pts, cur_ev_ebitda, False))
+        else:
+            metrics.append(summarize("price_to_book", "Price / Book", "x", pb_pts, cur_pb, False))
         metrics.append(summarize("fcf_yield", "Free Cash Flow Yield", "pct", fcf_yield_pts, cur_fcf_yield, True))
     else:
         metrics.append(summarize("forward_pe", "Forward P/E", "x", pe_pts, cur_fwd_pe, False))
-        metrics.append(summarize("ev_ebitda", "EV / EBITDA", "x", ev_ebitda_pts, cur_ev_ebitda, False))
+        if has_ev_ebitda:
+            metrics.append(summarize("ev_ebitda", "EV / EBITDA", "x", ev_ebitda_pts, cur_ev_ebitda, False))
+        else:
+            # Banks / insurers without EBITDA cleanly use Price / Book
+            metrics.append(summarize("price_to_book", "Price / Book", "x", pb_pts, cur_pb, False))
         metrics.append(summarize("fcf_yield", "Free Cash Flow Yield", "pct", fcf_yield_pts, cur_fcf_yield, True))
 
     return {
@@ -995,7 +1336,9 @@ def compute_scorecard_and_action_zone(
     }
 
     # --- 3. Concrete Action Zone based on historical multiple corridor ---
-    cur_price = clean_float(info.get("currentPrice")) or clean_float(info.get("regularMarketPrice")) or 100.0
+    raw_px = clean_float(info.get("currentPrice")) or clean_float(info.get("regularMarketPrice")) or 100.0
+    _, px_mult = normalize_currency(info.get("currency"))
+    cur_price = round(raw_px * px_mult, 2)
     primary = valuation["metrics"][0]  # Forward P/E (or EV/Sales if unprofitable)
     cur_m = primary.get("current")
     avg_m = primary.get("tenYearAvg")
@@ -1017,8 +1360,13 @@ def compute_scorecard_and_action_zone(
         zone_low = round(cur_price * 0.82, 2)
         zone_high = round(cur_price * 0.94, 2)
 
-    # Verdict logic
-    if total_score < 22 or moat_verdict == "None":
+    # Verdict logic: do not penalize high-quality non-dividend compounders (e.g. AMZN, NOW, BRK-B) with automatic PASS
+    is_low_quality = (
+        moat_verdict == "None"
+        or (div_yield_pct == 0 and (sc_earnings + sc_moat) < 12)
+        or (div_yield_pct > 0 and total_score < 22)
+    )
+    if is_low_quality:
         verdict = "PASS"
     elif cur_price <= zone_high:
         verdict = "BUY"
@@ -1116,37 +1464,125 @@ def load_rows_from_app_export(app_export_path: Path) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("year").drop_duplicates(subset=["year"], keep="last").reset_index(drop=True)
 
 
+MONETARY_DF_COLS = [
+    "revenue",
+    "ebit",
+    "net_income",
+    "ocf",
+    "capex",
+    "fcf",
+    "fcf_clean",
+    "da",
+    "ebitda",
+    "ebitda_clean",
+    "total_debt",
+    "cash",
+    "interest_expense",
+    "assets",
+    "liabilities",
+    "equity",
+    "equity_clean",
+    "sbc",
+    "buybacks",
+    "dividends_paid",
+    "tax_expense",
+    "pretax_income",
+]
+
+
+def _scale_monetary_df(df: pd.DataFrame, fx: float) -> pd.DataFrame:
+    if df.empty or abs(fx - 1.0) < 1e-6:
+        return df
+    out = df.copy()
+    for col in MONETARY_DF_COLS:
+        if col in out.columns:
+            out[col] = pd.to_numeric(out[col], errors="coerce") * fx
+    return out
+
+
 def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) -> dict[str, Any]:
     ticker = ticker.strip().upper()
     yt = yf.Ticker(ticker)
     info = yt.info or {}
     company_name = info.get("shortName") or info.get("longName") or ticker
-    # Clean legal suffixes for smoother speech
-    clean_name = re.sub(r",?\s*(Incorporated|Inc\.?|Corporation|Corp\.?|Company|Co\.?|PLC|N\.V\.|Ltd\.?)$", "", str(company_name), flags=re.I).strip()
+    # Clean ADR descriptors & US/European legal suffixes for smoother speech
+    clean_name = re.sub(r"\s*-\s*(New York\s*Re.*|American\s+Dep.*|ADR|ADS|Sponsored.*|Class\s+[A-Z].*)$", "", str(company_name), flags=re.I).strip()
+    clean_name = re.sub(
+        r",?\s*(Incorporated|Inc\.?|Corporation|Corp\.?|Company|Co\.?|PLC|P\.L\.C\.|N\.V\.|NV|B\.V\.|Ltd\.?|Limited|SE|AG|S\.A\.|SA|S\.p\.A\.|A/S|AB|ASA|KGaA|SCA|International|Holding|Holdings)\b\.?$",
+        "",
+        clean_name,
+        flags=re.I,
+    ).strip().rstrip(",")
+    # Run once more in case of double suffix like "ASML Holding N.V."
+    clean_name = re.sub(r",?\s*(Holding|Holdings|N\.V\.|NV|Inc\.?|Corp\.?|PLC|SE|AG|S\.A\.|SA)\b\.?$", "", clean_name, flags=re.I).strip().rstrip(",")
+
+    raw_price_ccy = info.get("currency") or "USD"
+    price_ccy, price_unit_mult = normalize_currency(raw_price_ccy)
+    yf_fin_ccy, _ = normalize_currency(info.get("financialCurrency") or price_ccy)
+    yf_fin_to_price_fx = fetch_fx_rate(yf_fin_ccy, price_ccy)
 
     # 1) EDGAR data + QC Validator
     try:
-        raw_df, edgar_meta = fetch_edgartools_data(ticker)
+        raw_df, edgar_meta = fetch_edgartools_data(ticker, expected_name=str(company_name))
     except Exception as exc:
         raw_df = pd.DataFrame()
-        edgar_meta = {"cik": "", "edgarName": clean_name, "sicDescription": "", "segments": [], "geographies": [], "edgarNotes": [f"edgartools error: {exc}"]}
+        edgar_meta = {
+            "cik": "",
+            "edgarName": clean_name,
+            "sicDescription": "",
+            "edgarCurrency": None,
+            "segments": [],
+            "geographies": [],
+            "edgarNotes": [f"edgartools error: {exc}"],
+        }
 
-    raw_df = enrich_with_yfinance_financials_if_needed(raw_df, yt)
+    # Align EDGAR currency (e.g. EUR in 20-F) to trading currency (e.g. USD for ASML/RACE ADR) before merging yfinance
+    edgar_ccy_raw = edgar_meta.get("edgarCurrency")
+    if not raw_df.empty and edgar_ccy_raw:
+        edgar_ccy, _ = normalize_currency(edgar_ccy_raw)
+        edgar_fx = fetch_fx_rate(edgar_ccy, price_ccy)
+        if abs(edgar_fx - 1.0) > 1e-4:
+            raw_df = _scale_monetary_df(raw_df, edgar_fx)
+            edgar_meta["edgarNotes"].append(f"Converted EDGAR {edgar_ccy} statements to {price_ccy} (FX {edgar_fx:.4f}).")
+
+    before_yf_years = set(raw_df["year"].tolist()) if ("year" in raw_df.columns and not raw_df.empty) else set()
+    yf_only_df = enrich_with_yfinance_financials_if_needed(pd.DataFrame(), yt) if (len(raw_df) < 5 or raw_df["revenue"].notna().sum() < 5) else pd.DataFrame()
+    if not yf_only_df.empty:
+        if abs(yf_fin_to_price_fx - 1.0) > 1e-4:
+            yf_only_df = _scale_monetary_df(yf_only_df, yf_fin_to_price_fx)
+            edgar_meta["edgarNotes"].append(f"Converted yfinance {yf_fin_ccy} statements to {price_ccy} (FX {yf_fin_to_price_fx:.4f}).")
+        yf_only_df = yf_only_df.loc[~yf_only_df["year"].isin(before_yf_years)]
+        if not yf_only_df.empty:
+            raw_df = pd.concat([raw_df, yf_only_df], ignore_index=True).sort_values("year").drop_duplicates(subset=["year"], keep="first").reset_index(drop=True)
+
     if (raw_df.empty or len(raw_df) < 5) and app_export_path and app_export_path.exists():
         app_df = load_rows_from_app_export(app_export_path)
         if not app_df.empty:
+            try:
+                raw_exp = json.loads(app_export_path.read_text(encoding="utf-8"))
+                exp_ccy_raw = (raw_exp.get("fundamentaldatenRoh") or raw_exp).get("waehrung") or price_ccy
+                exp_ccy, _ = normalize_currency(exp_ccy_raw)
+                exp_fx = fetch_fx_rate(exp_ccy, price_ccy)
+                if abs(exp_fx - 1.0) > 1e-4:
+                    app_df = _scale_monetary_df(app_df, exp_fx)
+            except Exception:
+                pass
             raw_df = pd.concat([raw_df, app_df], ignore_index=True).sort_values("year").drop_duplicates(subset=["year"], keep="first").reset_index(drop=True)
             edgar_meta["edgarNotes"].append(f"Merged {len(app_df)} annual rows from --app-export fallback (EU/hybrid mode).")
     if raw_df.empty:
         raise RuntimeError(f"Could not retrieve financial statements for {ticker} from EDGAR, yfinance, or --app-export.")
+
+    raw_df, split_notes = adjust_shares_for_splits(raw_df, yt, info)
+    if split_notes:
+        edgar_meta["edgarNotes"].extend(split_notes)
 
     clean_df, qc_report = validate_sec_dataframe(
         raw_df,
         config=ValidateConfig(apply_corrections=True, ticker=ticker),
     )
 
-    # 2) Chapter 1: 10Y Split-Race
-    race = build_10y_race(ticker)
+    # 2) Chapter 1: 10Y Split-Race (FX-adjusted to USD vs SPY)
+    race = build_10y_race(ticker, raw_price_currency=raw_price_ccy)
 
     # 3) Chapter 4: Fundamentals & Cash Machine (10Y window + TTM + 2Y estimates)
     valid_cagr_df = clean_df.loc[~clean_df["exclude_from_cagr"]] if "exclude_from_cagr" in clean_df else clean_df
@@ -1169,28 +1605,31 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
     last_row = recent_10.iloc[-1]
     last_year = int(last_row["year"])
     edgar_rev_latest = clean_float(last_row.get("revenue"))
-    yf_rev = clean_float(info.get("totalRevenue"))
+    yf_rev_raw = clean_float(info.get("totalRevenue"))
+    yf_rev = (yf_rev_raw * yf_fin_to_price_fx) if yf_rev_raw is not None else None
     rev_raw_ttm = edgar_rev_latest if (edgar_rev_latest is not None and (yf_rev is None or abs(yf_rev - edgar_rev_latest) / max(abs(edgar_rev_latest), 1.0) > 0.35)) else (yf_rev or edgar_rev_latest or 0.0)
     rev_ttm_m = clean_float(rev_raw_ttm / 1e6, 1)
 
     edgar_fcf_latest_4 = clean_float(last_row.get("fcf_clean"))
-    yf_fcf_4 = clean_float(info.get("freeCashflow"))
+    yf_fcf_raw_4 = clean_float(info.get("freeCashflow"))
+    yf_fcf_4 = (yf_fcf_raw_4 * yf_fin_to_price_fx) if yf_fcf_raw_4 is not None else None
     fcf_raw_ttm = edgar_fcf_latest_4 if (edgar_fcf_latest_4 is not None and (yf_fcf_4 is None or abs(yf_fcf_4 - edgar_fcf_latest_4) / max(abs(edgar_fcf_latest_4), 1.0) > 0.35)) else (yf_fcf_4 if yf_fcf_4 is not None else edgar_fcf_latest_4)
     fcf_ttm_m = clean_float(fcf_raw_ttm / 1e6, 1) if fcf_raw_ttm is not None else None
 
     edgar_ni_latest = clean_float(last_row.get("net_income"))
-    yf_ni = clean_float(info.get("netIncomeToCommon"))
+    yf_ni_raw = clean_float(info.get("netIncomeToCommon"))
+    yf_ni = (yf_ni_raw * yf_fin_to_price_fx) if yf_ni_raw is not None else None
     ni_raw_ttm = edgar_ni_latest if (edgar_ni_latest is not None and (yf_ni is None or abs(yf_ni - edgar_ni_latest) / max(abs(edgar_ni_latest), 1.0) > 0.45)) else (yf_ni if yf_ni is not None else edgar_ni_latest)
     ni_ttm_m = clean_float(ni_raw_ttm / 1e6, 1) if ni_raw_ttm is not None else None
     ebit_raw_ttm = clean_float(last_row.get("ebit"))
 
-    fcf_conv_ni_pct = round((fcf_ttm_m / ni_ttm_m) * 100.0, 1) if (fcf_ttm_m and ni_ttm_m and ni_ttm_m > 0) else None
-    fcf_margin_ttm_pct = round((fcf_ttm_m / rev_ttm_m) * 100.0, 1) if (fcf_ttm_m and rev_ttm_m and rev_ttm_m > 0) else None
+    fcf_conv_ni_pct = round((fcf_ttm_m / ni_ttm_m) * 100.0, 1) if (fcf_ttm_m is not None and ni_ttm_m and ni_ttm_m > 0) else None
+    fcf_margin_ttm_pct = round((fcf_ttm_m / rev_ttm_m) * 100.0, 1) if (fcf_ttm_m is not None and rev_ttm_m and rev_ttm_m > 0) else None
 
     op_margin_ttm = clean_float((info.get("operatingMargins") or 0) * 100.0, 1) if info.get("operatingMargins") is not None else clean_float((last_row.get("ebit_margin") or 0) * 100.0, 1)
     net_margin_ttm = clean_float((info.get("profitMargins") or 0) * 100.0, 1) if info.get("profitMargins") is not None else clean_float((last_row.get("net_margin") or 0) * 100.0, 1)
 
-    estimates_2y = extract_2y_estimates(yt, rev_ttm_m, fcf_margin_ttm_pct, last_year)
+    estimates_2y = extract_2y_estimates(yt, rev_ttm_m, fcf_margin_ttm_pct, last_year, fin_to_price_fx=yf_fin_to_price_fx)
 
     series_rev_fcf = [
         {
@@ -1213,13 +1652,15 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
         if pd.notna(r.get("ebit_margin")) or pd.notna(r.get("net_margin"))
     ]
 
-    # ROIC & WACC
+    # ROIC & WACC (currency-aligned to price_ccy)
     rf_pct = fetch_risk_free_rate_pct()
     beta = clean_float(info.get("beta")) or 1.0
     beta = max(0.5, min(2.0, beta))
     cost_of_equity = rf_pct + beta * 5.0
-    total_debt_latest = clean_float(info.get("totalDebt")) or clean_float(last_row.get("total_debt")) or 0.0
-    cash_latest = clean_float(info.get("totalCash")) or clean_float(last_row.get("cash")) or 0.0
+    yf_td_raw = clean_float(info.get("totalDebt"))
+    yf_cash_raw = clean_float(info.get("totalCash"))
+    total_debt_latest = (yf_td_raw * yf_fin_to_price_fx) if yf_td_raw is not None else (clean_float(last_row.get("total_debt")) or 0.0)
+    cash_latest = (yf_cash_raw * yf_fin_to_price_fx) if yf_cash_raw is not None else (clean_float(last_row.get("cash")) or 0.0)
     mcap_latest = clean_float(info.get("marketCap")) or 1.0
     interest_latest = clean_float(last_row.get("interest_expense"))
     cost_of_debt_pre = (interest_latest / total_debt_latest * 100.0) if (interest_latest and total_debt_latest > 0) else (rf_pct + 1.2)
@@ -1245,9 +1686,13 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
         if eb is None or eq is None:
             continue
         inv_cap = eq + td - cs
-        # For asset-light buyback machines with tiny/negative net equity, fall back to equity + debt
+        # For asset-light / negative-equity buyback machines (MCD, HD, MSCI), fall back gracefully
         if inv_cap <= 0:
             inv_cap = eq + td
+        if inv_cap <= 0 and td > cs:
+            inv_cap = td - cs
+        if inv_cap <= 0 and td > 0:
+            inv_cap = td
         if inv_cap <= 0:
             continue
         nopat = eb * (1.0 - eff_tax)
@@ -1278,7 +1723,9 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
     total_debt_m = round(total_debt_latest / 1e6, 1)
     cash_m = round(cash_latest / 1e6, 1)
     net_debt_m = round(total_debt_m - cash_m, 1)
-    ebitda_ttm_m = clean_float((info.get("ebitda") or last_row.get("ebitda_clean") or 0) / 1e6, 1)
+    yf_ebitda_raw = clean_float(info.get("ebitda"))
+    ebitda_ttm_raw = (yf_ebitda_raw * yf_fin_to_price_fx) if yf_ebitda_raw is not None else clean_float(last_row.get("ebitda_clean"))
+    ebitda_ttm_m = clean_float(ebitda_ttm_raw / 1e6, 1) if ebitda_ttm_raw is not None else None
     net_debt_ebitda = round(net_debt_m / ebitda_ttm_m, 2) if (ebitda_ttm_m and ebitda_ttm_m > 0) else None
     if net_debt_ebitda is None:
         nd_status = "yellow"
@@ -1306,7 +1753,13 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
         pass
 
     # 5) Chapter 6: Valuation Corridor
-    valuation = compute_historical_multiples(clean_df, ticker, info)
+    valuation = compute_historical_multiples(
+        clean_df,
+        ticker,
+        info,
+        price_unit_mult=price_unit_mult,
+        fin_to_price_fx=yf_fin_to_price_fx,
+    )
 
     # 6) Chapter 3 + 7: Moat Anchors, Scorecard & Action Zone
     moat_data, scorecard, action_zone = compute_scorecard_and_action_zone(
@@ -1330,11 +1783,12 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
         facts[fid] = {"id": fid, "label": label, "value": value, "text": text, "unit": unit}
 
     add_fact("ch1.invest", "Initial investment", 10000, "$10,000", "usd")
-    add_fact("ch1.stock_end", "10Y stock portfolio value", race["stockEndUsd"], fmt_usd(race["stockEndUsd"]), "usd")
-    add_fact("ch1.stock_cagr", "10Y stock CAGR", race["stockCagrPct"], fmt_pct(race["stockCagrPct"]), "pct")
-    add_fact("ch1.stock_return", "10Y total return", race["stockTotalReturnPct"], fmt_pct(race["stockTotalReturnPct"]), "pct")
-    add_fact("ch1.spy_end", "10Y S&P 500 portfolio value", race["spyEndUsd"], fmt_usd(race["spyEndUsd"]), "usd")
-    add_fact("ch1.spy_cagr", "10Y S&P 500 CAGR", race["spyCagrPct"], fmt_pct(race["spyCagrPct"]), "pct")
+    add_fact("ch1.years", "Holding period (years)", round(race["years"], 1), f"{round(race['years'])} years", "text")
+    add_fact("ch1.stock_end", "Stock portfolio value", race["stockEndUsd"], fmt_usd(race["stockEndUsd"]), "usd")
+    add_fact("ch1.stock_cagr", "Stock CAGR", race["stockCagrPct"], fmt_pct(race["stockCagrPct"]), "pct")
+    add_fact("ch1.stock_return", "Total return", race["stockTotalReturnPct"], fmt_pct(race["stockTotalReturnPct"]), "pct")
+    add_fact("ch1.spy_end", "S&P 500 portfolio value", race["spyEndUsd"], fmt_usd(race["spyEndUsd"]), "usd")
+    add_fact("ch1.spy_cagr", "S&P 500 CAGR", race["spyCagrPct"], fmt_pct(race["spyCagrPct"]), "pct")
     if race["maxDrawdown"]:
         add_fact("ch1.drawdown_pct", "Largest historical drawdown", race["maxDrawdown"]["pct"], fmt_pct(race["maxDrawdown"]["pct"]), "pct")
         add_fact("ch1.drawdown_usd", "Portfolio value at drawdown trough", race["maxDrawdown"]["troughPortfolioUsd"], fmt_usd(race["maxDrawdown"]["troughPortfolioUsd"]), "usd")
@@ -1348,27 +1802,27 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
     for p in moat_data["pillars"]:
         add_fact(f"ch3.{p['id']}", p["label"], p["score"], f"{p['score']}/10", "score")
 
-    add_fact("ch4.rev_ttm", "TTM Revenue", rev_ttm_m * 1e6 if rev_ttm_m else None, fmt_usd(rev_ttm_m * 1e6 if rev_ttm_m else None), "usd")
+    add_fact("ch4.rev_ttm", f"TTM Revenue ({price_ccy})", rev_ttm_m * 1e6 if rev_ttm_m is not None else None, fmt_money(rev_ttm_m * 1e6 if rev_ttm_m is not None else None, price_ccy), "usd")
     add_fact("ch4.rev_cagr_10y", "10Y Revenue CAGR", rev_cagr_10y, fmt_pct(rev_cagr_10y), "pct")
-    add_fact("ch4.fcf_ttm", "TTM Free Cash Flow", fcf_ttm_m * 1e6 if fcf_ttm_m else None, fmt_usd(fcf_ttm_m * 1e6 if fcf_ttm_m else None), "usd")
+    add_fact("ch4.fcf_ttm", f"TTM Free Cash Flow ({price_ccy})", fcf_ttm_m * 1e6 if fcf_ttm_m is not None else None, fmt_money(fcf_ttm_m * 1e6 if fcf_ttm_m is not None else None, price_ccy), "usd")
     add_fact("ch4.fcf_cagr_10y", "10Y FCF CAGR", fcf_cagr_10y, fmt_pct(fcf_cagr_10y), "pct")
     add_fact("ch4.fcf_conversion", "FCF Conversion (FCF / Net Income)", fcf_conv_ni_pct, fmt_pct(fcf_conv_ni_pct), "pct")
     add_fact("ch4.fcf_margin", "TTM FCF Margin", fcf_margin_ttm_pct, fmt_pct(fcf_margin_ttm_pct), "pct")
     for est in estimates_2y:
-        add_fact(f"ch4.rev_est_{est['year']}", f"FY{est['year']} Consensus Revenue Estimate", est["revenueUsdM"] * 1e6, fmt_usd(est["revenueUsdM"] * 1e6), "usd")
+        add_fact(f"ch4.rev_est_{est['year']}", f"FY{est['year']} Consensus Revenue Estimate ({price_ccy})", est["revenueUsdM"] * 1e6, fmt_money(est["revenueUsdM"] * 1e6, price_ccy), "usd")
     add_fact("ch4.op_margin_ttm", "TTM Operating Margin", op_margin_ttm, fmt_pct(op_margin_ttm), "pct")
     add_fact("ch4.net_margin_ttm", "TTM Net Margin", net_margin_ttm, fmt_pct(net_margin_ttm), "pct")
     add_fact("ch4.roic_ttm", "ROIC", roic_ttm, fmt_pct(roic_ttm), "pct")
     add_fact("ch4.wacc", "WACC", wacc_pct, fmt_pct(wacc_pct), "pct")
     add_fact("ch4.value_spread", "ROIC vs WACC Value Spread", value_spread_pp, f"{value_spread_pp:+.1f} percentage points" if value_spread_pp is not None else "N/A", "pp")
-    add_fact("ch4.capex_ttm", "TTM CapEx", capex_ttm_m * 1e6 if capex_ttm_m else None, fmt_usd(capex_ttm_m * 1e6 if capex_ttm_m else None), "usd")
+    add_fact("ch4.capex_ttm", f"TTM CapEx ({price_ccy})", capex_ttm_m * 1e6 if capex_ttm_m is not None else None, fmt_money(capex_ttm_m * 1e6 if capex_ttm_m is not None else None, price_ccy), "usd")
     add_fact("ch4.capex_pct_rev", "CapEx as % of Revenue", capex_pct_rev, fmt_pct(capex_pct_rev), "pct")
 
     add_fact("ch5.share_cagr", "Annual Share Count Change", share_cagr, fmt_pct(share_cagr, signed=True), "pct")
-    add_fact("ch5.buybacks_ttm", "Annual Share Buybacks", buybacks_ttm_m * 1e6 if buybacks_ttm_m else None, fmt_usd(buybacks_ttm_m * 1e6 if buybacks_ttm_m else None), "usd")
-    add_fact("ch5.sbc_ttm", "Annual Stock-Based Compensation", sbc_ttm_m * 1e6 if sbc_ttm_m else None, fmt_usd(sbc_ttm_m * 1e6 if sbc_ttm_m else None), "usd")
-    add_fact("ch5.total_debt", "Total Debt", total_debt_m * 1e6, fmt_usd(total_debt_m * 1e6), "usd")
-    add_fact("ch5.cash", "Cash & Short-Term Investments", cash_m * 1e6, fmt_usd(cash_m * 1e6), "usd")
+    add_fact("ch5.buybacks_ttm", f"Annual Share Buybacks ({price_ccy})", buybacks_ttm_m * 1e6 if buybacks_ttm_m else None, fmt_money(buybacks_ttm_m * 1e6 if buybacks_ttm_m else None, price_ccy), "usd")
+    add_fact("ch5.sbc_ttm", f"Annual Stock-Based Compensation ({price_ccy})", sbc_ttm_m * 1e6 if sbc_ttm_m else None, fmt_money(sbc_ttm_m * 1e6 if sbc_ttm_m else None, price_ccy), "usd")
+    add_fact("ch5.total_debt", f"Total Debt ({price_ccy})", total_debt_m * 1e6, fmt_money(total_debt_m * 1e6, price_ccy), "usd")
+    add_fact("ch5.cash", f"Cash & Short-Term Investments ({price_ccy})", cash_m * 1e6, fmt_money(cash_m * 1e6, price_ccy), "usd")
     add_fact("ch5.net_debt_ebitda", "Net Debt / EBITDA", net_debt_ebitda, fmt_mult(net_debt_ebitda), "x")
     add_fact("ch5.interest_cov", "Interest Coverage", interest_cov, fmt_mult(interest_cov), "x")
     add_fact("ch5.inst_pct", "Institutional Ownership", inst_pct, fmt_pct(inst_pct), "pct")
@@ -1384,9 +1838,9 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
     add_fact("ch7.score_total", "Quality Scorecard Total", scorecard["total"], f"{scorecard['total']}/40", "score")
     for cat in scorecard["categories"]:
         add_fact(f"ch7.sc_{cat['id']}", f"Scorecard {cat['label']}", cat["score"], f"{cat['score']}/10", "score")
-    add_fact("ch7.current_price", "Current Share Price", action_zone["currentPrice"], f"${action_zone['currentPrice']:.2f}", "usd")
-    add_fact("ch7.zone_low", "Target Accumulation Zone Low", action_zone["targetZoneLow"], f"${action_zone['targetZoneLow']:.0f}", "usd")
-    add_fact("ch7.zone_high", "Target Accumulation Zone High", action_zone["targetZoneHigh"], f"${action_zone['targetZoneHigh']:.0f}", "usd")
+    add_fact("ch7.current_price", f"Current Share Price ({price_ccy})", action_zone["currentPrice"], fmt_price(action_zone["currentPrice"], price_ccy, 2), "usd")
+    add_fact("ch7.zone_low", f"Target Accumulation Zone Low ({price_ccy})", action_zone["targetZoneLow"], fmt_price(action_zone["targetZoneLow"], price_ccy, 0), "usd")
+    add_fact("ch7.zone_high", f"Target Accumulation Zone High ({price_ccy})", action_zone["targetZoneHigh"], fmt_price(action_zone["targetZoneHigh"], price_ccy, 0), "usd")
     add_fact("ch7.target_mult_low", "Target Multiple Low", action_zone["targetMultipleLow"], fmt_mult(action_zone["targetMultipleLow"]), "x")
     add_fact("ch7.target_mult_high", "Target Multiple High", action_zone["targetMultipleHigh"], fmt_mult(action_zone["targetMultipleHigh"]), "x")
 
@@ -1399,7 +1853,7 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
         "industry": info.get("industry") or "",
         "businessSummary": (info.get("longBusinessSummary") or "")[:3000],
         "website": info.get("website") or "",
-        "currency": info.get("currency") or "USD",
+        "currency": price_ccy,
         "marketCapUsd": clean_float(info.get("marketCap")),
         "currentPrice": action_zone["currentPrice"],
         "cik": edgar_meta.get("cik", ""),

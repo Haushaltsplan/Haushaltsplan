@@ -60,6 +60,8 @@ export function formatiereFuerElevenLabs(raw: string): string {
   t = t
     .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to EBITDA')
     .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
+    .replace(/\bPrice\s*\/\s*Book\b/gi, 'price to book')
+    .replace(/\bP\s*\/\s*B\b/gi, 'price to book')
     .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
     .replace(/\bP\s*\/\s*E\b/gi, 'P to E')
     .replace(/\bNet\s+Debt\s*\/\s*EBITDA\b/gi, 'net debt to EBITDA')
@@ -77,24 +79,47 @@ export function formatiereFuerElevenLabs(raw: string): string {
     .replace(/\bp\.a\./gi, 'per year')
     .replace(/\bpp\b/g, 'percentage points')
 
-  // 4. Dollar mit K/M/B/T Suffix: "-$906M", "$12.4B", "$1.5 trillion"
-  t = t.replace(/([+-])?\s*\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([KMBT])\b/gi, (_, sign, num, suf) => {
-    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    const word = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
-    return `${prefix}${num} ${word} dollars`
-  })
-
-  // 5. Dollar mit ausgeschriebener Größe: "$12.4 billion" -> "12.4 billion dollars"
-  t = t.replace(/([+-])?\s*\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s+(thousand|million|billion|trillion)\b/gi, (_, sign, num, scale) => {
-    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return `${prefix}${num} ${String(scale).toLowerCase()} dollars`
-  })
-
-  // 6. Normale Dollarbeträge: "$10,000", "-$450.50"
-  t = t.replace(/([+-])?\s*\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\b/g, (_, sign, num) => {
-    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return `${prefix}${num} dollars`
-  })
+  // 4. Alle Währungen ($, €, £, ¥, C$, A$, HK$, CHF, DKK, SEK, NOK, EUR, GBP, USD)
+  const CCY_PATTERNS: { rePrefix: string; word: string }[] = [
+    { rePrefix: 'C\\$', word: 'Canadian dollars' },
+    { rePrefix: 'A\\$', word: 'Australian dollars' },
+    { rePrefix: 'HK\\$', word: 'Hong Kong dollars' },
+    { rePrefix: '\\$', word: 'dollars' },
+    { rePrefix: '€', word: 'euros' },
+    { rePrefix: '£', word: 'pounds' },
+    { rePrefix: '¥', word: 'yen' },
+    { rePrefix: '\\bCHF\\b', word: 'Swiss francs' },
+    { rePrefix: '\\bDKK\\b', word: 'Danish kroner' },
+    { rePrefix: '\\bSEK\\b', word: 'Swedish kronor' },
+    { rePrefix: '\\bNOK\\b', word: 'Norwegian kroner' },
+    { rePrefix: '\\bEUR\\b', word: 'euros' },
+    { rePrefix: '\\bGBP\\b', word: 'pounds' },
+    { rePrefix: '\\bUSD\\b', word: 'dollars' },
+  ]
+  for (const { rePrefix, word } of CCY_PATTERNS) {
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
+      (_, sign, num, suf) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        const scaleWord = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
+        return `${prefix}${num} ${scaleWord} ${word}`
+      },
+    )
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
+      (_, sign, num, scale) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        return `${prefix}${num} ${String(scale).toLowerCase()} ${word}`
+      },
+    )
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
+      (_, sign, num) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        return `${prefix}${num} ${word}`
+      },
+    )
+  }
 
   // 7. Nackte Zahlen mit M/B/T/K Suffix: "906M" -> "906 million"
   t = t.replace(/(?<![A-Za-z])([+-])?(\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
@@ -144,7 +169,7 @@ export function formatiereFuerElevenLabs(raw: string): string {
 export function pruefeTtsSanity(ttsText: string): TtsSanityIssue[] {
   const issues: TtsSanityIssue[] = []
   const checks: { re: RegExp; reason: string }[] = [
-    { re: /\$\d/g, reason: 'Unformatiertes $-Zeichen gefunden' },
+    { re: /[$€£¥]\d/g, reason: 'Unformatiertes Währungszeichen gefunden' },
     { re: /\d\s*%/g, reason: 'Unformatiertes %-Zeichen gefunden' },
     { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
     { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },

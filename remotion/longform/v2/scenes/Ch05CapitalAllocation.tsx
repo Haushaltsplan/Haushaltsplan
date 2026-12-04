@@ -5,7 +5,7 @@
  * - 2-Satz-Faktencheck zur Eigentümerstruktur (Institutionelle vs. Insider)
  */
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { activeBeatAt, type TimedBeat } from '../timeline-v2'
+import { activeBeatAt, fmtMoneyM, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
   LONG_DISPLAY,
@@ -21,14 +21,6 @@ import {
   mitAlpha,
 } from '../../long-look'
 
-function fmtUsdM(m: number | null): string {
-  if (m == null) return '—'
-  const a = Math.abs(m)
-  const s = m < 0 ? '-' : ''
-  if (a >= 1000) return `${s}$${(a / 1000).toFixed(1)}B`
-  return `${s}$${Math.round(a)}M`
-}
-
 export function Ch05CapitalAllocation({
   plan,
   beats,
@@ -41,6 +33,7 @@ export function Ch05CapitalAllocation({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
   const d = plan.data.chapter5
+  const ccy = plan.data.currency
   const accent = plan.accentColor || '#E9B44C'
   const { beat } = activeBeatAt(beats, frame)
 
@@ -136,19 +129,19 @@ export function Ch05CapitalAllocation({
           <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '14px 20px' }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>ANNUAL BUYBACKS</div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_GRUEN, marginTop: 4 }}>
-              {fmtUsdM(d.buybacksTtmUsdM)}
+              {fmtMoneyM(d.buybacksTtmUsdM, ccy)}
             </div>
           </div>
           <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '14px 20px' }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>STOCK-BASED COMP (SBC)</div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_ROT, marginTop: 4 }}>
-              {fmtUsdM(d.sbcTtmUsdM)}
+              {fmtMoneyM(d.sbcTtmUsdM, ccy)}
             </div>
           </div>
           <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '14px 20px' }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>DIVIDENDS PAID</div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: accent, marginTop: 4 }}>
-              {fmtUsdM(d.dividendsPaidTtmUsdM)}
+              {fmtMoneyM(d.dividendsPaidTtmUsdM, ccy)}
             </div>
           </div>
         </div>
@@ -219,7 +212,7 @@ export function Ch05CapitalAllocation({
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 16, marginBottom: 6 }}>
               <span style={{ color: LONG_MUTED }}>TOTAL DEBT</span>
-              <span style={{ color: LONG_ROT, fontWeight: 700 }}>{fmtUsdM(d.totalDebtUsdM)}</span>
+              <span style={{ color: LONG_ROT, fontWeight: 700 }}>{fmtMoneyM(d.totalDebtUsdM, ccy)}</span>
             </div>
             <div style={{ height: 22, borderRadius: 11, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
               <div style={{ width: `${(d.totalDebtUsdM / maxDebtCash) * 100 * grow}%`, height: '100%', background: LONG_ROT, borderRadius: 11 }} />
@@ -229,7 +222,7 @@ export function Ch05CapitalAllocation({
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 16, marginBottom: 6 }}>
               <span style={{ color: LONG_MUTED }}>CASH & SHORT-TERM INV.</span>
-              <span style={{ color: LONG_GRUEN, fontWeight: 700 }}>{fmtUsdM(d.cashUsdM)}</span>
+              <span style={{ color: LONG_GRUEN, fontWeight: 700 }}>{fmtMoneyM(d.cashUsdM, ccy)}</span>
             </div>
             <div style={{ height: 22, borderRadius: 11, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
               <div style={{ width: `${(d.cashUsdM / maxDebtCash) * 100 * grow}%`, height: '100%', background: LONG_GRUEN, borderRadius: 11 }} />

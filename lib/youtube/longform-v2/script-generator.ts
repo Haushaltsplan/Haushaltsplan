@@ -112,29 +112,54 @@ function factBlock(data: FundamentalsPayload, prefix: string): string {
   return items.map((f) => `- ${f.id} | ${f.label}: ${f.text}`).join('\n')
 }
 
+function currencySymbol(ccy: string | undefined): string {
+  const map: Record<string, string> = {
+    USD: '$',
+    EUR: '€',
+    GBP: '£',
+    JPY: '¥',
+    CHF: 'CHF ',
+    CAD: 'C$',
+    AUD: 'A$',
+    HKD: 'HK$',
+    DKK: 'DKK ',
+    SEK: 'SEK ',
+    NOK: 'NOK ',
+  }
+  const code = (ccy || 'USD').toUpperCase()
+  return map[code] ?? `${code} `
+}
+
 function buildChapterPrompt(
   spec: KapitelSpec,
   data: FundamentalsPayload,
   openLoopQuestion: string,
   owned: boolean | null,
 ): { prompt: string; schema: Record<string, unknown>; allowedVisuals: VisualType[] } {
-  const header = `COMPANY: ${data.companyName} (${data.ticker}) | Sector: ${data.sector || 'N/A'} | Industry: ${data.industry || 'N/A'}
+  const sym = currencySymbol(data.currency)
+  const header = `COMPANY: ${data.companyName} (${data.ticker}) | Currency: ${data.currency || 'USD'} | Sector: ${data.sector || 'N/A'} | Industry: ${data.industry || 'N/A'}
 CHAPTER ${spec.nummer} OF 7: ${spec.titel} (${spec.zielZeit})
 TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken words.`
 
   switch (spec.id) {
-    case 'ch01_reality_check':
+    case 'ch01_reality_check': {
+      const yrs = data.chapter1.years
+      const isFullTenYear = yrs >= 9.4
+      const openingPattern = isFullTenYear
+        ? `"Imagine investing $10,000 into ${data.companyName} exactly 10 years ago..."`
+        : `"Imagine investing $10,000 into ${data.companyName} ${Math.round(yrs)} years ago, back in ${data.chapter1.startDate.slice(0, 4)}..."`
       return {
         allowedVisuals: ['split_race_10y', 'drawdown_pause'],
         prompt: `${header}
 
-FACT SHEET (Chapter 1):
+FACT SHEET (Chapter 1 — all portfolio figures converted to USD for apples-to-apples comparison with the S&P 500):
 ${factBlock(data, 'ch1.')}
+Holding period: ${data.chapter1.startDate} to ${data.chapter1.endDate} (${yrs.toFixed(1)} years).
 Drawdown dates: peak ${data.chapter1.maxDrawdown?.peakDate ?? 'N/A'} to trough ${data.chapter1.maxDrawdown?.troughDate ?? 'N/A'}.
 
 INSTRUCTIONS:
-- Start IMMEDIATELY at 00:00 with the exact opening pattern: "Imagine investing $10,000 into ${data.companyName} exactly 10 years ago..."
-- Walk through the 10-year total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_usd) as a reality check.
+- Start IMMEDIATELY at 00:00 with the exact opening pattern: ${openingPattern}
+- Walk through the total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_usd) as a reality check.
 - End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) that creates an open loop for the rest of the video (and make sure the very last sentence of scriptText IS that question ending with "?").
 - Visual beats (6 to 8 beats, chronological):
   1. visualType "split_race_10y", focusTarget "start" (opening $10,000)
@@ -154,6 +179,7 @@ INSTRUCTIONS:
           required: ['scriptText', 'openLoopQuestion', 'faktIds', 'beats'],
         },
       }
+    }
 
     case 'ch02_business_model': {
       const enr = data.enrichment
@@ -449,7 +475,7 @@ INSTRUCTIONS:
 - Structure strictly in 4 tight beats (NO double conclusion, NO spoken like/subscribe):
   1. Contrast the 3 strongest bull arguments against the 3 biggest risks for ${data.companyName} (grounded in the business summary, moat, balance sheet & valuation). VisualType: "bull_bear_split" (focusTargets: "bull_points", "bear_points", "bull_vs_bear_balance").
   2. Present the Quality Scorecard ONCE: Dividend Yield, Dividend Growth, Earnings Growth, Competitive Moat -> Total ${data.chapter7.scorecard.total}/40. VisualType: "scorecard_action_zone" (focusTarget: "scorecard_reveal").
-  3. Concrete Buy-Zone logic based on historical multiples: explain at what multiple (${data.chapter7.actionZone.targetMultipleLow}x to ${data.chapter7.actionZone.targetMultipleHigh}x ${data.chapter7.actionZone.anchorMetricLabel}) and price zone ($${data.chapter7.actionZone.targetZoneLow} to $${data.chapter7.actionZone.targetZoneHigh} vs current $${data.chapter7.actionZone.currentPrice}) the risk-reward becomes compelling. VisualType: "scorecard_action_zone" (focusTarget: "action_slider").
+  3. Concrete Buy-Zone logic based on historical multiples: explain at what multiple (${data.chapter7.actionZone.targetMultipleLow}x to ${data.chapter7.actionZone.targetMultipleHigh}x ${data.chapter7.actionZone.anchorMetricLabel}) and price zone (${sym}${data.chapter7.actionZone.targetZoneLow} to ${sym}${data.chapter7.actionZone.targetZoneHigh} vs current ${sym}${data.chapter7.actionZone.currentPrice}) the risk-reward becomes compelling. VisualType: "scorecard_action_zone" (focusTarget: "action_slider").
   4. Directly answer the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}") and end cleanly with the brief position disclosure. VisualType: "scorecard_action_zone" (focusTarget: "final_verdict").
 - Also return structured bullPoints (exact 3 items) and bearPoints (exact 3 items) for the Split-Screen Card (crisp title <= 38 chars, detail <= 80 chars).
 - Produce 9 to 11 beats spaced every 25–35 words.`,
