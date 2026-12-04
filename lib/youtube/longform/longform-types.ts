@@ -17,20 +17,28 @@ export const LONGFORM_ABSCHNITTE = [
 ] as const
 export type LongformAbschnittId = (typeof LONGFORM_ABSCHNITTE)[number]
 
-/** Kapitel im Studio und im Film. Der Foto-Hook entfällt; Leitfrage bleibt unsichtbar fürs Fazit. */
-export const LONGFORM_AKTIVE_ABSCHNITTE: LongformAbschnittId[] = LONGFORM_ABSCHNITTE.filter((id) => id !== 'hook')
+/** 7-Kapitel High-End Format (GEMINI.md). `risiken`/`scorecard` bleiben im Union-Typ für ältere Projekte, fließen aber in `fazit` ein. */
+export const LONGFORM_AKTIVE_ABSCHNITTE: LongformAbschnittId[] = [
+  'chart10k',
+  'geschaeft',
+  'burggraben',
+  'zahlen',
+  'inhaber',
+  'bewertung',
+  'fazit',
+]
 
 export const LONGFORM_ABSCHNITT_TITEL: Record<LongformAbschnittId, string> = {
   hook: 'Hook',
   chart10k: '10 years, $10,000',
   geschaeft: 'How they make money',
   burggraben: 'The moat',
-  inhaber: 'Who owns it',
-  zahlen: 'The numbers',
-  bewertung: 'Valuation',
+  inhaber: 'Capital & ownership',
+  zahlen: 'The cash machine',
+  bewertung: 'Valuation corridor',
   risiken: 'What could go wrong',
   scorecard: 'Scorecard',
-  fazit: 'Would I buy?',
+  fazit: 'Risks, scorecard & buy zone',
 }
 
 export type LongformEinheit = 'usd' | 'pct' | 'pp' | 'x' | 'jahre' | 'score' | 'zahl' | 'text'

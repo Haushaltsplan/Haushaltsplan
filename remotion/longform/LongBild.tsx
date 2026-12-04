@@ -111,7 +111,7 @@ export function LongTitelKarte(sp: SzeneProps) {
 }
 
 /** Volle Kapitel-Einleitungsfolie vor Stimme und Szene. */
-export function LongBumper({ nummer, titel, akzent, gesamt = 3, dauer = 45 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
+export function LongBumper({ nummer, titel, akzent, gesamt = 7, dauer = 45 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
   const frame = useCurrentFrame()
   const rein = ein(frame, 0, 8)
   const raus = interpolate(frame, [Math.max(8, dauer - 8), dauer], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })

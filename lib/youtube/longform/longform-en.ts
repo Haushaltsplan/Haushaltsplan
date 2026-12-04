@@ -192,5 +192,6 @@ export function labelEnglischOderRoh(roh: string | null | undefined): string | n
 export function istMuellSegmentName(name: string): boolean {
   const t = name.trim()
   if (t.length < 2) return true
-  return /^(for the year ended|year ended|für das jahr|fuer das jahr|gesamt|total|other|sonstige)\b/i.test(t)
+  if (/^(for the year ended|year ended|für das jahr|fuer das jahr)\b/i.test(t)) return true
+  return /^(gesamt|total|sonstige)$/i.test(t)
 }

@@ -35,10 +35,19 @@ export type LongTimeline = {
   disclosure: { from: number; dauer: number } | null
 }
 
-/** Kapitelkarten ohne den Hook. Die Nummer bleibt die feste Stelle, auch wenn nur ein Kapitel gerendert wird. */
-export const LONG_KAPITEL_REIHE: readonly LongformAbschnittId[] = LONGFORM_ABSCHNITTE.filter((id) => id !== 'hook')
+/** 7 Kapitel gemäß GEMINI.md (ohne Hook). Legacy-IDs `risiken`/`scorecard` mappen sauber auf Kapitel 7. */
+export const LONG_KAPITEL_REIHE: readonly LongformAbschnittId[] = [
+  'chart10k',
+  'geschaeft',
+  'burggraben',
+  'zahlen',
+  'inhaber',
+  'bewertung',
+  'fazit',
+]
 
 function kapitelNummer(id: LongformAbschnittId): number {
+  if (id === 'risiken' || id === 'scorecard') return 7
   const i = LONG_KAPITEL_REIHE.indexOf(id)
   return i < 0 ? 1 : i + 1
 }

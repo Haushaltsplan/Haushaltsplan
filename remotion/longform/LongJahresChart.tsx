@@ -314,7 +314,7 @@ export function LongJahresChart(sp: SzeneProps) {
 
   return (
     <AbsoluteFill style={{ opacity: einblend }}>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 88, maxWidth: hero ? 900 : 1200 }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 88, maxWidth: hero || reihe.linien.length > 1 ? 860 : 1200 }}>
         <div style={{ fontFamily: LONG_SERIF, fontSize: 68, color: LONG_TEXT }}>{reihe.label}</div>
         <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 2, color: LONG_MUTED, marginTop: 8 }}>
           {von}–{bis}
@@ -473,15 +473,20 @@ export function LongJahresChart(sp: SzeneProps) {
                         return <circle key="kopf" cx={kopf.x} cy={kopf.y} r={7} fill={farbe} />
                       })
                     : null}
-                  {linie.punkte.map((p) => {
+                  {linie.punkte.map((p, pi) => {
                     const an = stufe(p.jahr) === 'an' && (!hero?.linieId || hero.linieId === linie.id)
+                    const istLetzterPunkt = !hero && pi === linie.punkte.length - 1
+                    const pulse = istLetzterPunkt ? 0.5 + 0.5 * Math.sin(frame * 0.16) : 0
                     return (
                       <g key={`${linie.id}-punkt-${p.jahr}`} opacity={punktAlpha(p.jahr, linie.id)}>
                         {an ? <line x1={geo.x(p.jahr)} x2={geo.x(p.jahr)} y1={geo.y(p.wert)} y2={Y1} stroke={farbe} strokeWidth={1.5} opacity={0.45} /> : null}
+                        {istLetzterPunkt && zeichnen >= 0.99 ? (
+                          <circle cx={geo.x(p.jahr)} cy={geo.y(p.wert)} r={10 + pulse * 8} fill={mitAlpha(farbe, 0.25 * (1 - pulse * 0.5))} />
+                        ) : null}
                         <circle
                           cx={geo.x(p.jahr)}
                           cy={geo.y(p.wert)}
-                          r={an ? 7 : 4.5}
+                          r={an ? 7 : istLetzterPunkt ? 6 : 4.5}
                           fill={p.schaetzung ? '#0C0C0E' : farbe}
                           stroke={farbe}
                           strokeWidth={an ? 3 : 2}

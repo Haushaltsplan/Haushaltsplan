@@ -74,6 +74,7 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         {karten.map((k) => {
           const gesprochen = k.ab <= jetzt + 1
           const istAktiv = k.id === aktiv
+          const reinK = gesprochen ? ein(jetzt - k.ab, 0, 14) : 0
           return (
             <div
               key={k.id}
@@ -82,9 +83,10 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                 maxWidth: k.zahl ? 420 : 760,
                 padding: '28px 32px',
                 borderRadius: 24,
-                background: 'rgba(243,241,236,0.04)',
+                background: istAktiv ? 'rgba(243,241,236,0.065)' : 'rgba(243,241,236,0.04)',
                 border: istAktiv ? `2px solid ${sp.p.varianten.akzent}` : '2px solid transparent',
-                opacity: gesprochen ? 1 : 0.28,
+                opacity: gesprochen ? 0.4 + 0.6 * reinK : 0.28,
+                transform: `translateY(${gesprochen ? (1 - reinK) * 14 : 0}px) scale(${istAktiv ? 1.02 : 1})`,
                 boxSizing: 'border-box',
               }}
             >
@@ -187,6 +189,22 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const skala = 1 + zoom * 1.12
   return (
     <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
+      {zoom < 0.25 ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: LONG_RAND_X,
+            top: 84,
+            fontFamily: LONG_MONO,
+            fontSize: 18,
+            letterSpacing: 4,
+            color: sp.p.varianten.akzent,
+            opacity: (1 - zoom * 4) * ein(frame, 0, 12),
+          }}
+        >
+          QUALITY SCORECARD · {sp.p.ticker}
+        </div>
+      ) : null}
       <div
         style={{
           display: 'flex',

@@ -462,13 +462,64 @@ function normSegmentListe(
   return { art, jahr, eintraege: top }
 }
 
+const GEO_SEGMENT_RE =
+  /\b(united states|u\.s\.|emea|apac|europe|americas|asia|pacific|international|non-u\.s|rest of world|foreign|domestic|latin|canada|china|japan|other countries)\b/i
+
+function istGeoListe(liste: SecSegmentEintrag[] | undefined | null): boolean {
+  if (!liste?.length) return false
+  const treffer = liste.filter((x) => x?.name && GEO_SEGMENT_RE.test(x.name)).length
+  return treffer >= Math.ceil(liste.length / 2)
+}
+
+function waehleReichereProduktListe(
+  segmente: SecSegmentEintrag[] | undefined,
+  segmenteProdukt: SecSegmentEintrag[] | undefined,
+  histProdukt: SecSegmentHistorie | null,
+): SecSegmentEintrag[] {
+  const gueltig = (l: SecSegmentEintrag[] | undefined) =>
+    (l ?? []).filter((x) => (x.anteilPct ?? 0) > 0 && x.name?.trim() && !istMuellSegmentName(x.name))
+
+  const a = istGeoListe(segmente) ? [] : gueltig(segmente)
+  const b = gueltig(segmenteProdukt)
+  const histLast = gueltig(histProdukt?.jahre?.[histProdukt.jahre.length - 1]?.segmente)
+
+  // Wähle die detailliertere Produkt-Disaggregation (z. B. Alphabet 6 Linien statt 3 Reporting-Segmente)
+  const summe = (l: SecSegmentEintrag[]) => l.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
+  let gewaehlt = b
+  if (a.length > b.length || (a.length >= 2 && b.length >= 2 && summe(a) > summe(b) * 1.05)) {
+    gewaehlt = a
+  } else if (!gewaehlt.length && a.length) {
+    gewaehlt = a
+  }
+  if (histLast.length > gewaehlt.length) {
+    gewaehlt = histLast
+  }
+
+  // Margen/Operating Income aus segmenteProdukt oder letztem Historien-Jahr bei Namensgleichheit übernehmen
+  const margePool = [...b, ...histLast]
+  return gewaehlt.map((e) => {
+    if (e.margePct != null || e.operatingIncomeMio != null) return e
+    const match = margePool.find((m) => m.name.trim().toLowerCase() === e.name.trim().toLowerCase())
+    return match ? { ...e, operatingMarginPct: undefined, margePct: match.margePct, operatingIncomeMio: match.operatingIncomeMio } : e
+  })
+}
+
 /** Extrahiert Produkt- UND Geografie-Segmente gleichzeitig (fällt auf Geo zurück, falls Produkt fehlt). */
 function beideSegmenteAus(paket: FundamentaldatenPaket): { produkt: LongformSegmente | null; geo: LongformSegmente | null } {
   const st = paket.erweitert?.secStruktur
-  if (!st) return { produkt: null, geo: null }
   const hist = paket.erweitert?.secSegmentHistorie
-  const produkt = normSegmentListe('produkt', st.berichtJahr, st.segmenteProdukt ?? [], hist?.produkt ?? null)
-  const geo = normSegmentListe('geo', st.berichtJahr, st.segmenteGeo ?? [], hist?.geo ?? null)
+  if (!st && !hist) return { produkt: null, geo: null }
+
+  const prodRoh = waehleReichereProduktListe(st?.segmente, st?.segmenteProdukt, hist?.produkt ?? null)
+  const geoRoh =
+    st?.segmenteGeo?.length
+      ? st.segmenteGeo
+      : (hist?.geo?.jahre?.[hist.geo.jahre.length - 1]?.segmente ?? [])
+
+  const jahr = st?.berichtJahr ?? hist?.produkt?.jahre?.[hist.produkt.jahre.length - 1]?.jahr ?? null
+  const geoJahr = st?.berichtJahr ?? hist?.geo?.jahre?.[hist.geo.jahre.length - 1]?.jahr ?? null
+  const produkt = normSegmentListe('produkt', jahr, prodRoh, hist?.produkt ?? null)
+  const geo = normSegmentListe('geo', geoJahr, geoRoh, hist?.geo ?? null)
   return { produkt: produkt ?? geo, geo }
 }
 

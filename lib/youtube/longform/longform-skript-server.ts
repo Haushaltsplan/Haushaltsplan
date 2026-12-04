@@ -125,7 +125,7 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId): boolean {
     case 'scorecard':
       return id.startsWith('sc.')
     case 'fazit':
-      return id.startsWith('sc.') || id === 'val.ev_ebitda_abstand' || id === 'moat.score'
+      return id.startsWith('sc.') || id.startsWith('risk.') || id === 'val.ev_ebitda_abstand' || id === 'moat.score' || id === 'fazit.urteil'
     default:
       return true
   }
@@ -162,7 +162,7 @@ function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: Lon
       ? 'REVENUE MIX: forbidden in this chapter. How the company gets paid was the previous chapter. Do not mention customers, products, or segments.'
       : mitMix
         ? fb.segmente
-          ? `REVENUE MIX available (${fb.segmente.art}).`
+          ? `REVENUE MIX available: product/service (${fb.segmente.art}, seg.* facts)${fb.geografien ? ' AND geographic regions (geo.* facts)' : ''}.`
           : 'REVENUE MIX: not available, do not use scene moat_segmente.'
         : '',
     `FACT SHEET (id | label | allowed text | date):\n${faktenFuerPrompt(blatt)}`,
@@ -197,7 +197,7 @@ const SZENEN_JE_ABSCHNITT: Partial<Record<LongformAbschnittId, LongformSzenenTyp
   bewertung: ['zahl_reihe', 'bild'],
   risiken: ['risiko_karte', 'bild'],
   scorecard: ['scorecard_spalten', 'bild'],
-  fazit: ['fazit_antwort', 'bild'],
+  fazit: ['risiko_karte', 'scorecard_spalten', 'fazit_antwort', 'bild'],
 }
 
 let satzZaehler = 0
@@ -553,8 +553,8 @@ function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt): str
       return `chart10k (spoken cold open, about 90 seconds, core beats only, one sentence per number): This is the video opening — no photo hook before it. Order: (1) chart_linie while the lines draw — S&P and sector ETF are already on screen; (2) one sentence per core number with matching faktIds: k10.nur_kurs (price only), then k10.dividenden_usd if present, then k10.endwert (total with dividends), then one of k10.rendite or k10.cagr; (3) ${fb.chart?.drawdown ? 'chart_drawdown for the last completed correction before the rise (k10.drawdown, k10.drawdown_wert). Say that holding through it was required and that the rise came afterwards. Never call a price a bottom, and do not describe the unfinished drop after the final high.' : 'Do not describe a correction, a crash, or a bottom. k10.drawdown is not available.'} (4) one chart_vergleich sentence for S&P${fb.chart?.endwertSektor != null ? ' and, if you need a second comparison sentence, the sector ETF (k10.sektor_endwert / k10.sektor_rendite / k10.vs_sektor)' : ''}. ${fb.chart?.endwertSpy != null ? 'Include k10.spy_endwert or k10.spy_rendite or k10.vs_spy in the comparison. ' : ''}Do not add sentences beyond these beats. At most ONE scene bild in the whole chapter (optional, after endwert or after drawdown). Never place bild between two chart_linie sentences. ${bildWunschRegel(fb)} Each chart sentence = exactly one core number; faktIds and betonung must point at that number.`
     case 'geschaeft':
       return `geschaeft (about 85 to 110 seconds): how the company gets paid, in everyday English a non-investor understands. Remotion draws full-frame beats — do NOT use scene bild. No scores, no moat theory, no IR brochure prose.
-moat_geschaeft — exactly 2 sentences: (1) Cold open: ONE concrete payment moment from the fact sheet or business description (who pays for what in ordinary life). Do not list three customer types in one breath. No invented company names. (2) What they pay for in plain words (broad, still concrete).
-${fb.segmente ? `moat_segmente — LARGEST segments first by share. For each of the 2 or 3 biggest segments write TWO sentences: (a) one everyday EXAMPLE with no number and no faktId (what someone actually buys or licenses), grounded only in the fact sheet / business description / segment name; (b) one sentence with exactly one faktId (seg.N or seg.N.marge or seg.N.wachstum), fokus = that id, betonung on the spoken share number. ${fb.fakten.some((f) => f.id === 'seg.other') ? 'seg.other only as the LAST mix sentence, one short line, never first.' : ''} Never three numbers in one sentence. If a segment name is only an acronym, gloss it from the fact sheet.` : 'No revenue mix is available — do not use moat_segmente; stay on moat_geschaeft with 2 to 3 clear sentences.'}`
+moat_geschaeft — exactly 2 to 3 short sentences: (1) Cold open: ONE concrete payment moment from the fact sheet or business description (who pays for what in ordinary life). Do not list three customer types in one breath. No invented company names. (2) What ${fb.firmenname} does in the middle and what turns into operating margin/cash.
+${fb.segmente ? `moat_segmente — LARGEST product segments first by share. For the biggest segments write concise beats: (a) one everyday EXAMPLE with no number and no faktId (what someone actually buys or uses, e.g. Search, YouTube, Cloud, etc.), grounded only in the fact sheet / business description / segment name; (b) one sentence with exactly one faktId (seg.N or seg.N.marge or seg.N.wachstum), fokus = that id, betonung on the spoken share number. ${fb.fakten.some((f) => f.id === 'seg.other') ? 'seg.other only as the LAST product sentence, one short line, never first.' : ''} Never three numbers in one sentence.${fb.geografien ? `\nThen transition cleanly to GEOGRAPHIC DISTRIBUTION using moat_segmente with fokus = "geo.N" and faktIds = ["geo.N"]: cover the top regions (${fb.geografien.eintraege.map((g, idx) => `geo.${idx} ${g.name}`).join(', ')}) in 1 to 2 clear sentences so the screen smoothly switches to the geographic map/bars.` : ''}` : 'No revenue mix is available — do not use moat_segmente; stay on moat_geschaeft with 2 to 3 clear sentences.'}`
     case 'burggraben':
       return `burggraben (about 100 to 140 seconds): ONLY the moat. The previous chapter already explained how the company gets paid. Do not repeat it. Forbidden here: customers, what they buy, a product tour, revenue mix, segments, seg.* facts, scene moat_geschaeft, scene moat_segmente. Do not open with the business. Start at the first pillar.
 Say "moat", never the German word. Overall score is moat.score, said once. One sentence per pillar, scene moat_pfeiler, fokus = exactly one pillar id (preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte). A pillar sentence names the advantage, not the product line. Between two pillars, write exactly one sentence with scene bild. It is one complete English sentence, about 8 to 16 words, with a subject and a verb. It makes the advantage of the pillar just finished concrete, and it uses only wording from that pillar's reason in the moat check. No new number, no new company, no image caption, and do not restart who pays for what. ${bildWunschRegel(fb)} Then one moat_scorecard sentence for the overall score. If you cite a km.* fact (operating margin, ROIC, net cash, interest coverage), that sentence is scene moat_finanzen with exactly one km.* id, and it must support the moat, not describe a division. Never leave those numbers on moat_scorecard. End on one threat, a single sentence. Do not add a like or subscribe sentence.`
@@ -569,7 +569,10 @@ Say "moat", never the German word. Overall score is moat.score, said once. One s
     case 'scorecard':
       return `scorecard (about 45 to 75 seconds): scene scorecard_spalten. One sentence per sc.* fact (dividendenertrag, dividendenwachstum, gewinnwachstum, burggraben). fokus = the id without the sc. prefix. The bars for all columns stay on screen. Exactly one scene bild between two scorecard sentences. ${bildWunschRegel(fb)}`
     case 'fazit':
-      return `fazit (about 45 to 75 seconds): answer the guiding question without stating the buy verdict yourself. Scene fazit_antwort. Two or three sentences that cite sc.* and val.ev_ebitda_abstand when those facts exist. Do not write the final verdict sentence. Do not give a price target.`
+      return `fazit (about 75 to 110 seconds): unite Risks, Quality Scorecard, and Answer to the guiding question (without repeating the scorecard twice):
+1. Briefly highlight the key risks (scene risiko_karte, citing risk.* facts if present).
+2. Present the Quality Scorecard columns once (scene scorecard_spalten, citing sc.* facts).
+3. Answer the guiding question in scene fazit_antwort citing val.ev_ebitda_abstand and moat.score when present, without stating a buy price target or inventing numbers.`
     default:
       return `${id}: ${LONGFORM_ABSCHNITT_TITEL[id]}`
   }

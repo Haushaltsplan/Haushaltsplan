@@ -20,6 +20,7 @@ import {
 } from '../../long-look'
 
 const PALETTE = ['#E9B44C', '#6FD39A', '#7FB3FF', '#C49BFF', '#F48C72']
+const GEO_V2_SPEECH_RE = /\b(united states|u\.s\.|emea|apac|europe|asia|pacific|americas|latin america|international|geograph|region|regions|abroad|overseas|north america)\b/i
 
 function StackedBarRow({
   title,
@@ -156,8 +157,9 @@ export function Ch02BusinessModel({
     // --- TEIL A: ANIMIERTES WERTSCHÖPFUNGS-FLUSSDIAGRAMM ---
     const focus = beat?.focusTarget ?? 'customer'
     const activeStageIdx = focus.includes('profit') ? 2 : focus.includes('engine') ? 1 : 0
-    const arrowProgress1 = interpolate(frame, [18, 48], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-    const arrowProgress2 = interpolate(frame, [45, 75], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const arrowProgress1 = interpolate(frame, [10, 36], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const arrowProgress2 = interpolate(frame, [28, 54], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const dashFlow = -(frame * 1.6)
 
     return (
       <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'space-between' }}>
@@ -171,7 +173,7 @@ export function Ch02BusinessModel({
         {/* 3-Knoten-Flussdiagramm */}
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 36, marginTop: 20 }}>
           {flow.map((step, idx) => {
-            const appear = spring({ frame: Math.max(0, frame - idx * 14), fps, config: { damping: 16, mass: 0.7 } })
+            const appear = spring({ frame: Math.max(0, frame - idx * 5), fps, config: { damping: 16, mass: 0.7 } })
             const isActive = idx === activeStageIdx
             const nodeColor = idx === 2 ? LONG_GRUEN : idx === 1 ? accent : '#7FB3FF'
             const dimmed = frame > 50 && !isActive && (beat?.dimOthers ?? true)
@@ -240,7 +242,9 @@ export function Ch02BusinessModel({
               stroke={accent}
               strokeWidth={4}
               strokeDasharray="8 6"
+              strokeDashoffset={dashFlow}
             />
+            <polygon points="586,52 600,60 586,68" fill={accent} opacity={arrowProgress1} />
             <line
               x1={1130}
               y1={60}
@@ -249,7 +253,9 @@ export function Ch02BusinessModel({
               stroke={LONG_GRUEN}
               strokeWidth={4}
               strokeDasharray="8 6"
+              strokeDashoffset={dashFlow}
             />
+            <polygon points="1176,52 1190,60 1176,68" fill={LONG_GRUEN} opacity={arrowProgress2} />
           </svg>
         </div>
 
@@ -285,15 +291,60 @@ export function Ch02BusinessModel({
   // --- TEIL B: HORIZONTALER STACKED-BAR-CHART FÜR SEGMENTE & REGIONEN ---
   const segBeatStart = beats.find((b) => b.visualType === 'stacked_segments_geo')?.localFrom ?? 0
   const barProgress = spring({ frame: Math.max(0, frame - segBeatStart), fps, config: { damping: 18, mass: 0.9 } })
-  const isGeoFocus = (beat?.focusTarget ?? '').includes('geo')
-  const isGrowthFocus = (beat?.focusTarget ?? '').includes('growth')
-  const isCoreFocus = (beat?.focusTarget ?? '').includes('core')
+  const focusStr = (beat?.focusTarget ?? '').toLowerCase()
+  const isGeoFocus = (focusStr.includes('geo') || GEO_V2_SPEECH_RE.test(beat?.anchorPhrase ?? '')) && d.geographies.length > 0
+  const isGrowthFocus = focusStr.includes('growth')
+  const isCoreFocus = focusStr.includes('core')
+
+  if (isGeoFocus && d.geographies.length > 0) {
+    const geoStart =
+      beats.find((b) => b.visualType === 'stacked_segments_geo' && ((b.focusTarget ?? '').toLowerCase().includes('geo') || GEO_V2_SPEECH_RE.test(b.anchorPhrase)))
+        ?.localFrom ?? segBeatStart
+    const geoProg = spring({ frame: Math.max(0, frame - geoStart), fps, config: { damping: 18, mass: 0.9 } })
+    const cols = d.geographies.length <= 2 ? 2 : d.geographies.length === 3 ? 3 : 2
+    const activeGeoIdx = d.geographies.findIndex((g) => (beat?.anchorPhrase ?? '').toLowerCase().includes(g.name.toLowerCase()))
+    return (
+      <AbsoluteFill style={{ padding: '100px 100px 72px' }}>
+        <div style={{ marginBottom: 34 }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>GEOGRAPHIC REVENUE FOOTPRINT</div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 8 }}>Where the Revenue Comes From</div>
+        </div>
+        <StackedBarRow title="Geographic Distribution" items={d.geographies} progress={geoProg} dimmed={false} highlightIdx={activeGeoIdx >= 0 ? activeGeoIdx : null} />
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 24 }}>
+          {d.geographies.map((g, idx) => {
+            const col = PALETTE[idx % PALETTE.length]!
+            const isAct = activeGeoIdx === idx
+            return (
+              <div
+                key={g.name}
+                style={{
+                  background: LONG_PANEL,
+                  border: `1.5px solid ${isAct ? col : 'rgba(243,241,236,0.1)'}`,
+                  borderRadius: 20,
+                  padding: '24px 28px',
+                  opacity: activeGeoIdx >= 0 && !isAct ? 0.35 : 1,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <span style={{ fontFamily: LONG_SERIF, fontSize: 32, color: LONG_TEXT }}>{g.name}</span>
+                  <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 42, color: col }}>{g.sharePct.toFixed(1)}%</span>
+                </div>
+                <div style={{ marginTop: 16, height: 12, borderRadius: 6, background: 'rgba(243,241,236,0.08)', overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.min(100, g.sharePct) * geoProg}%`, height: '100%', background: col, borderRadius: 6 }} />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </AbsoluteFill>
+    )
+  }
 
   return (
-    <AbsoluteFill style={{ padding: '110px 110px 80px', justifyContent: 'center' }}>
-      <div style={{ marginBottom: 46 }}>
+    <AbsoluteFill style={{ padding: '100px 100px 72px', justifyContent: 'center' }}>
+      <div style={{ marginBottom: 42 }}>
         <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
-          REVENUE MIX & GEOGRAPHIC FOOTPRINT
+          REVENUE MIX & PRODUCT SEGMENTS
         </div>
         <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 8 }}>
           Core Engine vs. High-Margin Growth Drivers
@@ -304,16 +355,8 @@ export function Ch02BusinessModel({
         title="Business Segments"
         items={d.segments}
         progress={barProgress}
-        dimmed={isGeoFocus && d.geographies.length > 0}
+        dimmed={false}
         highlightIdx={isCoreFocus ? 0 : isGrowthFocus && d.segments.length > 1 ? 1 : null}
-      />
-
-      <StackedBarRow
-        title="Geographic Distribution"
-        items={d.geographies}
-        progress={barProgress}
-        dimmed={!isGeoFocus && d.segments.length > 0 && (isCoreFocus || isGrowthFocus)}
-        highlightIdx={null}
       />
     </AbsoluteFill>
   )

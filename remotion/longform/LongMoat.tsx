@@ -117,7 +117,11 @@ function produktChips(sp: SzeneProps): string[] {
   return sp.p.branche ? [sp.p.branche.split('·').pop()?.trim() || 'Products'] : ['What they sell']
 }
 
-/** Drei Vollbild-Beats: WHO PAYS → Logo → FOR. Keine Pfeile durch Text, keine vorab ausgegrauten Chips. */
+/**
+ * Zusammenhängendes 3-Stufen-Wertschöpfungs-Flussdiagramm:
+ * Alle 3 Knoten bleiben gleichzeitig sichtbar; der jeweils aktive Knoten leuchtet auf,
+ * dazwischen animierte Pfeile mit kontinuierlichem Umsatz-/Margenfluss.
+ */
 function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
   const frame = local + lauf.from
@@ -125,124 +129,209 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const i = aktiverSatz(sp, frame)
   const z = sp.t.saetze[i]
   const satzStart = z ? z.from - sp.block.from : 0
-  const beton = z ? (z.betonungFrame ?? z.from + 8) - sp.block.from : 10
   const geschaeftSaetze = sp.block.saetze.filter((k) => sp.p.saetze[k]?.visual.szene === 'moat_geschaeft')
+  const satzDauer = Math.max(30, z?.dauer ?? 90)
   const schritt = Math.max(0, geschaeftSaetze.indexOf(i))
-  // Beat 0 = who pays (Satz 1), Beat 1 = logo kurz am Ende von Satz 1, Beat 2 = FOR (Satz 2+)
+
+  // Phase 0 -> 1 -> 2 über alle Sätze von moat_geschaeft hinweg sauber synchronisiert
   const phase: 0 | 1 | 2 =
-    geschaeftSaetze.length <= 1
-      ? frame - satzStart < 40
+    geschaeftSaetze.length >= 3
+      ? schritt === 0
         ? 0
-        : frame - satzStart < 70
+        : schritt === 1
           ? 1
           : 2
-      : schritt <= 0
-        ? frame - satzStart < Math.max(24, ((z?.dauer ?? 40) as number) * 0.55)
+      : geschaeftSaetze.length === 2
+        ? schritt === 0
+          ? frame - satzStart < satzDauer * 0.55
+            ? 0
+            : 1
+          : 2
+        : frame - satzStart < satzDauer * 0.34
           ? 0
-          : 1
-        : 2
+          : frame - satzStart < satzDauer * 0.68
+            ? 1
+            : 2
+
   const akzent = p.varianten.akzent
   const rollen = kundenRollen(sp, geschaeftSaetze[0] ?? i)
   const chips = produktChips(sp)
+  const opMargeFakt = p.fakten['km.ebit_marge'] ?? p.fakten['reihe.marge.ebit'] ?? p.fakten['km.netto_marge']
+  const revFakt = p.fakten['reihe.umsatz'] ?? p.fakten['km.umsatz']
 
-  const whoEin = phase === 0 ? ein(frame, satzStart, 14) : 0
-  const logoEin = phase === 1 ? ein(frame, satzStart, 12) : 0
-  const forEin = phase === 2 ? ein(frame, beton, 14) : 0
+  const nodes = [
+    {
+      num: '01',
+      kicker: 'WHO PAYS',
+      color: '#7FB3FF',
+      title: rollen[0] ?? 'Core Customers',
+      items: rollen,
+      metric: null as string | null,
+      showLogo: false,
+    },
+    {
+      num: '02',
+      kicker: 'CORE PLATFORM',
+      color: akzent,
+      title: p.firmenname,
+      items: chips.slice(0, 3),
+      metric: revFakt ? `${dollarImText(revFakt.text, revFakt.wert)} rev` : p.branche ? p.branche.split('·')[0]?.trim() || null : null,
+      showLogo: true,
+    },
+    {
+      num: '03',
+      kicker: 'VALUE OUTPUT',
+      color: LONG_GRUEN,
+      title: 'Operating Result',
+      items: chips.slice(0, 2).map((c) => c),
+      metric: opMargeFakt ? `${opMargeFakt.text} margin` : 'Recurring cash engine',
+      showLogo: false,
+    },
+  ]
+
+  const dashOffset = -(frame * 1.6)
+  const dotT1 = (frame % 54) / 54
+  const dotT2 = ((frame + 27) % 54) / 54
 
   return (
-    <AbsoluteFill>
-      {phase === 0 ? (
-        <div
-          style={{
-            position: 'absolute',
-            left: LONG_RAND_X,
-            right: LONG_RAND_X,
-            top: 200,
-            opacity: whoEin,
-            transform: `translateY(${(1 - whoEin) * 24}px)`,
-          }}
-        >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 5, color: LONG_MUTED }}>WHO PAYS</div>
-          <div style={{ marginTop: 36, display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 1100 }}>
-            {rollen.map((r, k) => (
-              <div
-                key={`${r}-${k}`}
-                style={{
-                  padding: '22px 32px',
-                  borderRadius: 18,
-                  background: LONG_PANEL,
-                  border: `1px solid ${mitAlpha(akzent, 0.4)}`,
-                  fontFamily: LONG_SERIF,
-                  fontSize: rollen.length > 2 ? 48 : 58,
-                  lineHeight: 1.15,
-                  color: LONG_TEXT,
-                  opacity: ein(frame, satzStart + 6 + k * 5, 12),
-                }}
-              >
-                {r}
-              </div>
-            ))}
-          </div>
+    <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'space-between' }}>
+      <div style={{ opacity: ein(local, 0, 14) }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>VALUE CREATION FLOW</div>
+        <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 8 }}>
+          How {p.firmenname} Turns Activity Into Profit
         </div>
-      ) : null}
+      </div>
 
-      {phase === 1 ? (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: logoEin,
-            transform: `scale(${0.92 + 0.08 * logoEin})`,
-          }}
-        >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 4, color: LONG_MUTED, marginBottom: 28 }}>
-            WHO PAYS <span style={{ color: akzent }}>→</span> {p.ticker}
-          </div>
-          <Logo url={p.logoUrl} groesse={168} ticker={p.ticker} />
-          <div style={{ marginTop: 28, fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, textAlign: 'center' }}>{p.firmenname}</div>
-        </div>
-      ) : null}
+      {/* 3-Stufen-Flussdiagramm: alle 3 Knoten bleiben dauerhaft sichtbar */}
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 76, marginTop: 12 }}>
+        {nodes.map((node, idx) => {
+          const appear = ein(local, idx * 8, 16)
+          const isActive = phase === idx
+          const alpha = appear * (isActive ? 1 : 0.44)
+          return (
+            <div
+              key={node.num}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 400,
+                background: LONG_PANEL,
+                border: `2px solid ${isActive ? node.color : 'rgba(243,241,236,0.10)'}`,
+                borderRadius: 24,
+                padding: '30px 30px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                opacity: alpha,
+                transform: `translateY(${(1 - appear) * 20}px) scale(${isActive ? 1.03 : 0.98})`,
+                boxShadow: isActive ? `0 22px 60px ${mitAlpha(node.color, 0.18)}` : 'none',
+                transition: 'opacity 0.25s, transform 0.25s',
+              }}
+            >
+              <div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: node.color }}>
+                  {node.num} · {node.kicker}
+                </div>
 
-      {phase === 2 ? (
-        <div
-          style={{
-            position: 'absolute',
-            left: LONG_RAND_X,
-            right: LONG_RAND_X,
-            top: 260,
-            opacity: forEin,
-            transform: `translateY(${(1 - forEin) * 20}px)`,
-          }}
-        >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 5, color: LONG_MUTED }}>
-            {p.ticker} <span style={{ color: akzent }}>→</span> FOR
-          </div>
-          <div style={{ marginTop: 36, display: 'flex', flexWrap: 'wrap', gap: 16, maxWidth: 1400 }}>
-            {chips.map((name, k) => (
-              <div
-                key={name}
-                style={{
-                  padding: '20px 28px',
-                  borderRadius: 18,
-                  background: LONG_PANEL,
-                  border: `1px solid ${mitAlpha(akzent, 0.45)}`,
-                  fontFamily: LONG_SANS,
-                  fontWeight: 700,
-                  fontSize: chips.length > 3 ? 32 : 40,
-                  color: LONG_TEXT,
-                  opacity: ein(frame, beton + k * 4, 12),
-                }}
-              >
-                {name}
+                {node.showLogo ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 18 }}>
+                    <Logo url={p.logoUrl} groesse={62} ticker={p.ticker} />
+                    <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.1, color: LONG_TEXT }}>{node.title}</div>
+                  </div>
+                ) : (
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.15, color: LONG_TEXT, marginTop: 16 }}>{node.title}</div>
+                )}
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 22 }}>
+                  {node.items.slice(0, 3).map((item, k) => (
+                    <span
+                      key={`${item}-${k}`}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: 12,
+                        background: 'rgba(243,241,236,0.06)',
+                        border: `1px solid ${isActive ? mitAlpha(node.color, 0.45) : 'rgba(243,241,236,0.10)'}`,
+                        fontFamily: LONG_SANS,
+                        fontWeight: 600,
+                        fontSize: 19,
+                        color: LONG_TEXT,
+                      }}
+                    >
+                      {item}
+                    </span>
+                  ))}
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
+
+              {node.metric ? (
+                <div
+                  style={{
+                    marginTop: 22,
+                    alignSelf: 'flex-start',
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    background: mitAlpha(node.color, 0.14),
+                    border: `1px solid ${mitAlpha(node.color, 0.45)}`,
+                    fontFamily: LONG_MONO,
+                    fontWeight: 700,
+                    fontSize: 20,
+                    color: node.color,
+                  }}
+                >
+                  {node.metric}
+                </div>
+              ) : (
+                <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 1.5, color: LONG_MUTED }}>REVENUE TRIGGER</div>
+              )}
+            </div>
+          )
+        })}
+
+        {/* Animierte Fluss-Pfeile zwischen Knoten 1->2 und 2->3 */}
+        <svg
+          width={1720}
+          height={140}
+          style={{ position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+        >
+          {/* Pfeil 1 -> 2 */}
+          <line x1={526} y1={70} x2={592} y2={70} stroke={akzent} strokeWidth={4} strokeDasharray="8 6" strokeDashoffset={dashOffset} />
+          <polygon points="592,62 606,70 592,78" fill={akzent} />
+          <circle cx={526 + 66 * dotT1} cy={70} r={6} fill={akzent} />
+          <rect x={534} y={24} width={64} height={24} rx={8} fill="#141417" stroke={mitAlpha(akzent, 0.5)} />
+          <text x={566} y={41} textAnchor="middle" fill={akzent} fontFamily={LONG_MONO} fontSize={12} fontWeight={700}>
+            FLOW
+          </text>
+
+          {/* Pfeil 2 -> 3 */}
+          <line x1={1126} y1={70} x2={1192} y2={70} stroke={LONG_GRUEN} strokeWidth={4} strokeDasharray="8 6" strokeDashoffset={dashOffset} />
+          <polygon points="1192,62 1206,70 1192,78" fill={LONG_GRUEN} />
+          <circle cx={1126 + 66 * dotT2} cy={70} r={6} fill={LONG_GRUEN} />
+          <rect x={1126} y={24} width={78} height={24} rx={8} fill="#141417" stroke={mitAlpha(LONG_GRUEN, 0.5)} />
+          <text x={1165} y={41} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_MONO} fontSize={12} fontWeight={700}>
+            MARGIN
+          </text>
+        </svg>
+      </div>
+
+      {/* Ruhige Fußleiste mit Marge/Fokus-Fortschritt */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '18px 28px',
+          borderRadius: 16,
+          background: 'rgba(243,241,236,0.03)',
+          border: '1px solid rgba(243,241,236,0.08)',
+          fontFamily: LONG_MONO,
+          fontSize: 16,
+          color: LONG_MUTED,
+        }}
+      >
+        <span style={{ color: phase === 0 ? '#7FB3FF' : LONG_MUTED }}>01. CUSTOMER TRIGGERS REVENUE</span>
+        <span style={{ color: phase === 1 ? akzent : LONG_MUTED }}>02. {p.ticker} DELIVERS SCALE</span>
+        <span style={{ color: phase === 2 ? LONG_GRUEN : LONG_MUTED }}>03. OPERATING PROFIT & CASH</span>
+      </div>
     </AbsoluteFill>
   )
 }
@@ -258,6 +347,11 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     const farbe = farbeFuerScore(nur.score, akzent)
     const f = ein(frame, 8, 18)
     const punkte = stichpunkte(nur.begruendung, nur.risiko)
+    const idx = aktiverSatz(sp, frame + lauf.from)
+    const zSatz = sp.t.saetze[idx]
+    const relSatz = zSatz ? Math.max(0, frame - (zSatz.from - sp.block.from)) : frame
+    const satzDauer = Math.max(45, zSatz?.dauer ?? 120)
+    const aktivPunkt = punkte.length > 1 ? Math.min(punkte.length - 1, Math.floor((relSatz / satzDauer) * punkte.length)) : 0
     return (
       <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 80 }}>
@@ -273,13 +367,28 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             </div>
           </div>
           {punkte.length ? (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 28, opacity: ein(frame, 14, 16) }}>
-              {punkte.map((zeile) => (
-                <div key={zeile} style={{ display: 'flex', gap: 18, alignItems: 'flex-start' }}>
-                  <div style={{ width: 10, height: 10, borderRadius: 5, background: farbe, marginTop: 14, flexShrink: 0 }} />
-                  <div style={{ fontFamily: LONG_SERIF, fontSize: 36, lineHeight: 1.25, color: LONG_TEXT }}>{zeile}</div>
-                </div>
-              ))}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 28 }}>
+              {punkte.map((zeile, pk) => {
+                const startP = Math.round((pk / Math.max(1, punkte.length)) * satzDauer * 0.65)
+                const reveal = ein(relSatz, startP, 14)
+                const isCur = pk === aktivPunkt
+                return (
+                  <div
+                    key={zeile}
+                    style={{
+                      display: 'flex',
+                      gap: 18,
+                      alignItems: 'flex-start',
+                      opacity: reveal * (punkte.length > 1 && !isCur && relSatz > 25 ? 0.55 : 1),
+                      transform: `translateY(${(1 - reveal) * 14}px)`,
+                      transition: 'opacity 0.25s',
+                    }}
+                  >
+                    <div style={{ width: 10, height: 10, borderRadius: 5, background: farbe, marginTop: 14, flexShrink: 0 }} />
+                    <div style={{ fontFamily: LONG_SERIF, fontSize: 36, lineHeight: 1.25, color: LONG_TEXT }}>{zeile}</div>
+                  </div>
+                )
+              })}
             </div>
           ) : null}
         </div>
@@ -480,27 +589,24 @@ function SegmentKarte({
   return (
     <div
       style={{
-        position: 'absolute',
-        right: LONG_RAND_X,
-        top: 220,
-        width: 620,
-        padding: '36px 40px',
+        width: '100%',
+        padding: '32px 34px',
         borderRadius: 24,
         background: 'rgba(20,20,23,0.96)',
-        border: `1px solid ${mitAlpha(akzent, 0.45)}`,
+        border: `1.5px solid ${mitAlpha(akzent, 0.5)}`,
         opacity: menge,
-        transform: `translateX(${(1 - menge) * -340}px) scale(${0.7 + 0.3 * menge})`,
-        transformOrigin: 'left center',
+        transform: `translateX(${(1 - menge) * 24}px)`,
+        boxSizing: 'border-box',
       }}
     >
-      <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 3, color: LONG_MUTED }}>{eintrag.name.toUpperCase()}</div>
+      <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: akzent }}>{eintrag.name.toUpperCase()}</div>
       {zeile ? (
-        <div style={{ marginTop: 14, fontFamily: LONG_SERIF, fontSize: 30, lineHeight: 1.3, color: LONG_TEXT }}>{zeile}</div>
+        <div style={{ marginTop: 14, fontFamily: LONG_SERIF, fontSize: 28, lineHeight: 1.3, color: LONG_TEXT }}>{zeile}</div>
       ) : null}
       {!nurBeispiel ? (
         <SegmentZeile label="Share" text={pct(eintrag.anteilPct)} breite={eintrag.anteilPct} laut={modus === 'share'} fort={fort} akzent={akzent} />
       ) : (
-        <div style={{ marginTop: 28, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>EXAMPLE</div>
+        <div style={{ marginTop: 24, fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>IN PRACTICE</div>
       )}
       {!nurBeispiel && eintrag.margePct != null ? (
         <SegmentZeile
@@ -513,14 +619,14 @@ function SegmentKarte({
         />
       ) : null}
       {!nurBeispiel && eintrag.wachstumPct != null ? (
-        <div style={{ marginTop: 22, opacity: modus === 'wachstum' ? 1 : 0.55 }}>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>REVENUE VS LAST YEAR</div>
+        <div style={{ marginTop: 20, opacity: modus === 'wachstum' ? 1 : 0.65 }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: LONG_MUTED }}>REVENUE VS LAST YEAR</div>
           <div
             style={{
               marginTop: 6,
               fontFamily: LONG_DISPLAY,
               fontWeight: 800,
-              fontSize: modus === 'wachstum' ? 64 : 28,
+              fontSize: modus === 'wachstum' ? 56 : 28,
               color: eintrag.wachstumPct >= 0 ? LONG_GRUEN : LONG_ROT,
             }}
           >
@@ -530,6 +636,179 @@ function SegmentKarte({
         </div>
       ) : null}
     </div>
+  )
+}
+
+const SEG_PALETTE = ['#E9B44C', '#6FD39A', '#7FB3FF', '#C49BFF', '#F48C72', '#64D2FF', '#9EA3B0']
+const GEO_SPEECH_RE = /\b(united states|u\.s\.|emea|apac|europe|asia|pacific|americas|latin america|international|geograph|region|regions|abroad|overseas|north america)\b/i
+
+function holeGeografien(sp: SzeneProps): { name: string; anteilPct: number }[] {
+  if (sp.p.geografien?.eintraege?.length) {
+    return sp.p.geografien.eintraege.map((g) => ({ name: g.name, anteilPct: g.anteilPct }))
+  }
+  const ausFakten: { idx: number; name: string; anteilPct: number }[] = []
+  for (const [id, f] of Object.entries(sp.p.fakten)) {
+    const m = /^geo\.(\d+)$/.exec(id)
+    if (!m || f.wert == null) continue
+    ausFakten.push({
+      idx: Number(m[1]),
+      name: f.label.replace(/^Region share:\s*/i, '').trim(),
+      anteilPct: f.wert,
+    })
+  }
+  return ausFakten.sort((a, b) => a.idx - b.idx).map(({ name, anteilPct }) => ({ name, anteilPct }))
+}
+
+function aktiveGeoIndex(
+  sp: SzeneProps,
+  satzIndex: number,
+  geos: { name: string; anteilPct: number }[],
+  frameAbs: number,
+): number | null {
+  const s = sp.p.saetze[satzIndex]
+  const z = sp.t.saetze[satzIndex]
+  if (!s || !geos.length) return null
+
+  if (z?.woerter?.length) {
+    let letzterTreffer: number | null = null
+    for (const w of z.woerter) {
+      if (w.from > frameAbs + 4) break
+      const wt = w.text.toLowerCase().replace(/[^a-z0-9]/g, '')
+      if (!wt || wt.length < 2) continue
+      const hit = geos.findIndex((g) => {
+        const gn = g.name.toLowerCase()
+        if (gn.includes(wt) && wt.length >= 3) return true
+        if ((wt === 'us' || wt === 'united' || wt === 'america') && /united states|^us\b/i.test(gn)) return true
+        if ((wt === 'europe' || wt === 'emea' || wt === 'middle') && /emea|europe/i.test(gn)) return true
+        if ((wt === 'asia' || wt === 'pacific' || wt === 'apac') && /apac|asia/i.test(gn)) return true
+        if ((wt === 'americas' || wt === 'latin' || wt === 'canada') && /other americas|americas/i.test(gn)) return true
+        return false
+      })
+      if (hit >= 0) letzterTreffer = hit
+    }
+    if (letzterTreffer != null) return letzterTreffer
+  }
+
+  for (const id of s.faktIds) {
+    const m = /^geo\.(\d+)/.exec(id)
+    if (m) return Number(m[1])
+  }
+  const fokus = s.visual.fokus?.trim().toLowerCase() ?? ''
+  const mf = /^geo\.(\d+)/.exec(fokus)
+  if (mf) return Number(mf[1])
+  const byName = geos.findIndex((g) => g.name.toLowerCase() === fokus || s.text.toLowerCase().includes(g.name.toLowerCase()))
+  return byName >= 0 ? byName : null
+}
+
+function GeografieAnsicht({
+  sp,
+  geos,
+  aktivIdx,
+  local,
+  frame,
+  akzent,
+}: {
+  sp: SzeneProps
+  geos: { name: string; anteilPct: number }[]
+  aktivIdx: number | null
+  local: number
+  frame: number
+  akzent: string
+}) {
+  const grow = ein(local, 0, 18)
+  const total = geos.reduce((s, x) => s + x.anteilPct, 0) || 100
+  const cols = geos.length <= 2 ? 2 : geos.length === 3 ? 3 : 2
+
+  return (
+    <AbsoluteFill style={{ padding: '96px 100px 64px' }}>
+      <div style={{ marginBottom: 38, opacity: ein(local, 0, 12) }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>
+          GEOGRAPHIC DISTRIBUTION{sp.p.segmente?.jahr ? ` · FISCAL ${sp.p.segmente.jahr}` : ''}
+        </div>
+        <div style={{ fontFamily: LONG_SERIF, fontSize: 68, color: LONG_TEXT, marginTop: 8 }}>
+          Where the Revenue Comes From
+        </div>
+      </div>
+
+      {/* Horizontaler Weltregionen-Stacked-Bar */}
+      <div
+        style={{
+          display: 'flex',
+          width: '100%',
+          height: 82,
+          borderRadius: 20,
+          overflow: 'hidden',
+          background: 'rgba(243,241,236,0.06)',
+          border: '1px solid rgba(243,241,236,0.12)',
+          marginBottom: 40,
+        }}
+      >
+        {geos.map((g, k) => {
+          const col = SEG_PALETTE[k % SEG_PALETTE.length]!
+          const isAct = aktivIdx == null || aktivIdx === k
+          return (
+            <div
+              key={g.name}
+              style={{
+                width: `${(g.anteilPct / total) * 100 * grow}%`,
+                height: '100%',
+                background: col,
+                opacity: isAct ? 1 : 0.3,
+                borderRight: k < geos.length - 1 ? '3px solid #0C0C0E' : 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                transition: 'opacity 0.25s',
+              }}
+            >
+              {g.anteilPct >= 10 && grow > 0.65 ? (
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: '#0C0C0E' }}>{g.anteilPct.toFixed(0)}%</span>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Welt-Regionen-Cards mit dynamischem Highlight der jeweils genannten Region */}
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 28, flex: 1, alignContent: 'start' }}>
+        {geos.map((g, k) => {
+          const col = SEG_PALETTE[k % SEG_PALETTE.length]!
+          const an = aktivIdx === k
+          const dimmed = aktivIdx != null && !an
+          const barW = Math.max(0, Math.min(100, g.anteilPct)) * grow
+          return (
+            <div
+              key={g.name}
+              style={{
+                background: LONG_PANEL,
+                border: `2px solid ${an ? col : 'rgba(243,241,236,0.10)'}`,
+                borderRadius: 24,
+                padding: '28px 32px',
+                opacity: dimmed ? 0.34 : ein(frame, 4 + k * 4, 14),
+                transform: `scale(${an ? 1.02 : 1})`,
+                boxShadow: an ? `0 20px 52px ${mitAlpha(col, 0.18)}` : 'none',
+                transition: 'opacity 0.25s, transform 0.25s, border-color 0.25s',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div style={{ width: 16, height: 16, borderRadius: 5, background: col, flexShrink: 0 }} />
+                  <span style={{ fontFamily: LONG_SERIF, fontSize: 36, color: LONG_TEXT }}>{g.name}</span>
+                </div>
+                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: an ? 58 : 48, color: an ? col : LONG_TEXT, whiteSpace: 'nowrap' }}>
+                  {pct(g.anteilPct)}
+                </span>
+              </div>
+
+              <div style={{ marginTop: 22, height: 14, borderRadius: 7, background: 'rgba(243,241,236,0.08)', overflow: 'hidden' }}>
+                <div style={{ width: `${barW}%`, height: '100%', borderRadius: 7, background: col }} />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </AbsoluteFill>
   )
 }
 
@@ -589,19 +868,51 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const { fps } = useVideoConfig()
   const frame = local + lauf.from
   const seg = sp.p.segmente
-  if (!seg) return null
+  const geos = holeGeografien(sp)
   const akzent = sp.p.varianten.akzent
-  const stufen = [1, 0.7, 0.5, 0.36, 0.26, 0.18, 0.12]
   const i = aktiverSatz(sp, frame)
+  const z = sp.t.saetze[i]!
+  const aktuellerSatz = sp.p.saetze[i]!
+  const satzStart = z.from - sp.block.from
+
+  // Nahtloser Szenenwechsel zu Geografie, sobald Skript/Fakten/Text zu Regionen wechseln (verhindert Stillstand ab ~00:45)
+  const hatSegFakt = aktuellerSatz.faktIds.some((id) => id.startsWith('seg.')) || (aktuellerSatz.visual.fokus ?? '').startsWith('seg')
+  const hatGeoFakt = aktuellerSatz.faktIds.some((id) => id.startsWith('geo.')) || (aktuellerSatz.visual.fokus ?? '').startsWith('geo')
+  const letzterSegSatz = Math.max(
+    -1,
+    ...lauf.saetze.filter((si) => {
+      const st = sp.p.saetze[si]
+      return st?.faktIds.some((id) => id.startsWith('seg.')) || (st?.visual.fokus ?? '').startsWith('seg')
+    }),
+  )
+  const sprichtGeo =
+    hatGeoFakt ||
+    (!hatSegFakt &&
+      geos.length >= 2 &&
+      (GEO_SPEECH_RE.test(aktuellerSatz.text) ||
+        geos.some((g) => aktuellerSatz.text.toLowerCase().includes(g.name.toLowerCase())) ||
+        (letzterSegSatz >= 0 && i > letzterSegSatz)))
+
+  if (geos.length >= 2 && (sprichtGeo || seg?.art === 'geo')) {
+    const geoStartSatz = lauf.saetze.find((si) => {
+      const st = sp.p.saetze[si]
+      return st && (st.faktIds.some((id) => id.startsWith('geo.')) || GEO_SPEECH_RE.test(st.text) || (letzterSegSatz >= 0 && si > letzterSegSatz))
+    })
+    const geoBegin = geoStartSatz != null ? (sp.t.saetze[geoStartSatz]!.from - sp.block.from) : lauf.from
+    const geoLocal = Math.max(0, frame - geoBegin)
+    const aktivGeo = aktiveGeoIndex(sp, i, geos, sp.block.from + frame)
+    return <GeografieAnsicht sp={sp} geos={geos} aktivIdx={aktivGeo} local={geoLocal} frame={frame} akzent={akzent} />
+  }
+
+  if (!seg) return null
   const namen = seg.eintraege.map((e) => e.name)
   const idx = segmentIndexMitBeispiel(sp, i, namen)
   const aktiv = idx != null ? seg.eintraege[idx] : null
   const beispielSatz = istSegmentBeispielSatz(sp, i)
   const beispiel = segmentBeispielText(sp, i)
-  const z = sp.t.saetze[i]!
   const beton = (z.betonungFrame ?? z.from + 8) - sp.block.from
-  const fokusId = sp.p.saetze[i]!.visual.fokus ?? ''
-  const gesprochen = sp.p.saetze[i]!.faktIds.find((id) => id.startsWith('seg.')) ?? (fokusId.startsWith('seg.') ? fokusId : '')
+  const fokusId = aktuellerSatz.visual.fokus ?? ''
+  const gesprochen = aktuellerSatz.faktIds.find((id) => id.startsWith('seg.')) ?? (fokusId.startsWith('seg.') ? fokusId : '')
   const modus: 'share' | 'marge' | 'wachstum' | null = gesprochen.endsWith('.marge')
     ? 'marge'
     : gesprochen.endsWith('.wachstum')
@@ -610,8 +921,7 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         ? 'share'
         : null
   const fort = !beispielSatz && frame >= beton ? feder(frame, fps, beton) : 0
-  const satzStart = z.from - sp.block.from
-  const flug = ein(frame - satzStart, 0, 16)
+  const flug = ein(frame - satzStart, 0, 14)
   const vorgaenger = (() => {
     const pos = sp.block.saetze.indexOf(i)
     if (pos <= 0) return null
@@ -620,71 +930,114 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     const alt = segmentIndexMitBeispiel(sp, vor, namen)
     return alt != null && alt !== idx ? alt : null
   })()
-  const gewachsen = ein(local, 8, 20)
+  const gewachsen = ein(local, 6, 18)
+  const karte = aktiv && modus ? aktiv : vorgaenger != null ? seg.eintraege[vorgaenger] ?? null : null
+  const karteMenge = aktiv && modus ? flug : vorgaenger != null ? 1 - flug : 0
+  const hatRechteSpalte = Boolean(karte && karteMenge > 0.02)
+
   return (
-    <AbsoluteFill>
-      <Ueberschrift
-        titel={seg.art === 'geo' ? 'Where the revenue comes from' : 'What they actually sell'}
-        unter={`REVENUE MIX${seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}`}
-        frame={frame}
-      />
-      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 700 : LONG_RAND_X, top: 280, height: 96, borderRadius: 18, overflow: 'hidden', display: 'flex', background: 'rgba(243,241,236,0.05)' }}>
-        {seg.eintraege.map((s, k) => {
-          const w = s.anteilPct * gewachsen
-          const draus = k === idx ? flug : k === vorgaenger ? 1 - flug : 0
-          const hell = !aktiv || k === idx ? 1 - draus * 0.25 : 0.55
-          return (
-            <div
-              key={s.name}
-              style={{
-                width: `${w}%`,
-                height: '100%',
-                background: mitAlpha(akzent, (stufen[k] ?? 0.1) * hell),
-                borderRight: '2px solid #0C0C0E',
-                transform: k === idx ? `scaleY(${1 + 0.08 * fort})` : undefined,
-                transformOrigin: 'center bottom',
-              }}
+    <AbsoluteFill style={{ padding: '86px 100px 64px', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ marginBottom: 30, opacity: ein(local, 0, 14) }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>
+          REVENUE MIX{seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}
+        </div>
+        <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 6 }}>
+          What {sp.p.firmenname} Actually Sells
+        </div>
+      </div>
+
+      {/* Sauberes 2-Spalten-Layout ohne Überlappung: 58 % Balken+Legende | 36px gap | 39 % Detail-Karte */}
+      <div style={{ display: 'flex', gap: 36, alignItems: 'flex-start', flex: 1, minWidth: 0 }}>
+        <div style={{ flex: hatRechteSpalte ? '0 0 58%' : '1 1 100%', minWidth: 0 }}>
+          {/* Horizontaler Stacked Bar */}
+          <div
+            style={{
+              height: 86,
+              borderRadius: 18,
+              overflow: 'hidden',
+              display: 'flex',
+              background: 'rgba(243,241,236,0.05)',
+              border: '1px solid rgba(243,241,236,0.1)',
+            }}
+          >
+            {seg.eintraege.map((s, k) => {
+              const w = s.anteilPct * gewachsen
+              const col = SEG_PALETTE[k % SEG_PALETTE.length]!
+              const isMuted = aktiv != null && k !== idx
+              return (
+                <div
+                  key={s.name}
+                  style={{
+                    width: `${w}%`,
+                    height: '100%',
+                    background: col,
+                    opacity: isMuted ? 0.3 : 1,
+                    borderRight: k < seg.eintraege.length - 1 ? '2px solid #0C0C0E' : 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    transition: 'opacity 0.25s',
+                  }}
+                >
+                  {s.anteilPct >= 10 && gewachsen > 0.7 ? (
+                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: '#0C0C0E' }}>
+                      {s.anteilPct.toFixed(0)}%
+                    </span>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Saubere Legende darunter, ohne Kollision */}
+          <div style={{ marginTop: 28, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {seg.eintraege.map((s, k) => {
+              const an = aktiv != null && k === idx
+              const col = SEG_PALETTE[k % SEG_PALETTE.length]!
+              return (
+                <div
+                  key={s.name}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 16,
+                    padding: '10px 16px',
+                    borderRadius: 14,
+                    background: an ? 'rgba(243,241,236,0.07)' : 'rgba(243,241,236,0.025)',
+                    border: `1.5px solid ${an ? col : 'rgba(243,241,236,0.06)'}`,
+                    opacity: aktiv && !an ? 0.42 : ein(frame, 8 + k * 3, 10),
+                  }}
+                >
+                  <div style={{ width: 14, height: 14, borderRadius: 4, background: col, flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: 0, fontFamily: LONG_SANS, fontWeight: an ? 800 : 600, fontSize: an ? 28 : 23, color: LONG_TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.name}
+                  </div>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: an ? 34 : 24, color: an ? col : LONG_TEXT, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                    {pct(s.anteilPct)}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Rechte Detail-Karte im Flow (nie überlappend) */}
+        {hatRechteSpalte && karte ? (
+          <div style={{ flex: '0 0 39%', minWidth: 0 }}>
+            <SegmentKarte
+              eintrag={karte}
+              gloss={glossAusSkript(sp, karte.name)}
+              beispiel={aktiv ? beispiel : null}
+              menge={karteMenge}
+              modus={aktiv && modus ? modus : 'share'}
+              fort={aktiv ? fort : 1}
+              akzent={akzent}
+              nurBeispiel={aktiv ? beispielSatz : false}
             />
-          )
-        })}
+          </div>
+        ) : null}
       </div>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, right: aktiv ? 720 : LONG_RAND_X, top: 410, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {seg.eintraege.map((s, k) => {
-          const an = aktiv != null && k === idx
-          return (
-            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 16, opacity: aktiv && !an ? 0.55 : ein(frame, 10 + k * 3, 10) }}>
-              <div style={{ width: 14, height: 14, borderRadius: 4, background: mitAlpha(akzent, stufen[k] ?? 0.1), boxShadow: an ? `0 0 0 2px ${akzent}` : undefined }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontFamily: LONG_SANS, fontWeight: an ? 800 : 600, fontSize: an ? 36 : 24, color: LONG_TEXT }}>{s.name}</div>
-              </div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: an ? 40 : 22, color: LONG_TEXT }}>{pct(s.anteilPct)}</div>
-            </div>
-          )
-        })}
-      </div>
-      {vorgaenger != null && seg.eintraege[vorgaenger] ? (
-        <SegmentKarte
-          eintrag={seg.eintraege[vorgaenger]!}
-          gloss={glossAusSkript(sp, seg.eintraege[vorgaenger]!.name)}
-          beispiel={null}
-          menge={1 - flug}
-          modus="share"
-          fort={1}
-          akzent={akzent}
-        />
-      ) : null}
-      {aktiv && modus ? (
-        <SegmentKarte
-          eintrag={aktiv}
-          gloss={glossAusSkript(sp, aktiv.name)}
-          beispiel={beispiel}
-          menge={flug}
-          modus={modus}
-          fort={fort}
-          akzent={akzent}
-          nurBeispiel={beispielSatz}
-        />
-      ) : null}
     </AbsoluteFill>
   )
 }

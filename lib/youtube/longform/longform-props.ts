@@ -120,6 +120,16 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
           })),
         }
       : null,
+    geografien: fb.geografien
+      ? {
+          ...fb.geografien,
+          eintraege: fb.geografien.eintraege.map((e) => ({
+            ...e,
+            margePct: e.margePct ?? null,
+            wachstumPct: e.wachstumPct ?? null,
+          })),
+        }
+      : null,
     reihen: fb.reihen ?? [],
     fakten,
     saetze,

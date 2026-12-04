@@ -199,11 +199,11 @@ export function LongChart(sp: SzeneProps) {
 
   const sektLabel = c.sektorEtf ?? 'Sector'
   const ddLabelX = geo.dd ? Math.min(Math.max(LONG_RAND_X, geo.x(geo.dd.b) - 40), 1180) : LONG_RAND_X
-  const ddLabelY = 220
+  const ddLabelY = 262
 
   return (
     <AbsoluteFill>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 72 }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 72, maxWidth: 920 }}>
         <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, opacity: ein(frame, 0, 18) }}>
           {usd(LONGFORM_INVEST_USD)} in {sp.p.ticker}
           {geo.spy ? <span style={{ color: LONG_MUTED, fontSize: 44 }}> vs S&P{geo.sektor ? ` · ${sektLabel}` : ''}</span> : null}
@@ -300,7 +300,13 @@ export function LongChart(sp: SzeneProps) {
               ? { x: geo.x(geo.dd.b), y: geo.y(c.punkte[geo.dd.b]!.aktie) }
               : getPointAtLength(geo.aktie, laenge * Math.max(0.001, zeichnen))
             if (!kopf) return null
-            return <circle cx={kopf.x} cy={kopf.y} r={9} fill={akzent} />
+            const pulse = 0.5 + 0.5 * Math.sin(frame * 0.16)
+            return (
+              <>
+                {zeichnen >= 0.99 ? <circle cx={kopf.x} cy={kopf.y} r={12 + pulse * 10} fill={mitAlpha(akzent, 0.25 * (1 - pulse * 0.5))} /> : null}
+                <circle cx={kopf.x} cy={kopf.y} r={9} fill={akzent} />
+              </>
+            )
           })() : null}
         </svg>
 

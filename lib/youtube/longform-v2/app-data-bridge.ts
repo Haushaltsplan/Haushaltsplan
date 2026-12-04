@@ -111,6 +111,44 @@ type RohSegment = {
   wachstumPct?: number | null
 }
 
+const GEO_NAME_RE =
+  /\b(united states|u\.s\.|emea|apac|europe|americas|asia|pacific|international|non-u\.s|rest of world|foreign|domestic|latin|canada|china|japan|other countries)\b/i
+
+function istGeoSegmentListe(liste: RohSegment[] | null | undefined): boolean {
+  if (!Array.isArray(liste) || !liste.length) return false
+  const hits = liste.filter((x) => typeof x?.name === 'string' && GEO_NAME_RE.test(x.name)).length
+  return hits >= Math.ceil(liste.length / 2)
+}
+
+function waehleBesteProduktRohSegmente(
+  segmente: RohSegment[] | null | undefined,
+  segmenteProdukt: RohSegment[] | null | undefined,
+  histSegmente: RohSegment[] | null | undefined,
+): RohSegment[] {
+  const valid = (l: RohSegment[] | null | undefined) =>
+    Array.isArray(l) ? l.filter((x) => x && typeof x.name === 'string' && x.name.trim().length > 1 && Number(x.anteilPct ?? 0) > 0) : []
+
+  const a = istGeoSegmentListe(segmente) ? [] : valid(segmente)
+  const b = valid(segmenteProdukt)
+  const c = valid(histSegmente)
+  const summe = (l: RohSegment[]) => l.reduce((s, x) => s + Number(x.umsatzMio ?? 0), 0)
+
+  let chosen = b
+  if (a.length > b.length || (a.length >= 2 && b.length >= 2 && summe(a) > summe(b) * 1.05)) {
+    chosen = a
+  } else if (!chosen.length && a.length) {
+    chosen = a
+  }
+  if (c.length > chosen.length) chosen = c
+
+  const pool = [...b, ...c]
+  return chosen.map((item) => {
+    if (item.margePct != null || item.operatingIncomeMio != null) return item
+    const m = pool.find((p) => p.name?.trim().toLowerCase() === item.name?.trim().toLowerCase())
+    return m ? { ...item, margePct: m.margePct, operatingIncomeMio: m.operatingIncomeMio } : item
+  })
+}
+
 function normalisiereSegmente(liste: RohSegment[] | null | undefined, vorjahr?: RohSegment[] | null): SegmentItem[] {
   if (!Array.isArray(liste)) return []
   const cleaned = liste
@@ -142,9 +180,9 @@ function normalisiereSegmente(liste: RohSegment[] | null | undefined, vorjahr?: 
     .sort((a, b) => b.sharePct - a.sharePct)
 
   if (cleaned.length < 2) return []
-  const top = cleaned.slice(0, 5)
-  const rest = cleaned.slice(5).reduce((s, x) => s + x.sharePct, 0)
-  if (rest > 1) {
+  const top = cleaned.slice(0, 6)
+  const rest = cleaned.slice(6).reduce((s, x) => s + x.sharePct, 0)
+  if (rest > 0.5) {
     top.push({ name: 'Other', revenueUsdM: null, sharePct: Math.round(rest * 10) / 10, operatingMarginPct: null, growthPct: null })
   }
   return top
@@ -178,16 +216,21 @@ function extrahiereAusExportJson(
   const roh = (raw.fundamentaldatenRoh ?? raw) as Record<string, unknown>
   const erw = ((tabs.strukturUndDaten?.erweitert ?? roh.erweitert ?? {}) as Record<string, unknown>)
 
-  // 1. Produkt- UND Geo-Segmente gleichzeitig aus secStruktur + secSegmentHistorie
-  const secStr = (erw.secStruktur ?? {}) as { segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] }
+  // 1. Produkt- UND Geo-Segmente gleichzeitig aus secStruktur + secSegmentHistorie (inkl. detaillierter segmente)
+  const secStr = (erw.secStruktur ?? {}) as { segmente?: RohSegment[]; segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] }
   const secHist = (erw.secSegmentHistorie ?? {}) as {
     produkt?: { jahre?: { segmente?: RohSegment[] }[] }
     geo?: { jahre?: { segmente?: RohSegment[] }[] }
   }
   const prodJahre = secHist.produkt?.jahre ?? []
   const geoJahre = secHist.geo?.jahre ?? []
+  const besteProdRoh = waehleBesteProduktRohSegmente(
+    secStr.segmente,
+    secStr.segmenteProdukt,
+    prodJahre[prodJahre.length - 1]?.segmente,
+  )
   const segments = normalisiereSegmente(
-    secStr.segmenteProdukt?.length ? secStr.segmenteProdukt : prodJahre[prodJahre.length - 1]?.segmente,
+    besteProdRoh,
     prodJahre.length >= 2 ? prodJahre[prodJahre.length - 2]?.segmente : undefined,
   )
   const geographies = normalisiereSegmente(
@@ -354,36 +397,49 @@ export async function reichereFundamentalsMitAppDatenAn(opts: {
       sb.from('portfolio_sec_bericht_ki').select('bericht_id, zusammenfassung').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(3),
     ])
 
-    // 2a) Produkt- & Geo-Segmente aus SEC-Historie / Struktur-Cache / Paket-Cache
-    if ((!segments.length || !geographies.length) && secSegRes.data?.paket_json) {
+    // 2a) Produkt- & Geo-Segmente aus SEC-Historie / Struktur-Cache / Paket-Cache (immer reichhaltigere Disaggregation bevorzugen)
+    if (pakRes.data?.paket_json) {
+      const pak = pakRes.data.paket_json as {
+        erweitert?: {
+          secStruktur?: { segmente?: RohSegment[]; segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] }
+          secSegmentHistorie?: { produkt?: { jahre?: { segmente?: RohSegment[] }[] }; geo?: { jahre?: { segmente?: RohSegment[] }[] } }
+        }
+      }
+      const st = pak.erweitert?.secStruktur
+      const pJ = pak.erweitert?.secSegmentHistorie?.produkt?.jahre ?? []
+      const gJ = pak.erweitert?.secSegmentHistorie?.geo?.jahre ?? []
+      const prodKand = normalisiereSegmente(
+        waehleBesteProduktRohSegmente(st?.segmente, st?.segmenteProdukt, pJ[pJ.length - 1]?.segmente),
+        pJ.length >= 2 ? pJ[pJ.length - 2]?.segmente : undefined,
+      )
+      if (prodKand.length > segments.length) segments = prodKand
+      if (!geographies.length) {
+        geographies = normalisiereSegmente(st?.segmenteGeo?.length ? st.segmenteGeo : gJ[gJ.length - 1]?.segmente, gJ.length >= 2 ? gJ[gJ.length - 2]?.segmente : undefined)
+      }
+      if (segments.length || geographies.length) sourcesUsed.push('Supabase fundamentaldaten_paket_cache')
+    }
+
+    if (secSegRes.data?.paket_json) {
       const hist = secSegRes.data.paket_json as {
         produkt?: { jahre?: { segmente?: RohSegment[] }[] }
         geo?: { jahre?: { segmente?: RohSegment[] }[] }
       }
       const pJ = hist.produkt?.jahre ?? []
       const gJ = hist.geo?.jahre ?? []
-      if (!segments.length && pJ.length) {
-        segments = normalisiereSegmente(pJ[pJ.length - 1]?.segmente, pJ.length >= 2 ? pJ[pJ.length - 2]?.segmente : undefined)
-      }
+      const prodKand = normalisiereSegmente(pJ[pJ.length - 1]?.segmente, pJ.length >= 2 ? pJ[pJ.length - 2]?.segmente : undefined)
+      if (prodKand.length > segments.length) segments = prodKand
       if (!geographies.length && gJ.length) {
         geographies = normalisiereSegmente(gJ[gJ.length - 1]?.segmente, gJ.length >= 2 ? gJ[gJ.length - 2]?.segmente : undefined)
       }
       if (segments.length || geographies.length) sourcesUsed.push('Supabase sec_segment_historie_cache')
     }
 
-    if ((!segments.length || !geographies.length) && segStrRes.data?.paket_json) {
-      const st = segStrRes.data.paket_json as { segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] }
-      if (!segments.length) segments = normalisiereSegmente(st.segmenteProdukt)
+    if (segStrRes.data?.paket_json) {
+      const st = segStrRes.data.paket_json as { segmente?: RohSegment[]; segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] }
+      const prodKand = normalisiereSegmente(waehleBesteProduktRohSegmente(st.segmente, st.segmenteProdukt, null))
+      if (prodKand.length > segments.length) segments = prodKand
       if (!geographies.length) geographies = normalisiereSegmente(st.segmenteGeo)
       if (segments.length || geographies.length) sourcesUsed.push('Supabase segment_struktur_cache')
-    }
-
-    if ((!segments.length || !geographies.length) && pakRes.data?.paket_json) {
-      const pak = pakRes.data.paket_json as { erweitert?: { secStruktur?: { segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] } } }
-      const st = pak.erweitert?.secStruktur
-      if (!segments.length) segments = normalisiereSegmente(st?.segmenteProdukt)
-      if (!geographies.length) geographies = normalisiereSegmente(st?.segmenteGeo)
-      if (segments.length || geographies.length) sourcesUsed.push('Supabase fundamentaldaten_paket_cache')
     }
 
     // 2b) Moat-KI aus Supabase
