@@ -136,7 +136,6 @@ export function LongformStudio() {
   const [projekte, setProjekte] = useState<LongformProjektKurz[]>([])
   const [projekt, setProjekt] = useState<LongformProjekt | null>(null)
   const [schritt, setSchritt] = useState<Schritt>('start')
-  const [thema, setThema] = useState('')
   const [rohText, setRohText] = useState('')
   const [laeuft, setLaeuft] = useState<string | null>(null)
   const [pixabay, setPixabay] = useState(false)
@@ -195,7 +194,6 @@ export function LongformStudio() {
       void aktion('laden', async () => {
         const r = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(projektParam)}`)
         setProjekt(r.projekt)
-        setThema(r.projekt.zustand.thema)
         setDirty(false)
         setSchritt(r.projekt.zustand.skript?.leitfrage ? 'skript' : 'fakten')
         toast.success(`${r.projekt.ticker} aus Fundamentaldaten übernommen.`)
@@ -265,7 +263,6 @@ export function LongformStudio() {
     aktion('laden', async () => {
       const r = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(id)}`)
       setProjekt(r.projekt)
-      setThema(r.projekt.zustand.thema)
       setDirty(false)
       setSchritt(r.projekt.zustand.skript?.leitfrage ? 'skript' : 'fakten')
     })
@@ -279,10 +276,9 @@ export function LongformStudio() {
         throw new Error('Kein gültiges JSON. Bitte Fundamentaldaten → Export JSON einfügen.')
       }
       const r = await lfApi<{ projekt: LongformProjekt }>('/api/youtube/longform', {
-        json: { export: exportJson, thema },
+        json: { export: exportJson, thema: '' },
       })
       setProjekt(r.projekt)
-      setThema(r.projekt.zustand.thema)
       setDirty(false)
       setSchritt('fakten')
       await ladeListe()
@@ -302,7 +298,6 @@ export function LongformStudio() {
         json: { id: projekt.id, export: exportJson },
       })
       setProjekt(r.projekt)
-      setThema(r.projekt.zustand.thema)
       setDirty(false)
       toast.success('JSON übernommen. Die Charts nutzen die neuen Jahre.')
     })
@@ -327,7 +322,7 @@ export function LongformStudio() {
     aktion('leitfrage', async () => {
       await speichereLokal()
       const r = await lfApi<ZustandAntwort>('/api/youtube/longform/skript', {
-        json: { id: projekt!.id, aktion: 'leitfrage', thema, hookHinweis: z!.hookHinweis ?? '', denkstufe: z!.denkstufe },
+        json: { id: projekt!.id, aktion: 'leitfrage', thema: z!.thema ?? '', hookHinweis: z!.hookHinweis ?? '', denkstufe: z!.denkstufe },
       })
       setProjekt({ ...projekt!, zustand: r.zustand })
       setDirty(false)
@@ -670,7 +665,7 @@ export function LongformStudio() {
       {schritt === 'start' ? (
         <section className="app-section-shell">
           <div className="app-surface-card-header px-4 py-2.5 sm:px-5">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Export + Thema</h2>
+            <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Export</h2>
           </div>
           <div className="space-y-3 px-4 py-3 sm:px-5 sm:py-4">
             <p className="text-sm text-[var(--app-text-muted)]">
@@ -699,16 +694,6 @@ export function LongformStudio() {
                 />
               </label>
             </div>
-            <label className="block text-sm text-[var(--app-text-muted)]">
-              Worum soll es in diesem Video gehen?
-              <textarea
-                value={thema}
-                onChange={(e) => setThema(e.target.value)}
-                rows={3}
-                placeholder="z. B. Focus on ASML’s pricing power and whether the AI wafer fab boom is already priced in."
-                className={`${LF_FELD} mt-1`}
-              />
-            </label>
             <button type="button" className={LF_KNOPF_PRIMAER} disabled={!rohText.trim() || laeuft != null} onClick={() => void anlegen()}>
               {laeuft === 'anlegen' ? 'Lädt Kurse + Fakten…' : 'Projekt anlegen'}
             </button>
@@ -930,19 +915,6 @@ export function LongformStudio() {
                 ))}
               </div>
             </div>
-            <label className="block text-sm text-[var(--app-text-muted)]">
-              Thema (kannst du noch ändern)
-              <textarea
-                value={thema}
-                onChange={(e) => {
-                  setThema(e.target.value)
-                  setProjekt({ ...projekt, zustand: { ...z, thema: e.target.value } })
-                  setDirty(true)
-                }}
-                rows={2}
-                className={`${LF_FELD} mt-1`}
-              />
-            </label>
             <HookHinweisFeld
               wert={z.hookHinweis ?? ''}
               onChange={(hookHinweis) => {
