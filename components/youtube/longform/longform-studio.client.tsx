@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
+import { pruefeDatenQualitaetFaktenblatt } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { rendereAktienAnalyseImBrowser } from '@/lib/youtube/longform/longform-render-web'
 import {
@@ -854,6 +855,33 @@ export function LongformStudio() {
             </button>
           </div>
           <div className="space-y-4 px-4 py-3 sm:px-5 sm:py-4">
+            {(() => {
+              const dq = z.faktenblatt.datenQualitaet ?? pruefeDatenQualitaetFaktenblatt(z.faktenblatt)
+              const tone =
+                dq.status === 'pass'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
+                  : dq.status === 'block'
+                    ? 'border-red-500/40 bg-red-500/10 text-red-100'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-100'
+              const badge = dq.status === 'pass' ? 'GEPRÜFT' : dq.status === 'block' ? 'FEHLER' : 'HINWEISE'
+              return (
+                <div className={`rounded-lg border px-3 py-2.5 text-xs ${tone}`}>
+                  <div className="mb-1.5 flex items-center justify-between font-semibold">
+                    <span>Datenqualitäts-Gate: {badge}</span>
+                    <span>{dq.score}%</span>
+                  </div>
+                  <div className="grid gap-1 sm:grid-cols-2">
+                    {dq.checks.map((c) => (
+                      <div key={c.id} className="flex items-center gap-1.5">
+                        <span>{c.severity === 'error' ? '✕' : c.ok ? '✓' : '⚠'}</span>
+                        <span className="font-medium">{c.label}:</span>
+                        <span className="opacity-85">{c.detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
             {z.faktenblatt.hinweise.length ? (
               <ul className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
                 {z.faktenblatt.hinweise.map((h, i) => (

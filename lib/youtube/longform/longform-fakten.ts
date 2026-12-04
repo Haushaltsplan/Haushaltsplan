@@ -6,6 +6,7 @@ import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecar
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { gesamtScoreAusPfeilern, type MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { istMuellSegmentName, sektorBrancheEnglisch } from '@/lib/youtube/longform/longform-en'
+import { pruefeDatenQualitaetFaktenblatt, waehleVerifizierteSegmente } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { monatJahr, moatTextEnglisch, multiple, pct, scorecardTextEnglisch, usd } from '@/lib/youtube/longform/longform-format'
 import { metrikenAusPaket } from '@/lib/youtube/moat-short-zahlen'
 import { pfeilerAufZielScore, urteilAusMoatScore } from '@/lib/youtube/moat-short-urteil'
@@ -219,7 +220,8 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     hinweise.push('Kein Moat-Check vorhanden — die Pfeiler-Szene entfällt.')
   }
 
-  const { produkt: segmente, geo: geografien } = beideSegmenteAus(paket)
+  const { produkt: segmente, geo: geografien, warnungen: segWarnungen } = beideSegmenteAus(paket)
+  for (const w of segWarnungen) hinweise.push(w)
   if (segmente) {
     const s = { stichtag: exportTag, quelle: `SEC-Segmente ${segmente.art === 'geo' ? 'nach Region' : 'nach Produkt'}${segmente.jahr ? ` FY${segmente.jahr}` : ''}` }
     segmente.eintraege.forEach((x, i) => {
@@ -240,7 +242,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
         add({ id: 'seg.other', label: 'Revenue share: other businesses', wert: x.anteilPct, text: pct(x.anteilPct), einheit: 'pct' }, s)
       }
     })
-  } else {
+  } else if (!segWarnungen.length) {
     hinweise.push('Kein Umsatzmix im Export (bei EU/CH/UK üblich). Lade ein IR-Dokument hoch, sonst entfällt die Segmentgrafik.')
   }
   if (geografien && geografien !== segmente) {
@@ -259,7 +261,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
   }
   if (!reihen.length) hinweise.push('Keine Jahresreihen mit mindestens drei abgeschlossenen Jahren im Export.')
 
-  return {
+  const blatt: LongformFaktenblatt = {
     ticker: (paket.symbolYahoo?.split('.')[0] || paket.ticker).toUpperCase(),
     firmenname: paket.firmenname,
     isin: e.isin,
@@ -282,6 +284,8 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     imDepot: e.imDepot,
     hinweise,
   }
+  blatt.datenQualitaet = pruefeDatenQualitaetFaktenblatt(blatt)
+  return blatt
 }
 
 const SCORE_EN: Record<string, string> = {
@@ -462,65 +466,77 @@ function normSegmentListe(
   return { art, jahr, eintraege: top }
 }
 
-const GEO_SEGMENT_RE =
-  /\b(united states|u\.s\.|emea|apac|europe|americas|asia|pacific|international|non-u\.s|rest of world|foreign|domestic|latin|canada|china|japan|other countries)\b/i
-
-function istGeoListe(liste: SecSegmentEintrag[] | undefined | null): boolean {
-  if (!liste?.length) return false
-  const treffer = liste.filter((x) => x?.name && GEO_SEGMENT_RE.test(x.name)).length
-  return treffer >= Math.ceil(liste.length / 2)
+function umsatzAusPaketMio(paket: FundamentaldatenPaket): number | null {
+  const zeile = paket.zeilen.find((z) => z.id === 'umsatz')
+  if (!zeile) return null
+  const ists = paket.perioden
+    .filter((p) => !p.istLtm && !p.istNtm && !p.istSchaetzung && /^\d{4}-\d{2}-\d{2}$/.test(p.iso))
+    .map((p) => zeile.werte[p.iso])
+    .filter((v): v is number => v != null && Number.isFinite(v) && v > 0)
+  return ists.length ? ists[ists.length - 1]! : null
 }
 
-function waehleReichereProduktListe(
-  segmente: SecSegmentEintrag[] | undefined,
-  segmenteProdukt: SecSegmentEintrag[] | undefined,
-  histProdukt: SecSegmentHistorie | null,
-): SecSegmentEintrag[] {
-  const gueltig = (l: SecSegmentEintrag[] | undefined) =>
-    (l ?? []).filter((x) => (x.anteilPct ?? 0) > 0 && x.name?.trim() && !istMuellSegmentName(x.name))
-
-  const a = istGeoListe(segmente) ? [] : gueltig(segmente)
-  const b = gueltig(segmenteProdukt)
-  const histLast = gueltig(histProdukt?.jahre?.[histProdukt.jahre.length - 1]?.segmente)
-
-  // Wähle die detailliertere Produkt-Disaggregation (z. B. Alphabet 6 Linien statt 3 Reporting-Segmente)
-  const summe = (l: SecSegmentEintrag[]) => l.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
-  let gewaehlt = b
-  if (a.length > b.length || (a.length >= 2 && b.length >= 2 && summe(a) > summe(b) * 1.05)) {
-    gewaehlt = a
-  } else if (!gewaehlt.length && a.length) {
-    gewaehlt = a
-  }
-  if (histLast.length > gewaehlt.length) {
-    gewaehlt = histLast
-  }
-
-  // Margen/Operating Income aus segmenteProdukt oder letztem Historien-Jahr bei Namensgleichheit übernehmen
-  const margePool = [...b, ...histLast]
-  return gewaehlt.map((e) => {
-    if (e.margePct != null || e.operatingIncomeMio != null) return e
-    const match = margePool.find((m) => m.name.trim().toLowerCase() === e.name.trim().toLowerCase())
-    return match ? { ...e, operatingMarginPct: undefined, margePct: match.margePct, operatingIncomeMio: match.operatingIncomeMio } : e
-  })
-}
-
-/** Extrahiert Produkt- UND Geografie-Segmente gleichzeitig (fällt auf Geo zurück, falls Produkt fehlt). */
-function beideSegmenteAus(paket: FundamentaldatenPaket): { produkt: LongformSegmente | null; geo: LongformSegmente | null } {
+/** Extrahiert Produkt- UND Geografie-Segmente gleichzeitig mit strenger Umsatz-Abstimmung. */
+function beideSegmenteAus(paket: FundamentaldatenPaket): {
+  produkt: LongformSegmente | null
+  geo: LongformSegmente | null
+  warnungen: string[]
+} {
   const st = paket.erweitert?.secStruktur
   const hist = paket.erweitert?.secSegmentHistorie
-  if (!st && !hist) return { produkt: null, geo: null }
+  if (!st && !hist) return { produkt: null, geo: null, warnungen: [] }
 
-  const prodRoh = waehleReichereProduktListe(st?.segmente, st?.segmenteProdukt, hist?.produkt ?? null)
-  const geoRoh =
-    st?.segmenteGeo?.length
-      ? st.segmenteGeo
-      : (hist?.geo?.jahre?.[hist.geo.jahre.length - 1]?.segmente ?? [])
+  const totalUmsatzMio = umsatzAusPaketMio(paket)
+  const pJahre = hist?.produkt?.jahre ?? []
+  const gJahre = hist?.geo?.jahre ?? []
+  const pLast = pJahre[pJahre.length - 1]
+  const pPrev = pJahre.length >= 2 ? pJahre[pJahre.length - 2] : undefined
+  const gLast = gJahre[gJahre.length - 1]
+  const gPrev = gJahre.length >= 2 ? gJahre[gJahre.length - 2] : undefined
 
-  const jahr = st?.berichtJahr ?? hist?.produkt?.jahre?.[hist.produkt.jahre.length - 1]?.jahr ?? null
-  const geoJahr = st?.berichtJahr ?? hist?.geo?.jahre?.[hist.geo.jahre.length - 1]?.jahr ?? null
-  const produkt = normSegmentListe('produkt', jahr, prodRoh, hist?.produkt ?? null)
-  const geo = normSegmentListe('geo', geoJahr, geoRoh, hist?.geo ?? null)
-  return { produkt: produkt ?? geo, geo }
+  const prodRes = waehleVerifizierteSegmente({
+    kandidaten: [
+      { quelle: 'secStruktur.segmente', liste: st?.segmente, vorjahr: pPrev?.segmente },
+      { quelle: 'secStruktur.segmenteProdukt', liste: st?.segmenteProdukt, vorjahr: pPrev?.segmente },
+      { quelle: 'secSegmentHistorie.produkt', liste: pLast?.segmente, vorjahr: pPrev?.segmente },
+    ],
+    totalUmsatzMio,
+    art: 'produkt',
+  })
+
+  const geoRes = waehleVerifizierteSegmente({
+    kandidaten: [
+      { quelle: 'secStruktur.segmenteGeo', liste: st?.segmenteGeo, vorjahr: gPrev?.segmente },
+      { quelle: 'secSegmentHistorie.geo', liste: gLast?.segmente, vorjahr: gPrev?.segmente },
+    ],
+    totalUmsatzMio,
+    art: 'geo',
+  })
+
+  const jahr = st?.berichtJahr ?? pLast?.jahr ?? null
+  const geoJahr = st?.berichtJahr ?? gLast?.jahr ?? null
+
+  const zuLongform = (art: 'produkt' | 'geo', j: number | null, res: ReturnType<typeof waehleVerifizierteSegmente>): LongformSegmente | null =>
+    res.eintraege.length >= 2
+      ? {
+          art,
+          jahr: j,
+          eintraege: res.eintraege.map((e) => ({
+            name: e.name,
+            anteilPct: e.sharePct,
+            margePct: e.operatingMarginPct,
+            wachstumPct: e.growthPct,
+          })),
+        }
+      : null
+
+  const produkt = zuLongform('produkt', jahr, prodRes)
+  const geo = zuLongform('geo', geoJahr, geoRes)
+  return {
+    produkt,
+    geo,
+    warnungen: [...prodRes.warnungen, ...geoRes.warnungen],
+  }
 }
 
 /** Kompakte Textform fürs KI-Prompt: nur Kennung, Bezeichnung, erlaubter Text. */

@@ -5,6 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
+import {
+  bereinigeSegmentLabel,
+  istUngueltigerSegmentName,
+  pruefeDatenQualitaetV2,
+  waehleVerifizierteSegmente,
+} from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
@@ -128,6 +134,80 @@ test('Ticker-Kandidaten matchen EU-, ADR- und Share-Class-Ticker sauber in Supab
   assert.deepEqual(tickerKandidaten('HLMA.L'), ['HLMA.L', 'HLMA', 'HLMA-L'])
   assert.ok(tickerKandidaten('BRK-B').includes('BRK.B'))
   assert.ok(tickerKandidaten('BRK.B').includes('BRK-B'))
+})
+
+test('Segment-Bereinigung entfernt Fußnoten und blockiert Kosten-, RSU- und Header-Müll', () => {
+  assert.equal(bereinigeSegmentLabel('Google Cloud (e)(f)'), 'Google Cloud')
+  assert.equal(bereinigeSegmentLabel('Compute & Networking (1)*'), 'Compute & Networking')
+
+  assert.equal(istUngueltigerSegmentName('Dollars in millions'), true)
+  assert.equal(istUngueltigerSegmentName('Options, RSUs and PSUs'), true)
+  assert.equal(istUngueltigerSegmentName('For the year ended 2026'), true)
+  assert.equal(istUngueltigerSegmentName('Segment Earnings (Loss) from Operations'), true)
+  assert.equal(istUngueltigerSegmentName('Other costs of revenues'), true)
+  assert.equal(istUngueltigerSegmentName('Cost of subscription and support'), true)
+  assert.equal(istUngueltigerSegmentName('Assets employed'), true)
+
+  assert.equal(istUngueltigerSegmentName('Google Cloud'), false)
+  assert.equal(istUngueltigerSegmentName('YouTube ads'), false)
+  assert.equal(istUngueltigerSegmentName('DRAM'), false)
+})
+
+test('Segment-Auswahl verwirft Doppelzählung (>118%) sowie Geos als Produkt und wählt granulare 100%-Listen', () => {
+  const dirtyDouble = [
+    { name: 'Systems', umsatzMio: 21700 },
+    { name: 'Service and field option', umsatzMio: 6500 },
+    { name: 'EUV', umsatzMio: 18000 },
+    { name: 'ArFi', umsatzMio: 10200 },
+  ]
+  const cleanProd = [
+    { name: 'Google Search & other (1)', umsatzMio: 198000 },
+    { name: 'YouTube ads', umsatzMio: 36100 },
+    { name: 'Google Network', umsatzMio: 30400 },
+    { name: 'Google subscriptions, platforms & devices', umsatzMio: 40300 },
+    { name: 'Google Cloud', umsatzMio: 43200 },
+    { name: 'Other Bets', umsatzMio: 1600 },
+  ]
+  const geoOnly = [
+    { name: 'United States', umsatzMio: 168000 },
+    { name: 'EMEA', umsatzMio: 102000 },
+    { name: 'APAC', umsatzMio: 58000 },
+    { name: 'Other Americas', umsatzMio: 21600 },
+  ]
+
+  const rejectedGeoAsProd = waehleVerifizierteSegmente({
+    kandidaten: [{ quelle: 'geo-falsch', liste: geoOnly }],
+    totalUmsatzMio: 349600,
+    art: 'produkt',
+  })
+  assert.equal(rejectedGeoAsProd.eintraege.length, 0)
+
+  const selected = waehleVerifizierteSegmente({
+    kandidaten: [
+      { quelle: 'doppelt', liste: dirtyDouble },
+      { quelle: 'sauber', liste: cleanProd },
+    ],
+    totalUmsatzMio: 349600,
+    art: 'produkt',
+  })
+  assert.equal(selected.status, 'verified')
+  assert.equal(selected.eintraege.length, 6)
+  assert.equal(selected.eintraege[0]?.name, 'Google Search & other')
+  const sum = selected.eintraege.reduce((s, e) => s + e.sharePct, 0)
+  assert.ok(sum >= 99.5 && sum <= 100.5, `Unerwartete Summe: ${sum}`)
+})
+
+test('Datenqualitäts-Gate erkennt inkonsistente Fair-Value-Spannen und besteht saubere Demo-Daten', () => {
+  const cleanDq = pruefeDatenQualitaetV2(DEFAULT_VIDEO_PLAN.data)
+  assert.equal(cleanDq.status, 'pass', JSON.stringify(cleanDq.checks))
+
+  const broken = structuredClone(DEFAULT_VIDEO_PLAN.data)
+  broken.chapter7.actionZone.currentPrice = 100
+  broken.chapter7.actionZone.targetZoneLow = 500
+  broken.chapter7.actionZone.targetZoneHigh = 650
+  const badDq = pruefeDatenQualitaetV2(broken)
+  assert.equal(badDq.status, 'block')
+  assert.ok(badDq.checks.some((c) => !c.ok && c.severity === 'error'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

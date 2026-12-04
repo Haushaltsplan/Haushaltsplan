@@ -27,6 +27,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { ladeAutoAppExportFuerTicker, reichereFundamentalsMitAppDatenAn } from '@/lib/youtube/longform-v2/app-data-bridge'
+import { pruefeDatenQualitaetV2 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { vertoneVideoPlanMitCache } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
@@ -51,6 +52,7 @@ type CliOpts = {
   skipFetch: boolean
   skipUpload: boolean
   forceTts: boolean
+  allowWarnings: boolean
   privacy: 'private' | 'unlisted' | 'public'
 }
 
@@ -62,6 +64,7 @@ function parseArgs(argv: string[]): CliOpts {
   let skipFetch = false
   let skipUpload = false
   let forceTts = false
+  let allowWarnings = false
   let privacy: 'private' | 'unlisted' | 'public' = 'private'
 
   for (const arg of argv) {
@@ -70,6 +73,7 @@ function parseArgs(argv: string[]): CliOpts {
     else if (arg === '--skip-fetch') skipFetch = true
     else if (arg === '--skip-upload') skipUpload = true
     else if (arg === '--force-tts') forceTts = true
+    else if (arg === '--allow-warnings' || arg === '--force') allowWarnings = true
     else if (arg.startsWith('--app-export=')) {
       appExportPath = arg.slice('--app-export='.length).trim() || null
     } else if (arg.startsWith('--owned=')) {
@@ -87,7 +91,7 @@ function parseArgs(argv: string[]): CliOpts {
   if (!ticker) {
     throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto] [--app-export=pfad.json] [--owned=true|false] [--skip-fetch] [--skip-upload]')
   }
-  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, privacy }
+  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, allowWarnings, privacy }
 }
 
 function runCommandAsync(cmd: string, args: string[]): Promise<void> {
@@ -324,9 +328,18 @@ async function main() {
       appExportPath: effectiveAppExport,
     })
     await fs.writeFile(fundamentalsPath, JSON.stringify(fundamentals, null, 2), 'utf8')
+    const dq = pruefeDatenQualitaetV2(fundamentals)
     process.stdout.write(
       `      -> Daten angereichert (${fundamentals.currency}): ${fundamentals.chapter2.segments.length} Segmente, ${fundamentals.chapter2.geographies.length} Regionen, ${fundamentals.enrichment?.earningsCallHighlights.length ?? 0} Earnings-Calls, ${fundamentals.enrichment?.secRiskHighlights.length ?? 0} SEC-Summaries, ${fundamentals.enrichment?.peers.length ?? 0} Peers\n`,
     )
+    process.stdout.write(`      -> DATA QUALITY GATE: ${dq.status.toUpperCase()} (${dq.score}%)\n`)
+    for (const c of dq.checks) {
+      const icon = c.severity === 'error' ? '[FAIL]' : c.ok ? '[OK]  ' : '[WARN]'
+      process.stdout.write(`         ${icon} ${c.label.padEnd(28)} ${c.detail}\n`)
+    }
+    if (dq.status === 'block' && opts.mode === 'auto' && !opts.allowWarnings) {
+      throw new Error(`Data Quality Gate BLOCK für ${opts.ticker}. Prüfe fundamentals.json oder starte mit --draft bzw. --allow-warnings.`)
+    }
 
     // Depot-Position & Firmenlogo automatisch auflösen (für jede beliebige Aktie)
     const [owned, logoUrl] = await Promise.all([

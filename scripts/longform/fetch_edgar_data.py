@@ -1090,7 +1090,21 @@ def compute_historical_multiples(
     yf_ev = clean_float(info.get("enterpriseValue"))
     # Guard against corrupt Yahoo Finance ADR enterpriseValue (e.g. ASML $29T glitch)
     cur_ev = calc_ev if (calc_ev and calc_ev > 0 and (yf_ev is None or abs(yf_ev - calc_ev) / calc_ev > 0.25)) else (yf_ev or calc_ev)
-    cur_fwd_pe = clean_float(info.get("forwardPE"), 1) or clean_float(info.get("trailingPE"), 1)
+    cur_trailing_pe = clean_float(info.get("trailingPE"), 1)
+    if cur_trailing_pe is None and cur_mcap and cur_mcap > 0:
+        latest_ni_calc = clean_float(clean_df["net_income"].dropna().iloc[-1]) if ("net_income" in clean_df and clean_df["net_income"].notna().any()) else None
+        if latest_ni_calc and latest_ni_calc > 0:
+            pe_calc = round(cur_mcap / latest_ni_calc, 1)
+            if 2.0 <= pe_calc <= 150.0:
+                cur_trailing_pe = pe_calc
+
+    cur_fwd_pe = clean_float(info.get("forwardPE"), 1)
+    # Guard against missing or glitchy forwardPE (e.g. >150 or >2.4x/<0.35x trailingPE)
+    if cur_fwd_pe is None or cur_fwd_pe <= 0 or cur_fwd_pe > 150.0:
+        cur_fwd_pe = cur_trailing_pe
+    elif cur_trailing_pe and cur_trailing_pe > 0:
+        if cur_fwd_pe < cur_trailing_pe * 0.35 or cur_fwd_pe > cur_trailing_pe * 2.4:
+            cur_fwd_pe = cur_trailing_pe
     cur_ev_ebitda = clean_float(info.get("enterpriseToEbitda"), 1)
     cur_ev_sales = clean_float(info.get("enterpriseToRevenue"), 2)
     cur_pb = clean_float(info.get("priceToBook"), 2)
@@ -1134,7 +1148,8 @@ def compute_historical_multiples(
         higher_is_cheaper: bool = False,
     ) -> dict[str, Any]:
         vals = [p["value"] for p in pts]
-        avg = round(float(np.mean(vals)), 2 if unit == "pct" else 1) if vals else None
+        # Outlier-resistant 10-year Median instead of raw mean (prevents single GAAP-dip years from inflating Fair Value)
+        avg = round(float(np.median(vals)), 2 if unit == "pct" else 1) if vals else None
         p25 = round(float(np.percentile(vals, 25)), 2 if unit == "pct" else 1) if len(vals) >= 3 else None
         p75 = round(float(np.percentile(vals, 75)), 2 if unit == "pct" else 1) if len(vals) >= 3 else None
         delta_pct = round(((current / avg) - 1.0) * 100.0, 1) if (current is not None and avg and avg != 0) else None
@@ -1335,30 +1350,55 @@ def compute_scorecard_and_action_zone(
         ],
     }
 
-    # --- 3. Concrete Action Zone based on historical multiple corridor ---
+    # --- 3. Concrete Action Zone based on multi-metric historical fair-value blend ---
     raw_px = clean_float(info.get("currentPrice")) or clean_float(info.get("regularMarketPrice")) or 100.0
     _, px_mult = normalize_currency(info.get("currency"))
     cur_price = round(raw_px * px_mult, 2)
     primary = valuation["metrics"][0]  # Forward P/E (or EV/Sales if unprofitable)
     cur_m = primary.get("current")
     avg_m = primary.get("tenYearAvg")
-    p25_m = primary.get("p25")
 
-    if cur_m and avg_m and cur_m > 0 and avg_m > 0:
-        # Target accumulation zone: between 25th percentile (or -20% vs avg) and -5% vs 10Y avg
-        t_low_m = round(min(p25_m or avg_m * 0.80, avg_m * 0.85), 1)
-        t_high_m = round(avg_m * 0.95, 1)
-        if t_low_m >= t_high_m:
-            t_low_m = round(avg_m * 0.80, 1)
-        fair_mid = round(cur_price * (avg_m / cur_m), 2)
-        zone_low = round(cur_price * (t_low_m / cur_m), 2)
-        zone_high = round(cur_price * (t_high_m / cur_m), 2)
+    # Compute implied fair-value multipliers across all 3 metrics (robust against single distorted multiple)
+    implied_ratios: list[float] = []
+    for m in valuation["metrics"]:
+        mc = clean_float(m.get("current"))
+        ma = clean_float(m.get("tenYearAvg"))
+        if mc is None or ma is None or mc <= 0 or ma <= 0:
+            continue
+        mid = m.get("id")
+        if m.get("higherIsCheaper"):
+            # FCF Yield: higher yield is cheaper -> fair ratio = cur_yield / avg_yield
+            ratio = mc / ma
+        else:
+            # Cap extreme historical bubble medians so they never produce absurd 5x buy zones
+            cap = 35.0 if mid == "forward_pe" else (25.0 if mid == "ev_ebitda" else ma)
+            eff_avg = min(ma, cap)
+            ratio = eff_avg / mc
+        if 0.35 <= ratio <= 2.5:
+            implied_ratios.append(ratio)
+
+    if implied_ratios:
+        blended_ratio = float(np.median(implied_ratios))
+        # Clamp institutional Fair Value within sensible corridor around current price
+        blended_ratio = max(0.55, min(1.55, blended_ratio))
+        fair_mid = round(cur_price * blended_ratio, 2)
+        zone_low = round(fair_mid * 0.80, 2)
+        zone_high = round(fair_mid * 0.94, 2)
+        if cur_m and cur_m > 0:
+            t_low_m = round(cur_m * (zone_low / cur_price), 1)
+            t_high_m = round(cur_m * (zone_high / cur_price), 1)
+        else:
+            t_low_m = avg_m
+            t_high_m = avg_m
     else:
         t_low_m = cur_m
         t_high_m = cur_m
         fair_mid = cur_price
         zone_low = round(cur_price * 0.82, 2)
         zone_high = round(cur_price * 0.94, 2)
+
+    if zone_low >= zone_high:
+        zone_low = round(zone_high * 0.85, 2)
 
     # Verdict logic: do not penalize high-quality non-dividend compounders (e.g. AMZN, NOW, BRK-B) with automatic PASS
     is_low_quality = (

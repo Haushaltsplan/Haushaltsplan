@@ -213,6 +213,12 @@ export type LongformFaktenblatt = {
   hookKarten?: LongformHookKarte[]
   /** Market cap, WKN, ISIN — dieselbe Zeile auf jedem Einstiegsfoto. */
   hookBasis?: LongformHookBasis
+  /** Deterministische Datenqualitäts-Prüfung (optional für ältere Projekte). */
+  datenQualitaet?: {
+    status: 'pass' | 'warn' | 'block'
+    score: number
+    checks: { id: string; label: string; ok: boolean; severity: 'ok' | 'warn' | 'error'; detail: string }[]
+  }
 }
 
 export type LongformHookKarte = { wert: string; label: string; quelle: string }
