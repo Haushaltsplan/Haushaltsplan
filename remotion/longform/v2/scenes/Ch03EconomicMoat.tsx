@@ -6,6 +6,7 @@
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
+import { moatUrteilAusScore } from '../../../../lib/youtube/longform/longform-sync'
 import type { MoatPillarId, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
   LONG_DISPLAY,
@@ -93,7 +94,8 @@ export function Ch03EconomicMoat({
   })
 
   const polyStr = radarPoints.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ')
-  const verdictColor = d.verdict === 'Wide' ? LONG_GRUEN : d.verdict === 'Narrow' ? accent : LONG_ROT
+  const verdictLabel = moatUrteilAusScore(d.averageScore)
+  const verdictColor = d.averageScore >= 7 ? LONG_GRUEN : d.averageScore >= 5 ? accent : LONG_ROT
   const verdictSpring = spring({
     frame: Math.max(0, frame - (beats.find((b) => b.focusTarget === 'verdict')?.localFrom ?? durationInFrames - 90)),
     fps,
@@ -124,7 +126,7 @@ export function Ch03EconomicMoat({
         >
           <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: LONG_MUTED }}>MOAT VERDICT</div>
           <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: verdictColor, marginTop: 2 }}>
-            {d.verdict.toUpperCase()} MOAT · {d.averageScore.toFixed(1)}/10
+            {verdictLabel} · {d.averageScore.toFixed(1)}/10
           </div>
         </div>
       </div>

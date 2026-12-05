@@ -59,7 +59,7 @@ const VORLAUF = 3
 const LUECKE = 0
 /** Kapitelkarte 1,5 Sekunden, mit Ein- und Ausblendung und Standzeit dazwischen. */
 const BUMPER = 45
-export const LONG_ABSPANN = 75
+export const LONG_ABSPANN = 15
 export const LONG_ABO_DAUER = 150
 
 export function familieVon(s: LongSatzProps): LongFamilie {
@@ -149,9 +149,12 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
     const naechster = p.saetze[index + 1]
     f += dauer + (naechster && naechster.abschnittId === s.abschnittId ? 0 : LUECKE)
   })
-  if (abschnitte.length) abschnitte[abschnitte.length - 1]!.bis = f
+  const letzterSatz = saetze[saetze.length - 1]
+  const letztesWortEnde = letzterSatz?.woerter.length ? Math.max(...letzterSatz.woerter.map((w) => w.bis)) : null
+  const sprachEnde = letztesWortEnde != null ? Math.min(f, letztesWortEnde) : f
+  if (abschnitte.length) abschnitte[abschnitte.length - 1]!.bis = sprachEnde
   const disclosure = null
-  const durationInFrames = Math.max(LONG_FPS * 3, f + LONG_ABSPANN)
+  const durationInFrames = Math.max(LONG_FPS * 3, sprachEnde + LONG_ABSPANN)
 
   const bloecke: LongBlock[] = []
   for (const z of saetze) {
@@ -163,7 +166,6 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
       fam === 'moat' &&
       vorher != null &&
       (vorher.visual.szene !== s.visual.szene ||
-        s.visual.szene === 'moat_finanzen' ||
         (s.visual.szene === 'moat_pfeiler' && (vorher.visual.fokus ?? '') !== (s.visual.fokus ?? '')))
     const gleich =
       letzter &&

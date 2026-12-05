@@ -5,10 +5,13 @@ import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
 import {
   aktiverMonotonerGeoIndex,
   aktiverMonotonerSegmentIndex,
+  berechnePfeilerBulletTimings,
   bereinigeAktienklassenImText,
   bereinigeFirmenname,
+  ermittleMoatFinanzKarten,
   findeGeoStartFrame,
   findeSegmentStartFrame,
+  moatUrteilAusScore,
   type SyncSatzEingabe,
 } from '../../lib/youtube/longform/longform-sync'
 import { aktiverSatz, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
@@ -48,12 +51,18 @@ function ganzeSaetze(text: string): string[] {
   return saetze
 }
 
-function stichpunkte(begruendung: string, risiko: string): string[] {
+function stichpunkte(begruendung: string, risiko: string): { punkte: string[]; anzahlGrund: number; anzahlRisiko: number } {
   const grund = englischOderLeer(begruendung)
   const risikoText = englischOderLeer(risiko)
-  const ausGrund = grund ? ganzeSaetze(grund) : []
-  const ausRisiko = risikoText ? ganzeSaetze(risikoText) : []
-  return [...ausGrund, ...ausRisiko].slice(0, 3)
+  const ausGrund = grund ? ganzeSaetze(grund).slice(0, 2) : []
+  const ausRisiko = risikoText ? ganzeSaetze(risikoText).slice(0, Math.max(1, 3 - ausGrund.length)) : []
+  const punkte = [...ausGrund, ...ausRisiko].slice(0, 3)
+  const anzahlGrund = Math.min(ausGrund.length, punkte.length)
+  return {
+    punkte,
+    anzahlGrund,
+    anzahlRisiko: Math.max(0, punkte.length - anzahlGrund),
+  }
 }
 
 function istKuerzel(name: string): boolean {
@@ -79,7 +88,7 @@ function glossAusSkript(sp: SzeneProps, name: string): string | null {
 
 function farbeFuerScore(score: number, akzent: string): string {
   if (score >= 7) return LONG_GRUEN
-  if (score <= 4) return LONG_ROT
+  if (score < 5) return LONG_ROT
   return akzent
 }
 
@@ -530,11 +539,25 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   if (nur) {
     const farbe = farbeFuerScore(nur.score, akzent)
     const f = ein(frame, 6, 18)
-    const punkte = stichpunkte(nur.begruendung, nur.risiko)
-    const zSatz = sp.t.saetze[idxSatz]
-    const relSatz = zSatz ? Math.max(0, frame - (zSatz.from - sp.block.from)) : frame
-    const satzDauer = Math.max(45, zSatz?.dauer ?? 120)
-    const aktivPunkt = punkte.length > 1 ? Math.min(punkte.length - 1, Math.floor((relSatz / satzDauer) * punkte.length)) : 0
+    const { punkte, anzahlGrund, anzahlRisiko } = stichpunkte(nur.begruendung, nur.risiko)
+    const laufFromAbs = sp.block.from + lauf.from
+    const laufBisAbs = sp.block.from + lauf.bis
+    const bulletStarts = berechnePfeilerBulletTimings({
+      anzahlGrund,
+      anzahlRisiko,
+      saetze: lauf.saetze.map((si) => ({
+        from: sp.t.saetze[si]!.from,
+        bis: sp.t.saetze[si]!.from + sp.t.saetze[si]!.dauer,
+        text: sp.p.saetze[si]!.text,
+        woerter: sp.t.saetze[si]!.woerter,
+      })),
+      laufFrom: laufFromAbs,
+      laufBis: laufBisAbs,
+    })
+    let aktivPunkt = 0
+    for (let pk = 0; pk < bulletStarts.length; pk++) {
+      if (frame >= bulletStarts[pk]!) aktivPunkt = pk
+    }
     return (
       <AbsoluteFill style={{ padding: '92px 96px 68px', justifyContent: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 56 }}>
@@ -575,21 +598,31 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             {punkte.length ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 28 }}>
                 {punkte.map((zeile, pk) => {
-                  const startP = Math.round((pk / Math.max(1, punkte.length)) * satzDauer * 0.62)
-                  const reveal = ein(relSatz, startP, 12)
+                  const startP = bulletStarts[pk] ?? pk * 30
+                  const reveal = ein(frame, startP, 12)
                   const isCur = pk === aktivPunkt
+                  const isRisiko = pk >= anzahlGrund
                   return (
                     <div
-                      key={zeile}
+                      key={`${nur.id}-${pk}`}
                       style={{
                         display: 'flex',
                         gap: 14,
                         alignItems: 'flex-start',
-                        opacity: reveal * (punkte.length > 1 && !isCur && relSatz > 20 ? 0.5 : 1),
+                        opacity: reveal * (punkte.length > 1 && !isCur && frame > startP + 12 ? 0.68 : 1),
                         transform: `translateY(${(1 - reveal) * 12}px)`,
                       }}
                     >
-                      <div style={{ width: 8, height: 8, borderRadius: 4, background: farbe, marginTop: 12, flexShrink: 0 }} />
+                      <div
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 4,
+                          background: isRisiko && nur.score <= 8 ? akzent : farbe,
+                          marginTop: 12,
+                          flexShrink: 0,
+                        }}
+                      />
                       <div style={{ fontFamily: LONG_SANS, fontSize: 25, lineHeight: 1.35, color: LONG_TEXT }}>{zeile}</div>
                     </div>
                   )
@@ -603,7 +636,7 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   }
 
   const hatFokus = effectiveFokus != null && m.pfeiler.some((x) => x.id === effectiveFokus)
-  const urteilClean = englischOderLeer(m.urteil)?.toUpperCase() || (m.score >= 7 ? 'WIDE MOAT' : m.score >= 5 ? 'NARROW MOAT' : 'WEAK MOAT')
+  const urteilClean = moatUrteilAusScore(m.score)
   return (
     <AbsoluteFill style={{ padding: '92px 96px 68px', justifyContent: 'center' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 56 }}>
@@ -681,7 +714,7 @@ function Scorecard({ sp }: { sp: SzeneProps }) {
   if (!m?.pfeiler.length) return null
   const akzent = sp.p.varianten.akzent
   const radarProg = feder(frame, fps, 4)
-  const urteil = englischOderLeer(m.urteil)?.toUpperCase() || (m.score >= 7 ? 'WIDE MOAT' : m.score >= 5 ? 'NARROW MOAT' : 'WEAK MOAT')
+  const urteil = moatUrteilAusScore(m.score)
   const badgeColor = farbeFuerScore(m.score, akzent)
 
   return (
@@ -735,43 +768,110 @@ function Scorecard({ sp }: { sp: SzeneProps }) {
 }
 
 function Finanzen({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
-  const local = useCurrentFrame()
-  const { fps } = useVideoConfig()
-  const frame = local + lauf.from
-  const i = aktiverSatz(sp, frame)
-  const satz = sp.p.saetze[i]!
-  const id = satz.faktIds.find((x) => x.startsWith('km.'))
-  const fakt = id ? sp.p.fakten[id] : null
-  const z = sp.t.saetze[i]!
-  const start = z.from - sp.block.from
-  const fort = feder(frame, fps, start)
-  const bisher = lauf.saetze
-    .filter((k) => sp.t.saetze[k]!.from - sp.block.from <= frame)
-    .flatMap((k) => {
-      const fid = sp.p.saetze[k]!.faktIds.find((x) => x.startsWith('km.'))
-      const f = fid ? sp.p.fakten[fid] : null
-      return fid && f && fid !== id ? [{ id: fid, ...f }] : []
-    })
-  if (!fakt) return null
-  const anzeige = dollarImText(fakt.text, fakt.wert)
-  const schrift = anzeige.length > 16 ? 88 : anzeige.length > 10 ? 120 : 168
+  const frame = useCurrentFrame()
+  const frameAbs = sp.block.from + lauf.from + frame
+  const akzent = sp.p.varianten.akzent
+
+  const alleFinanzIndices = sp.p.saetze
+    .map((s, si) => ({ s, si }))
+    .filter(
+      ({ s }) =>
+        s.abschnittId === sp.block.abschnittId &&
+        (s.visual.szene === 'moat_finanzen' || s.faktIds.some((id) => id.startsWith('km.'))),
+    )
+    .map(({ si }) => si)
+
+  const syncSaetze: SyncSatzEingabe[] = (alleFinanzIndices.length ? alleFinanzIndices : lauf.saetze).map((si) => {
+    const s = sp.p.saetze[si]!
+    const z = sp.t.saetze[si]!
+    return {
+      index: si,
+      text: s.text,
+      faktIds: s.faktIds,
+      fokus: s.visual.fokus ?? null,
+      from: z.from,
+      bis: z.from + z.dauer,
+      woerter: z.woerter,
+    }
+  })
+
+  const { karten, aktivIdx } = ermittleMoatFinanzKarten({
+    saetze: syncSaetze,
+    fakten: sp.p.fakten,
+    frameAbs,
+  })
+  if (!karten.length) return null
+
+  const cols = karten.length <= 2 ? karten.length : karten.length === 4 ? 2 : 3
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-      <div style={{ width: 1400, textAlign: 'center' }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 4, color: LONG_MUTED }}>{fakt.label.toUpperCase()}</div>
-        <div style={{ marginTop: 18, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: schrift, lineHeight: 0.9, color: LONG_TEXT, fontVariantNumeric: 'tabular-nums' }}>
-          {zaehleText(anzeige, fort)}
+    <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'center' }}>
+      <div style={{ marginBottom: 42, opacity: ein(frame, 0, 14) }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>FINANCIAL MOAT EVIDENCE</div>
+        <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
+          The Numbers Behind the Moat
         </div>
-        {bisher.length ? (
-          <div style={{ marginTop: 64, display: 'flex', justifyContent: 'center', gap: 48, flexWrap: 'wrap' }}>
-            {bisher.map((f) => (
-              <div key={f.id} style={{ minWidth: 180 }}>
-                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>{f.label.toUpperCase()}</div>
-                <div style={{ marginTop: 8, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 36, color: LONG_TEXT }}>{dollarImText(f.text, f.wert)}</div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 28, alignItems: 'stretch' }}>
+        {karten.map((k, idx) => {
+          const isAct = aktivIdx === idx
+          const alreadySeen = frameAbs >= k.startFrame
+          const countProg = alreadySeen ? ein(frameAbs, k.startFrame, 12) : 1
+          const cardIn = ein(frame, idx * 4, 14)
+          const col = idx === 1 ? '#6FD39A' : idx === 2 ? '#7FB3FF' : akzent
+          const barPct = k.wert != null && k.text.includes('%') ? Math.max(0, Math.min(100, Math.abs(k.wert))) : null
+
+          return (
+            <div
+              key={k.id}
+              style={{
+                background: LONG_PANEL,
+                borderRadius: 26,
+                padding: '38px 36px',
+                border: `2px solid ${isAct ? col : 'rgba(243,241,236,0.10)'}`,
+                boxShadow: isAct ? `0 24px 64px ${mitAlpha(col, 0.18)}` : 'none',
+                opacity: cardIn * (isAct ? 1 : alreadySeen ? 0.62 : 0.38),
+                transform: `translateY(${(1 - cardIn) * 20}px) scale(${isAct ? 1.03 : 0.99})`,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                minHeight: 270,
+              }}
+            >
+              <div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: isAct ? col : LONG_MUTED }}>
+                  {k.label.toUpperCase()}
+                </div>
+                <div
+                  style={{
+                    marginTop: 22,
+                    fontFamily: LONG_DISPLAY,
+                    fontWeight: 900,
+                    fontSize: k.text.length > 9 ? 64 : 84,
+                    lineHeight: 0.95,
+                    color: isAct ? col : LONG_TEXT,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {alreadySeen ? zaehleText(k.text, countProg) : k.text}
+                </div>
               </div>
-            ))}
-          </div>
-        ) : null}
+
+              {barPct != null ? (
+                <div style={{ marginTop: 28, height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.08)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${barPct * (alreadySeen ? countProg : 1)}%`,
+                      height: '100%',
+                      borderRadius: 5,
+                      background: isAct ? col : 'rgba(243,241,236,0.28)',
+                    }}
+                  />
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
       </div>
     </AbsoluteFill>
   )
@@ -1287,10 +1387,17 @@ export function LongMoat(sp: SzeneProps) {
   if (!lauf) return null
   const idx = aktiverSatz(sp, frame)
   const satz = sp.p.saetze[idx]
-  const zahl = satz?.faktIds.some((id) => id.startsWith('km.')) === true
+  const zahl = satz?.faktIds.some((id) => id.startsWith('km.')) === true || lauf.szene === 'moat_finanzen'
   const szene = zahl ? 'moat_finanzen' : lauf.szene
-  const satzFrom = sp.t.saetze[idx] ? sp.t.saetze[idx].from - sp.block.from : lauf.from
-  const gezeigt: SatzLauf = szene === lauf.szene ? lauf : { szene, from: satzFrom, bis: lauf.bis, saetze: [idx] }
+  let gezeigt: SatzLauf = lauf
+  if (szene === 'moat_finanzen' && lauf.szene !== 'moat_finanzen') {
+    const finSaetze = lauf.saetze.filter(
+      (si) => sp.p.saetze[si]?.visual.szene === 'moat_finanzen' || sp.p.saetze[si]?.faktIds.some((id) => id.startsWith('km.')),
+    )
+    const ersteFin = finSaetze[0] ?? idx
+    const from = sp.t.saetze[ersteFin] ? sp.t.saetze[ersteFin].from - sp.block.from : lauf.from
+    gezeigt = { szene: 'moat_finanzen', from, bis: lauf.bis, saetze: finSaetze.length ? finSaetze : [idx] }
+  }
   return (
     <Sequence from={gezeigt.from} layout="none" durationInFrames={Math.max(1, gezeigt.bis - gezeigt.from)}>
       {szene === 'moat_pfeiler' ? (

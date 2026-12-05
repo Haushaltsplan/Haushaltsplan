@@ -38,7 +38,7 @@ export type HighEndTimeline = {
 }
 
 const GAP_FRAMES = Math.round((CHAPTER_GAP_MS / 1000) * HIGHEND_FPS)
-const OUTRO_TAIL_FRAMES = 45
+const OUTRO_TAIL_FRAMES = 15
 const BANNER_TARGET_SEC = 390 // 06:30
 const BANNER_DURATION_FRAMES = 150 // 5 Sekunden
 

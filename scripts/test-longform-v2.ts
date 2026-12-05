@@ -21,13 +21,16 @@ import {
   aktiverMonotonerSegmentIndex,
   aktiverSegmentIndexAusWoertern,
   berechneMusikDuckingVolumen,
+  berechnePfeilerBulletTimings,
   bereinigeAktienklassenImText,
   bereinigeDoppelteArtikel,
   bereinigeFirmenname,
   ermittleChart10kHud,
+  ermittleMoatFinanzKarten,
   findeDrawdownIndizes,
   findeGeoStartFrame,
   findeSegmentStartFrame,
+  moatUrteilAusScore,
   planeMusikSegmente,
 } from '@/lib/youtube/longform/longform-sync'
 import { feder } from '@/remotion/longform/long-motion'
@@ -830,6 +833,92 @@ test('Bugfix Kap.1: Drawdown-Minimum, kein -40.8%-Hänger, Outperformance +$36,0
   assert.equal(openLoopHud?.item.suffix, '?')
   assert.equal(openLoopHud?.item.istFrage, true)
   assert.equal(openLoopHud?.item.ton, 'akzent')
+})
+
+test('Bugfix Kap.3: 3-Karten Financial Moat Evidence, flackerfreie Bullets, Moat-Verdict >=7.0 & <=0.5s Ende', () => {
+  // 1) Alle 3 Financial Moat Kennzahlen (Gross Margin, ROIC, Return on New Capital) — auch wenn km.roic nicht in faktIds stand
+  const finSaetze = [
+    {
+      index: 0,
+      text: 'This durability shows up in a 59.7 percent gross margin and 24.8 percent return on capital.',
+      faktIds: ['km.bruttomarge'],
+      fokus: null,
+      from: 100,
+      bis: 260,
+      woerter: [
+        { text: 'gross', from: 140, bis: 150 },
+        { text: 'margin', from: 150, bis: 165 },
+        { text: 'and', from: 170, bis: 175 },
+        { text: '24', from: 185, bis: 192 },
+        { text: 'point', from: 192, bis: 198 },
+        { text: '8', from: 198, bis: 205 },
+        { text: 'return', from: 210, bis: 222 },
+      ],
+    },
+    {
+      index: 1,
+      text: 'Even better, return on new capital sits at 41.7 percent.',
+      faktIds: ['km.incrementalRoic'],
+      fokus: null,
+      from: 260,
+      bis: 380,
+      woerter: [
+        { text: 'return', from: 280, bis: 292 },
+        { text: 'new', from: 300, bis: 310 },
+        { text: 'capital', from: 310, bis: 325 },
+      ],
+    },
+  ]
+  const kmFakten = {
+    'km.bruttomarge': { label: 'Pricing power', text: '59.7%', wert: 59.7 },
+    'km.roic': { label: 'ROIC', text: '24.8%', wert: 24.8 },
+    'km.incrementalRoic': { label: 'Incremental ROIC', text: '41.7%', wert: 41.7 },
+  }
+  const f1 = ermittleMoatFinanzKarten({ saetze: finSaetze, fakten: kmFakten, frameAbs: 150 })
+  assert.equal(f1.karten.length, 3)
+  assert.deepEqual(
+    f1.karten.map((k) => k.label),
+    ['Gross Margin', 'ROIC', 'Return on New Capital'],
+  )
+  assert.equal(f1.aktivIdx, 0)
+  assert.equal(ermittleMoatFinanzKarten({ saetze: finSaetze, fakten: kmFakten, frameAbs: 200 }).aktivIdx, 1)
+  assert.equal(ermittleMoatFinanzKarten({ saetze: finSaetze, fakten: kmFakten, frameAbs: 315 }).aktivIdx, 2)
+
+  // 2) Flackerfreie Pillar-Bullets über 2 Sätze (Grund -> Risiko)
+  const bulletStarts = berechnePfeilerBulletTimings({
+    anzahlGrund: 1,
+    anzahlRisiko: 1,
+    saetze: [
+      { from: 100, bis: 280, text: 'Users rely on Search every single day.', woerter: [] },
+      { from: 280, bis: 460, text: 'However, antitrust remedies could restrict default placements.', woerter: [] },
+    ],
+    laufFrom: 100,
+    laufBis: 460,
+  })
+  assert.deepEqual(bulletStarts, [4, 180])
+
+  // 3) Einheitliche Moat-Verdict-Schwellen (>= 7.0 Wide, 5.0-6.9 Narrow, < 5.0 No Moat)
+  assert.equal(moatUrteilAusScore(7.0), 'WIDE MOAT')
+  assert.equal(moatUrteilAusScore(8.4), 'WIDE MOAT')
+  assert.equal(moatUrteilAusScore(6.9), 'NARROW MOAT')
+  assert.equal(moatUrteilAusScore(5.0), 'NARROW MOAT')
+  assert.equal(moatUrteilAusScore(4.9), 'NO MOAT')
+
+  // 4) Kapitel endet spätestens 0.5 Sekunden (15 Frames) nach dem letzten gesprochenen Wort (keine 3s Stille)
+  const trimmedProps = structuredClone(AKTIEN_ANALYSE_DEFAULT_PROPS)
+  trimmedProps.saetze = [
+    {
+      ...AKTIEN_ANALYSE_DEFAULT_PROPS.saetze[0]!,
+      id: 'trim-last',
+      abschnittId: 'burggraben',
+      audioUrl: '/audio/test.mp3',
+      dauerMs: 6000, // 3 Sekunden Stille am MP3-Ende!
+      woerter: [{ text: 'done.', startMs: 2500, endMs: 3000 }], // letztes Wort endet bei 3.0s (= Frame 90 relativ)
+    },
+  ]
+  const trimmedTl = berechneLongTimeline(trimmedProps)
+  const satzEndFrame = trimmedTl.saetze[0]!.woerter[0]!.bis
+  assert.equal(trimmedTl.durationInFrames, satzEndFrame + 15)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

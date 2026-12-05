@@ -1275,7 +1275,7 @@ def compute_scorecard_and_action_zone(
         pillars[3]["score"] = 8
 
     moat_avg = round(sum(p["score"] for p in pillars) / 4.0, 1)
-    moat_verdict = "Wide" if moat_avg >= 7.8 else ("Narrow" if moat_avg >= 5.8 else "None")
+    moat_verdict = "Wide" if moat_avg >= 7.0 else ("Narrow" if moat_avg >= 5.0 else "None")
     moat_data = {
         "pillars": pillars,
         "averageScore": moat_avg,

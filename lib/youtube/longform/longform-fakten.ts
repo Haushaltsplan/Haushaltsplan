@@ -10,7 +10,7 @@ import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import { pruefeDatenQualitaetFaktenblatt, waehleVerifizierteSegmente } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { monatJahr, moatTextEnglisch, multiple, pct, scorecardTextEnglisch, usd } from '@/lib/youtube/longform/longform-format'
 import { metrikenAusPaket } from '@/lib/youtube/moat-short-zahlen'
-import { pfeilerAufZielScore, urteilAusMoatScore } from '@/lib/youtube/moat-short-urteil'
+import { pfeilerAufZielScore } from '@/lib/youtube/moat-short-urteil'
 import { faktenAusReihen, reihenAusZeilen } from '@/lib/youtube/longform/longform-reihen'
 import {
   LONGFORM_INVEST_USD,
@@ -34,7 +34,7 @@ const PFEILER_LABEL: Record<string, string> = {
 const URTEIL_EN: Record<string, string> = {
   tief: 'wide moat',
   moderat: 'narrow moat',
-  schwach: 'weak moat',
+  schwach: 'no moat',
   unklar: 'unclear moat',
 }
 
@@ -204,7 +204,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
         : pfeiler.length
           ? gesamtScoreAusPfeilern(pfeiler.map((p) => p.score))
           : e.moatKi.score
-    const urteilKey = zielScore != null ? urteilAusMoatScore(score) : e.moatKi.urteil
+    const urteilKey = score >= 7 ? 'tief' : score >= 5 ? 'moderat' : 'schwach'
     moat = {
       pfeiler,
       score,

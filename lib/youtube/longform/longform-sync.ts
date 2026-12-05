@@ -1060,6 +1060,194 @@ export function planeMusikSegmente(opts: {
 }
 
 /**
+ * Einheitliche Moat-Urteil-Schwellenwerte (GEMINI.md & Scorecard):
+ * >= 7.0 -> WIDE MOAT, 5.0–6.9 -> NARROW MOAT, < 5.0 -> NO MOAT.
+ */
+export function moatUrteilAusScore(score: number): 'WIDE MOAT' | 'NARROW MOAT' | 'NO MOAT' {
+  if (score >= 7) return 'WIDE MOAT'
+  if (score >= 5) return 'NARROW MOAT'
+  return 'NO MOAT'
+}
+
+const RISK_BULLET_CUE_RE =
+  /\b(however|but|yet|although|though|despite|still|risk|limit\w*|challenge\w*|regulat\w*|competit\w*|threat|weak\w*|pressure|antitrust|ceiling|vulnerab\w*|erosion)\b/i
+
+/**
+ * Berechnet flackerfreie, einmalige Startframes (relativ zu `laufFrom`) für die Bullet-Points einer Moat-Säule.
+ * Bullet 1 startet am Beginn der Säule, Risiko-/Kontra-Bullets exakt beim Risiko-Satz bzw. Kontra-Wort
+ * und bleiben danach dauerhaft sichtbar ohne Zurücksetzen zwischen Sätzen.
+ */
+export function berechnePfeilerBulletTimings(opts: {
+  anzahlGrund: number
+  anzahlRisiko: number
+  saetze: { from: number; bis: number; text: string; woerter: WortZeit[] }[]
+  laufFrom: number
+  laufBis: number
+}): number[] {
+  const { anzahlGrund, anzahlRisiko, saetze, laufFrom, laufBis } = opts
+  const total = Math.max(0, anzahlGrund + anzahlRisiko)
+  if (total === 0) return []
+  const laufDauer = Math.max(45, laufBis - laufFrom)
+
+  let riskStart = Math.round(laufDauer * 0.52)
+  if (anzahlRisiko > 0 && saetze.length >= 2) {
+    let riskSatzIdx = -1
+    for (let k = 1; k < saetze.length; k++) {
+      if (RISK_BULLET_CUE_RE.test(saetze[k]!.text)) {
+        riskSatzIdx = k
+        break
+      }
+    }
+    if (riskSatzIdx < 0) riskSatzIdx = saetze.length - 1
+    riskStart = Math.max(18, saetze[riskSatzIdx]!.from - laufFrom)
+  } else if (anzahlRisiko > 0 && saetze.length === 1 && saetze[0]!.woerter.length > 0) {
+    const cueWort = saetze[0]!.woerter.find((w, idx) => idx >= 3 && RISK_BULLET_CUE_RE.test(w.text))
+    if (cueWort) {
+      riskStart = Math.max(18, cueWort.from - laufFrom)
+    }
+  }
+  riskStart = Math.min(Math.max(18, riskStart), Math.max(18, laufDauer - 20))
+
+  const out: number[] = []
+  const grundCap = Math.max(1, anzahlGrund)
+  for (let k = 0; k < anzahlGrund; k++) {
+    if (k === 0) {
+      out.push(4)
+    } else {
+      out.push(Math.round(4 + (k / grundCap) * Math.max(20, riskStart - 10)))
+    }
+  }
+  for (let r = 0; r < anzahlRisiko; r++) {
+    if (r === 0) {
+      out.push(riskStart)
+    } else {
+      const span = Math.max(20, Math.round(laufDauer * 0.85) - riskStart)
+      out.push(Math.round(riskStart + (r / Math.max(1, anzahlRisiko)) * span))
+    }
+  }
+  return out
+}
+
+export type MoatFinanzKarte = {
+  id: string
+  label: string
+  text: string
+  wert: number | null
+  startFrame: number
+}
+
+const KM_KURZLABEL: Record<string, { titel: string; cues: string[] }> = {
+  'km.bruttomarge': { titel: 'Gross Margin', cues: ['gross', 'margin', 'pricing'] },
+  'km.brutto_marge': { titel: 'Gross Margin', cues: ['gross', 'margin', 'pricing'] },
+  'km.roic': { titel: 'ROIC', cues: ['roic', 'return', 'capital'] },
+  'km.roic5y': { titel: '5Y ROIC', cues: ['roic', 'return', 'capital'] },
+  'km.incrementalRoic': { titel: 'Return on New Capital', cues: ['new', 'incremental', 'capital'] },
+  'km.ebit_marge': { titel: 'Operating Margin', cues: ['operating', 'ebit'] },
+  'km.netto_marge': { titel: 'Net Margin', cues: ['net', 'profit'] },
+  'km.fcfConversion': { titel: 'FCF Conversion', cues: ['conversion', 'free', 'cash'] },
+}
+
+/**
+ * Sammelt alle im Financial-Moat-Evidence-Block genannten Kennzahlen (z. B. Gross Margin, ROIC,
+ * Return on New Capital) in sprechrechter Reihenfolge für die 3-Karten-Ansicht.
+ */
+export function ermittleMoatFinanzKarten(opts: {
+  saetze: SyncSatzEingabe[]
+  fakten: Record<string, { label: string; text: string; wert: number | null }>
+  frameAbs: number
+}): { karten: MoatFinanzKarte[]; aktivIdx: number | null } {
+  const { saetze, fakten, frameAbs } = opts
+  if (!saetze.length) return { karten: [], aktivIdx: null }
+
+  const karten: MoatFinanzKarte[] = []
+  const gesehenIds = new Set<string>()
+  const gesehenTitel = new Set<string>()
+
+  const titelFuer = (id: string, fallback: string) => {
+    const mapped = KM_KURZLABEL[id]?.titel
+    if (mapped) return mapped
+    if (/pricing power/i.test(fallback)) return 'Gross Margin'
+    if (/incremental roic/i.test(fallback)) return 'Return on New Capital'
+    return fallback
+  }
+
+  for (const s of saetze) {
+    const satzDauer = Math.max(30, s.bis - s.from)
+    const idsImSatz: string[] = []
+
+    // 1) Alle explizit genannten km.* Fakten im Satz (nicht nur das erste!)
+    for (const fid of s.faktIds) {
+      if (fid.startsWith('km.') && fakten[fid] && !idsImSatz.includes(fid)) {
+        idsImSatz.push(fid)
+      }
+    }
+
+    // 2) Implizit vorgelesene km.* Fakten anhand Zahl oder Begriff im Satztext erkennen (z. B. 24.8% return on capital)
+    const low = s.text.toLowerCase()
+    for (const [fid, f] of Object.entries(fakten)) {
+      if (!fid.startsWith('km.') || idsImSatz.includes(fid) || gesehenIds.has(fid)) continue
+      const numMatch = f.text.match(/\d+(?:\.\d+)?/)?.[0]
+      const hitNum = Boolean(numMatch && low.includes(numMatch))
+      const hitRoic = fid === 'km.roic' && /\b(roic|return on (?:invested )?capital)\b/i.test(low) && !/\breturn on new capital\b/i.test(low)
+      const hitNewCap = fid === 'km.incrementalRoic' && /\b(return on new capital|incremental roic)\b/i.test(low)
+      const hitGross = (fid === 'km.bruttomarge' || fid === 'km.brutto_marge') && /\bgross margin\b/i.test(low)
+      if (hitNum && (hitRoic || hitNewCap || hitGross || KM_KURZLABEL[fid])) {
+        idsImSatz.push(fid)
+      } else if (!numMatch && (hitRoic || hitNewCap || hitGross)) {
+        idsImSatz.push(fid)
+      }
+    }
+
+    const imSatzMitStart: { id: string; label: string; text: string; wert: number | null; startFrame: number }[] = []
+    for (let k = 0; k < idsImSatz.length; k++) {
+      const fid = idsImSatz[k]!
+      if (gesehenIds.has(fid)) continue
+      const f = fakten[fid]
+      if (!f) continue
+      const titel = titelFuer(fid, f.label)
+      if (gesehenTitel.has(titel.toLowerCase())) continue
+
+      const cues = KM_KURZLABEL[fid]?.cues ?? []
+      const erkannt = findeCueFrameInSatz(s.woerter, s.text, s.from, satzDauer, cues, f.text)
+      const startFrame = Math.max(
+        s.from,
+        Math.min(
+          Math.max(s.from, s.bis - 8),
+          erkannt ?? (k === 0 ? s.from : s.from + Math.round((k / Math.max(1, idsImSatz.length)) * satzDauer)),
+        ),
+      )
+      gesehenIds.add(fid)
+      gesehenTitel.add(titel.toLowerCase())
+      imSatzMitStart.push({
+        id: fid,
+        label: titel,
+        text: dollarImText(f.text, f.wert),
+        wert: f.wert,
+        startFrame,
+      })
+    }
+
+    imSatzMitStart.sort((a, b) => a.startFrame - b.startFrame)
+    for (const item of imSatzMitStart) {
+      karten.push(item)
+      if (karten.length >= 4) break
+    }
+    if (karten.length >= 4) break
+  }
+
+  if (!karten.length) return { karten: [], aktivIdx: null }
+
+  // Strikt vorwärtslaufender aktiver Karten-Index
+  let aktivIdx: number | null = frameAbs >= saetze[0]!.from ? 0 : null
+  for (let k = 0; k < karten.length; k++) {
+    if (frameAbs >= karten[k]!.startFrame) {
+      aktivIdx = k
+    }
+  }
+  return { karten, aktivIdx }
+}
+
+/**
  * Findet Peak- und exakten Portfolio-Tiefpunkt-Index innerhalb des historischen Drawdown-Fensters,
  * sodass Drawdown-Marker, rote Linie und Tiefstwert ($XX,XXX) exakt dem Kurvenminimum entsprechen.
  */
