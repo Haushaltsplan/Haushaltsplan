@@ -1,6 +1,6 @@
 /** Nur Node (API-Route oder `npm run youtube:render`), nicht im Client importieren. */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -51,6 +51,27 @@ export function renderDateiPfad(dateiname: string): string {
 
 function jobPfad(dateiname: string): string {
   return path.join(MOAT_SHORT_OUT_ORDNER, `.${dateiname}.job.json`)
+}
+
+export function findeFfmpegBinaries(): { ffmpeg: string; ffprobe: string } {
+  const exe = process.platform === 'win32' ? '.exe' : ''
+  const remotionDir = path.join(process.cwd(), 'node_modules', '@remotion')
+  try {
+    if (existsSync(remotionDir)) {
+      for (const eintrag of readdirSync(remotionDir)) {
+        if (!eintrag.startsWith('compositor-')) continue
+        const basis = path.join(remotionDir, eintrag)
+        const ffmpegKandidat = path.join(basis, `ffmpeg${exe}`)
+        const ffprobeKandidat = path.join(basis, `ffprobe${exe}`)
+        if (existsSync(ffmpegKandidat) && existsSync(ffprobeKandidat)) {
+          return { ffmpeg: ffmpegKandidat, ffprobe: ffprobeKandidat }
+        }
+      }
+    }
+  } catch {
+    /* Fallback auf PATH */
+  }
+  return { ffmpeg: `ffmpeg${exe}`, ffprobe: `ffprobe${exe}` }
 }
 
 function remotionCli(): string {
@@ -133,7 +154,7 @@ export async function starteMoatShortRender(props: MoatShortProps): Promise<{ da
 }
 
 export async function starteAktienAnalyseRender(props: AktienAnalyseProps): Promise<{ dateiname: string }> {
-  return starteRender({ composition: 'AktienAnalyse', props, ticker: props.ticker, longform: true })
+  return starteRender({ composition: 'AktienAnalyseStudio', props, ticker: props.ticker, longform: true })
 }
 
 async function starteRender(opts: { composition: string; props: unknown; ticker: string; longform: boolean }): Promise<{ dateiname: string }> {
@@ -205,5 +226,15 @@ export async function rendereMoatShort(props: MoatShortProps): Promise<{ dateina
     if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
     if (stand.status === 'fehler') throw new Error(stand.fehler)
     await new Promise((r) => setTimeout(r, 1500))
+  }
+}
+
+export async function rendereAktienAnalyse(props: AktienAnalyseProps): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteAktienAnalyseRender(props)
+  for (;;) {
+    const stand = await leseRenderStatus(dateiname)
+    if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
+    if (stand.status === 'fehler') throw new Error(stand.fehler)
+    await new Promise((r) => setTimeout(r, 2500))
   }
 }

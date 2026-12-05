@@ -53,9 +53,10 @@ export function leseLongformExport(j: unknown): LongformExportEingabe | string {
   }
 }
 
-async function moatFuer(paket: FundamentaldatenPaket, isin: string | null): Promise<MoatKiBewertung | null> {
+async function moatFuer(paket: FundamentaldatenPaket, isin: string | null, moatNeu = false): Promise<MoatKiBewertung | null> {
   const ticker = (paket.symbolYahoo?.split('.')[0] || paket.ticker).trim().toUpperCase()
   try {
+    if (moatNeu) return await generiereMoatKiBewertung(paket, isin)
     return (await ladeMoatKiCache(ticker)) ?? (await generiereMoatKiBewertung(paket, isin))
   } catch (e) {
     console.warn('[longform] Moat-Check:', e)
@@ -73,14 +74,18 @@ async function imDepot(isin: string | null): Promise<boolean | null> {
   }
 }
 
-export async function erstelleProjekt(eingabe: LongformExportEingabe, thema: string): Promise<LongformProjekt> {
+export async function erstelleProjekt(
+  eingabe: LongformExportEingabe,
+  thema: string,
+  opts?: { moatNeu?: boolean },
+): Promise<LongformProjekt> {
   const { paket, isin } = eingabe
   const ticker = (paket.symbolYahoo?.split('.')[0] || paket.ticker).trim().toUpperCase()
   const [chart, moatKi, logoUrl, depot, verlauf, hook] = await Promise.all([
     paket.symbolYahoo
       ? ladeChart10k(paket.symbolYahoo, 10, paket.sektor).catch(() => null)
       : Promise.resolve(null),
-    eingabe.exportMoatKi ? Promise.resolve(eingabe.exportMoatKi) : moatFuer(paket, isin),
+    !opts?.moatNeu && eingabe.exportMoatKi ? Promise.resolve(eingabe.exportMoatKi) : moatFuer(paket, isin, opts?.moatNeu === true),
     findeMoatShortLogo({ ticker, firmenname: paket.firmenname, isin, website: paket.website, symbolYahoo: paket.symbolYahoo }).catch(() => null),
     imDepot(isin),
     ladeVerlauf(),

@@ -6,6 +6,16 @@
 import assert from 'node:assert/strict'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import {
+  bewerteAudioMessung,
+  fasseQaBerichtZusammen,
+  parseFfmpegAudioAusgabe,
+  parseWochenplanText,
+  waehleLongformQaZeitpunkte,
+  waehleShortQaZeitpunkte,
+} from '@/lib/youtube/agent/qa-logik'
+import { AKTIEN_ANALYSE_DEFAULT_PROPS } from '@/remotion/longform/long-types'
+import { MOAT_SHORT_DEFAULT_PROPS } from '@/remotion/moat-short-types'
+import {
   bereinigeSegmentLabel,
   istUngueltigerSegmentName,
   pruefeDatenQualitaetV2,
@@ -1837,6 +1847,110 @@ test('YouTube Longform-Upload: Kapitel-Timestamps, Titel, Beschreibung, Disclosu
   assert.ok(tags.join(',').length <= 500)
   assert.ok(tags.includes('MSFT'))
   assert.ok(tags.includes('Microsoft'))
+})
+
+test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Gate', () => {
+  // 1) Wochenplan-Parser mit Pipe, Komma, optionalem Thema
+  const plan = parseWochenplanText(`
+    # Kommentarzeile
+    Montag | Short | msft
+    Mittwoch | Longform | V | Fokus auf Preismacht
+    Freitag, short, ASML.AS
+  `)
+  assert.equal(plan.length, 3)
+  assert.deepEqual(plan[0], { geplantFuer: 'Montag', typ: 'short', ticker: 'MSFT', thema: '' })
+  assert.deepEqual(plan[1], {
+    geplantFuer: 'Mittwoch',
+    typ: 'longform',
+    ticker: 'V',
+    thema: 'Fokus auf Preismacht',
+  })
+  assert.deepEqual(plan[2], { geplantFuer: 'Freitag', typ: 'short', ticker: 'ASML.AS', thema: '' })
+
+  // 2) Keyframe-Auswahl (nie Frame 0)
+  const lfFrames = waehleLongformQaZeitpunkte(AKTIEN_ANALYSE_DEFAULT_PROPS, 20)
+  assert.ok(lfFrames.length >= 1)
+  assert.ok(lfFrames.every((f) => f.frame >= 1 && f.sekunden >= 0))
+
+  const shortFrames = waehleShortQaZeitpunkte(MOAT_SHORT_DEFAULT_PROPS)
+  assert.equal(shortFrames.length, 5)
+  assert.deepEqual(
+    shortFrames.map((f) => f.id),
+    ['short-hook', 'short-proof', 'short-pillar1', 'short-verdict', 'short-crack'],
+  )
+
+  // 3) ffmpeg Audio-Parser + Bewertung
+  const probeOkShort = JSON.stringify({
+    format: { duration: '41.5' },
+    streams: [{ codec_type: 'video' }, { codec_type: 'audio' }],
+  })
+  const ffOkShort = `
+[Parsed_volumedetect_0 @ 0x1] mean_volume: -18.4 dB
+[Parsed_volumedetect_0 @ 0x1] max_volume: -1.2 dB
+[silencedetect @ 0x2] silence_start: 0.0
+[silencedetect @ 0x2] silence_end: 0.35 | silence_duration: 0.35
+`
+  const audioOkShort = bewerteAudioMessung(parseFfmpegAudioAusgabe(probeOkShort, ffOkShort), 'short')
+  assert.equal(audioOkShort.ok, true)
+  assert.equal(audioOkShort.kritischeFehler.length, 0)
+  assert.equal(audioOkShort.messung.stilleLuecken.length, 0) // Rand-Stille bei 0.0s ignoriert
+
+  const probeLangShort = JSON.stringify({
+    format: { duration: '63.2' },
+    streams: [{ codec_type: 'video' }, { codec_type: 'audio' }],
+  })
+  const ffStummUndLuecke = `
+[silencedetect @ 0x2] silence_start: 12.0
+[silencedetect @ 0x2] silence_end: 16.2 | silence_duration: 4.2
+[Parsed_volumedetect_0 @ 0x1] mean_volume: -58.0 dB
+[Parsed_volumedetect_0 @ 0x1] max_volume: -42.0 dB
+`
+  const audioKaputt = bewerteAudioMessung(parseFfmpegAudioAusgabe(probeLangShort, ffStummUndLuecke), 'short')
+  assert.equal(audioKaputt.ok, false)
+  assert.ok(audioKaputt.kritischeFehler.some((f) => f.includes('stumm')))
+  assert.ok(audioKaputt.kritischeFehler.some((f) => f.includes('Stille-Lücken')))
+  assert.ok(audioKaputt.kritischeFehler.some((f) => f.includes('60s')))
+
+  // 4) Gesamtbewertung blockiert bei Vision-Fehler und erlaubt Upload bei PASS
+  const visionOk = {
+    ok: true,
+    gepruefteFrames: 5,
+    score: 100,
+    kritischeAnzahl: 0,
+    warnungenAnzahl: 0,
+    zusammenfassung: 'Alles sauber.',
+    befunde: [],
+  }
+  const passBericht = fasseQaBerichtZusammen({
+    content: { ok: true, kritischeFehler: [], warnungen: [] },
+    audio: audioOkShort,
+    vision: visionOk,
+  })
+  assert.equal(passBericht.gesamtStatus, 'PASS')
+  assert.equal(passBericht.uploadErlaubt, true)
+
+  const failBericht = fasseQaBerichtZusammen({
+    content: { ok: true, kritischeFehler: [], warnungen: [] },
+    audio: audioOkShort,
+    vision: {
+      ...visionOk,
+      ok: false,
+      kritischeAnzahl: 1,
+      score: 75,
+      befunde: [
+        {
+          frameId: 'short-proof',
+          label: 'Kennzahl-Beweis',
+          sekunden: 4.2,
+          status: 'fehler',
+          problemtyp: 'ueberlappung',
+          beschreibung: 'Label überlappt mit Badge.',
+        },
+      ],
+    },
+  })
+  assert.equal(failBericht.gesamtStatus, 'FAIL')
+  assert.equal(failBericht.uploadErlaubt, false)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
