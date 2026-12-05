@@ -113,9 +113,7 @@ export function satzLaeufe({ p, t, block }: SzeneProps): SatzLauf[] {
       s.visual.szene === 'moat_pfeiler' ||
       s.visual.szene === 'zahl_reihe' ||
       s.visual.szene === 'bewertung_zahl' ||
-      s.visual.szene === 'risiko_karte' ||
-      s.visual.szene === 'inhaber_anteile' ||
-      s.visual.szene === 'fazit_antwort'
+      s.visual.szene === 'inhaber_anteile'
     const gleicherFokus =
       letzter != null &&
       (p.saetze[letzter.saetze[letzter.saetze.length - 1]!]!.visual.fokus ?? '') === (s.visual.fokus ?? '')

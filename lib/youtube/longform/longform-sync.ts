@@ -55,6 +55,8 @@ export function bereinigeDoppelteArtikel(text: string): string {
   }
   // Abgehacktes Einzelwort-Fragment "valuation." nach Satzende entfernen (z. B. "...depreciation. valuation.")
   t = t.replace(/([.!?])\s+valuation[.!?]?(?=\s|$)/gi, '$1')
+  // Konsistenz zu Kapitel 3: Score >= 7.0 ist immer "wide moat", niemals "narrow moat"
+  t = t.replace(/\b((?:7|8|9|10)(?:\.\d+)?)\s*(out of 10|\/10)\s+narrow\s+moat\b/gi, '$1 $2 wide moat')
   return t.replace(/\s{2,}/g, ' ').trim()
 }
 
@@ -1949,4 +1951,203 @@ export function bereinigeBewertungsReihen<
   }
 
   return arbeitsKopie
+}
+
+export function moatStatusTitelAusScore(score: number | null | undefined, fallback?: string): string {
+  if (score == null || !Number.isFinite(score)) return fallback ?? ''
+  const urteil = moatUrteilAusScore(score)
+  if (urteil === 'WIDE MOAT') return 'Wide Moat'
+  if (urteil === 'NARROW MOAT') return 'Narrow Moat'
+  return 'No Moat'
+}
+
+const SCORECARD_KEY_BY_TITEL: Record<string, string> = {
+  'dividend yield': 'dividendenertrag',
+  'dividend growth': 'dividendenwachstum',
+  'earnings growth': 'gewinnwachstum',
+  moat: 'burggraben',
+}
+
+const SCORECARD_PHRASEN: Record<string, { tokens: string[]; regex: RegExp }> = {
+  dividendenertrag: { tokens: ['dividend', 'yield'], regex: /\bdividend\s+yield\b/i },
+  dividendenwachstum: { tokens: ['dividend', 'growth'], regex: /\bdividend\s+growth\b/i },
+  gewinnwachstum: { tokens: ['earnings', 'growth'], regex: /\bearnings\s+(?:growth|score)\b/i },
+  burggraben: { tokens: ['moat'], regex: /\bmoat\b/i },
+}
+
+function findeScorecardSpalteStart(
+  woerter: WortZeit[],
+  satzText: string,
+  satzFrom: number,
+  satzDauer: number,
+  tokens: string[],
+  regex: RegExp,
+): number | null {
+  if (woerter.length > 0 && tokens.length > 0) {
+    if (tokens.length >= 2) {
+      for (let i = 0; i <= woerter.length - tokens.length; i++) {
+        const passt = tokens.every((tok, k) => normToken(woerter[i + k]!.text).startsWith(tok))
+        if (passt) return woerter[i]!.from
+      }
+    }
+    const haupt = tokens[tokens.length - 1]!
+    const w = woerter.find((x) => {
+      const nt = normToken(x.text)
+      return nt === haupt || (haupt.length >= 4 && nt.startsWith(haupt))
+    })
+    if (w) return w.from
+  }
+
+  const m = regex.exec(satzText)
+  if (m && satzText.length > 0) {
+    return satzFrom + Math.max(0, Math.round((m.index / satzText.length) * Math.max(18, satzDauer)))
+  }
+  return null
+}
+
+/**
+ * Löst den exakten Frame für das Aufdecken der 4 Scorecard-Karten (? -> Score / 10)
+ * chronologisch anhand der gesprochenen Wort-Timestamps auf, sodass jede Säule
+ * zuverlässig aufgedeckt wird und niemals auf "?" stehen bleibt.
+ */
+export function ermittleScorecardReveals(opts: {
+  spalten: Array<{ titel: string; score: number | null }>
+  saetze: Array<{ text: string; faktIds: string[]; visual: { szene: string; fokus?: string | null } }>
+  satzZeiten: Array<{ from: number; dauer: number; woerter?: WortZeit[] }>
+  laufSaetze: number[]
+  basisFrame: number
+  frame: number
+}): { revealRelFrames: number[]; offen: boolean[]; aktivIndex: number } {
+  const n = opts.spalten.length
+  if (!n) return { revealRelFrames: [], offen: [], aktivIndex: -1 }
+
+  const revealAbs: Array<number | null> = new Array(n).fill(null)
+  let letzterAbs = opts.basisFrame - 6
+
+  for (const si of opts.laufSaetze) {
+    const s = opts.saetze[si]
+    const z = opts.satzZeiten[si]
+    if (!s || !z) continue
+    const woerter = z.woerter ?? []
+    const fokus = (s.visual.fokus ?? '').toLowerCase()
+
+    const trefferInSatz: Array<{ idx: number; pos: number }> = []
+    for (let k = 0; k < n; k++) {
+      if (revealAbs[k] != null) continue
+      const titelLow = opts.spalten[k]!.titel.toLowerCase()
+      const key = SCORECARD_KEY_BY_TITEL[titelLow] ?? normToken(titelLow)
+      const imFakt =
+        s.faktIds.some((id) => id === `sc.${key}` || (key === 'burggraben' && id === 'moat.score')) ||
+        fokus === key ||
+        fokus === titelLow
+      const spec = SCORECARD_PHRASEN[key]
+      const reg = spec?.regex ?? new RegExp(`\\b${titelLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+      const imText = reg.test(s.text)
+      if (!imFakt && !imText) continue
+
+      const toks = spec?.tokens ?? titelLow.split(/\s+/).map(normToken).filter(Boolean)
+      const pos = findeScorecardSpalteStart(woerter, s.text, z.from, z.dauer, toks, reg)
+      trefferInSatz.push({ idx: k, pos: pos ?? Number.MAX_SAFE_INTEGER })
+    }
+
+    if (!trefferInSatz.length) continue
+    trefferInSatz.sort((a, b) => (a.pos !== b.pos ? a.pos - b.pos : a.idx - b.idx))
+
+    for (let t = 0; t < trefferInSatz.length; t++) {
+      const item = trefferInSatz[t]!
+      const satzEndeCap = z.from + Math.max(4, z.dauer - 6)
+      const raw =
+        item.pos < Number.MAX_SAFE_INTEGER
+          ? item.pos
+          : z.from + Math.round((t / Math.max(1, trefferInSatz.length)) * Math.max(10, z.dauer * 0.72))
+      const clamped = Math.max(z.from, Math.min(satzEndeCap, Math.max(letzterAbs + 6, raw)))
+      revealAbs[item.idx] = clamped
+      letzterAbs = clamped
+    }
+  }
+
+  // Sicherheits-Fallback: Fehlende Säulen sauber über die Laufzeit verteilen, damit keine Karte auf "?" bleibt
+  const gueltigeZeiten = opts.laufSaetze.map((si) => opts.satzZeiten[si]).filter((z): z is NonNullable<typeof z> => z != null)
+  const spanFrom = gueltigeZeiten[0]?.from ?? opts.basisFrame
+  const spanEnde = gueltigeZeiten.length
+    ? Math.max(...gueltigeZeiten.map((z) => z.from + z.dauer))
+    : opts.basisFrame + n * 30
+  for (let k = 0; k < n; k++) {
+    if (revealAbs[k] != null) continue
+    revealAbs[k] = spanFrom + Math.round((k / Math.max(1, n)) * Math.max(12, spanEnde - spanFrom - 8))
+  }
+
+  const revealRelFrames = revealAbs.map((a) => Math.max(0, (a ?? opts.basisFrame) - opts.basisFrame))
+  const offen = revealRelFrames.map((rf) => opts.frame >= rf)
+  let aktivIndex = -1
+  let maxAktivRel = -1
+  for (let k = 0; k < n; k++) {
+    if (offen[k] && revealRelFrames[k]! >= maxAktivRel) {
+      maxAktivRel = revealRelFrames[k]!
+      aktivIndex = k
+    }
+  }
+  return { revealRelFrames, offen, aktivIndex }
+}
+
+export type FazitBewertung = {
+  faktId: string
+  multipleLabel: string
+  avgLabel: string
+  calloutTitle: string
+  wert: number
+  text: string
+  istGuenstiger: boolean
+  sliderPosPct: number
+}
+
+/**
+ * Wählt konsistent genau die Bewertungskennzahl für Callout-Card und Accumulation-Zone-Slider,
+ * die im Fazit-Voiceover angesprochen wird — inklusive exakter 5Y-/10Y-Periodenangabe und 1 Dezimalstelle.
+ */
+export function ermittleFazitBewertung(opts: {
+  fakten: Record<string, { label: string; text: string; wert: number | null } | undefined>
+  reihen: Array<{ id: string; schnitt?: { jahre: number; wert: number } | null }>
+  fazitFaktIds: string[]
+}): FazitBewertung | null {
+  const schnittJahre = (reiheId: string) => opts.reihen.find((r) => r.id === reiheId)?.schnitt?.jahre ?? 10
+  const metaFuer = (faktId: string): { multipleLabel: string; avgLabel: string; hoeherIstGuenstiger: boolean } | null => {
+    if (faktId === 'val.ev_ebitda_abstand') return { multipleLabel: 'EV / EBITDA', avgLabel: '5Y AVG', hoeherIstGuenstiger: false }
+    if (faktId === 'reihe.ev_ebitda.abstand') return { multipleLabel: 'EV / EBITDA', avgLabel: `${schnittJahre('ev_ebitda')}Y AVG`, hoeherIstGuenstiger: false }
+    if (faktId === 'reihe.kgv.abstand') return { multipleLabel: 'P / E', avgLabel: `${schnittJahre('kgv')}Y AVG`, hoeherIstGuenstiger: false }
+    if (faktId === 'reihe.ev_rev.abstand') return { multipleLabel: 'EV / SALES', avgLabel: `${schnittJahre('ev_rev')}Y AVG`, hoeherIstGuenstiger: false }
+    if (faktId === 'reihe.fcf_rendite.abstand') return { multipleLabel: 'FCF YIELD', avgLabel: `${schnittJahre('fcf_rendite')}Y AVG`, hoeherIstGuenstiger: true }
+    return null
+  }
+
+  const standardReihe = [
+    'val.ev_ebitda_abstand',
+    'reihe.ev_ebitda.abstand',
+    'reihe.kgv.abstand',
+    'reihe.ev_rev.abstand',
+    'reihe.fcf_rendite.abstand',
+  ]
+  const reihenfolge = [...new Set([...opts.fazitFaktIds.filter((id) => metaFuer(id) != null), ...standardReihe])]
+
+  for (const faktId of reihenfolge) {
+    const f = opts.fakten[faktId]
+    const meta = metaFuer(faktId)
+    if (!f || !meta || f.wert == null || !Number.isFinite(f.wert)) continue
+    const rund = Math.round(f.wert * 10) / 10
+    const text = `${rund > 0 ? '+' : ''}${rund}%`
+    const istGuenstiger = meta.hoeherIstGuenstiger ? rund >= 0 : rund <= 0
+    const sliderWert = meta.hoeherIstGuenstiger ? -rund : rund
+    const sliderPosPct = ((Math.max(-40, Math.min(40, sliderWert)) + 40) / 80) * 100
+    return {
+      faktId,
+      multipleLabel: meta.multipleLabel,
+      avgLabel: meta.avgLabel,
+      calloutTitle: `${meta.multipleLabel} VS. ${meta.avgLabel}`,
+      wert: rund,
+      text,
+      istGuenstiger,
+      sliderPosPct,
+    }
+  }
+  return null
 }

@@ -557,7 +557,7 @@ Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_p
     case 'fazit':
       return `fazit (TARGET: ~290 to 330 spoken words, ~2 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, and Accumulation Zone Logic, NO scene bild and NO spoken like/subscribe):
 1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present).
-2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts).
+2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts). Use exact moat verdict thresholds consistent with Chapter 3: Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0 (never call a 7/10 moat "narrow moat").
 3. Explain the valuation / accumulation-zone logic anchored in the historical multiples (scene fazit_antwort citing val.ev_ebitda_abstand and moat.score when present), then end cleanly without a duplicate conclusion or like-and-subscribe pitch.`
     default:
       return `${id}: ${LONGFORM_ABSCHNITT_TITEL[id]}`

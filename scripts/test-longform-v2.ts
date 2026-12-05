@@ -29,21 +29,24 @@ import {
   bereinigeFirmenname,
   ermittleBesitzFokus,
   ermittleChart10kHud,
+  ermittleFazitBewertung,
   ermittleMoatFinanzKarten,
+  ermittleScorecardReveals,
   findeDrawdownIndizes,
   findeGeoStartFrame,
   findeSegmentStartFrame,
+  moatStatusTitelAusScore,
   moatUrteilAusScore,
   planeMusikSegmente,
   waehleSchuldenNetCashOverride,
 } from '@/lib/youtube/longform/longform-sync'
-import { ein, zaehleText } from '@/remotion/longform/long-bausteine'
+import { ein, satzLaeufe, zaehleText } from '@/remotion/longform/long-bausteine'
 import { feder } from '@/remotion/longform/long-motion'
 import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
 import { markenStart, satzZahlen, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
 import { LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
-import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
+import { berechneLongTimeline, LONG_DISCLAIMER_PAUSE } from '@/remotion/longform/long-timeline'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
@@ -1229,6 +1232,107 @@ test('Bugfix Kap.6: FCF-Yield 2013-Ausreißer & 2014–2027e Angleichung, sauber
     bereinigeDoppelteArtikel('EV/EBITDA compares enterprise value to profit before interest, tax, and depreciation. valuation.'),
     'EV/EBITDA compares enterprise value to profit before interest, tax, and depreciation.',
   )
+})
+
+test('Bugfix Kap.7: Scorecard-Aufdeckung, Wide Moat, flackerfreie Bull-Case-Läufe, Accumulation Zone & 0.6s Disclaimer-Pause', () => {
+  // 1) Alle 4 Scorecard-Säulen (auch wenn alles in einem Satz oder mit fokus="scorecard") werden sequenziell aufgedeckt
+  const spalten = [
+    { titel: 'Dividend yield', score: 6 },
+    { titel: 'Dividend growth', score: 7 },
+    { titel: 'Earnings growth', score: 9 },
+    { titel: 'Moat', score: 7 },
+  ]
+  const scSaetze = [
+    {
+      text: 'On the scorecard, dividend yield scores 6 out of 10, dividend growth scores 7 out of 10, earnings growth is 9 out of 10, and moat is 7 out of 10.',
+      faktIds: ['sc.dividendenertrag', 'sc.dividendenwachstum', 'sc.gewinnwachstum', 'sc.burggraben'],
+      visual: { szene: 'scorecard_spalten', fokus: 'scorecard' },
+    },
+  ]
+  const scZeiten = [
+    {
+      from: 100,
+      dauer: 180,
+      woerter: [
+        { text: 'dividend', from: 112, bis: 122 },
+        { text: 'yield', from: 122, bis: 132 },
+        { text: 'dividend', from: 150, bis: 160 },
+        { text: 'growth', from: 160, bis: 170 },
+        { text: 'earnings', from: 190, bis: 202 },
+        { text: 'growth', from: 202, bis: 212 },
+        { text: 'moat', from: 235, bis: 248 },
+      ],
+    },
+  ]
+  const vorYield = ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 5 })
+  assert.deepEqual(vorYield.offen, [false, false, false, false])
+
+  const beiMoat = ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 145 })
+  assert.deepEqual(beiMoat.offen, [true, true, true, true])
+  assert.equal(beiMoat.aktivIndex, 3)
+
+  // 2) Moat Status Label ("Wide Moat" statt "Warning") & Skript-Korrektur ("7 out of 10 wide moat")
+  assert.equal(moatStatusTitelAusScore(7), 'Wide Moat')
+  assert.equal(moatStatusTitelAusScore(6), 'Narrow Moat')
+  assert.equal(moatStatusTitelAusScore(4), 'No Moat')
+  assert.equal(
+    bereinigeDoppelteArtikel('Alphabet scores 29 out of 40 with a 7 out of 10 narrow moat.'),
+    'Alphabet scores 29 out of 40 with a 7 out of 10 wide moat.',
+  )
+
+  // 3) Konsekutive risiko_karte Sätze (verschiedene risk.* fokus) bleiben in EINEM SatzLauf (kein Bull-Case-Flackern)
+  const riskProps = {
+    ...AKTIEN_ANALYSE_DEFAULT_PROPS,
+    saetze: [
+      { id: 'r1', abschnittId: 'fazit' as const, text: 'Risk 1', visual: { szene: 'risiko_karte' as const, fokus: 'risk.1', betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] }, faktIds: ['risk.1'], audioUrl: null, dauerMs: 3000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+      { id: 'r2', abschnittId: 'fazit' as const, text: 'Risk 2', visual: { szene: 'risiko_karte' as const, fokus: 'risk.2', betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] }, faktIds: ['risk.2'], audioUrl: null, dauerMs: 3000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+      { id: 'r3', abschnittId: 'fazit' as const, text: 'Bull strengths', visual: { szene: 'risiko_karte' as const, fokus: 'bull', betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] }, faktIds: [], audioUrl: null, dauerMs: 3000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+    ],
+  }
+  const tlRisk = berechneLongTimeline(riskProps)
+  const laeufe = satzLaeufe({ p: riskProps, t: tlRisk, block: tlRisk.bloecke[0]! })
+  assert.equal(laeufe.length, 1, 'risiko_karte darf bei Fokuswechsel innerhalb Kap.7 nicht flackern/neu mounten')
+  assert.deepEqual(laeufe[0]!.saetze, [0, 1, 2])
+
+  // 4) Accumulation Zone Valuation Callout & AVG-Label stimmen mit dem gesprochenen Multiple überein
+  const bew5y = ermittleFazitBewertung({
+    fakten: {
+      'val.ev_ebitda_abstand': { label: 'Above its own 5-year middle', text: '+21.7%', wert: 21.7 },
+      'reihe.ev_ebitda.abstand': { label: 'Above its own 10-year average', text: '+54.2%', wert: 54.2 },
+    },
+    reihen: [{ id: 'ev_ebitda', schnitt: { jahre: 10, wert: 17.5 } }],
+    fazitFaktIds: ['val.ev_ebitda_abstand', 'fazit.urteil'],
+  })
+  assert.equal(bew5y?.calloutTitle, 'EV / EBITDA VS. 5Y AVG')
+  assert.equal(bew5y?.avgLabel, '5Y AVG')
+  assert.equal(bew5y?.text, '+21.7%')
+  assert.equal(bew5y?.istGuenstiger, false)
+
+  const bew10y = ermittleFazitBewertung({
+    fakten: {
+      'val.ev_ebitda_abstand': { label: 'Above its own 5-year middle', text: '+21.7%', wert: 21.7 },
+      'reihe.ev_ebitda.abstand': { label: 'Above its own 10-year average', text: '+54.2%', wert: 54.2 },
+    },
+    reihen: [{ id: 'ev_ebitda', schnitt: { jahre: 10, wert: 17.5 } }],
+    fazitFaktIds: ['reihe.ev_ebitda.abstand', 'fazit.urteil'],
+  })
+  assert.equal(bew10y?.calloutTitle, 'EV / EBITDA VS. 10Y AVG')
+  assert.equal(bew10y?.avgLabel, '10Y AVG')
+  assert.equal(bew10y?.text, '+54.2%')
+
+  // 5) 0,6 Sekunden Pause (LONG_DISCLAIMER_PAUSE = 18 Frames) nach letztem Verdict vor Disclaimer
+  const endeProps = {
+    ...AKTIEN_ANALYSE_DEFAULT_PROPS,
+    saetze: [
+      { id: 'f1', abschnittId: 'fazit' as const, text: 'The business yes, the price no.', visual: { szene: 'fazit_antwort' as const, fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] }, faktIds: ['fazit.urteil'], audioUrl: null, dauerMs: 2000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+      { id: 'd1', abschnittId: 'fazit' as const, text: 'I own shares of Alphabet. Cheers.', visual: { szene: 'disclaimer' as const, fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] }, faktIds: [], audioUrl: null, dauerMs: 2000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+    ],
+  }
+  const tlEnde = berechneLongTimeline(endeProps)
+  const sVerdict = tlEnde.saetze[0]!
+  const sDisc = tlEnde.saetze[1]!
+  assert.equal(sDisc.from - (sVerdict.from + sVerdict.dauer), LONG_DISCLAIMER_PAUSE)
+  assert.equal(LONG_DISCLAIMER_PAUSE, 18)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

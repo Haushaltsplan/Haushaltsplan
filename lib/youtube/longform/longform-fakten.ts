@@ -6,7 +6,7 @@ import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecar
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { gesamtScoreAusPfeilern, type MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { istMuellSegmentName, sektorBrancheEnglisch } from '@/lib/youtube/longform/longform-en'
-import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeFirmenname, moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
 import { pruefeDatenQualitaetFaktenblatt, waehleVerifizierteSegmente } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { monatJahr, moatTextEnglisch, multiple, pct, scorecardTextEnglisch, usd } from '@/lib/youtube/longform/longform-format'
 import { metrikenAusPaket } from '@/lib/youtube/moat-short-zahlen'
@@ -162,11 +162,14 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     scorecard = sc.strategien.map((sp) => ({
       titel: SCORE_EN[sp.id] ?? sp.titel,
       score: sp.score,
-      balken: sp.balken.map((b) => ({
-        label: BALKEN_EN[b.id] ?? scorecardTextEnglisch(b.label),
-        wertText: scorecardTextEnglisch(b.wertText),
-        position: b.position,
-      })),
+      balken: sp.balken.map((b) => {
+        const cleanVal = scorecardTextEnglisch(b.wertText)
+        return {
+          label: BALKEN_EN[b.id] ?? scorecardTextEnglisch(b.label),
+          wertText: b.id === 'moatErosion' && sp.score != null ? moatStatusTitelAusScore(sp.score, cleanVal) : cleanVal,
+          position: b.position,
+        }
+      }),
     }))
     sc.strategien.forEach((sp, i) => {
       const titel = scorecard[i]?.titel ?? sp.titel

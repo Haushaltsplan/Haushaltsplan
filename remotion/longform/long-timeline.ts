@@ -61,6 +61,7 @@ const LUECKE = 0
 const BUMPER = 45
 export const LONG_ABSPANN = 15
 export const LONG_ABO_DAUER = 150
+export const LONG_DISCLAIMER_PAUSE = 18 // 0,6s dramatische Pause nach letztem Fazit-Satz vor Disclaimer
 
 export function familieVon(s: LongSatzProps): LongFamilie {
   const sz = s.visual.szene
@@ -147,7 +148,8 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
     })
     sprechen.push([f, f + dauer])
     const naechster = p.saetze[index + 1]
-    f += dauer + (naechster && naechster.abschnittId === s.abschnittId ? 0 : LUECKE)
+    const disclaimerPause = naechster && naechster.visual.szene === 'disclaimer' && s.visual.szene !== 'disclaimer' ? LONG_DISCLAIMER_PAUSE : 0
+    f += dauer + disclaimerPause + (naechster && naechster.abschnittId === s.abschnittId ? 0 : LUECKE)
   })
   const letzterSatz = saetze[saetze.length - 1]
   const letztesWortEnde = letzterSatz?.woerter.length ? Math.max(...letzterSatz.woerter.map((w) => w.bis)) : null

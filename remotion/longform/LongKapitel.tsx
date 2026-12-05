@@ -2,8 +2,13 @@
 import { AbsoluteFill, Img, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText } from '../../lib/youtube/longform/longform-format'
-import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
-import { Blende, ein, oeffentlichSrc, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
+import {
+  bereinigeFirmenname,
+  ermittleFazitBewertung,
+  ermittleScorecardReveals,
+  moatStatusTitelAusScore,
+} from '../../lib/youtube/longform/longform-sync'
+import { Blende, ein, oeffentlichSrc, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
 import { feder } from './long-motion'
 import { besitzBereit, LongBesitz } from './LongBesitz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_SERIF_KURSIV, LONG_TEXT } from './long-look'
@@ -50,11 +55,14 @@ function risikoIstZahl(text: string, wert: number | null): boolean {
   return wert != null && Number.isFinite(wert) && woerter.length > 0 && woerter.length <= 4
 }
 
-function ersteEnglischeZeile(raw: string | null | undefined, max = 110): string | null {
+function englischeSaetze(raw: string | null | undefined, maxSaetze = 2): string | null {
   const clean = englischOderLeer(raw)?.replace(/\s+/g, ' ').trim()
   if (!clean) return null
-  const first = clean.split(/(?<=[.!?])\s+/)[0] ?? clean
-  return first.length > max ? `${first.slice(0, max - 1).trim()}…` : first
+  const saetze = clean.split(/(?<=[.!?])\s+/).filter(Boolean)
+  if (!saetze.length) return clean
+  const gewaehlt = saetze.slice(0, maxSaetze).join(' ')
+  if (gewaehlt.length > 235 && saetze.length > 1) return saetze[0]!
+  return gewaehlt
 }
 
 function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
@@ -84,7 +92,7 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     .sort((a, b) => b.score - a.score)
   for (const p of topPillars) {
     if (bullItems.length >= 3) break
-    const detail = ersteEnglischeZeile(p.begruendung, 108) ?? `Rated ${p.score}/10 competitive strength`
+    const detail = englischeSaetze(p.begruendung, 2) ?? `Rated ${p.score}/10 competitive strength`
     bullItems.push({ title: `${p.label} · ${p.score}/10`, detail })
   }
   if (bullItems.length < 2) {
@@ -113,28 +121,28 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       </div>
 
       {/* Split-Screen Bull- vs. Bear-Card (links grüne Checkmarks, rechts rote Warn-Icons) */}
-      <div style={{ display: 'grid', gridTemplateColumns: bullItems.length ? '1fr 1fr' : '1fr', gap: 32, alignItems: 'stretch' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: bullItems.length ? '1fr 1fr' : '1fr', gap: 28, alignItems: 'stretch' }}>
         {bullItems.length ? (
           <div
             style={{
               background: 'rgba(20, 22, 21, 0.94)',
               border: '1.5px solid rgba(111, 211, 154, 0.35)',
               borderRadius: 26,
-              padding: '30px 32px',
+              padding: '24px 28px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 20,
+              gap: 16,
               opacity: ein(frame, 0, 14),
             }}
           >
-            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: LONG_GRUEN }}>BULL CASE · MOAT &amp; QUALITY</div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_GRUEN }}>BULL CASE · MOAT &amp; QUALITY</div>
             {bullItems.map((b, k) => (
-              <div key={b.title} style={{ display: 'flex', gap: 16, alignItems: 'flex-start', opacity: ein(frame, 6 + k * 6, 12) }}>
+              <div key={b.title} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', opacity: ein(frame, 6 + k * 6, 12) }}>
                 <div
                   style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 15,
+                    width: 28,
+                    height: 28,
+                    borderRadius: 14,
                     background: 'rgba(111, 211, 154, 0.16)',
                     border: '1.5px solid rgba(111, 211, 154, 0.6)',
                     color: LONG_GRUEN,
@@ -143,16 +151,16 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                     justifyContent: 'center',
                     fontFamily: LONG_MONO,
                     fontWeight: 900,
-                    fontSize: 16,
+                    fontSize: 15,
                     flexShrink: 0,
                     marginTop: 2,
                   }}
                 >
                   ✓
                 </div>
-                <div>
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 1.4, color: LONG_GRUEN }}>{b.title.toUpperCase()}</div>
-                  <div style={{ fontFamily: LONG_SERIF, fontSize: 28, lineHeight: 1.28, color: LONG_TEXT, marginTop: 4 }}>{b.detail}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.4, color: LONG_GRUEN }}>{b.title.toUpperCase()}</div>
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 22, lineHeight: 1.32, color: LONG_TEXT, marginTop: 4 }}>{b.detail}</div>
                 </div>
               </div>
             ))}
@@ -164,10 +172,10 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             background: 'rgba(24, 18, 20, 0.94)',
             border: '1.5px solid rgba(239, 106, 90, 0.35)',
             borderRadius: 26,
-            padding: '30px 32px',
+            padding: '24px 28px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 20,
+            gap: 16,
           }}
         >
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: LONG_ROT }}>BEAR CASE · WHAT COULD BREAK IT</div>
@@ -225,47 +233,8 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   )
 }
 
-const SCORE_TITEL: Record<string, string> = {
-  'dividend yield': 'dividendenertrag',
-  'dividend growth': 'dividendenwachstum',
-  'earnings growth': 'gewinnwachstum',
-  moat: 'burggraben',
-}
-
 const SCORE_REIHE = 1760
-const SCORE_LUECKE = 28
-
-function scoreFokus(satz: { visual: { fokus?: string | null }; faktIds: string[] } | undefined): string {
-  return (satz?.visual.fokus ?? satz?.faktIds.find((id) => id.startsWith('sc.'))?.slice(3) ?? '').toLowerCase()
-}
-
-function scorePasst(titel: string, fokus: string): boolean {
-  const t = titel.toLowerCase()
-  return Boolean(fokus) && (SCORE_TITEL[t] === fokus || t === fokus)
-}
-
-/** Halt in der Reihe, dann heran, am Ende zurück. Kurze Spalten stauchen die Zeiten. */
-function scoreTakt(start: number, ende: number) {
-  const laenge = Math.max(1, ende - start)
-  let halt = Math.min(15, Math.floor(laenge * 0.34))
-  let rein = Math.min(12, Math.floor(laenge * 0.28))
-  let raus = Math.min(12, Math.floor(laenge * 0.22))
-  if (halt + rein + raus > laenge - 4) {
-    const frei = Math.max(0, laenge - 4)
-    halt = Math.min(15, Math.floor(frei * 0.45))
-    rein = Math.min(12, Math.floor(frei * 0.3))
-    raus = Math.max(0, frei - halt - rein)
-  }
-  return { auf: start + halt, reinEnde: start + halt + rein, rausStart: ende - raus, ende }
-}
-
-function scoreZoom(frame: number, takt: { auf: number; reinEnde: number; rausStart: number; ende: number }): number {
-  if (frame < takt.auf) return 0
-  if (frame < takt.reinEnde) return (frame - takt.auf) / Math.max(1, takt.reinEnde - takt.auf)
-  if (frame < takt.rausStart) return 1
-  if (frame < takt.ende) return 1 - (frame - takt.rausStart) / Math.max(1, takt.ende - takt.rausStart)
-  return 0
-}
+const SCORE_LUECKE = 26
 
 function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const frame = useCurrentFrame()
@@ -274,124 +243,104 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const satz = sp.p.saetze[lauf.saetze[0]!]
   if (!spalten.length) return <Risiko text={satz?.text ?? ''} />
   const basis = sp.block.from + lauf.from
-  const gruppen: { id: string; index: number; start: number; ende: number }[] = []
-  for (let i = 0; i < sp.p.saetze.length; i++) {
-    const s = sp.p.saetze[i]
-    const z = sp.t.saetze[i]
-    if (!s || !z || s.abschnittId !== sp.block.abschnittId || s.visual.szene !== 'scorecard_spalten') continue
-    const fokus = scoreFokus(s)
-    const index = spalten.findIndex((col) => scorePasst(col.titel, fokus))
-    if (index < 0) continue
-    const id = SCORE_TITEL[spalten[index]!.titel.toLowerCase()] ?? spalten[index]!.titel.toLowerCase()
-    const start = z.from - basis
-    const ende = start + z.dauer
-    const letzte = gruppen[gruppen.length - 1]
-    if (letzte && letzte.id === id) letzte.ende = ende
-    else gruppen.push({ id, index, start, ende })
-  }
-  let zoom = 0
-  let ziel = -1
-  const offen = new Set<string>()
-  for (const g of gruppen) {
-    const takt = scoreTakt(g.start, g.ende)
-    if (frame >= takt.auf) offen.add(g.id)
-    const stand = scoreZoom(frame, takt)
-    if (stand >= zoom) {
-      zoom = stand
-      ziel = g.index
-    }
-  }
+  const reveals = ermittleScorecardReveals({
+    spalten,
+    saetze: sp.p.saetze,
+    satzZeiten: sp.t.saetze,
+    laufSaetze: lauf.saetze,
+    basisFrame: basis,
+    frame,
+  })
   const n = spalten.length
   const breite = (SCORE_REIHE - SCORE_LUECKE * (n - 1)) / n
-  const mitte = ziel < 0 ? SCORE_REIHE / 2 : ziel * (breite + SCORE_LUECKE) + breite / 2
-  const schub = (SCORE_REIHE / 2 - mitte) * zoom
-  const skala = 1 + zoom * 1.12
   const gesamtScore = Math.round(spalten.reduce((s, col) => s + (col.score ?? 0), 0))
   const maxScore = n * 10
   return (
     <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
-      {zoom < 0.25 ? (
-        <>
-          <div
-            style={{
-              position: 'absolute',
-              left: LONG_RAND_X,
-              top: 84,
-              fontFamily: LONG_MONO,
-              fontSize: 18,
-              letterSpacing: 4,
-              color: sp.p.varianten.akzent,
-              opacity: (1 - zoom * 4) * ein(frame, 0, 12),
-            }}
-          >
-            QUALITY SCORECARD · {sp.p.ticker}
-          </div>
-          <div
-            style={{
-              position: 'absolute',
-              right: LONG_RAND_X,
-              top: 76,
-              padding: '8px 18px',
-              borderRadius: 999,
-              background: 'rgba(243,241,236,0.06)',
-              border: `1.5px solid ${sp.p.varianten.akzent}`,
-              fontFamily: LONG_MONO,
-              fontWeight: 800,
-              fontSize: 20,
-              color: LONG_TEXT,
-              opacity: (1 - zoom * 4) * ein(frame, 4, 12),
-            }}
-          >
-            TOTAL {gesamtScore} / {maxScore}
-          </div>
-        </>
-      ) : null}
       <div
         style={{
-          display: 'flex',
-          gap: SCORE_LUECKE,
-          width: SCORE_REIHE,
-          transform: `translateX(${schub}px) scale(${skala})`,
-          transformOrigin: `${mitte}px 50%`,
+          position: 'absolute',
+          left: LONG_RAND_X,
+          top: 84,
+          fontFamily: LONG_MONO,
+          fontSize: 18,
+          letterSpacing: 4,
+          color: sp.p.varianten.akzent,
+          opacity: ein(frame, 0, 12),
         }}
       >
+        QUALITY SCORECARD · {sp.p.ticker}
+      </div>
+      <div
+        style={{
+          position: 'absolute',
+          right: LONG_RAND_X,
+          top: 76,
+          padding: '8px 18px',
+          borderRadius: 999,
+          background: 'rgba(243,241,236,0.06)',
+          border: `1.5px solid ${sp.p.varianten.akzent}`,
+          fontFamily: LONG_MONO,
+          fontWeight: 800,
+          fontSize: 20,
+          color: LONG_TEXT,
+          opacity: ein(frame, 4, 12),
+        }}
+      >
+        TOTAL {gesamtScore} / {maxScore}
+      </div>
+      <div style={{ display: 'flex', gap: SCORE_LUECKE, width: SCORE_REIHE, alignItems: 'stretch' }}>
         {spalten.map((s, i) => {
-          const id = SCORE_TITEL[s.titel.toLowerCase()] ?? s.titel.toLowerCase()
-          const erste = gruppen.find((g) => g.id === id)
-          const zahlAuf = erste && offen.has(id) ? feder(frame, fps, scoreTakt(erste.start, erste.ende).auf) : 0
-          const weg = i === ziel ? 1 : 1 - zoom
+          const istOffen = reveals.offen[i] ?? false
+          const istAktiv = i === reveals.aktivIndex
+          const revealRel = reveals.revealRelFrames[i] ?? 0
+          const zahlAuf = istOffen ? feder(frame, fps, revealRel) : 0
+          const moatKarte = s.titel.toLowerCase() === 'moat'
           return (
             <div
               key={s.titel}
               style={{
                 width: breite,
                 flexShrink: 0,
-                padding: 28,
+                padding: '26px 24px',
                 borderRadius: 24,
-                background: 'rgba(243,241,236,0.04)',
-                outline: i === ziel && zoom > 0.35 ? `2px solid ${sp.p.varianten.akzent}` : '2px solid transparent',
-                opacity: ein(frame, i * 3, 12) * weg,
+                background: istAktiv ? 'rgba(243,241,236,0.075)' : 'rgba(243,241,236,0.04)',
+                outline: istAktiv ? `2px solid ${sp.p.varianten.akzent}` : '1px solid rgba(243,241,236,0.08)',
+                opacity: ein(frame, i * 3, 12),
+                transform: `translateY(${istAktiv ? -6 * zahlAuf : 0}px) scale(${istAktiv ? 1 + 0.02 * zahlAuf : 1})`,
                 boxSizing: 'border-box',
               }}
             >
-              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: LONG_MUTED }}>{s.titel.toUpperCase()}</div>
-              <div style={{ marginTop: 12, height: 96, position: 'relative' }}>
-                <div style={{ position: 'absolute', inset: 0, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 84, lineHeight: 1, color: LONG_TEXT, opacity: 1 - zahlAuf }}>?</div>
-                <div style={{ position: 'absolute', inset: 0, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 84, lineHeight: 1, color: LONG_TEXT, opacity: zahlAuf }}>
-                  {s.score ?? '–'}
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2, color: istAktiv ? sp.p.varianten.akzent : LONG_MUTED }}>
+                {s.titel.toUpperCase()}
+              </div>
+              <div style={{ marginTop: 12, height: 92, position: 'relative' }}>
+                <div style={{ position: 'absolute', inset: 0, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 82, lineHeight: 1, color: LONG_MUTED, opacity: 1 - zahlAuf }}>?</div>
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'baseline', gap: 10, opacity: zahlAuf }}>
+                  <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 82, lineHeight: 1, color: LONG_TEXT }}>
+                    {s.score ?? '–'}
+                  </span>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 22, color: LONG_MUTED }}>/ 10</span>
                 </div>
               </div>
-              {s.balken.slice(0, 4).map((b) => (
-                <div key={b.label} style={{ marginTop: 16 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>
-                    <span>{b.label}</span>
-                    <span>{b.wertText}</span>
+              {s.balken.slice(0, 4).map((b) => {
+                const istMoatStatus =
+                  moatKarte && (b.label.toLowerCase().includes('moat status') || /^(warning|achtung)$/i.test(b.wertText.trim()))
+                const wertAnzeige = istMoatStatus && s.score != null ? moatStatusTitelAusScore(s.score, b.wertText) : b.wertText
+                return (
+                  <div key={b.label} style={{ marginTop: 15 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, fontFamily: LONG_MONO, fontSize: 13, lineHeight: 1.25 }}>
+                      <span style={{ color: LONG_MUTED, minWidth: 0 }}>{b.label}</span>
+                      <span style={{ color: istMoatStatus && (s.score ?? 0) >= 7 ? LONG_GRUEN : LONG_TEXT, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        {wertAnzeige}
+                      </span>
+                    </div>
+                    <div style={{ marginTop: 6, height: 8, borderRadius: 4, background: 'rgba(243,241,236,0.08)' }}>
+                      <div style={{ width: `${Math.max(0, Math.min(1, b.position ?? 0)) * 100}%`, height: '100%', borderRadius: 4, background: sp.p.varianten.akzent }} />
+                    </div>
                   </div>
-                  <div style={{ marginTop: 6, height: 8, borderRadius: 4, background: 'rgba(243,241,236,0.08)' }}>
-                    <div style={{ width: `${Math.max(0, Math.min(1, b.position ?? 0)) * 100}%`, height: '100%', borderRadius: 4, background: sp.p.varianten.akzent }} />
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )
         })}
@@ -400,40 +349,12 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   )
 }
 
-const FAZIT_LABEL: Record<string, string> = {
-  'sc.dividendenertrag': 'Dividend yield',
-  'sc.dividendenwachstum': 'Dividend growth',
-  'sc.gewinnwachstum': 'Earnings growth',
-  'sc.burggraben': 'Moat',
-  'val.ev_ebitda_abstand': 'vs 5-year middle',
-}
-
-function fazitLabel(id: string, label: string): string {
-  return FAZIT_LABEL[id] ?? label.replace(/^Scorecard:\s*/i, '').replace(/\s*\([^)]*\)\s*$/, '').trim()
-}
-
-type FazitPunkt = { key: string; label: string; zahl: string; wert: number | null; ab: number }
-type FazitZahl = { label: string; zahl: string; wert: number | null; ab: number }
 type FazitUrteil = { text: string; ab: number }
 
-/** Scorecard-Punktzahl bleibt in der Reihe. Andere kurze Kennzahlen und das Urteil füllen die Fläche. */
-function fazitBeitrag(
-  id: string,
-  fakt: { text: string; label: string; wert: number | null },
-): { art: 'score'; label: string; zahl: string; wert: number | null } | { art: 'zahl'; label: string; zahl: string; wert: number | null } | { art: 'urteil'; text: string } | null {
-  if (id === 'fazit.urteil') {
-    const text = fakt.text.trim()
-    return text ? { art: 'urteil', text } : null
-  }
-  if (id.startsWith('sc.') && fakt.wert != null && Number.isFinite(fakt.wert)) {
-    return { art: 'score', label: fazitLabel(id, fakt.label), zahl: String(Math.round(fakt.wert)), wert: fakt.wert }
-  }
-  if (id.startsWith('moat.')) return null
-  const woerter = fakt.text.trim().split(/\s+/).filter(Boolean)
-  if (woerter.length > 4) return null
-  const zahl = dollarImText(fakt.text.trim(), fakt.wert)
-  if (!zahl) return null
-  return { art: 'zahl', label: fazitLabel(id, fakt.label), zahl, wert: fakt.wert }
+function urteilAusSatz(id: string, fakt: { text: string }): string | null {
+  if (id !== 'fazit.urteil') return null
+  const text = fakt.text.trim()
+  return text || null
 }
 
 function urteilTon(text: string, akzent: string): { kicker: string; badge: string; farbe: string } {
@@ -449,26 +370,34 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const start = sp.block.from + lauf.from
   const firma = bereinigeFirmenname(sp.p.firmenname)
   const gesehen = new Set<string>()
-  const punkte: FazitPunkt[] = []
-  let zahl: FazitZahl | null = null
+  const fazitFaktIds: string[] = []
   let urteil: FazitUrteil | null = null
   for (let i = 0; i < sp.p.saetze.length; i++) {
     const s = sp.p.saetze[i]
     const z = sp.t.saetze[i]
-    if (!s || !z || s.visual.szene !== 'fazit_antwort' || z.from > jetzt + 1) continue
+    if (!s || !z || s.abschnittId !== sp.block.abschnittId || s.visual.szene !== 'fazit_antwort') continue
+    for (const id of s.faktIds) fazitFaktIds.push(id)
+    if (z.from > jetzt + 1) continue
     const ab = z.from - start
     for (const id of s.faktIds) {
       if (gesehen.has(id)) continue
       const fakt = sp.p.fakten[id]
-      const beitrag = fakt ? fazitBeitrag(id, fakt) : null
-      if (!beitrag) continue
+      const urteilText = fakt ? urteilAusSatz(id, fakt) : null
+      if (!urteilText) continue
       gesehen.add(id)
-      if (beitrag.art === 'urteil') urteil = { text: beitrag.text, ab }
-      else if (beitrag.art === 'zahl') zahl = { label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab }
-      else punkte.push({ key: id, label: beitrag.label, zahl: beitrag.zahl, wert: beitrag.wert, ab })
+      urteil = { text: urteilText, ab }
     }
   }
-  if (!punkte.length && !zahl && !urteil) {
+  const bewertung = ermittleFazitBewertung({
+    fakten: sp.p.fakten,
+    reihen: sp.p.reihen,
+    fazitFaktIds,
+  })
+  const scoreCols = sp.p.scorecard ?? []
+  const gesamtScore = scoreCols.length ? Math.round(scoreCols.reduce((sum, col) => sum + (col.score ?? 0), 0)) : null
+  const maxScore = scoreCols.length * 10
+
+  if (!bewertung && !urteil && !scoreCols.length) {
     let bild: { url: string; credit: string | null } | null = null
     for (let i = 0; i < sp.p.saetze.length; i++) {
       const s = sp.p.saetze[i]
@@ -506,30 +435,15 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       </AbsoluteFill>
     )
   }
-  const karten = punkte
+
   const akzent = sp.p.varianten.akzent
   const ton = urteil ? urteilTon(urteil.text, akzent) : null
   const urteilEin = urteil ? ein(frame, urteil.ab, 18) : 0
-  const zahlEin = zahl ? ein(frame, zahl.ab, 16) : 0
-  const heb = urteil ? urteilEin : zahl ? zahlEin : 0
-  const n = Math.max(1, karten.length)
-  const luecke = 18
-  const breite = Math.min(urteil ? 300 : 390, Math.floor((1680 - luecke * (n - 1)) / n))
-  let aktivAb = -1e9
-  for (const k of karten) if (k.ab <= frame + 1 && k.ab >= aktivAb) aktivAb = k.ab
+  const rein = ein(frame, 0, 14)
   const urteilSchrift = urteil && urteil.text.length > 28 ? 58 : 78
 
-  const gesamtScore = karten.length ? Math.round(karten.reduce((s, c) => s + (c.wert ?? 0), 0)) : null
-  const abstandFakt =
-    sp.p.fakten['val.ev_ebitda_abstand'] ??
-    sp.p.fakten['reihe.ev_ebitda.abstand'] ??
-    sp.p.fakten['reihe.kgv.abstand'] ??
-    null
-  const abstandVal = abstandFakt?.wert != null && Number.isFinite(abstandFakt.wert) ? abstandFakt.wert : null
-  const sliderPosPct = abstandVal != null ? ((Math.max(-40, Math.min(40, abstandVal)) + 40) / 80) * 100 : null
-
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: 96, paddingRight: 96 }}>
+    <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: 96, paddingRight: 96, opacity: rein }}>
       <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED }}>
         SCORECARD &amp; ACCUMULATION ZONE
       </div>
@@ -547,67 +461,70 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
               color: LONG_TEXT,
             }}
           >
-            TOTAL {gesamtScore} / {karten.length * 10}
+            TOTAL {gesamtScore} / {maxScore}
           </span>
         ) : null}
         <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 38, color: LONG_TEXT }}>{sp.p.ticker}</div>
       </div>
 
-      <div style={{ transform: `translateY(${(1 - heb) * 30}px)` }}>
-        {karten.length ? (
-          <div style={{ display: 'flex', gap: luecke, justifyContent: 'center', alignItems: 'stretch' }}>
-            {karten.map((k) => {
-              const auf = ein(frame, k.ab, 16)
-              const aktiv = k.ab === aktivAb && urteilEin < 0.45
-              const stufe = Math.round(k.wert ?? 0)
-              return (
-                <div
-                  key={k.key}
-                  style={{
-                    width: breite,
-                    flexShrink: 0,
-                    padding: urteil ? '20px 22px 18px' : '32px 28px 28px',
-                    borderRadius: 24,
-                    boxSizing: 'border-box',
-                    background: aktiv ? 'rgba(243,241,236,0.07)' : 'rgba(243,241,236,0.035)',
-                    outline: aktiv ? `2px solid ${akzent}` : '1px solid rgba(243,241,236,0.08)',
-                    opacity: auf * (aktiv || urteilEin > 0.45 ? 1 : 0.78),
-                    transform: `translateY(${(1 - auf) * 22}px)`,
-                  }}
-                >
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.5, color: LONG_MUTED }}>{k.label.toUpperCase()}</div>
-                  <div style={{ marginTop: 14, display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: urteil ? 58 : 88, lineHeight: 0.9, color: LONG_TEXT }}>
-                      {zaehleText(k.zahl, auf)}
-                    </div>
-                    <div style={{ marginBottom: 6, fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>/10</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4, marginTop: 14 }}>
-                    {Array.from({ length: 10 }, (_, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          flex: 1,
-                          height: 7,
-                          borderRadius: 2,
-                          background: i < stufe ? akzent : 'rgba(243,241,236,0.12)',
-                          opacity: i < stufe ? auf : 1,
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
+      <div>
+        {/* Saubere Valuation-Callout-Card passend zum gesprochenen Multiple & Zeitfenster */}
+        {bewertung ? (
+          <div
+            style={{
+              maxWidth: 760,
+              margin: '0 auto',
+              padding: '28px 36px',
+              borderRadius: 24,
+              background: 'rgba(243,241,236,0.04)',
+              border: `1.5px solid ${bewertung.istGuenstiger ? 'rgba(111, 211, 154, 0.45)' : 'rgba(239, 106, 90, 0.45)'}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 24,
+            }}
+          >
+            <div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.4, color: LONG_MUTED }}>{bewertung.calloutTitle}</div>
+              <div
+                style={{
+                  marginTop: 10,
+                  display: 'inline-block',
+                  padding: '5px 12px',
+                  borderRadius: 999,
+                  background: bewertung.istGuenstiger ? 'rgba(111, 211, 154, 0.14)' : 'rgba(239, 106, 90, 0.14)',
+                  fontFamily: LONG_MONO,
+                  fontWeight: 700,
+                  fontSize: 13,
+                  letterSpacing: 1.4,
+                  color: bewertung.istGuenstiger ? LONG_GRUEN : LONG_ROT,
+                }}
+              >
+                {bewertung.istGuenstiger ? `DISCOUNT TO ${bewertung.avgLabel}` : `PREMIUM TO ${bewertung.avgLabel}`}
+              </div>
+            </div>
+            <div
+              style={{
+                fontFamily: LONG_DISPLAY,
+                fontWeight: 900,
+                fontSize: 78,
+                lineHeight: 0.95,
+                letterSpacing: -1.5,
+                color: bewertung.istGuenstiger ? LONG_GRUEN : LONG_ROT,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {bewertung.text}
+            </div>
           </div>
         ) : null}
 
         {/* Visueller Bewertungs-/Kaufzonen-Schieberegler */}
-        {sliderPosPct != null && abstandVal != null ? (
-          <div style={{ maxWidth: 1120, margin: '34px auto 0', opacity: zahl ? zahlEin : urteilEin || 1 }}>
+        {bewertung ? (
+          <div style={{ maxWidth: 1120, margin: '40px auto 0' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.5, marginBottom: 10 }}>
               <span style={{ color: LONG_GRUEN }}>TARGET ACCUMULATION ZONE (DISCOUNT)</span>
-              <span style={{ color: LONG_MUTED }}>FAIR VALUE · 10Y AVG</span>
+              <span style={{ color: LONG_MUTED }}>FAIR VALUE · {bewertung.avgLabel}</span>
               <span style={{ color: LONG_ROT }}>EXTENDED / PREMIUM</span>
             </div>
             <div style={{ position: 'relative', height: 22, borderRadius: 11, overflow: 'hidden', display: 'flex', border: '1px solid rgba(243,241,236,0.14)' }}>
@@ -619,7 +536,7 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
               <div
                 style={{
                   position: 'absolute',
-                  left: `${sliderPosPct}%`,
+                  left: `${bewertung.sliderPosPct}%`,
                   top: -28,
                   transform: 'translateX(-50%)',
                   display: 'flex',
@@ -631,33 +548,26 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                 <div
                   style={{
                     marginTop: 6,
-                    padding: '4px 12px',
+                    padding: '4px 14px',
                     borderRadius: 999,
                     background: 'rgba(18,18,22,0.95)',
-                    border: `1.5px solid ${abstandVal <= 0 ? LONG_GRUEN : LONG_ROT}`,
+                    border: `1.5px solid ${bewertung.istGuenstiger ? LONG_GRUEN : LONG_ROT}`,
                     fontFamily: LONG_MONO,
                     fontWeight: 700,
                     fontSize: 14,
-                    color: abstandVal <= 0 ? LONG_GRUEN : LONG_ROT,
+                    color: bewertung.istGuenstiger ? LONG_GRUEN : LONG_ROT,
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  CURRENT: {abstandVal > 0 ? '+' : ''}{Math.round(abstandVal)}% vs. AVG
+                  CURRENT: {bewertung.text} vs. {bewertung.avgLabel}
                 </div>
               </div>
-            </div>
-          </div>
-        ) : zahl ? (
-          <div style={{ marginTop: karten.length ? 34 : 0, textAlign: 'center', opacity: zahlEin * (urteil ? 0.85 : 1) }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: LONG_MUTED }}>{zahl.label.toUpperCase()}</div>
-            <div style={{ marginTop: 8, fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: urteil ? 58 : zahl.zahl.length > 8 ? 90 : 112, lineHeight: 0.92 }}>
-              <FarbeZahl text={zaehleText(zahl.zahl, zahlEin)} wert={zahl.wert} />
             </div>
           </div>
         ) : null}
 
         {urteil && ton ? (
-          <div style={{ marginTop: 28, textAlign: 'center', opacity: urteilEin, transform: `translateY(${(1 - urteilEin) * 16}px)` }}>
+          <div style={{ marginTop: 32, textAlign: 'center', opacity: urteilEin, transform: `translateY(${(1 - urteilEin) * 16}px)` }}>
             <div
               style={{
                 display: 'inline-block',
