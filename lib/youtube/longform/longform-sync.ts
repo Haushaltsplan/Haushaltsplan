@@ -2017,9 +2017,15 @@ export function ermittleScorecardReveals(opts: {
   laufSaetze: number[]
   basisFrame: number
   frame: number
-}): { revealRelFrames: number[]; offen: boolean[]; aktivIndex: number } {
+}): {
+  revealRelFrames: number[]
+  offen: boolean[]
+  aktivIndex: number
+  laufenderGesamtScore: number
+  letzterRevealRel: number
+} {
   const n = opts.spalten.length
-  if (!n) return { revealRelFrames: [], offen: [], aktivIndex: -1 }
+  if (!n) return { revealRelFrames: [], offen: [], aktivIndex: -1, laufenderGesamtScore: 0, letzterRevealRel: -1 }
 
   const revealAbs: Array<number | null> = new Array(n).fill(null)
   let letzterAbs = opts.basisFrame - 6
@@ -2081,46 +2087,189 @@ export function ermittleScorecardReveals(opts: {
   const offen = revealRelFrames.map((rf) => opts.frame >= rf)
   let aktivIndex = -1
   let maxAktivRel = -1
+  let laufenderGesamtScore = 0
   for (let k = 0; k < n; k++) {
     if (offen[k] && revealRelFrames[k]! >= maxAktivRel) {
       maxAktivRel = revealRelFrames[k]!
       aktivIndex = k
     }
+    if (offen[k]) {
+      laufenderGesamtScore += Math.round(opts.spalten[k]!.score ?? 0)
+    }
   }
-  return { revealRelFrames, offen, aktivIndex }
+  const letzterRevealRel = aktivIndex >= 0 ? (revealRelFrames[aktivIndex] ?? -1) : -1
+  return { revealRelFrames, offen, aktivIndex, laufenderGesamtScore, letzterRevealRel }
+}
+
+export type ForwardFazitUrteil = {
+  badge:
+    | 'ATTRACTIVE · ACCUMULATE'
+    | 'FAIRLY VALUED · ACCUMULATE ON DIPS'
+    | 'EXPENSIVE · WAIT FOR PULLBACK'
+    | 'PASS · WEAK MOAT'
+  text: string
+  ton: 'gruen' | 'akzent' | 'rot'
+}
+
+export function bewertungsFazitAusForward(
+  moatScore: number | null | undefined,
+  forwardAbstandPct: number | null | undefined,
+): ForwardFazitUrteil {
+  if (moatScore != null && Number.isFinite(moatScore) && moatScore < 7) {
+    return { badge: 'PASS · WEAK MOAT', text: 'The business does not carry it.', ton: 'rot' }
+  }
+  if (forwardAbstandPct != null && Number.isFinite(forwardAbstandPct)) {
+    if (forwardAbstandPct <= -10) {
+      return { badge: 'ATTRACTIVE · ACCUMULATE', text: 'Strong business, attractive forward price.', ton: 'gruen' }
+    }
+    if (forwardAbstandPct <= 15) {
+      return {
+        badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS',
+        text: 'Strong business, fairly valued on forward earnings — accumulate on dips.',
+        ton: 'akzent',
+      }
+    }
+    return { badge: 'EXPENSIVE · WAIT FOR PULLBACK', text: 'The business yes, the forward price no.', ton: 'rot' }
+  }
+  return { badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS', text: 'Strong business — accumulate on dips.', ton: 'akzent' }
 }
 
 export type FazitBewertung = {
   faktId: string
   multipleLabel: string
   avgLabel: string
+  avgWertText: string | null
   calloutTitle: string
   wert: number
   text: string
   istGuenstiger: boolean
   sliderPosPct: number
+  istForward: boolean
+  forwardLabel: string | null
+  forwardMultipleText: string | null
+  trailingLabel: string | null
+  trailingMultipleText: string | null
+  trailingWert: number | null
+  trailingText: string | null
+  trailingSliderPosPct: number | null
+}
+
+function clampSliderPos(pctVal: number, hoeherIstGuenstiger: boolean): number {
+  const sliderWert = hoeherIstGuenstiger ? -pctVal : pctVal
+  return Math.max(6, Math.min(94, ((Math.max(-40, Math.min(40, sliderWert)) + 40) / 80) * 100))
+}
+
+function fmtMult(v: number): string {
+  const r = Math.round(v * 10) / 10
+  return `${r}x`
 }
 
 /**
- * Wählt konsistent genau die Bewertungskennzahl für Callout-Card und Accumulation-Zone-Slider,
- * die im Fazit-Voiceover angesprochen wird — inklusive exakter 5Y-/10Y-Periodenangabe und 1 Dezimalstelle.
+ * Wählt bevorzugt das geschätzte Forward-Multiple zum aktuellen Geschäftsjahresende (z. B. FY26e EV/EBITDA)
+ * inkl. Referenz auf das abgeschlossene Trailing-Jahr (FY25) und exakter 5Y-/10Y-Periodenangabe.
  */
 export function ermittleFazitBewertung(opts: {
   fakten: Record<string, { label: string; text: string; wert: number | null } | undefined>
-  reihen: Array<{ id: string; schnitt?: { jahre: number; wert: number } | null }>
+  reihen: Array<{
+    id: string
+    schnitt?: { jahre: number; wert: number } | null
+    linien?: Array<{ id: string; punkte: Array<{ jahr: number; wert: number; schaetzung: boolean }> }>
+  }>
   fazitFaktIds: string[]
 }): FazitBewertung | null {
   const schnittJahre = (reiheId: string) => opts.reihen.find((r) => r.id === reiheId)?.schnitt?.jahre ?? 10
-  const metaFuer = (faktId: string): { multipleLabel: string; avgLabel: string; hoeherIstGuenstiger: boolean } | null => {
-    if (faktId === 'val.ev_ebitda_abstand') return { multipleLabel: 'EV / EBITDA', avgLabel: '5Y AVG', hoeherIstGuenstiger: false }
-    if (faktId === 'reihe.ev_ebitda.abstand') return { multipleLabel: 'EV / EBITDA', avgLabel: `${schnittJahre('ev_ebitda')}Y AVG`, hoeherIstGuenstiger: false }
-    if (faktId === 'reihe.kgv.abstand') return { multipleLabel: 'P / E', avgLabel: `${schnittJahre('kgv')}Y AVG`, hoeherIstGuenstiger: false }
-    if (faktId === 'reihe.ev_rev.abstand') return { multipleLabel: 'EV / SALES', avgLabel: `${schnittJahre('ev_rev')}Y AVG`, hoeherIstGuenstiger: false }
-    if (faktId === 'reihe.fcf_rendite.abstand') return { multipleLabel: 'FCF YIELD', avgLabel: `${schnittJahre('fcf_rendite')}Y AVG`, hoeherIstGuenstiger: true }
+
+  // 1) Forward-Basis direkt aus der Bewertungsreihe (FY26e Estimate vs. historischer Durchschnitt + FY25 Trailing)
+  const wunschKgv = opts.fazitFaktIds.some((id) => id.startsWith('reihe.kgv'))
+  const wunschEvRev = opts.fazitFaktIds.some((id) => id.startsWith('reihe.ev_rev'))
+  const reihePrio = wunschKgv
+    ? ['kgv', 'ev_ebitda', 'ev_rev']
+    : wunschEvRev
+      ? ['ev_rev', 'ev_ebitda', 'kgv']
+      : ['ev_ebitda', 'kgv', 'ev_rev']
+  const multiLabelMap: Record<string, string> = {
+    ev_ebitda: 'EV / EBITDA',
+    kgv: 'P / E',
+    ev_rev: 'EV / SALES',
+  }
+
+  for (const rid of reihePrio) {
+    const r = opts.reihen.find((x) => x.id === rid)
+    const punkte = r?.linien?.[0]?.punkte
+    if (!r || !punkte?.length) continue
+    const fwdPunkt = [...punkte]
+      .filter((p) => p.schaetzung && Number.isFinite(p.wert) && p.wert > 0)
+      .sort((a, b) => a.jahr - b.jahr)[0]
+    const avgWert =
+      r.schnitt?.wert != null && r.schnitt.wert > 0
+        ? r.schnitt.wert
+        : rid === 'ev_ebitda' && opts.fakten['val.ev_ebitda_mitte']?.wert != null && opts.fakten['val.ev_ebitda_mitte']!.wert! > 0
+          ? opts.fakten['val.ev_ebitda_mitte']!.wert!
+          : null
+    if (!fwdPunkt || avgWert == null) continue
+
+    const multipleLabel = multiLabelMap[rid] ?? 'EV / EBITDA'
+    const avgLabel = r.schnitt ? `${r.schnitt.jahre}Y AVG` : '5Y AVG'
+    const forwardShort = `FY${String(fwdPunkt.jahr).slice(-2)}e`
+    const forwardLabel = `${forwardShort} Forward`
+    const forwardAbstand = Math.round(((fwdPunkt.wert - avgWert) / avgWert) * 1000) / 10
+    const forwardText = `${forwardAbstand > 0 ? '+' : ''}${forwardAbstand}%`
+
+    const trailingPunkt = [...punkte]
+      .filter((p) => !p.schaetzung && Number.isFinite(p.wert) && p.wert > 0)
+      .sort((a, b) => a.jahr - b.jahr)
+      .pop()
+    const trailingLabel = trailingPunkt ? `FY${String(trailingPunkt.jahr).slice(-2)} Trailing` : null
+    const trailingWert =
+      trailingPunkt != null ? Math.round(((trailingPunkt.wert - avgWert) / avgWert) * 1000) / 10 : null
+    const trailingText = trailingWert != null ? `${trailingWert > 0 ? '+' : ''}${trailingWert}%` : null
+
+    return {
+      faktId: `val.fwd_${rid}_abstand`,
+      multipleLabel,
+      avgLabel,
+      avgWertText: fmtMult(avgWert),
+      calloutTitle: `${multipleLabel} (${forwardShort}) VS. ${avgLabel}`,
+      wert: forwardAbstand,
+      text: forwardText,
+      istGuenstiger: forwardAbstand <= 0,
+      sliderPosPct: clampSliderPos(forwardAbstand, false),
+      istForward: true,
+      forwardLabel,
+      forwardMultipleText: fmtMult(fwdPunkt.wert),
+      trailingLabel,
+      trailingMultipleText: trailingPunkt ? fmtMult(trailingPunkt.wert) : null,
+      trailingWert,
+      trailingText,
+      trailingSliderPosPct: trailingWert != null ? clampSliderPos(trailingWert, false) : null,
+    }
+  }
+
+  // 2) Fallback auf gespeicherte Abstand-Fakten
+  const metaFuer = (faktId: string): { multipleLabel: string; avgLabel: string; hoeherIstGuenstiger: boolean; istForward: boolean } | null => {
+    if (faktId === 'val.fwd_ev_ebitda_abstand') {
+      return { multipleLabel: 'EV / EBITDA', avgLabel: `${schnittJahre('ev_ebitda')}Y AVG`, hoeherIstGuenstiger: false, istForward: true }
+    }
+    if (faktId === 'val.ev_ebitda_abstand') {
+      return { multipleLabel: 'EV / EBITDA', avgLabel: '5Y AVG', hoeherIstGuenstiger: false, istForward: true }
+    }
+    if (faktId === 'reihe.ev_ebitda.abstand') {
+      return { multipleLabel: 'EV / EBITDA', avgLabel: `${schnittJahre('ev_ebitda')}Y AVG`, hoeherIstGuenstiger: false, istForward: false }
+    }
+    if (faktId === 'reihe.kgv.abstand') {
+      return { multipleLabel: 'P / E', avgLabel: `${schnittJahre('kgv')}Y AVG`, hoeherIstGuenstiger: false, istForward: false }
+    }
+    if (faktId === 'reihe.ev_rev.abstand') {
+      return { multipleLabel: 'EV / SALES', avgLabel: `${schnittJahre('ev_rev')}Y AVG`, hoeherIstGuenstiger: false, istForward: false }
+    }
+    if (faktId === 'reihe.fcf_rendite.abstand') {
+      return { multipleLabel: 'FCF YIELD', avgLabel: `${schnittJahre('fcf_rendite')}Y AVG`, hoeherIstGuenstiger: true, istForward: false }
+    }
     return null
   }
 
   const standardReihe = [
+    'val.fwd_ev_ebitda_abstand',
     'val.ev_ebitda_abstand',
     'reihe.ev_ebitda.abstand',
     'reihe.kgv.abstand',
@@ -2136,18 +2285,60 @@ export function ermittleFazitBewertung(opts: {
     const rund = Math.round(f.wert * 10) / 10
     const text = `${rund > 0 ? '+' : ''}${rund}%`
     const istGuenstiger = meta.hoeherIstGuenstiger ? rund >= 0 : rund <= 0
-    const sliderWert = meta.hoeherIstGuenstiger ? -rund : rund
-    const sliderPosPct = ((Math.max(-40, Math.min(40, sliderWert)) + 40) / 80) * 100
     return {
       faktId,
       multipleLabel: meta.multipleLabel,
       avgLabel: meta.avgLabel,
+      avgWertText: null,
       calloutTitle: `${meta.multipleLabel} VS. ${meta.avgLabel}`,
       wert: rund,
       text,
       istGuenstiger,
-      sliderPosPct,
+      sliderPosPct: clampSliderPos(rund, meta.hoeherIstGuenstiger),
+      istForward: meta.istForward,
+      forwardLabel: meta.istForward ? 'Forward' : null,
+      forwardMultipleText: null,
+      trailingLabel: null,
+      trailingMultipleText: null,
+      trailingWert: null,
+      trailingText: null,
+      trailingSliderPosPct: null,
     }
   }
   return null
+}
+
+const PULLBACK_RE =
+  /\b(pullback|pull\s+back|dip|dips|below\s+its\s+historical|below\s+(?:the\s+)?(?:historical\s+)?(?:average|middle)|pushes\s+the\s+multiple|cheaper|entry\s+point|buy\s+zone|accumulation|margin\s+of\s+safety|discount)\b/i
+
+/**
+ * Findet den absoluten Frame im Fazit-Block, ab dem über Rücksetzer / Dips unter den Durchschnitt
+ * gesprochen wird, um die grüne TARGET ACCUMULATION ZONE animiert hervorzuheben.
+ */
+export function ermittlePullbackHighlightFrame(opts: {
+  saetze: Array<{ text: string; visual: { szene: string } }>
+  satzZeiten: Array<{ from: number; dauer: number; woerter?: WortZeit[] }>
+  laufSaetze: number[]
+}): number | null {
+  const gueltig = opts.laufSaetze
+    .map((si) => ({ s: opts.saetze[si], z: opts.satzZeiten[si] }))
+    .filter((x): x is { s: NonNullable<typeof x.s>; z: NonNullable<typeof x.z> } => x.s != null && x.z != null)
+  if (!gueltig.length) return null
+
+  for (const { s, z } of gueltig) {
+    if (!PULLBACK_RE.test(s.text)) continue
+    const cue = findeCueFrameInSatz(
+      z.woerter ?? [],
+      s.text,
+      z.from,
+      z.dauer,
+      ['pushes', 'below', 'pullback', 'dip', 'dips', 'discount', 'cheaper', 'accumulation', 'margin'],
+      '',
+    )
+    return cue ?? z.from
+  }
+
+  const spanFrom = gueltig[0]!.z.from
+  const spanEnde = Math.max(...gueltig.map((x) => x.z.from + x.z.dauer))
+  return spanFrom + Math.round((spanEnde - spanFrom) * 0.42)
 }

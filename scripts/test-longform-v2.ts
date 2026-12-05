@@ -27,10 +27,12 @@ import {
   bereinigeBewertungsReihen,
   bereinigeDoppelteArtikel,
   bereinigeFirmenname,
+  bewertungsFazitAusForward,
   ermittleBesitzFokus,
   ermittleChart10kHud,
   ermittleFazitBewertung,
   ermittleMoatFinanzKarten,
+  ermittlePullbackHighlightFrame,
   ermittleScorecardReveals,
   findeDrawdownIndizes,
   findeGeoStartFrame,
@@ -1333,6 +1335,103 @@ test('Bugfix Kap.7: Scorecard-Aufdeckung, Wide Moat, flackerfreie Bull-Case-Läu
   const sDisc = tlEnde.saetze[1]!
   assert.equal(sDisc.from - (sVerdict.from + sVerdict.dauer), LONG_DISCLAIMER_PAUSE)
   assert.equal(LONG_DISCLAIMER_PAUSE, 18)
+})
+
+test('Bugfix Kap.7 Optimierung: Forward FY26e Bewertung, Dual-Marker Slider, Pullback-Animation & schrittweises TOTAL 0->29/40', () => {
+  // 1) Schrittweises TOTAL 0 -> 6 -> 13 -> 22 -> 29 beim Aufdecken der 4 Scorecard-Karten
+  const spalten = [
+    { titel: 'Dividend yield', score: 6 },
+    { titel: 'Dividend growth', score: 7 },
+    { titel: 'Earnings growth', score: 9 },
+    { titel: 'Moat', score: 7 },
+  ]
+  const scSaetze = [
+    {
+      text: 'Dividend yield scores 6, dividend growth scores 7, earnings growth scores 9, and moat scores 7.',
+      faktIds: ['sc.dividendenertrag', 'sc.dividendenwachstum', 'sc.gewinnwachstum', 'sc.burggraben'],
+      visual: { szene: 'scorecard_spalten', fokus: 'scorecard' },
+    },
+  ]
+  const scZeiten = [
+    {
+      from: 100,
+      dauer: 180,
+      woerter: [
+        { text: 'Dividend', from: 112, bis: 120 },
+        { text: 'yield', from: 120, bis: 128 },
+        { text: 'dividend', from: 145, bis: 155 },
+        { text: 'growth', from: 155, bis: 165 },
+        { text: 'earnings', from: 185, bis: 196 },
+        { text: 'growth', from: 196, bis: 206 },
+        { text: 'moat', from: 230, bis: 245 },
+      ],
+    },
+  ]
+  assert.equal(ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 5 }).laufenderGesamtScore, 0)
+  assert.equal(ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 15 }).laufenderGesamtScore, 6)
+  assert.equal(ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 50 }).laufenderGesamtScore, 13)
+  assert.equal(ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 90 }).laufenderGesamtScore, 22)
+  assert.equal(ermittleScorecardReveals({ spalten, saetze: scSaetze, satzZeiten: scZeiten, laufSaetze: [0], basisFrame: 100, frame: 140 }).laufenderGesamtScore, 29)
+
+  // 2) Forward FY26e vs Trailing FY25 auf Basis der Bewertungsreihe
+  const evReihe = {
+    id: 'ev_ebitda',
+    schnitt: { jahre: 10, wert: 17.5 },
+    linien: [
+      {
+        id: 'ev_ebitda',
+        punkte: [
+          { jahr: 2024, wert: 18.0, schaetzung: false },
+          { jahr: 2025, wert: 27.0, schaetzung: false },
+          { jahr: 2026, wert: 20.0, schaetzung: true },
+          { jahr: 2027, wert: 17.0, schaetzung: true },
+        ],
+      },
+    ],
+  }
+  const fwdBew = ermittleFazitBewertung({
+    fakten: { 'val.ev_ebitda_abstand': { label: 'Above 5y middle', text: '+54%', wert: 54 } },
+    reihen: [evReihe],
+    fazitFaktIds: ['val.ev_ebitda_abstand', 'fazit.urteil'],
+  })
+  assert.equal(fwdBew?.istForward, true)
+  assert.equal(fwdBew?.calloutTitle, 'EV / EBITDA (FY26e) VS. 10Y AVG')
+  assert.equal(fwdBew?.forwardLabel, 'FY26e Forward')
+  assert.equal(fwdBew?.forwardMultipleText, '20x')
+  assert.equal(fwdBew?.trailingLabel, 'FY25 Trailing')
+  assert.equal(fwdBew?.trailingMultipleText, '27x')
+  assert.equal(fwdBew?.wert, 14.3)
+  assert.equal(fwdBew?.text, '+14.3%')
+  assert.ok((fwdBew?.trailingSliderPosPct ?? 0) > (fwdBew?.sliderPosPct ?? 0))
+
+  // 3) 3-stufiges Forward-Verdict-Badge
+  assert.equal(bewertungsFazitAusForward(7, -14.0).badge, 'ATTRACTIVE · ACCUMULATE')
+  assert.equal(bewertungsFazitAusForward(7, 14.3).badge, 'FAIRLY VALUED · ACCUMULATE ON DIPS')
+  assert.equal(bewertungsFazitAusForward(7, 25.0).badge, 'EXPENSIVE · WAIT FOR PULLBACK')
+  assert.equal(bewertungsFazitAusForward(5.5, -14.0).badge, 'PASS · WEAK MOAT')
+
+  // 4) Pullback-Highlight startet exakt beim ersten Pullback-/Below-Cue ("pullback" -> 310)
+  const pbFrame = ermittlePullbackHighlightFrame({
+    saetze: [
+      { text: 'On FY26e forward EV/EBITDA, Alphabet trades near 20x.', visual: { szene: 'fazit_antwort' } },
+      { text: 'A moderate pullback pushes the multiple below its historical middle.', visual: { szene: 'fazit_antwort' } },
+    ],
+    satzZeiten: [
+      { from: 200, dauer: 90, woerter: [] },
+      {
+        from: 290,
+        dauer: 120,
+        woerter: [
+          { text: 'A', from: 290, bis: 295 },
+          { text: 'moderate', from: 295, bis: 310 },
+          { text: 'pullback', from: 310, bis: 330 },
+          { text: 'pushes', from: 330, bis: 345 },
+        ],
+      },
+    ],
+    laufSaetze: [0, 1],
+  })
+  assert.equal(pbFrame, 310)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

@@ -6,7 +6,7 @@ import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecar
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { gesamtScoreAusPfeilern, type MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { istMuellSegmentName, sektorBrancheEnglisch } from '@/lib/youtube/longform/longform-en'
-import { bereinigeFirmenname, moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeFirmenname, bewertungsFazitAusForward, moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
 import { pruefeDatenQualitaetFaktenblatt, waehleVerifizierteSegmente } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { monatJahr, moatTextEnglisch, multiple, pct, scorecardTextEnglisch, usd } from '@/lib/youtube/longform/longform-format'
 import { metrikenAusPaket } from '@/lib/youtube/moat-short-zahlen'
@@ -263,6 +263,38 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
       { stichtag: exportTag, quelle: f.quelle },
     )
   }
+  const evReihe = reihen.find((r) => r.id === 'ev_ebitda') ?? reihen.find((r) => r.id === 'kgv')
+  const fwdPunkt = evReihe?.linien[0]?.punkte
+    .filter((p) => p.schaetzung && Number.isFinite(p.wert) && p.wert > 0)
+    .sort((a, b) => a.jahr - b.jahr)[0]
+  if (evReihe && fwdPunkt) {
+    const fwdQuelle = { stichtag: exportTag, quelle: `${evReihe.quelle}, Forward Estimate` }
+    add(
+      {
+        id: 'val.fwd_ev_ebitda',
+        label: `${evReihe.label}, FY ${fwdPunkt.jahr}e forward estimate`,
+        wert: fwdPunkt.wert,
+        text: multiple(fwdPunkt.wert),
+        einheit: 'x',
+      },
+      fwdQuelle,
+    )
+    const avgWert = evReihe.schnitt?.wert ?? fakten.find((f) => f.id === 'val.ev_ebitda_mitte')?.wert ?? null
+    const avgYears = evReihe.schnitt?.jahre ?? 5
+    if (avgWert != null && avgWert > 0) {
+      const fwdAbstand = Math.round(((fwdPunkt.wert - avgWert) / avgWert) * 1000) / 10
+      add(
+        {
+          id: 'val.fwd_ev_ebitda_abstand',
+          label: `FY ${fwdPunkt.jahr}e forward ${evReihe.label} vs own ${avgYears}-year average`,
+          wert: fwdAbstand,
+          text: pct(fwdAbstand, { vorzeichen: true }),
+          einheit: 'pct',
+        },
+        fwdQuelle,
+      )
+    }
+  }
   if (!reihen.length) hinweise.push('Keine Jahresreihen mit mindestens drei abgeschlossenen Jahren im Export.')
 
   const blatt: LongformFaktenblatt = {
@@ -398,8 +430,11 @@ export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFakten
   })
   if (!hat('fazit.urteil')) {
     const moat = blatt.fakten.find((f) => f.id === 'moat.score')?.wert ?? blatt.fakten.find((f) => f.id === 'sc.burggraben')?.wert ?? null
-    const abstand = blatt.fakten.find((f) => f.id === 'val.ev_ebitda_abstand')?.wert ?? null
-    const text = fazitText(moat, abstand)
+    const abstand =
+      blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert ??
+      blatt.fakten.find((f) => f.id === 'val.ev_ebitda_abstand')?.wert ??
+      null
+    const text = moat != null && Number.isFinite(moat) ? bewertungsFazitAusForward(moat, abstand).text : null
     if (text) {
       blatt.fakten.push({
         id: 'fazit.urteil',
@@ -408,18 +443,11 @@ export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFakten
         text,
         einheit: 'text',
         stichtag: blatt.exportDatum,
-        quelle: 'Regel aus Burggraben und Bewertung',
+        quelle: 'Regel aus Burggraben und Forward-Bewertung',
       })
     }
   }
   return blatt
-}
-
-function fazitText(moat: number | null, abstand: number | null): string | null {
-  if (moat == null || !Number.isFinite(moat)) return null
-  if (moat < 7) return 'The business does not carry it.'
-  if (abstand != null && abstand > 0) return 'The business yes, the price no.'
-  return 'Yes, at this price.'
 }
 
 function margeVon(x: SecSegmentEintrag): number | null {

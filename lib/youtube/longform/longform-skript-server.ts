@@ -132,7 +132,18 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId): boolean {
     case 'scorecard':
       return id.startsWith('sc.')
     case 'fazit':
-      return id.startsWith('sc.') || id.startsWith('risk.') || id === 'val.ev_ebitda_abstand' || id === 'moat.score' || id === 'fazit.urteil'
+      return (
+        id.startsWith('sc.') ||
+        id.startsWith('risk.') ||
+        id === 'val.fwd_ev_ebitda' ||
+        id === 'val.fwd_ev_ebitda_abstand' ||
+        id === 'val.ev_ebitda_abstand' ||
+        id === 'val.ev_ebitda_mitte' ||
+        id === 'reihe.ev_ebitda.schnitt' ||
+        /^reihe\.ev_ebitda\.e\.\d{4}$/.test(id) ||
+        id === 'moat.score' ||
+        id === 'fazit.urteil'
+      )
     default:
       return true
   }
@@ -558,7 +569,7 @@ Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_p
       return `fazit (TARGET: ~290 to 330 spoken words, ~2 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, and Accumulation Zone Logic, NO scene bild and NO spoken like/subscribe):
 1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present).
 2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts). Use exact moat verdict thresholds consistent with Chapter 3: Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0 (never call a 7/10 moat "narrow moat").
-3. Explain the valuation / accumulation-zone logic anchored in the historical multiples (scene fazit_antwort citing val.ev_ebitda_abstand and moat.score when present), then end cleanly without a duplicate conclusion or like-and-subscribe pitch.`
+3. Explain the valuation / accumulation-zone logic anchored in the forward fiscal-year estimate multiple (val.fwd_ev_ebitda / reihe.ev_ebitda.e.<year> and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt / val.ev_ebitda_mitte, consistent with Chapter 6 forward estimates — never judge strictly on backward-looking trailing multiples) and explain what dip/pullback pushes the multiple below its historical middle into the target accumulation zone, citing moat.score and fazit.urteil. End cleanly without a duplicate conclusion or like-and-subscribe pitch.`
     default:
       return `${id}: ${LONGFORM_ABSCHNITT_TITEL[id]}`
   }
