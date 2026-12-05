@@ -83,8 +83,8 @@ function StackedBarRow({
               }}
             >
               {item.sharePct >= 11 && progress > 0.7 && (
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: '#0C0C0E' }}>
-                  {item.sharePct.toFixed(0)}%
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: item.sharePct >= 15 ? 21 : 17, color: '#0C0C0E', whiteSpace: 'nowrap' }}>
+                  {item.sharePct.toFixed(1)}%
                 </span>
               )}
             </div>

@@ -14,7 +14,7 @@
 export type WortZeit = { text: string; from: number; bis: number }
 
 export function normToken(w: string): string {
-  return w.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return w.replace(/['’]s\b/gi, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
 const STOPWORDS = new Set([
@@ -197,10 +197,15 @@ function scanLastMatchedIndex(
   patterns: MatchPattern[],
   onCueFrame?: (frame: number) => void,
 ): { lastIdx: number | null; anyMatchedInAll: boolean; firstMatchFrame: number | null } {
-  const tokens = woerter.map((w) => ({
-    tok: normToken(w.text),
-    from: w.from,
-  }))
+  const tokens = woerter.flatMap((w) =>
+    w.text
+      .split(/[-–—/]+/)
+      .map((part) => ({
+        tok: normToken(part),
+        from: w.from,
+      }))
+      .filter((t) => Boolean(t.tok)),
+  )
   const sorted = [...patterns].sort((a, b) => b.length - a.length)
 
   let lastIdx: number | null = null
@@ -305,14 +310,19 @@ export function baueGeoMatcher(geos: { name: string }[]): MatchPattern[] {
     }
     if (/\b(emea|europe|middle east|africa)\b/i.test(low)) {
       add(idx, ['emea'])
+      add(idx, ['e', 'm', 'e', 'a'])
       add(idx, ['europe'])
+      add(idx, ['european'])
       add(idx, ['middle', 'east'])
       add(idx, ['africa'])
     }
     if (/\b(apac|asia[- ]?pacific|asia)\b/i.test(low)) {
       add(idx, ['apac'])
+      add(idx, ['a', 'p', 'a', 'c'])
       add(idx, ['asia', 'pacific'])
+      add(idx, ['asiapacific'])
       add(idx, ['asia'])
+      add(idx, ['asian'])
       add(idx, ['pacific'])
     }
     if (/\b(other americas|latin america|latam)\b/i.test(low)) {

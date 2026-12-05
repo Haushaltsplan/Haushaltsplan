@@ -256,6 +256,32 @@ test('Geo-Word-Sync springt nie durch Stopwords ("the"/"other") auf Other Americ
   assert.equal(aktiverGeoIndexAusWoertern({ woerter, frameAbs: 125, geos }), 2)
   assert.equal(aktiverGeoIndexAusWoertern({ woerter, frameAbs: 170, geos }), 2)
 
+  // Gegentest: Bindestrich-Tokens ("Asia-Pacific") sowie "APAC", "APAC's", "A-P-A-C" aktivieren exakt APAC (Index 2)
+  assert.equal(
+    aktiverGeoIndexAusWoertern({
+      woerter: [{ text: 'Asia-Pacific', from: 112, bis: 128 }, { text: 'leads.', from: 130, bis: 140 }],
+      frameAbs: 120,
+      geos,
+    }),
+    2,
+  )
+  assert.equal(
+    aktiverGeoIndexAusWoertern({
+      woerter: [{ text: "APAC's", from: 112, bis: 128 }, { text: 'share', from: 130, bis: 140 }],
+      frameAbs: 120,
+      geos,
+    }),
+    2,
+  )
+  assert.equal(
+    aktiverGeoIndexAusWoertern({
+      woerter: [{ text: 'A-P-A-C', from: 112, bis: 128 }, { text: 'grew', from: 130, bis: 140 }],
+      frameAbs: 120,
+      geos,
+    }),
+    2,
+  )
+
   // Gegentest: explizit "Other Americas" trifft exakt Index 3
   const wAmericas = [
     { text: 'While', from: 200, bis: 206 },

@@ -937,7 +937,9 @@ function GeografieAnsicht({
               }}
             >
               {g.anteilPct >= 10 && grow > 0.65 ? (
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: '#0C0C0E' }}>{g.anteilPct.toFixed(0)}%</span>
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: g.anteilPct >= 14 ? 22 : 18, color: '#0C0C0E', whiteSpace: 'nowrap' }}>
+                  {pct(g.anteilPct)}
+                </span>
               ) : null}
             </div>
           )
@@ -1168,8 +1170,8 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                   }}
                 >
                   {s.anteilPct >= 10 && gewachsen > 0.7 ? (
-                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: '#0C0C0E' }}>
-                      {s.anteilPct.toFixed(0)}%
+                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: s.anteilPct >= 14 ? 20 : 17, color: '#0C0C0E', whiteSpace: 'nowrap' }}>
+                      {pct(s.anteilPct)}
                     </span>
                   ) : null}
                 </div>
