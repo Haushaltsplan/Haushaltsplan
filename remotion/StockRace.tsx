@@ -32,8 +32,8 @@ const HEADER_TOP = SAFE_TOP
 const SPLIT_TOP = SAFE_TOP + 62
 const CHART_TOP = 548
 const CHART_BOTTOM = 1288
-const PLOT_LINKS = 176
-const PLOT_RECHTS = 1080 - 156
+const PLOT_LINKS = 152
+const PLOT_RECHTS = 824
 const BAND_TOP = 1388
 const CAPTION_TOP = 1648
 const CAPTION_SIZE = 64
@@ -338,8 +338,15 @@ function RennChart({
           </text>
         ))}
       </svg>
-      <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={spitzenX(a.x, X0, X1)} y={spitzenY(a.y, b.y, true)} einsatz={einsatz} />
-      <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={spitzenX(b.x, X0, X1)} y={spitzenY(b.y, a.y, false)} einsatz={einsatz} />
+      {(() => {
+        const [topA, topB] = spitzenPaarY(a.y, b.y)
+        return (
+          <>
+            <Tip ticker={tickerA} wert={a.wert} farbe={farbeA} x={spitzenX(a.x)} y={topA} einsatz={einsatz} />
+            <Tip ticker={tickerB} wert={b.wert} farbe={farbeB} x={spitzenX(b.x)} y={topB} einsatz={einsatz} />
+          </>
+        )
+      })()}
     </div>
   )
 }
@@ -396,17 +403,31 @@ function jahresMarken(punkte: StockRaceProps['punkte'], x: (i: number) => number
   return sichtbar
 }
 
-function spitzenX(x: number, x0: number, x1: number): number {
-  if (x > x1 - 200) return Math.max(x0, x - 200)
-  return Math.min(x + 16, x1 - 180)
+function spitzenX(x: number): number {
+  return Math.min(x + 18, PLOT_RECHTS + 18)
 }
 
-function spitzenY(y: number, andere: number, obenBevorzugt: boolean): number {
-  const oben = CHART_TOP + 8
-  const unten = CHART_BOTTOM - 108
-  let top = Math.min(Math.max(y - 52, oben), unten)
-  if (Math.abs(y - andere) < 108) top = obenBevorzugt ? Math.max(oben, top - 96) : Math.min(unten, top + 96)
-  return Math.min(Math.max(top, oben), unten)
+function spitzenPaarY(yA: number, yB: number): [number, number] {
+  const oben = CHART_TOP - 24
+  const unten = CHART_BOTTOM - 96
+  const clamp = (v: number) => Math.min(Math.max(v, oben), unten)
+  let topA = clamp(yA - 54)
+  let topB = clamp(yB - 54)
+  const minAbstand = 122
+  if (Math.abs(topA - topB) < minAbstand) {
+    const aIstOben = yA <= yB
+    const mid = (topA + topB) / 2
+    if (aIstOben) {
+      topA = clamp(mid - minAbstand / 2)
+      topB = clamp(topA + minAbstand)
+      if (topB - topA < minAbstand) topA = clamp(topB - minAbstand)
+    } else {
+      topB = clamp(mid - minAbstand / 2)
+      topA = clamp(topB + minAbstand)
+      if (topA - topB < minAbstand) topB = clamp(topA - minAbstand)
+    }
+  }
+  return [topA, topB]
 }
 
 function Tip({ ticker, wert, farbe, x, y, einsatz }: { ticker: string; wert: number; farbe: string; x: number; y: number; einsatz: number }) {
@@ -416,14 +437,21 @@ function Tip({ ticker, wert, farbe, x, y, einsatz }: { ticker: string; wert: num
         position: 'absolute',
         left: x,
         top: y,
+        minWidth: 158,
+        padding: '8px 12px',
+        borderRadius: 12,
+        background: 'rgba(10, 10, 12, 0.92)',
+        border: `1px solid ${farbe}55`,
+        boxShadow: '0 6px 20px rgba(0,0,0,0.45)',
         fontFamily: MONO,
         color: farbe,
         textAlign: 'left',
+        zIndex: 4,
       }}
     >
-      <div style={{ fontSize: 28, fontWeight: 700 }}>{usdKurz(wert)}</div>
-      <div style={{ fontSize: 22, color: TEXT }}>{pctKurz((wert / einsatz - 1) * 100)}</div>
-      <div style={{ fontSize: 18, letterSpacing: 1, color: MUTED }}>${ticker}</div>
+      <div style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.15 }}>{usdKurz(wert)}</div>
+      <div style={{ fontSize: 20, color: TEXT, lineHeight: 1.2 }}>{pctKurz((wert / einsatz - 1) * 100)}</div>
+      <div style={{ fontSize: 16, letterSpacing: 1, color: MUTED, lineHeight: 1.2 }}>${ticker}</div>
     </div>
   )
 }

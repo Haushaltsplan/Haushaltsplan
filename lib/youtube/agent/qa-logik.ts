@@ -99,10 +99,7 @@ export function parseStockRacePair(ticker: string): { tickerA: string; tickerB: 
 /** Wählt die 3 wichtigsten Prüf-Frames eines Stock-Race-Shorts (Start, Wendepunkt, Sieger). */
 export function waehleStockRaceQaZeitpunkte(props: StockRaceProps): AgentQaZeitpunkt[] {
   const tl = berechneStockRaceTimeline(props)
-  const startFrame = Math.max(
-    1,
-    Math.min(tl.durationInFrames - 2, tl.chartTakt.fruehFrame > 4 ? tl.chartTakt.fruehFrame : Math.round(tl.durationInFrames * 0.18)),
-  )
+  const startFrame = Math.max(1, Math.min(tl.durationInFrames - 2, Math.round(tl.durationInFrames * 0.14)))
   const turnFrame = Math.max(
     1,
     Math.min(tl.durationInFrames - 2, tl.chartTakt.wendeFrame + 10),
