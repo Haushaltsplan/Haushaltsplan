@@ -2,8 +2,8 @@
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolateColors, useCurrentFrame } from 'remotion'
 import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
-import { geldKurz, pct } from '../../lib/youtube/longform/longform-format'
-import { berechneJahresAchse, waehleSchuldenNetCashOverride } from '../../lib/youtube/longform/longform-sync'
+import { geldKurz, multiple, pct } from '../../lib/youtube/longform/longform-format'
+import { berechneJahresAchse, bereinigeBewertungsReihen, waehleSchuldenNetCashOverride } from '../../lib/youtube/longform/longform-sync'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
 import { aktiveMarke, mitJahre, satzZahlen, type ZahlenMarke } from './long-zahlen-satz'
@@ -28,13 +28,13 @@ const FOKUS = ['umsatz', 'gewinn', 'fcf', 'marge', 'roic', 'capex', 'schulden', 
 
 type AltReihe = LongformJahresreihe & { punkte?: { jahr: number; wert: number }[] }
 
-function reiheVon(sp: SzeneProps, index: number): LongformJahresreihe | null {
+function reiheVon(sp: SzeneProps, index: number, reihenListe: LongformJahresreihe[] = sp.p.reihen): LongformJahresreihe | null {
   const satz = sp.p.saetze[index]
   if (!satz) return null
   const roh = (satz.visual.fokus ?? satz.faktIds.find((id) => id.startsWith('reihe.')) ?? '').replace(/^reihe\./, '')
   const id = FOKUS.find((f) => roh === f || roh.startsWith(`${f}.`))
   if (!id) return null
-  const treffer = sp.p.reihen.find((r) => r.id === id) as AltReihe | undefined
+  const treffer = reihenListe.find((r) => r.id === id) as AltReihe | undefined
   if (!treffer) return null
   if (treffer.linien?.length && treffer.art) return { ...treffer, wacc: treffer.wacc ?? null, schnitt: treffer.schnitt ?? null }
   const alt = treffer.punkte ?? []
@@ -217,13 +217,14 @@ export function LongJahresChart(sp: SzeneProps) {
   const frame = useCurrentFrame()
   const waehrung = sp.p.waehrung || 'USD'
   const i = aktiverSatz(sp, frame)
-  const reihe = reiheVon(sp, i)
+  const bereinigteReihen = useMemo(() => bereinigeBewertungsReihen(sp.p.reihen), [sp.p.reihen])
+  const reihe = reiheVon(sp, i, bereinigteReihen)
   // Kapitel 4 Multi-Chart A: Umsatz-Balken kombiniert mit Free-Cashflow-Linie
   const fcfComboLinie = useMemo(() => {
     if (!reihe || reihe.id !== 'umsatz') return null
-    const fcfR = sp.p.reihen.find((r) => r.id === 'fcf')
+    const fcfR = bereinigteReihen.find((r) => r.id === 'fcf')
     return fcfR?.linien[0] ?? null
-  }, [reihe, sp.p.reihen])
+  }, [reihe, bereinigteReihen])
 
   const geo = useMemo(() => {
     if (!reihe || !reihe.linien.length) return null
@@ -250,7 +251,7 @@ export function LongJahresChart(sp: SzeneProps) {
 
   let startRel = 0
   for (const si of sp.block.saetze) {
-    if (reiheVon(sp, si)?.id === reihe.id) {
+    if (reiheVon(sp, si, bereinigteReihen)?.id === reihe.id) {
       startRel = Math.max(0, (sp.t.saetze[si]?.from ?? sp.block.from) - sp.block.from)
       break
     }
@@ -261,7 +262,7 @@ export function LongJahresChart(sp: SzeneProps) {
   const schon = (() => {
     for (let n = 0; n < erste; n++) {
       if (sp.p.saetze[n]?.abschnittId !== sp.p.saetze[erste]?.abschnittId) continue
-      if (reiheVon(sp, n)?.id === reihe.id) return true
+      if (reiheVon(sp, n, bereinigteReihen)?.id === reihe.id) return true
     }
     return false
   })()
@@ -285,7 +286,7 @@ export function LongJahresChart(sp: SzeneProps) {
     if (i <= (sp.block.saetze[0] ?? 0)) return null
     const prevSatz = sp.p.saetze[i - 1]
     const prevZeit = sp.t.saetze[i - 1]
-    if (!prevSatz || !prevZeit || reiheVon(sp, i - 1)?.id !== reihe.id) return null
+    if (!prevSatz || !prevZeit || reiheVon(sp, i - 1, bereinigteReihen)?.id !== reihe.id) return null
     const prevZahlen = satzZahlen(prevSatz.faktIds, sp.p.fakten, reihe)
     const prevAktiv = aktiveMarke(prevZahlen.marken, prevZeit.woerter, prevZeit.from, prevZeit.from + prevZeit.dauer, prevZeit.from + prevZeit.dauer)
     const pm = prevAktiv?.marke ?? null
@@ -459,6 +460,17 @@ export function LongJahresChart(sp: SzeneProps) {
         color: netCash ? CASH : (balancePill?.color ?? GOLD),
       }
     }
+    if (
+      (reihe.id === 'kgv' || reihe.id === 'ev_ebitda' || reihe.id === 'ev_rev' || reihe.id === 'fcf_rendite') &&
+      korridorLetzterPunkt
+    ) {
+      const wertText = reihe.einheit === 'pct' ? pct(korridorLetzterPunkt.wert) : multiple(korridorLetzterPunkt.wert)
+      return {
+        caption: `${reihe.label.toUpperCase()} · ${korridorLetzterPunkt.jahr}`,
+        text: wertText,
+        color: korridorGuenstiger === true ? CASH : korridorGuenstiger === false ? GOLD : LONG_TEXT,
+      }
+    }
     if (reihe.gross?.text && reihe.id !== 'kgv' && reihe.id !== 'ev_ebitda' && reihe.id !== 'ev_rev' && reihe.id !== 'fcf_rendite') {
       return {
         caption: reihe.label.toUpperCase(),
@@ -629,19 +641,23 @@ export function LongJahresChart(sp: SzeneProps) {
           </clipPath>
         </defs>
         <rect x={X0} y={Y0} width={X1 - X0} height={Y1 - Y0} fill="rgba(243, 241, 236, 0.025)" />
-        {/* Fair-Value-Korridor: grün vs. rot ober-/unterhalb des historischen Durchschnitts */}
+        {/* Fair-Value-Korridor: grün vs. rot ober-/unterhalb des historischen Durchschnitts (links platziert, rechts für 2026e/2027e frei) */}
         {reihe.schnitt ? (() => {
           const yAvg = Math.max(Y0, Math.min(Y1, geo.y(reihe.schnitt.wert)))
           const topFill = hoeherIstGuenstiger ? 'rgba(111, 211, 154, 0.10)' : 'rgba(239, 106, 90, 0.09)'
           const botFill = hoeherIstGuenstiger ? 'rgba(239, 106, 90, 0.09)' : 'rgba(111, 211, 154, 0.10)'
+          const avgLabelUnten = yAvg < Y0 + 36
+          const obenLabelX = yAvg >= Y0 + 62 ? X0 + 14 : X0 + 225
+          const obenLabelY = yAvg >= Y0 + 62 ? Y0 + 22 : Math.max(Y0 + 22, yAvg - 12)
+          const untenLabelY = avgLabelUnten ? Math.min(Y1 - 12, yAvg + 44) : Math.min(Y1 - 12, yAvg + 24)
           return (
             <g>
               <rect x={X0} y={Y0} width={X1 - X0} height={Math.max(0, yAvg - Y0)} fill={topFill} />
               <rect x={X0} y={yAvg} width={X1 - X0} height={Math.max(0, Y1 - yAvg)} fill={botFill} />
-              <text x={X1 - 12} y={Math.max(Y0 + 22, yAvg - 12)} textAnchor="end" fill={hoeherIstGuenstiger ? CASH : LONG_ROT} fontFamily={LONG_MONO} fontSize={13} opacity={0.8}>
+              <text x={obenLabelX} y={obenLabelY} textAnchor="start" fill={hoeherIstGuenstiger ? CASH : LONG_ROT} fontFamily={LONG_MONO} fontSize={13} opacity={0.85}>
                 {hoeherIstGuenstiger ? 'CHEAPER THAN AVG' : 'ABOVE HISTORICAL AVG'}
               </text>
-              <text x={X1 - 12} y={Math.min(Y1 - 12, yAvg + 22)} textAnchor="end" fill={hoeherIstGuenstiger ? LONG_ROT : CASH} fontFamily={LONG_MONO} fontSize={13} opacity={0.8}>
+              <text x={X0 + 14} y={untenLabelY} textAnchor="start" fill={hoeherIstGuenstiger ? LONG_ROT : CASH} fontFamily={LONG_MONO} fontSize={13} opacity={0.85}>
                 {hoeherIstGuenstiger ? 'BELOW AVG YIELD' : 'DISCOUNT / CHEAPER'}
               </text>
             </g>

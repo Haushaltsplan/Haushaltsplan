@@ -6,6 +6,7 @@
 import type { FundamentaldatenPaket, FundamentalPeriode } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { istFundamentalSchaetzungIso } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { multiple, pct, usd } from '@/lib/youtube/longform/longform-format'
+import { bereinigeBewertungsReihen, BEWERTUNG_REIHEN_IDS } from '@/lib/youtube/longform/longform-sync'
 import type {
   LongformEinheit,
   LongformJahreslinie,
@@ -281,7 +282,18 @@ export function reihenAusZeilen(paket: FundamentaldatenPaket): LongformJahresrei
   multipleLinie('ev_rev', 'EV/Sales', 'ev_rev', 'x')
   multipleLinie('fcf_rendite', 'Free cash flow yield', 'fcf_rendite', 'pct')
 
-  return out
+  const bereinigt = bereinigeBewertungsReihen(out)
+  return bereinigt.map((r) => {
+    if (!BEWERTUNG_REIHEN_IDS.has(r.id) || !r.linien[0]) return r
+    const punkte = r.linien[0].punkte
+    const schnitt = jahresSchnitt(punkte, r.einheit === 'x')
+    const l = letzterIst(punkte)
+    return {
+      ...r,
+      schnitt,
+      gross: l ? { text: r.einheit === 'pct' ? pct(l.wert) : multiple(l.wert), wert: l.wert, farbig: 'hell' } : null,
+    }
+  })
 }
 
 function schnittName(s: LongformJahresSchnitt): string {

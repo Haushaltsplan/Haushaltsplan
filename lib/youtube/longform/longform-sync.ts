@@ -53,6 +53,8 @@ export function bereinigeDoppelteArtikel(text: string): string {
       (_, first: string) => first,
     )
   }
+  // Abgehacktes Einzelwort-Fragment "valuation." nach Satzende entfernen (z. B. "...depreciation. valuation.")
+  t = t.replace(/([.!?])\s+valuation[.!?]?(?=\s|$)/gi, '$1')
   return t.replace(/\s{2,}/g, ' ').trim()
 }
 
@@ -1853,4 +1855,98 @@ export function waehleSchuldenNetCashOverride(opts: {
 
   if (opts.frameAbs < abFrame) return null
   return { caption, text, istNetCash, abFrame }
+}
+
+export const BEWERTUNG_REIHEN_IDS = new Set(['kgv', 'ev_ebitda', 'ev_rev', 'fcf_rendite'])
+
+/**
+ * Bereinigt frühe Ausreißer im FCF-Yield-Chart (z. B. ~58 % im ersten Übergangsjahr 2013)
+ * und gleicht den Startzeitpunkt aller Bewertungs-Charts (P/E, EV/EBITDA, EV/Sales, FCF Yield)
+ * sauber auf denselben Zeitraum an (z. B. 2014–2027e), damit Achsen und Vergleichsfenster passen.
+ */
+export function bereinigeBewertungsReihen<
+  T extends {
+    id: string
+    einheit?: string
+    linien: Array<{ id: string; label: string; punkte: Array<{ jahr: number; wert: number; schaetzung: boolean }> }>
+  },
+>(reihen: T[]): T[] {
+  const valIndices: number[] = []
+  for (let i = 0; i < reihen.length; i++) {
+    if (BEWERTUNG_REIHEN_IDS.has(reihen[i]!.id)) valIndices.push(i)
+  }
+  if (!valIndices.length) return reihen
+
+  const arbeitsKopie = [...reihen]
+
+  // 1) Führenden Ausreißer bei fcf_rendite entfernen (z. B. 2013 ~58 % vs. 2014–2025 ~1.8–5.5 %)
+  for (const idx of valIndices) {
+    const r = arbeitsKopie[idx]!
+    if (r.id !== 'fcf_rendite' || !r.linien[0]) continue
+    let ist = [...r.linien[0].punkte]
+      .filter((p) => !p.schaetzung && Number.isFinite(p.wert))
+      .sort((a, b) => a.jahr - b.jahr)
+    const dropJahre = new Set<number>()
+    while (ist.length >= 5) {
+      const restPos = ist
+        .slice(1)
+        .map((p) => p.wert)
+        .filter((v) => v > 0)
+        .sort((a, b) => a - b)
+      const med = restPos.length ? restPos[Math.floor(restPos.length / 2)]! : 0
+      if (med > 0 && ist[0]!.wert > Math.max(20, med * 4)) {
+        dropJahre.add(ist[0]!.jahr)
+        ist = ist.slice(1)
+      } else {
+        break
+      }
+    }
+    if (dropJahre.size > 0) {
+      arbeitsKopie[idx] = {
+        ...r,
+        linien: r.linien.map((l) => ({
+          ...l,
+          punkte: l.punkte.filter((p) => !dropJahre.has(p.jahr)),
+        })),
+      }
+    }
+  }
+
+  // 2) Einheitliches Startjahr über alle Bewertungs-Charts bestimmen (z. B. 2014–2027e)
+  const starts: number[] = []
+  const startJeIdx = new Map<number, number>()
+  for (const idx of valIndices) {
+    const l = arbeitsKopie[idx]!.linien[0]
+    if (!l) continue
+    const istJahre = l.punkte.filter((p) => !p.schaetzung).map((p) => p.jahr)
+    if (!istJahre.length) continue
+    const minJ = Math.min(...istJahre)
+    starts.push(minJ)
+    startJeIdx.set(idx, minJ)
+  }
+
+  if (starts.length >= 2) {
+    const sorted = [...starts].sort((a, b) => a - b)
+    const minStart = sorted[0]!
+    const maxStart = sorted[sorted.length - 1]!
+    const gemeinsamerStart = maxStart - minStart <= 3 ? maxStart : sorted[Math.floor(sorted.length / 2)]!
+
+    for (const idx of valIndices) {
+      const r = arbeitsKopie[idx]!
+      const startJ = startJeIdx.get(idx)
+      if (startJ == null || startJ >= gemeinsamerStart || !r.linien[0]) continue
+      const nachClip = r.linien[0].punkte.filter((p) => p.jahr >= gemeinsamerStart)
+      const genuegendIst = nachClip.filter((p) => !p.schaetzung).length >= 4
+      if (!genuegendIst) continue
+      arbeitsKopie[idx] = {
+        ...r,
+        linien: r.linien.map((l) => ({
+          ...l,
+          punkte: l.punkte.filter((p) => p.jahr >= gemeinsamerStart),
+        })),
+      }
+    }
+  }
+
+  return arbeitsKopie
 }

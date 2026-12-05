@@ -438,6 +438,7 @@ function bewertungFokus(ids: string[]): string | null {
 function stelleBewertungFokusSicher(abschnitte: LongformAbschnitt[]) {
   const bewertung = abschnitte.find((a) => a.id === 'bewertung')
   if (!bewertung) return
+  bewertung.saetze = bewertung.saetze.filter((s) => !/^valuation[.!?]?$/i.test(s.text.trim()))
   for (const s of bewertung.saetze) {
     if (s.visual.szene !== 'zahl_reihe') continue
     const ausFakt = bewertungFokus(s.faktIds)
@@ -498,7 +499,7 @@ function bewertungAuftrag(fb: LongformFaktenblatt): string {
   const erklaer: Record<(typeof BEWERTUNG_FOKUS)[number], string> = {
     kgv: 'Say once, in plain English, that P/E is the share price divided by one year of earnings. A higher line means the market pays more for each unit of profit.',
     ev_ebitda:
-      'Say once that EV/EBITDA prices the whole company, debt included, against profit before interest, tax, and depreciation.',
+      'Say once, in one complete flowing sentence, that EV/EBITDA prices the whole company, debt included, against profit before interest, tax, and depreciation — never append a dangling single-word fragment like "valuation.".',
     ev_rev: 'Say once that EV/Sales is that same company price divided by revenue, and that it ignores profit.',
     fcf_rendite:
       'Say once that free-cash-flow yield is the free cash flow divided by the market value, so viewers immediately see how much cash the business yields per unit of share price.',
@@ -515,7 +516,7 @@ function bewertungAuftrag(fb: LongformFaktenblatt): string {
   if (!schritte.length) {
     return 'bewertung: no yearly multiple series is in the fact sheet. Write one sentence that says the yearly multiples are not in the filing export. Scene zahl_reihe. Do not invent a chart or a number.'
   }
-  return `bewertung (TARGET: ~290 to 330 spoken words, ~2 minutes): Scene zahl_reihe only (NO scene bild). Historical valuation corridor charts. One idea per sentence. Every number needs its fact id. Do not invent a year, a figure, or an average. Compare each multiple directly to the company's own historical average (discount vs premium). Do not cite val.ntm_pe, val.ltm_pe, val.ntm_ev_ebitda, val.ev_ebitda_mitte, val.ev_ebitda_abstand, val.ntm_fcf_rendite, or val.peg_ratio. Those are not the lines on screen. Order:\n${schritte.join('\n')}`
+  return `bewertung (TARGET: ~290 to 330 spoken words, ~2 minutes): Scene zahl_reihe only (NO scene bild). Historical valuation corridor charts. One idea per sentence. Every number needs its fact id. Do not invent a year, a figure, or an average. Compare each multiple directly to the company's own historical average (discount vs premium). Every sentence must be a complete spoken clause; never output isolated one-word fragments such as "valuation.". Do not cite val.ntm_pe, val.ltm_pe, val.ntm_ev_ebitda, val.ev_ebitda_mitte, val.ev_ebitda_abstand, val.ntm_fcf_rendite, or val.peg_ratio. Those are not the lines on screen. Order:\n${schritte.join('\n')}`
 }
 
 function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt): string {

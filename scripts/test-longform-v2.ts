@@ -24,6 +24,7 @@ import {
   berechneMusikDuckingVolumen,
   berechnePfeilerBulletTimings,
   bereinigeAktienklassenImText,
+  bereinigeBewertungsReihen,
   bereinigeDoppelteArtikel,
   bereinigeFirmenname,
   ermittleBesitzFokus,
@@ -1170,6 +1171,64 @@ test('Bugfix Kap.5 Feinschliff: Kein 2025-Label, NET CASH +$67.6B statt 214%, au
   assert.equal(erkenneInstLogoId('Capital World Investors'), 'capitalgroup')
   assert.equal(erkenneInstLogoId('Norges Bank Investment Management'), 'norgesbank')
   assert.equal(erkenneInstLogoId('Unknown Tiny Fund LP'), null)
+})
+
+test('Bugfix Kap.6: FCF-Yield 2013-Ausreißer & 2014–2027e Angleichung, saubere 0–8% Achse & kein "valuation."-Fragment', () => {
+  const mkPunkte = (startJahr: number, werte: number[], extra2026_2027: [number, number] = [3.1, 3.6]) => [
+    ...werte.map((wert, idx) => ({ jahr: startJahr + idx, wert, schaetzung: false })),
+    { jahr: 2026, wert: extra2026_2027[0], schaetzung: true },
+    { jahr: 2027, wert: extra2026_2027[1], schaetzung: true },
+  ]
+  const reihen = [
+    {
+      id: 'kgv',
+      einheit: 'x',
+      linien: [{ id: 'kgv', label: 'P/E', punkte: mkPunkte(2014, [24, 26, 25, 27, 23, 25, 29, 26, 22, 24, 26, 31.1], [24, 20]) }],
+    },
+    {
+      id: 'ev_ebitda',
+      einheit: 'x',
+      linien: [{ id: 'ev_ebitda', label: 'EV/EBITDA', punkte: mkPunkte(2014, [15, 16, 15, 17, 14, 15, 19, 17, 13, 15, 18, 27], [16, 13]) }],
+    },
+    {
+      id: 'ev_rev',
+      einheit: 'x',
+      linien: [{ id: 'ev_rev', label: 'EV/Sales', punkte: mkPunkte(2014, [5.8, 6.2, 5.9, 6.4, 5.5, 5.8, 7.1, 6.9, 4.9, 5.8, 7.2, 10], [6.7, 5.3]) }],
+    },
+    {
+      id: 'fcf_rendite',
+      einheit: 'pct',
+      linien: [
+        {
+          id: 'fcf_rendite',
+          label: 'Free cash flow yield',
+          // Enthält fehlerhaften Ausreißer 58.2 % im Jahr 2013
+          punkte: mkPunkte(2013, [58.2, 3.1, 3.4, 4.0, 3.6, 3.2, 3.5, 3.9, 4.4, 5.5, 3.8, 2.7, 1.8], [2.6, 3.3]),
+        },
+      ],
+    },
+  ]
+
+  const bereinigt = bereinigeBewertungsReihen(reihen)
+  const fcfBereinigt = bereinigt.find((r) => r.id === 'fcf_rendite')!
+  const fcfJahre = fcfBereinigt.linien[0]!.punkte.map((p) => p.jahr)
+  assert.equal(fcfJahre[0], 2014)
+  assert.ok(!fcfJahre.includes(2013), '2013-Ausreißer muss entfernt sein')
+  assert.equal(fcfJahre[fcfJahre.length - 1], 2027)
+
+  const maxFcf = Math.max(...fcfBereinigt.linien[0]!.punkte.map((p) => p.wert))
+  const fcfAchse = berechneJahresAchse(0, maxFcf)
+  assert.ok(fcfAchse.oben <= 8, `Erwartet saubere FCF-Yield-Achse <= 8 %, erhalten: ${fcfAchse.oben}`)
+
+  // Auch isoliert ohne die anderen Multiples wird ein 58%-Startausreißer zuverlässig entfernt
+  const fcfSolo = bereinigeBewertungsReihen([reihen[3]!])
+  assert.equal(fcfSolo[0]!.linien[0]!.punkte[0]!.jahr, 2014)
+
+  // Isoliertes Einzelwort "valuation." nach Satzende wird sauber entfernt
+  assert.equal(
+    bereinigeDoppelteArtikel('EV/EBITDA compares enterprise value to profit before interest, tax, and depreciation. valuation.'),
+    'EV/EBITDA compares enterprise value to profit before interest, tax, and depreciation.',
+  )
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
