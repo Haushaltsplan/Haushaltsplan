@@ -97,6 +97,7 @@ export async function legeAgentAuftraegeAn(
     typ: AgentVideoTyp
     ticker: string
     isin?: string | null
+    firmenname?: string | null
     thema?: string
     privacy?: YoutubePrivacy
   }[],
@@ -110,10 +111,11 @@ export async function legeAgentAuftraegeAn(
     typ: e.typ === 'short' ? 'short' : 'longform',
     ticker: e.ticker.trim().toUpperCase(),
     isin: e.isin?.trim().toUpperCase() || null,
+    firmenname: e.firmenname?.trim() || null,
     thema: (e.thema ?? '').trim(),
     privacy: e.privacy === 'unlisted' || e.privacy === 'public' ? e.privacy : 'private',
     status: 'wartend',
-    schritt: 'Wartet auf Worker',
+    schritt: 'Bereit — warte auf Start am PC (npm run youtube:agent)',
     fortschritt: 0,
   }))
   const { data, error } = await createSupabaseAdmin().from(TABELLE).insert(rows).select('*')

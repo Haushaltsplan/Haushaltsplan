@@ -50,6 +50,7 @@ export async function POST(req: Request) {
       typ: AgentVideoTyp
       ticker: string
       isin?: string | null
+      firmenname?: string | null
       thema?: string
       privacy?: YoutubePrivacy
     }[] = []
@@ -70,6 +71,7 @@ export async function POST(req: Request) {
         typ,
         ticker,
         isin: typeof r.isin === 'string' ? r.isin.trim().toUpperCase() || null : null,
+        firmenname: typeof r.firmenname === 'string' ? r.firmenname.trim().slice(0, 140) || null : null,
         thema: String(r.thema ?? '').trim().slice(0, 1000),
         privacy: parsePrivacy(r.privacy),
       })
@@ -105,7 +107,7 @@ export async function PATCH(req: Request) {
       if (body.aktion === 'retry') {
         const auftrag = await aktualisiereAgentAuftrag(id, {
           status: 'wartend',
-          schritt: 'Wartet auf Worker',
+          schritt: 'Bereit — warte auf Start am PC (npm run youtube:agent)',
           fortschritt: 0,
           fehler: null,
           qa_bericht: null,
