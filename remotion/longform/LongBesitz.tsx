@@ -3,6 +3,7 @@ import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import { pct } from '../../lib/youtube/longform/longform-format'
 import { ermittleBesitzFokus } from '../../lib/youtube/longform/longform-sync'
 import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
+import { InstLogo } from './LongInstLogo'
 import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SANS, LONG_TEXT } from './long-look'
 
 type Scheibe = {
@@ -100,38 +101,6 @@ function ring(cx: number, cy: number, aussen: number, innen: number, a0: number,
   return `M ${g.x} ${g.y} A ${aussen} ${aussen} 0 ${gross} 1 ${h.x} ${h.y} L ${i.x} ${i.y} A ${innen} ${innen} 0 ${gross} 0 ${j.x} ${j.y} Z`
 }
 
-function kuerzel(name: string): string {
-  const teile = name
-    .replace(/[^A-Za-z0-9 ]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w && !['inc', 'corp', 'llc', 'the', 'group', 'co'].includes(w.toLowerCase()))
-  const buchstaben = teile.slice(0, 2).map((w) => w[0]!.toUpperCase())
-  return buchstaben.join('') || name.slice(0, 2).toUpperCase()
-}
-
-function Marke({ farbe, name, groesse }: { url?: string | null; farbe: string; name: string; groesse: number }) {
-  return (
-    <div
-      style={{
-        width: groesse,
-        height: groesse,
-        borderRadius: groesse * 0.24,
-        background: farbe,
-        color: '#141417',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontFamily: LONG_DISPLAY,
-        fontWeight: 800,
-        fontSize: groesse * 0.34,
-        flexShrink: 0,
-      }}
-    >
-      {kuerzel(name)}
-    </div>
-  )
-}
-
 export function besitzBereit(sp: SzeneProps): boolean {
   return scheibenAus(sp).length >= 2
 }
@@ -159,7 +128,6 @@ export function LongBesitz(sp: SzeneProps) {
   const instFakt = sp.p.fakten['own.institutionen']
   const mitteLabel = eine?.label ?? (institutionen ? (instFakt?.label ?? 'Institutions') : 'Who owns it')
   const mitteZahl = eine?.text ?? (institutionen ? (instFakt?.text ?? '') : '')
-  const mitteLogo = eine ? eine.logoUrl ?? 'badge' : null
 
   if (liste.length < 2) return null
 
@@ -213,9 +181,9 @@ export function LongBesitz(sp: SzeneProps) {
             opacity: ein(lokal, 0, 10),
           }}
         >
-          {mitteLogo ? <Marke url={mitteLogo} farbe={eine?.farbe ?? '#E8C36A'} name={mitteLabel} groesse={78} /> : null}
+          {eine ? <InstLogo name={eine.label} gruppe={eine.gruppe} farbe={eine.farbe} url={eine.logoUrl} groesse={76} /> : null}
           {mitteZahl ? (
-            <div style={{ marginTop: mitteLogo ? 10 : 0, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 64, lineHeight: 0.95, color: LONG_TEXT }}>{mitteZahl}</div>
+            <div style={{ marginTop: eine ? 10 : 0, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 64, lineHeight: 0.95, color: LONG_TEXT }}>{mitteZahl}</div>
           ) : null}
           <div style={{ marginTop: 8, maxWidth: 240, fontFamily: LONG_SANS, fontWeight: 600, fontSize: 18, lineHeight: 1.25, color: LONG_MUTED }}>{mitteLabel}</div>
         </div>
@@ -262,7 +230,7 @@ export function LongBesitz(sp: SzeneProps) {
                   transform: `translateX(${einzelAktiv ? 10 * heraus : 0}px)`,
                 }}
               >
-                <Marke url={s.logoUrl} farbe={s.farbe} name={s.label} groesse={48} />
+                <InstLogo name={s.label} gruppe={s.gruppe} farbe={s.farbe} url={s.logoUrl} groesse={52} />
                 <div style={{ flex: 1 }}>
                   <div style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 26, color: LONG_TEXT }}>{s.label}</div>
                   {s.id === 'own.insider' && netto && sp.p.fakten['own.insider_netto'] ? (

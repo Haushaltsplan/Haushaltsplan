@@ -12,7 +12,7 @@
  *  4. TTS-Doppelartikel-Bereinigung sowie 15-Frame Audio-Ducking & 15-Minuten Track-Variation.
  */
 
-import { dollarImText, usd } from './longform-format'
+import { dollarImText, geldKurz, usd } from './longform-format'
 
 export type WortZeit = { text: string; from: number; bis: number }
 
@@ -1798,4 +1798,59 @@ export function ermittleBesitzFokus(
     zeigeInsiderNetto,
     lokalStartFrame: Math.max(0, aktiv.from - blockFrom),
   }
+}
+
+export type SchuldenNetCashOverride = {
+  caption: 'NET CASH' | 'NET DEBT'
+  text: string
+  istNetCash: boolean
+  abFrame: number
+}
+
+const EXCESS_CASH_RE =
+  /\b(excess\s+cash|net\s+cash|fortress|pay\s+off|wipe\s+out|cash\s+cushion|surplus|left\s+over|more\s+cash\s+than\s+debt|debt[-\s]?free)\b/i
+
+/**
+ * Ersetzt beim Abschluss-Satz des Debt-&-Cash-Charts („still sit on a fortress of excess cash“)
+ * die Wiederholung der Deckungsquote (z. B. 214%) durch den konkreten Netto-Cash-/Netto-Schulden-Betrag (+$67.6B / NET CASH).
+ */
+export function waehleSchuldenNetCashOverride(opts: {
+  satzText: string
+  woerter?: WortZeit[]
+  satzFrom: number
+  satzDauer: number
+  frameAbs: number
+  aktuellerHeroId: string | null
+  vorherHeroId: string | null
+  deckungPctText?: string | null
+  netMio: number | null
+  waehrung?: string
+}): SchuldenNetCashOverride | null {
+  if (opts.netMio == null || !Number.isFinite(opts.netMio)) return null
+  if (opts.aktuellerHeroId !== 'reihe.schulden.deckung' && opts.aktuellerHeroId != null) return null
+  if (!EXCESS_CASH_RE.test(opts.satzText)) return null
+
+  const istNetCash = opts.netMio >= 0
+  const caption: 'NET CASH' | 'NET DEBT' = istNetCash ? 'NET CASH' : 'NET DEBT'
+  const text = `${istNetCash ? '+' : '-'}${geldKurz(Math.abs(opts.netMio) * 1_000_000, opts.waehrung || 'USD')}`
+
+  const deckNum = (opts.deckungPctText ?? '').replace(/[^0-9.]/g, '')
+  const deckRe = deckNum.length >= 2 ? new RegExp(`\\b${deckNum.replace('.', '\\.')}\\s*(?:%|percent)?`, 'i') : null
+  const nenntDeckung = deckRe != null && deckRe.test(opts.satzText)
+
+  let abFrame = opts.satzFrom
+  if (nenntDeckung) {
+    const cue = findeCueFrameInSatz(
+      opts.woerter ?? [],
+      opts.satzText,
+      opts.satzFrom,
+      opts.satzDauer,
+      ['fortress', 'excess', 'surplus', 'cushion', 'net', 'pay'],
+      '',
+    )
+    abFrame = cue ?? opts.satzFrom + Math.round(opts.satzDauer * 0.55)
+  }
+
+  if (opts.frameAbs < abFrame) return null
+  return { caption, text, istNetCash, abFrame }
 }

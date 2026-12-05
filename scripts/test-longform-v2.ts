@@ -34,10 +34,12 @@ import {
   findeSegmentStartFrame,
   moatUrteilAusScore,
   planeMusikSegmente,
+  waehleSchuldenNetCashOverride,
 } from '@/lib/youtube/longform/longform-sync'
 import { ein, zaehleText } from '@/remotion/longform/long-bausteine'
 import { feder } from '@/remotion/longform/long-motion'
-import { markenStart, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
+import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
+import { markenStart, satzZahlen, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
 import { LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
@@ -1062,6 +1064,112 @@ test('Bugfix Kap.5: Sequenzielles Single-Holder Donut-Popout & Insider-Sublabel'
   assert.equal(tInsNetto.modus, 'insider')
   assert.equal(tInsNetto.eineId, 'own.insider')
   assert.equal(tInsNetto.zeigeInsiderNetto, true)
+})
+
+test('Bugfix Kap.5 Feinschliff: Kein 2025-Label, NET CASH +$67.6B statt 214%, authentische Inst-Logos', () => {
+  // 1) Reine Jahreszahl-Fakten (ende_jahr / anfang_jahr) erzeugen keine Hero-Marke über dem Balken
+  const schuldenReihe = {
+    id: 'schulden' as const,
+    label: 'Debt and cash',
+    einheit: 'usd' as const,
+    art: 'doppel' as const,
+    linien: [
+      {
+        id: 'schulden',
+        label: 'Debt',
+        punkte: [
+          { jahr: 2024, wert: 25400, schaetzung: false },
+          { jahr: 2025, wert: 59300, schaetzung: false },
+        ],
+      },
+      {
+        id: 'bargeld',
+        label: 'Cash',
+        punkte: [
+          { jahr: 2024, wert: 95600, schaetzung: false },
+          { jahr: 2025, wert: 126900, schaetzung: false },
+        ],
+      },
+    ],
+    wacc: null,
+    schnitt: null,
+    quelle: 'Company filings',
+    gross: null,
+  }
+  const jahrOnly = satzZahlen(['reihe.schulden.ende_jahr'], { 'reihe.schulden.ende_jahr': { text: '2025', wert: null } }, schuldenReihe)
+  assert.equal(jahrOnly.marken.length, 0)
+  assert.deepEqual(jahrOnly.nebenjahre, [2025])
+
+  // 2) Excess-Cash-Abschlusssatz blendet +$67.6B (NET CASH) ein statt 214% zu wiederholen
+  const standAloneOverride = waehleSchuldenNetCashOverride({
+    satzText: 'Alphabet could pay off every dollar of debt tomorrow and still sit on a fortress of excess cash.',
+    woerter: [],
+    satzFrom: 400,
+    satzDauer: 120,
+    frameAbs: 410,
+    aktuellerHeroId: 'reihe.schulden.deckung',
+    vorherHeroId: 'reihe.schulden.deckung',
+    deckungPctText: '214%',
+    netMio: 67600,
+    waehrung: 'USD',
+  })
+  assert.deepEqual(standAloneOverride, {
+    caption: 'NET CASH',
+    text: '+$67.6B',
+    istNetCash: true,
+    abFrame: 400,
+  })
+
+  // Im gemischten Satz erst 214% zeigen (null), ab "fortress" auf +$67.6B schalten
+  const woerterKombi = [
+    { text: 'Cash', from: 100, bis: 112 },
+    { text: 'covers', from: 112, bis: 122 },
+    { text: '214%', from: 122, bis: 138 },
+    { text: 'leaving', from: 150, bis: 162 },
+    { text: 'a', from: 162, bis: 166 },
+    { text: 'fortress', from: 166, bis: 180 },
+    { text: 'of', from: 180, bis: 186 },
+    { text: 'excess', from: 186, bis: 198 },
+    { text: 'cash.', from: 198, bis: 215 },
+  ]
+  const vorFortress = waehleSchuldenNetCashOverride({
+    satzText: 'Cash covers 214%, leaving a fortress of excess cash.',
+    woerter: woerterKombi,
+    satzFrom: 100,
+    satzDauer: 120,
+    frameAbs: 130,
+    aktuellerHeroId: 'reihe.schulden.deckung',
+    vorherHeroId: null,
+    deckungPctText: '214%',
+    netMio: 67600,
+    waehrung: 'USD',
+  })
+  assert.equal(vorFortress, null)
+
+  const abFortress = waehleSchuldenNetCashOverride({
+    satzText: 'Cash covers 214%, leaving a fortress of excess cash.',
+    woerter: woerterKombi,
+    satzFrom: 100,
+    satzDauer: 120,
+    frameAbs: 170,
+    aktuellerHeroId: 'reihe.schulden.deckung',
+    vorherHeroId: null,
+    deckungPctText: '214%',
+    netMio: 67600,
+    waehrung: 'USD',
+  })
+  assert.equal(abFortress?.caption, 'NET CASH')
+  assert.equal(abFortress?.text, '+$67.6B')
+
+  // 3) Authentische Vektor-Logos werden zuverlässig für Großaktionäre erkannt
+  assert.equal(erkenneInstLogoId('BlackRock Inc.'), 'blackrock')
+  assert.equal(erkenneInstLogoId('Vanguard Capital Management LLC'), 'vanguard')
+  assert.equal(erkenneInstLogoId('State Street Corporation'), 'statestreet')
+  assert.equal(erkenneInstLogoId('FMR LLC'), 'fidelity')
+  assert.equal(erkenneInstLogoId('Geode Capital Management, LLC'), 'geode')
+  assert.equal(erkenneInstLogoId('Capital World Investors'), 'capitalgroup')
+  assert.equal(erkenneInstLogoId('Norges Bank Investment Management'), 'norgesbank')
+  assert.equal(erkenneInstLogoId('Unknown Tiny Fund LP'), null)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

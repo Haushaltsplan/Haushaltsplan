@@ -404,7 +404,7 @@ export function satzZahlen(
   }
   const werte = roh.filter((m) => m.wert != null || m.spanne || m.ton === 'blau' || m.kurz)
   const nurJahre = roh.filter((m) => !werte.includes(m))
-  if (!werte.length) return { marken: nurJahre, nebenjahre: [] }
+  if (!werte.length) return { marken: [], nebenjahre: nurJahre.flatMap((m) => m.jahre) }
   const neben = nurJahre.flatMap((m) => m.jahre).filter((j) => !werte.some((m) => m.jahre.includes(j)))
   return { marken: werte, nebenjahre: neben }
 }
