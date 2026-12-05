@@ -1229,8 +1229,8 @@ export function LongformStudio() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-[var(--app-text-muted)]">
                   {musikLaeuft
-                    ? `ElevenLabs-Musik wird erzeugt… (${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length})`
-                    : `Musik: ${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length} Eleven-Betten${
+                    ? `ElevenLabs-Bibliothek wird zugewiesen… (${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length})`
+                    : `Musik: ${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length} Eleven-Bibliothek (Spar-Modus)${
                         Object.keys(z.musikStuecke ?? {}).length < z.skript.abschnitte.length ? ' (Rest: Ambient-Fallback)' : ''
                       }`}
                 </span>

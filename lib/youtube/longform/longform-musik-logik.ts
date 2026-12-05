@@ -11,6 +11,8 @@ import type {
   LongformProjektZustand,
 } from '@/lib/youtube/longform/longform-types'
 
+export type LongformMusikModus = 'bibliothek' | 'individuell'
+
 const MIN_MS = 10_000
 const MAX_MS = 300_000
 
@@ -66,9 +68,15 @@ export function musikFingerprint(prompt: string, ms: number): string {
   return createHash('sha1').update(`${ms}\n${prompt}`).digest('hex').slice(0, 16)
 }
 
-export function offeneMusikAbschnitte(z: LongformProjektZustand): LongformAbschnitt[] {
+export function offeneMusikAbschnitte(
+  z: LongformProjektZustand,
+  modus: LongformMusikModus = 'bibliothek',
+): LongformAbschnitt[] {
   const abschnitte = z.skript?.abschnitte.filter((a) => a.saetze.some((s) => s.text.trim())) ?? []
   const stuecke = z.musikStuecke ?? {}
+  if (modus === 'bibliothek') {
+    return abschnitte.filter((a) => !stuecke[a.id]?.pfad)
+  }
   return abschnitte.filter((a) => {
     const fp = musikFingerprint(musikPrompt(z, a), abschnittLaengeMs(z, a))
     return stuecke[a.id]?.fp !== fp
@@ -77,10 +85,11 @@ export function offeneMusikAbschnitte(z: LongformProjektZustand): LongformAbschn
 
 export function waehleNaechstenMusikAbschnitt(
   z: LongformProjektZustand,
-  opts?: { abschnittId?: LongformAbschnittId; erzwingen?: boolean },
+  opts?: { abschnittId?: LongformAbschnittId; erzwingen?: boolean; modus?: LongformMusikModus },
 ): { ziel: LongformAbschnitt | null; offenGesamt: number; offenNachZiel: number } {
   const abschnitte = z.skript?.abschnitte.filter((a) => a.saetze.some((s) => s.text.trim())) ?? []
-  const offen = offeneMusikAbschnitte(z)
+  const modus = opts?.modus ?? 'bibliothek'
+  const offen = offeneMusikAbschnitte(z, modus)
   if (!abschnitte.length) return { ziel: null, offenGesamt: 0, offenNachZiel: 0 }
 
   if (opts?.abschnittId) {

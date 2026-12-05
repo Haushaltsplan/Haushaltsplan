@@ -22,7 +22,17 @@ import {
   waehleVerifizierteSegmente,
 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
-import { LONGFORM_MUSIK_FALLBACK } from '@/lib/youtube/longform/longform-musik'
+import {
+  ABSCHNITT_STIMMUNG,
+  LONGFORM_MUSIK_FALLBACK,
+  LONGFORM_MUSIK_STIMMUNGEN,
+} from '@/lib/youtube/longform/longform-musik'
+import {
+  bibliothekFingerprint,
+  bibliothekSpeicherPfad,
+  LONGFORM_BIBLIOTHEK_TRACKS,
+  planeBibliothekFuerAbschnitte,
+} from '@/lib/youtube/longform/longform-musik-bibliothek'
 import {
   fuegeMusikStueckeZusammen,
   musikFingerprint,
@@ -30,6 +40,7 @@ import {
   offeneMusikAbschnitte,
   waehleNaechstenMusikAbschnitt,
 } from '@/lib/youtube/longform/longform-musik-logik'
+import { LONGFORM_AKTIVE_ABSCHNITTE } from '@/lib/youtube/longform/longform-types'
 import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import {
   baueLongformKapitelTimestamps,
@@ -1675,7 +1686,7 @@ test('Bugfix ElevenLabs-Musik: Fingerprint auf dauerMs, gezielte Kapitelwahl & R
     musikStuecke: { chart10k: { pfad: 'u/p/musik/chart10k.mp3', fp: fpC12 } },
   }
   assert.deepEqual(
-    offeneMusikAbschnitte(nurChart).map((a) => a.id),
+    offeneMusikAbschnitte(nurChart, 'individuell').map((a) => a.id),
     ['fazit'],
   )
 
@@ -1689,13 +1700,19 @@ test('Bugfix ElevenLabs-Musik: Fingerprint auf dauerMs, gezielte Kapitelwahl & R
       },
     },
   }
+  // Spar-Modus ('bibliothek'): bestehendes Bett bleibt auch bei dauerMs-Änderung gültig ($0 Nachkosten)
   assert.deepEqual(
-    offeneMusikAbschnitte(geaenderteDauer).map((a) => a.id),
+    offeneMusikAbschnitte(geaenderteDauer, 'bibliothek').map((a) => a.id),
+    ['fazit'],
+  )
+  // Individuell-Modus: dauerMs-Änderung markiert Kapitel als offen
+  assert.deepEqual(
+    offeneMusikAbschnitte(geaenderteDauer, 'individuell').map((a) => a.id),
     ['chart10k', 'fazit'],
   )
 
   // 3) Gezielte Kapitelauswahl priorisiert 'fazit', obwohl 'chart10k' noch offen ist
-  const zielFazit = waehleNaechstenMusikAbschnitt(geaenderteDauer, { abschnittId: 'fazit' })
+  const zielFazit = waehleNaechstenMusikAbschnitt(geaenderteDauer, { abschnittId: 'fazit', modus: 'individuell' })
   assert.equal(zielFazit.ziel?.id, 'fazit')
   assert.equal(zielFazit.offenGesamt, 2)
   assert.equal(zielFazit.offenNachZiel, 1)
@@ -1717,6 +1734,29 @@ test('Bugfix ElevenLabs-Musik: Fingerprint auf dauerMs, gezielte Kapitelwahl & R
   )
   assert.equal(gemergt?.chart10k?.fp, fpC12)
   assert.equal(gemergt?.fazit?.fp, fpF14)
+
+  // 5) ElevenLabs Spar-Modus Bibliothek: 8 Tracks decken alle Stimmungen, Anti-Monotonie & stabiler Speicherpfad
+  assert.equal(LONGFORM_BIBLIOTHEK_TRACKS.length, 8)
+  for (const stimmung of LONGFORM_MUSIK_STIMMUNGEN) {
+    assert.ok(
+      LONGFORM_BIBLIOTHEK_TRACKS.some((t) => t.stimmung === stimmung && t.sekunden >= 120 && t.sekunden <= 135),
+      `Stimmung ${stimmung} fehlt in LONGFORM_BIBLIOTHEK_TRACKS`,
+    )
+  }
+
+  const libPlan = planeBibliothekFuerAbschnitte(LONGFORM_AKTIVE_ABSCHNITTE, 7)
+  let vorherTrackId: string | null = null
+  for (const kapId of LONGFORM_AKTIVE_ABSCHNITTE) {
+    const t = libPlan[kapId]!
+    assert.ok(t, `Bibliothek-Track für ${kapId} fehlt`)
+    assert.ok(ABSCHNITT_STIMMUNG[kapId].includes(t.stimmung))
+    assert.notEqual(t.id, vorherTrackId, `Direkte Track-Wiederholung bei ${kapId}`)
+    vorherTrackId = t.id
+  }
+
+  const speicherPfad = bibliothekSpeicherPfad('owner-123', 'lib-warm-1')
+  assert.equal(speicherPfad, 'owner-123/musik-bibliothek/lib-warm-1.mp3')
+  assert.equal(bibliothekFingerprint('lib-warm-1'), 'lib:lib-warm-1')
 })
 
 test('YouTube Longform-Upload: Kapitel-Timestamps, Titel, Beschreibung, Disclosure & Tags', () => {

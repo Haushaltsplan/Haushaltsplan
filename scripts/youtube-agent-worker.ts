@@ -45,7 +45,7 @@ import {
 } from '@/lib/youtube/longform-v2/youtube-cli-upload'
 import { ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
-import { erzeugeNaechstesBett, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
+import { erzeugeNaechstesBett, aktuellerMusikModus, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
 import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
 import {
   ergaenzeKapitelAusExport,
@@ -168,15 +168,17 @@ async function bereiteStimmenFuerLongform(id: string, zustand: LongformProjektZu
 }
 
 async function bereiteMusikFuerLongform(id: string, zustand: LongformProjektZustand): Promise<LongformProjektZustand> {
+  const modus = aktuellerMusikModus()
   let z = { ...zustand, musik: { ...zustand.musik, aktiv: true } }
   let runde = 0
-  while (offeneMusikAbschnitte(z).length > 0 && runde < 14) {
+  while (offeneMusikAbschnitte(z, modus).length > 0 && runde < 14) {
     runde += 1
-    const res = await erzeugeNaechstesBett(id, z)
+    const res = await erzeugeNaechstesBett(id, z, { modus })
     if (!res) break
     z = res.zustand
     await speichereProjekt(id, z)
-    if (!res.erzeugtFuer || res.offen === 0) break
+    if (res.offen === 0) break
+    if (!res.erzeugtFuer && modus !== 'bibliothek') break
   }
   return z
 }

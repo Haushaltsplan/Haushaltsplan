@@ -1,11 +1,17 @@
 /**
- * Ein Abschnitt pro Aufruf. Das Studio ruft so lange auf, bis offen 0 ist.
+ * Ein Schritt pro Aufruf. Das Studio/der Worker ruft so lange auf, bis offen 0 ist.
+ * Im Standard-Spar-Modus weist der erste Aufruf bereits alle vorhandenen Bibliothek-Tracks ($0) zu.
  * POST { id, abschnittId?, forceAktiv?, erzwingen? }
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { ladeProjekt, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
-import { erzeugeNaechstesBett, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
+import {
+  aktuellerMusikModus,
+  erzeugeNaechstesBett,
+  offeneMusikAbschnitte,
+} from '@/lib/youtube/longform/longform-musik-bett'
+import { fuegeMusikStueckeZusammen } from '@/lib/youtube/longform/longform-musik-logik'
 import { LONGFORM_ABSCHNITTE, type LongformAbschnittId, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 
 export const runtime = 'nodejs'
@@ -40,26 +46,24 @@ export async function POST(req: Request) {
     }
     if (!z.musik.aktiv) z = { ...z, musik: { ...z.musik, aktiv: true } }
 
+    const modus = aktuellerMusikModus()
     try {
-      const erzeugt = await erzeugeNaechstesBett(id, z, { abschnittId, erzwingen })
+      const erzeugt = await erzeugeNaechstesBett(id, z, { abschnittId, erzwingen, modus })
       if (!erzeugt) {
         return { ok: true as const, zustand: await mitUrls(z), offen: 0, erzeugtFuer: null }
       }
-      // Race-Condition-Fix: aktuellen DB-Stand unmittelbar vor dem Speichern laden,
-      // damit parallele Stimm-/Skript-Saves nicht überschrieben werden.
+      // Race-Condition-Fix: aktuellen DB-Stand unmittelbar vor dem Speichern laden
+      // und alle zugewiesenen/erzeugten Bibliothek- oder Einzel-Betten sauber mergen.
       const aktuell = await ladeProjekt(id)
       const basis = aktuell?.zustand ?? erzeugt.zustand
-      const musikStuecke =
-        erzeugt.erzeugtFuer && erzeugt.stueck
-          ? { ...(basis.musikStuecke ?? {}), [erzeugt.erzeugtFuer]: erzeugt.stueck }
-          : basis.musikStuecke
+      const musikStuecke = fuegeMusikStueckeZusammen(basis.musikStuecke, erzeugt.zustand.musikStuecke)
       const gespeichert: LongformProjektZustand = {
         ...basis,
         musik: { ...basis.musik, aktiv: true },
         musikStuecke,
       }
       await speichereProjekt(id, gespeichert)
-      const offen = offeneMusikAbschnitte(gespeichert).length
+      const offen = offeneMusikAbschnitte(gespeichert, modus).length
       return {
         ok: true as const,
         zustand: await mitUrls(gespeichert),
