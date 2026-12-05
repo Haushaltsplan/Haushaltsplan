@@ -21,6 +21,13 @@ import {
   waehleNaechstenMusikAbschnitt,
 } from '@/lib/youtube/longform/longform-musik-logik'
 import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
+import {
+  baueLongformKapitelTimestamps,
+  baueLongformYoutubeBeschreibung,
+  baueLongformYoutubeTags,
+  baueLongformYoutubeTitel,
+  formatYoutubeTimestamp,
+} from '@/lib/youtube/longform/longform-youtube-meta'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
@@ -1700,6 +1707,136 @@ test('Bugfix ElevenLabs-Musik: Fingerprint auf dauerMs, gezielte Kapitelwahl & R
   )
   assert.equal(gemergt?.chart10k?.fp, fpC12)
   assert.equal(gemergt?.fazit?.fp, fpF14)
+})
+
+test('YouTube Longform-Upload: Kapitel-Timestamps, Titel, Beschreibung, Disclosure & Tags', () => {
+  assert.equal(formatYoutubeTimestamp(0), '00:00')
+  assert.equal(formatYoutubeTimestamp(75), '01:15')
+  assert.equal(formatYoutubeTimestamp(3665), '1:01:05')
+
+  const zustand: LongformProjektZustand = {
+    version: 1,
+    thema: 'Test',
+    faktenblatt: {
+      ticker: 'MSFT',
+      firmenname: 'Microsoft Corporation Common Stock',
+      sektor: 'Technology',
+      branche: 'Software Infrastructure',
+      datum: '2026-01-01',
+      waehrung: 'USD',
+      fakten: [],
+      chart: null,
+      moat: null,
+      burggraben: null,
+      scorecard: [],
+      segmente: null,
+      geografien: null,
+      reihen: [],
+      logoUrl: null,
+      hinweise: [],
+    },
+    quellen: [],
+    hooks: null,
+    gewaehlterHook: null,
+    skript: {
+      leitfrage: 'Can Microsoft keep compounding free cash flow?',
+      hookTyp: 'frage',
+      abschnitte: [
+        {
+          id: 'chart10k',
+          titel: '10 years, $10,000',
+          saetze: [
+            {
+              id: 's1',
+              text: 'Imagine investing $10,000 into Microsoft ten years ago.',
+              faktIds: [],
+              visual: { szene: 'chart10k', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+        {
+          id: 'geschaeft',
+          titel: 'How they make money',
+          saetze: [
+            {
+              id: 's2',
+              text: 'Cloud and enterprise software drive recurring revenue.',
+              faktIds: [],
+              visual: { szene: 'text_bild', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+        {
+          id: 'fazit',
+          titel: 'Risks, scorecard & buy zone',
+          saetze: [
+            {
+              id: 's3',
+              text: 'Valuation remains reasonable relative to growth.',
+              faktIds: [],
+              visual: { szene: 'schluss', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+      ],
+      kernphrasen: [],
+    },
+    stimme: {
+      global: { tempo: 1, stabilitaet: 0.5, stil: 0.2 },
+      saetze: {
+        s1: { aktiv: 't1', takes: [{ id: 't1', pfad: 'u/p/s1.mp3', dauerMs: 75000, woerter: [], fp: 'a' }] },
+        s2: { aktiv: 't2', takes: [{ id: 't2', pfad: 'u/p/s2.mp3', dauerMs: 105000, woerter: [], fp: 'b' }] },
+        s3: { aktiv: 't3', takes: [{ id: 't3', pfad: 'u/p/s3.mp3', dauerMs: 60000, woerter: [], fp: 'c' }] },
+      },
+    },
+    bilder: {
+      s2: { id: 'b1', quelle: 'wikimedia', art: 'foto', pfad: 'u/p/b1.jpg', breite: 1200, hoehe: 800, credit: 'Photo by Example / CC BY 4.0', suchbegriff: 'cloud' },
+    },
+    kapitelDateien: {
+      chart10k: { pfad: 'u/p/k1.mp4', dauerMs: 75000 },
+      geschaeft: { pfad: 'u/p/k2.mp4', dauerMs: 105000 },
+    },
+    musik: { aktiv: true, pegel: 50 },
+    varianten: {
+      hookSzene: 'hook_zahl',
+      chartStil: 'linie_flaeche',
+      moatLayout: 'karten',
+      aboPosition: 0.5,
+      aboText: 'Subscribe',
+      akzent: '#E9B44C',
+      kameraSeed: 1,
+    },
+    denkstufe: 'medium',
+    investiert: true,
+    wiedergabeTempo: 1,
+  }
+
+  const ts = baueLongformKapitelTimestamps(zustand, [])
+  assert.equal(ts.length, 3)
+  assert.equal(ts[0]!.zeit, '00:00')
+  assert.equal(ts[1]!.zeit, '01:15')
+  assert.equal(ts[2]!.zeit, '03:00')
+
+  const titel = baueLongformYoutubeTitel(zustand)
+  assert.ok(titel.length > 10 && titel.length <= 100)
+  assert.ok(titel.includes('Microsoft'))
+  assert.ok(titel.includes('(MSFT)'))
+
+  const beschreibungJa = baueLongformYoutubeBeschreibung(zustand, [])
+  assert.ok(beschreibungJa.length <= 4900)
+  assert.ok(beschreibungJa.includes('Chapters:\n00:00 10 years, $10,000\n01:15 How they make money\n03:00 Risks, scorecard & buy zone'))
+  assert.ok(beschreibungJa.includes('Disclosure: I hold a position in Microsoft (MSFT)'))
+  assert.ok(beschreibungJa.includes('Photo by Example / CC BY 4.0'))
+  assert.ok(beschreibungJa.includes('Disclaimer:'))
+
+  const beschreibungNein = baueLongformYoutubeBeschreibung({ ...zustand, investiert: false }, [])
+  assert.ok(beschreibungNein.includes('Disclosure: I do not hold a position in Microsoft (MSFT)'))
+
+  const tags = baueLongformYoutubeTags(zustand)
+  assert.ok(tags.length >= 5 && tags.length <= 30)
+  assert.ok(tags.join(',').length <= 500)
+  assert.ok(tags.includes('MSFT'))
+  assert.ok(tags.includes('Microsoft'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

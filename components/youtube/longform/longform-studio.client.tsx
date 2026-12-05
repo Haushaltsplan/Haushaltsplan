@@ -22,6 +22,7 @@ import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import { LONG_FPS } from '@/remotion/longform/long-types'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi, type ZustandAntwort } from './longform-api'
 import { HalterLogos, LongformSatzEditor, StimmRegler } from './longform-satz.client'
+import { LongformYoutubeUpload } from './longform-youtube-upload.client'
 
 const LongformVorschau = dynamic(() => import('./longform-vorschau.client'), { ssr: false })
 
@@ -148,6 +149,7 @@ export function LongformStudio() {
   const [musikLaeuft, setMusikLaeuft] = useState(false)
   const [musikFehler, setMusikFehler] = useState<string | null>(null)
   const [musikLauf, setMusikLauf] = useState(0)
+  const [filmBlob, setFilmBlob] = useState<{ projektId: string; blob: Blob; dateiname: string } | null>(null)
   const uploadZiel = useRef<LongformAbschnittId | null>(null)
   const dateiEingabe = useRef<HTMLInputElement>(null)
 
@@ -644,9 +646,11 @@ export function LongformStudio() {
       const blob = await rendereAktienAnalyseImBrowser({ ...props, filmStartFrame: null }, (p) => {
         if (Number.isFinite(p)) setRenderProzent(Math.max(0, Math.min(100, Math.round(p * 100))))
       })
-      speichereDatei(blob, `${ticker}-LF.mp4`)
+      const dateiname = `${ticker}-LF.mp4`
+      speichereDatei(blob, dateiname)
+      setFilmBlob({ projektId: projekt.id, blob, dateiname })
       setRenderProzent(100)
-      toast.success(`${ticker}-LF.mp4 heruntergeladen.`)
+      toast.success(`${dateiname} heruntergeladen — bereit für den direkten YouTube-Upload.`)
     })
 
   const loeschen = () =>
@@ -1174,7 +1178,8 @@ export function LongformStudio() {
       ) : null}
 
       {projekt && z?.skript && schritt === 'vorschau' ? (
-        <section className="app-section-shell">
+        <>
+          <section className="app-section-shell">
           <div className="app-surface-card-header flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5">
             <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Vorschau & Render</h2>
             <label className="ml-auto flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
@@ -1341,6 +1346,16 @@ export function LongformStudio() {
             {vorschauProps ? <LongformVorschau props={vorschauProps} /> : null}
           </div>
         </section>
+          <LongformYoutubeUpload
+            projektId={projekt.id}
+            zustand={z}
+            katalog={katalog}
+            gerendertesBlob={
+              filmBlob?.projektId === projekt.id ? { blob: filmBlob.blob, dateiname: filmBlob.dateiname } : null
+            }
+            disabled={laeuft != null}
+          />
+        </>
       ) : null}
     </div>
   )
