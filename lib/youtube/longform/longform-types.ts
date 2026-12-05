@@ -221,6 +221,57 @@ export type LongformFaktenblatt = {
     score: number
     checks: { id: string; label: string; ok: boolean; severity: 'ok' | 'warn' | 'error'; detail: string }[]
   }
+  /** Verifizierte Forensic-Analyst-Insights aus 10-Q/10-K & Earnings Calls (strikte Belegpflicht). */
+  forensicInsights?: LongformForensicInsights | null
+}
+
+/** Insight 1 (Kapitel 2): Konkreter Segment-Treiber oder -Gegenwind aus Filing/Call. */
+export type LongformSegmentInsight = {
+  segmentName: string
+  direction: 'gegenwind' | 'rueckenwind'
+  /** Max. 12 Wörter für die Detail-Card-Fußnote (z. B. "3-yr decline · AI summaries reduce clicks to third-party sites"). */
+  calloutText: string
+  /** Präziser 1-Satz-Fakt fürs Voiceover (ersetzt generischen Füllsatz). */
+  voiceoverFact: string
+  /** Wörtliches Zitat aus den gescrapten Quartals-/Call-Daten. */
+  sourceEvidence: string
+  /** Quelle, z. B. "Q4 2025 Earnings Call" oder "10-K FY2025". */
+  sourceLabel: string
+}
+
+/** Insight 2 (Kapitel 4 oder 6): Konkrete GAAP-/Bilanz-/Margen- oder CapEx-Besonderheit. */
+export type LongformAccountingInsight = {
+  kapitel: 'zahlen' | 'bewertung'
+  /** Bevorzugte Zahlenreihe für die Pill (z. B. "marge", "capex", "gewinn", "ev_ebitda"). */
+  targetReihe: string
+  /** Schlüsselwörter (lowercase), bei denen die Pill im Voiceover eingeblendet wird. */
+  triggerKeywords: string[]
+  /** Max. 10 Wörter (Großbuchstaben-Stil), z. B. "GAAP NET INCOME LIFTED BY NON-OPERATING GAINS". */
+  pillText: string
+  /** Präziser 1-Satz-Fakt fürs Voiceover. */
+  voiceoverFact: string
+  sourceEvidence: string
+  sourceLabel: string
+}
+
+/** Insight 3 (Kapitel 7): Konkreter Bull-Case-Hebel & operatives Key Risk aus Call/Filing. */
+export type LongformThesisInsight = {
+  /** Kurze fettgedruckte/farbige Headline-Metrik, z. B. "~30% LOWER AI COMPUTE COST" oder "$205B CAPEX WAVE". */
+  headlineMetric: string
+  /** Kurzer, zweizeiliger Belegsatz aus dem Bericht/Call für die Karte. */
+  detailText: string
+  /** Präziser 1-Satz-Fakt fürs Voiceover. */
+  voiceoverFact: string
+  sourceEvidence: string
+  sourceLabel: string
+}
+
+export type LongformForensicInsights = {
+  extractedAt: string
+  segmentInsight: LongformSegmentInsight | null
+  accountingInsight: LongformAccountingInsight | null
+  bullInsight: LongformThesisInsight | null
+  riskInsight: LongformThesisInsight | null
 }
 
 export type LongformHookKarte = { wert: string; label: string; quelle: string }

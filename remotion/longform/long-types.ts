@@ -2,6 +2,7 @@
 import type {
   LongformAbschnittId,
   LongformChart10k,
+  LongformForensicInsights,
   LongformJahresreihe,
   LongformMoat,
   LongformScorecardSpalte,
@@ -68,6 +69,8 @@ export type AktienAnalyseProps = {
   filmStartFrame?: number | null
   /** 1 = normal, 1.1 = Export etwas knapper (Timeline + Audio). */
   wiedergabeTempo?: 1 | 1.1
+  /** Verifizierte Forensic-Insights aus 10-Q/10-K & Earnings Calls (optional). */
+  forensicInsights?: LongformForensicInsights | null
 }
 
 export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
@@ -118,4 +121,5 @@ export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
   hookKarten: [],
   hookBasis: { marketCap: null, wkn: null, isin: null },
   wiedergabeTempo: 1,
+  forensicInsights: null,
 }

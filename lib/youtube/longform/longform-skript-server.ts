@@ -9,6 +9,7 @@ import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } f
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { faktenFuerPrompt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
+import { formatiereForensicFuerPrompt } from '@/lib/youtube/longform/longform-forensic-logik'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
@@ -183,6 +184,7 @@ function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: Lon
           ? `REVENUE MIX available: product/service (${fb.segmente.art}, seg.* facts)${fb.geografien ? ' AND geographic regions (geo.* facts)' : ''}.`
           : 'REVENUE MIX: not available, do not use scene moat_segmente.'
         : '',
+    opt?.abschnitt ? formatiereForensicFuerPrompt(fb.forensicInsights, opt.abschnitt) : '',
     `FACT SHEET (id | label | allowed text | date):\n${faktenFuerPrompt(blatt)}`,
   ]
     .filter(Boolean)

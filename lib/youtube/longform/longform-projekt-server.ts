@@ -15,6 +15,7 @@ import { fuelleJahresluecken } from '@/lib/youtube/longform/longform-reihen-luec
 import { ladeHookZusatz } from '@/lib/youtube/longform/longform-hook-karten'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { ladeChart10k } from '@/lib/youtube/longform/longform-kurse-server'
+import { extrahiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-server'
 import type { LongformDokument } from '@/lib/youtube/longform/longform-skript-server'
 import {
   LONGFORM_STIMME_STANDARD,
@@ -100,6 +101,11 @@ export async function erstelleProjekt(
   faktenblatt.hookKarten = hook.karten
   faktenblatt.hookBasis = hook.basis
   haengeRisikoUndFazit(faktenblatt)
+  faktenblatt.forensicInsights = await extrahiereForensicInsights({
+    ticker,
+    faktenblatt,
+    vollExport: eingabe.vollExport,
+  })
   const zustand: LongformProjektZustand = {
     version: 1,
     thema: thema.trim(),
@@ -160,7 +166,11 @@ export async function ersetzeExport(id: string, eingabe: LongformExportEingabe):
     throw new Error(`Die JSON gehört zu ${neuTicker || 'einem anderen Ticker'}, dieses Projekt ist ${alt.ticker}.`)
   }
   await ladeHoch(projektPfad(id, 'export', 'fundamentaldaten.json'), JSON.stringify(eingabe.vollExport), 'application/json')
-  const z = await ergaenzeKapitelAusExport(id, alt.zustand)
+  const vorbereitung: LongformProjektZustand = {
+    ...alt.zustand,
+    faktenblatt: { ...alt.zustand.faktenblatt, forensicInsights: undefined },
+  }
+  const z = await ergaenzeKapitelAusExport(id, vorbereitung)
   z.faktenblatt.exportDatum = eingabe.exportDatum
   if (eingabe.isin) z.faktenblatt.isin = eingabe.isin
   await speichereProjekt(id, z)
@@ -219,9 +229,12 @@ export async function erneuereChart10k(id: string, z: LongformProjektZustand): P
 export async function ergaenzeKapitelAusExport(id: string, z: LongformProjektZustand): Promise<LongformProjektZustand> {
   const buf = await ladeHerunter(projektPfad(id, 'export', 'fundamentaldaten.json'))
   let faktenblatt = z.faktenblatt
+  let vollExport: Record<string, unknown> | null = null
   if (buf) {
     try {
-      const gelesen = leseLongformExport(JSON.parse(buf.toString('utf8')))
+      const parsed = JSON.parse(buf.toString('utf8')) as Record<string, unknown>
+      vollExport = parsed
+      const gelesen = leseLongformExport(parsed)
       if (typeof gelesen !== 'string') {
         const gelueckt = await fuelleJahresluecken(gelesen.paket)
         const neu = baueFaktenblatt({
@@ -256,6 +269,14 @@ export async function ergaenzeKapitelAusExport(id: string, z: LongformProjektZus
     }
   }
   faktenblatt = { ...faktenblatt, fakten: [...faktenblatt.fakten] }
+  if (faktenblatt.forensicInsights === undefined && faktenblatt.ticker) {
+    const tickerSym = (faktenblatt.symbolYahoo?.split('.')[0] || faktenblatt.ticker).trim().toUpperCase()
+    faktenblatt.forensicInsights = await extrahiereForensicInsights({
+      ticker: tickerSym,
+      faktenblatt,
+      vollExport,
+    })
+  }
   if (faktenblatt.symbolYahoo && !faktenblatt.fakten.some((f) => f.id === 'own.inst1')) {
     const holders = await ladeYahooHolders(faktenblatt.symbolYahoo).catch(() => null)
     holders?.institutionen?.forEach((inst, i) => {

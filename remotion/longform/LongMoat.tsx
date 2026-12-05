@@ -2,6 +2,7 @@
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
+import { ermittleForensicTriggerFrame } from '../../lib/youtube/longform/longform-forensic-logik'
 import {
   aktiverMonotonerGeoIndex,
   aktiverMonotonerSegmentIndex,
@@ -886,6 +887,7 @@ function SegmentKarte({
   fort,
   akzent,
   nurBeispiel,
+  filingInsight,
 }: {
   eintrag: { name: string; anteilPct: number; margePct: number | null; wachstumPct: number | null }
   gloss: string | null
@@ -896,6 +898,8 @@ function SegmentKarte({
   akzent: string
   /** Beispielsatz ohne Share — Zahl noch nicht betonen. */
   nurBeispiel?: boolean
+  /** Verifizierter Forensic-Filing-Insight für dieses Segment. */
+  filingInsight?: { direction: 'gegenwind' | 'rueckenwind'; calloutText: string; alpha: number } | null
 }) {
   if (menge <= 0.02) return null
   const zeile = beispiel || gloss
@@ -945,6 +949,41 @@ function SegmentKarte({
           >
             {eintrag.wachstumPct >= 0 ? '▲ ' : '▼ '}
             {modus === 'wachstum' ? zaehleText(pct(eintrag.wachstumPct, { vorzeichen: true }), fort) : pct(eintrag.wachstumPct, { vorzeichen: true })}
+          </div>
+        </div>
+      ) : null}
+      {filingInsight && filingInsight.alpha > 0.01 ? (
+        <div
+          style={{
+            marginTop: 22,
+            paddingTop: 14,
+            borderTop: '1px solid rgba(255,255,255,0.08)',
+            opacity: filingInsight.alpha,
+          }}
+        >
+          <div
+            style={{
+              background: 'rgba(255,255,255,0.04)',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.06)',
+              borderLeft: `3px solid ${filingInsight.direction === 'gegenwind' ? '#F59E0B' : LONG_GRUEN}`,
+              padding: '10px 14px',
+            }}
+          >
+            <div
+              style={{
+                fontFamily: LONG_MONO,
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: 1.8,
+                color: filingInsight.direction === 'gegenwind' ? '#F59E0B' : LONG_GRUEN,
+              }}
+            >
+              FILING INSIGHT
+            </div>
+            <div style={{ fontFamily: LONG_SANS, fontSize: 18, lineHeight: 1.32, color: LONG_TEXT, marginTop: 4 }}>
+              {filingInsight.calloutText}
+            </div>
           </div>
         </div>
       ) : null}
@@ -1241,6 +1280,28 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const karte = aktiv && modus ? aktiv : vorgaenger != null ? seg.eintraege[vorgaenger] ?? null : null
   const karteMenge = aktiv && modus ? flug : vorgaenger != null ? 1 - flug : 0
   const hatRechteSpalte = Boolean(karte && karteMenge > 0.02)
+  const segInsight = sp.p.forensicInsights?.segmentInsight ?? null
+  const filingInsight = (() => {
+    if (!segInsight || !karte) return null
+    if (karte.name.trim().toLowerCase() !== segInsight.segmentName.trim().toLowerCase()) return null
+    const triggerSaetze = laufSaetze.filter((ls) => segAktivSeitAbs == null || ls.from >= segAktivSeitAbs - 2)
+    const calloutKeywords = segInsight.calloutText
+      .split(/[^a-zA-Z0-9]+/)
+      .map((w) => w.trim().toLowerCase())
+      .filter((w) => w.length >= 5)
+      .slice(0, 4)
+    const triggerAbs = ermittleForensicTriggerFrame({
+      saetze: triggerSaetze,
+      keywords: [...calloutKeywords, segInsight.segmentName.toLowerCase()],
+      fallbackFrame: segAktivSeitAbs != null ? segAktivSeitAbs + 6 : satzStart + sp.block.from,
+    })
+    if (triggerAbs == null || frameAbs < triggerAbs) return null
+    return {
+      direction: segInsight.direction,
+      calloutText: segInsight.calloutText,
+      alpha: ein(frameAbs - triggerAbs, 0, 12),
+    }
+  })()
 
   return (
     <AbsoluteFill style={{ padding: '86px 100px 64px', display: 'flex', flexDirection: 'column' }}>
@@ -1341,6 +1402,7 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
               fort={aktiv ? fort : 1}
               akzent={akzent}
               nurBeispiel={false}
+              filingInsight={filingInsight}
             />
           </div>
         ) : null}

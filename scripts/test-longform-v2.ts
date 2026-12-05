@@ -52,6 +52,15 @@ import {
   formatYoutubeTimestamp,
 } from '@/lib/youtube/longform/longform-youtube-meta'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
+import {
+  ermittleForensicTriggerFrame,
+  formatiereForensicFuerPrompt,
+  passtSegmentName,
+  validiereForensicInsights,
+  verifiziereSourceEvidence,
+  zahlenImTextBelegt,
+} from '@/lib/youtube/longform/longform-forensic-logik'
+import { pruefeSatz } from '@/lib/youtube/longform/longform-pruefung'
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
   aktiverGeoIndexAusWoertern,
@@ -2018,6 +2027,185 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
   assert.equal(berechneShortAgentMusikGain(0.8, 25), 0.2)
   assert.equal(berechneShortAgentMusikGain(1, 250), 1)
   assert.equal(berechneShortAgentMusikGain(1, -10), 0)
+})
+
+test('Forensic Analyst: Verifikation, Grounding, Word-Sync, Prompt & Props', () => {
+  const quellenText = [
+    '[EARNINGS CALL: Q4 2025]',
+    'Google Network advertising saw a three-year decline as AI summaries reduce clicks to third-party sites.',
+    'GAAP net income was lifted by non-operating investment gains, widening the gap over operating margins.',
+    'Management highlighted ~30% lower AI compute cost on custom TPUs alongside a $205B capex wave in cloud capacity.',
+  ].join('\n')
+
+  assert.equal(
+    verifiziereSourceEvidence('AI summaries reduce clicks to third-party sites.', quellenText),
+    true,
+  )
+  assert.equal(
+    verifiziereSourceEvidence('Completely invented earnings growth stat of 45%', quellenText),
+    false,
+  )
+
+  assert.equal(
+    zahlenImTextBelegt('Custom TPUs cut AI compute cost by 30%.', 'Custom TPUs cut AI compute cost by ~30%.'),
+    true,
+  )
+  assert.equal(
+    zahlenImTextBelegt('CapEx jumped 99% overnight.', 'CapEx wave reached $205B.'),
+    false,
+  )
+
+  const miniFb = {
+    ticker: 'GOOGL',
+    symbolYahoo: 'GOOGL',
+    isin: 'US02079K1079',
+    firmenname: 'Alphabet',
+    branche: 'Internet',
+    sektor: 'Communication Services',
+    waehrung: 'USD',
+    exportDatum: '2026-12-05',
+    kursDatum: '2026-12-05',
+    fakten: [
+      { id: 'k10.endwert', label: 'Value', wert: 34210, text: '$34,210', einheit: 'usd' as const, stichtag: '2026-12-05', quelle: 'Yahoo' },
+    ],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    segmente: {
+      art: 'produkt' as const,
+      jahr: '2025',
+      eintraege: [
+        { name: 'Google Search & other', anteilPct: 57, margePct: null, wachstumPct: 12 },
+        { name: 'Google Network', anteilPct: 9, margePct: null, wachstumPct: -2.1 },
+      ],
+    },
+    geografien: null,
+    reihen: [],
+    logoUrl: null,
+    imDepot: null,
+    hinweise: [],
+  }
+
+  assert.equal(passtSegmentName('google network', miniFb.segmente), 'Google Network')
+  assert.equal(passtSegmentName('Unknown Segment', miniFb.segmente), null)
+
+  const validiert = validiereForensicInsights(
+    {
+      segmentInsight: {
+        segmentName: 'google network',
+        direction: 'gegenwind',
+        calloutText: '3-yr decline · AI summaries reduce clicks to third-party sites',
+        voiceoverFact: 'Google Network declined as AI summaries reduced clicks to third-party websites.',
+        sourceEvidence: 'Google Network advertising saw a three-year decline as AI summaries reduce clicks to third-party sites.',
+        sourceLabel: 'Q4 2025 Call',
+      },
+      accountingInsight: {
+        kapitel: 'zahlen',
+        targetReihe: 'marge',
+        triggerKeywords: ['non-operating', 'investment gains'],
+        pillText: 'GAAP NET INCOME LIFTED BY NON-OPERATING GAINS',
+        voiceoverFact: 'Non-operating investment gains temporarily lifted GAAP net income above operating margins.',
+        sourceEvidence: 'GAAP net income was lifted by non-operating investment gains, widening the gap over operating margins.',
+        sourceLabel: '10-K FY2025',
+      },
+      bullInsight: {
+        headlineMetric: '~30% LOWER AI COMPUTE COST',
+        detailText: 'Custom TPUs reduce serving cost per query across Search and Cloud.',
+        voiceoverFact: 'Custom TPUs lowered AI compute costs by roughly 30 percent at scale.',
+        sourceEvidence: 'Management highlighted ~30% lower AI compute cost on custom TPUs alongside a $205B capex wave in cloud capacity.',
+        sourceLabel: 'Q4 2025 Call',
+      },
+      riskInsight: {
+        headlineMetric: '$205B CAPEX WAVE',
+        detailText: 'Massive data center spending raises future depreciation pressure.',
+        voiceoverFact: 'Management warned that a $205 billion capex wave will push depreciation higher.',
+        sourceEvidence: 'THIS QUOTE WAS HALLUCINATED BY THE MODEL',
+        sourceLabel: 'Q4 2025 Call',
+      },
+    },
+    { quellenText, faktenblatt: miniFb },
+  )
+  assert.ok(validiert)
+  assert.equal(validiert.segmentInsight?.segmentName, 'Google Network')
+  assert.equal(validiert.accountingInsight?.pillText, 'GAAP NET INCOME LIFTED BY NON-OPERATING GAINS')
+  assert.equal(validiert.bullInsight?.headlineMetric, '~30% LOWER AI COMPUTE COST')
+  // Halluzinierter Beleg wird sauber verworfen, ohne valide Insights zu verlieren
+  assert.equal(validiert.riskInsight, null)
+
+  // Prompt-Injektion nur für passende Kapitel
+  assert.ok(formatiereForensicFuerPrompt(validiert, 'geschaeft').includes('Google Network'))
+  assert.ok(formatiereForensicFuerPrompt(validiert, 'zahlen').includes('non-operating'))
+  assert.equal(formatiereForensicFuerPrompt(validiert, 'chart10k'), '')
+
+  // Word-Timestamp Trigger-Frame Sync
+  const trig = ermittleForensicTriggerFrame({
+    saetze: [
+      {
+        from: 100,
+        text: 'Margins widened thanks to non-operating investment gains.',
+        woerter: [
+          { text: 'Margins', from: 100, bis: 112 },
+          { text: 'widened', from: 113, bis: 122 },
+          { text: 'non-operating', from: 130, bis: 145 },
+          { text: 'gains.', from: 155, bis: 165 },
+        ],
+      },
+    ],
+    keywords: ['non-operating', 'investment gains'],
+  })
+  assert.equal(trig, 130)
+
+  // Script-Fact-Prüfung lässt verifizierte Forensic-Zahlen (30%) zu, lehnt Fantasiezahlen (88%) ab
+  const okSatz = pruefeSatz(
+    {
+      id: 's1',
+      abschnittId: 'fazit',
+      text: 'Custom TPUs lowered AI compute costs by roughly 30 percent.',
+      visual: { szene: 'risiko_karte' },
+      faktIds: [],
+      bildWunsch: null,
+      bildQuery: null,
+      konkurrenten: [],
+    },
+    { faktenblatt: { ...miniFb, forensicInsights: validiert }, frueher: [] },
+  )
+  assert.equal(okSatz.hinweise?.some((h) => h.art === 'zahl_ohne_fakt') ?? false, false)
+
+  const badSatz = pruefeSatz(
+    {
+      id: 's2',
+      abschnittId: 'fazit',
+      text: 'Costs dropped 88 percent yesterday.',
+      visual: { szene: 'risiko_karte' },
+      faktIds: [],
+      bildWunsch: null,
+      bildQuery: null,
+      konkurrenten: [],
+    },
+    { faktenblatt: { ...miniFb, forensicInsights: validiert }, frueher: [] },
+  )
+  assert.equal(badSatz.hinweise?.some((h) => h.art === 'zahl_ohne_fakt') ?? false, true)
+
+  // Props-Übergabe
+  const zustand = {
+    version: 1 as const,
+    thema: 'Alphabet',
+    faktenblatt: { ...miniFb, forensicInsights: validiert },
+    varianten: AKTIEN_ANALYSE_DEFAULT_PROPS.varianten,
+    hookAuswahl: null,
+    skript: {
+      leitfrage: 'Worth owning?',
+      abschnitte: [{ id: 'hook' as const, titel: 'Hook', saetze: [] }],
+      kernphrasen: [],
+    },
+    stimme: { stimmId: LONGFORM_STIMME_STANDARD, saetze: {} },
+    bilder: {},
+    musik: { aktiv: false, pegel: 50 },
+    kapitelDateien: {},
+    wiedergabeTempo: 1 as const,
+  } as unknown as LongformProjektZustand
+  const props = baueAnalyseProps(zustand, [])
+  assert.equal(props.forensicInsights?.bullInsight?.headlineMetric, '~30% LOWER AI COMPUTE COST')
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

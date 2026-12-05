@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { AbsoluteFill, interpolateColors, useCurrentFrame } from 'remotion'
 import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
 import { geldKurz, multiple, pct } from '../../lib/youtube/longform/longform-format'
+import { ermittleForensicTriggerFrame } from '../../lib/youtube/longform/longform-forensic-logik'
 import { berechneJahresAchse, bereinigeBewertungsReihen, waehleSchuldenNetCashOverride } from '../../lib/youtube/longform/longform-sync'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
@@ -440,6 +441,36 @@ export function LongJahresChart(sp: SzeneProps) {
     return null
   })()
 
+  const accountingPill = (() => {
+    const acct = sp.p.forensicInsights?.accountingInsight
+    if (!acct) return null
+    const passtReihe =
+      reihe.id === acct.targetReihe ||
+      (acct.targetReihe === 'fcf' && reihe.id === 'umsatz' && Boolean(fcfComboLinie)) ||
+      (acct.targetReihe === 'gewinn' && reihe.id === 'marge')
+    if (!passtReihe && acct.kapitel !== sp.block.abschnittId) return null
+
+    const kandidatenSaetze = sp.block.saetze
+      .filter((si) => reiheVon(sp, si, bereinigteReihen)?.id === reihe.id)
+      .map((si) => {
+        const st = sp.p.saetze[si]!
+        const tz = sp.t.saetze[si]!
+        return { from: tz.from, text: st.text, woerter: tz.woerter }
+      })
+    if (!kandidatenSaetze.length) return null
+
+    const triggerAbs = ermittleForensicTriggerFrame({
+      saetze: kandidatenSaetze,
+      keywords: acct.triggerKeywords,
+      fallbackFrame: passtReihe ? (kandidatenSaetze[0]?.from ?? null) : null,
+    })
+    const frameAbs = sp.block.from + frame
+    if (triggerAbs == null || frameAbs < triggerAbs) return null
+    const alpha = ein(frameAbs - triggerAbs, 0, 12)
+    if (alpha <= 0.01) return null
+    return { text: acct.pillText, alpha }
+  })()
+
   // Headline-KPI für qualitative Einleitungs-Sätze (verhindert 7s Leerlauf oben rechts bei Shares/Balance Sheet)
   const introHero: { caption: string; text: string; color: string } | null = (() => {
     if (hero) return null
@@ -503,6 +534,28 @@ export function LongJahresChart(sp: SzeneProps) {
               }}
             >
               {headerBadge.text}
+            </span>
+          ) : null}
+          {accountingPill ? (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '6px 14px',
+                borderRadius: 999,
+                background: 'rgba(255, 180, 0, 0.08)',
+                border: '1px solid rgba(255, 180, 0, 0.35)',
+                fontFamily: LONG_MONO,
+                fontWeight: 700,
+                fontSize: 13,
+                letterSpacing: 1.1,
+                color: '#F5C451',
+                opacity: accountingPill.alpha,
+              }}
+            >
+              <span aria-hidden style={{ fontSize: 14, lineHeight: 1 }}>ⓘ</span>
+              <span>{accountingPill.text}</span>
             </span>
           ) : null}
         </div>

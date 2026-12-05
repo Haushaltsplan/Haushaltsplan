@@ -165,6 +165,7 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
     hookKarten: fb.hookKarten ?? [],
     hookBasis: fb.hookBasis ?? { marketCap: null, wkn: null, isin: fb.isin },
     wiedergabeTempo: tempo,
+    forensicInsights: fb.forensicInsights ?? null,
   }
 }
 

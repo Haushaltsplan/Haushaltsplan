@@ -4,6 +4,7 @@
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
+import { forensicZahlenTexte, zahlenImTextBelegt } from '@/lib/youtube/longform/longform-forensic-logik'
 import type { LongformFakt, LongformFaktenblatt, LongformPruefHinweis, LongformSatz, LongformSkript } from '@/lib/youtube/longform/longform-types'
 
 /** Zahlen, die in Eigennamen stecken und keine Behauptung sind. */
@@ -77,12 +78,17 @@ export function pruefeSatz(satz: LongformSatz, ctx: PruefKontext): LongformSatz 
     return false
   })
 
+  const forensicBasis = forensicZahlenTexte(ctx.faktenblatt.forensicInsights).join('\n')
+
   for (const z of zahlenImText(textOhneEigennamen(satz.text))) {
     const referenziert = faktIds.map((id) => byId.get(id)!).some((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
     if (referenziert) continue
     const passend = ctx.faktenblatt.fakten.find((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
     if (passend) {
       faktIds.push(passend.id)
+      continue
+    }
+    if (forensicBasis && zahlenImTextBelegt(z.roh, forensicBasis)) {
       continue
     }
     hinweise.push({ art: 'zahl_ohne_fakt', text: `„${z.roh}“ steht in keinem Fakt. Satz umschreiben oder Zahl streichen.` })

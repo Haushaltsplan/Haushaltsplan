@@ -2,6 +2,7 @@
 import { AbsoluteFill, Img, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText } from '../../lib/youtube/longform/longform-format'
+import { ermittleForensicTriggerFrame } from '../../lib/youtube/longform/longform-forensic-logik'
 import {
   bereinigeFirmenname,
   bewertungsFazitAusForward,
@@ -87,15 +88,37 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   }
   if (!karten.length) return <Risiko text={sp.p.saetze[lauf.saetze[0]!]?.text ?? ''} />
 
-  // Bull Case deterministisch aus den stärksten Moat-Pfeilern & Scorecard-Säulen (niemals erfunden)
-  const bullItems: { title: string; detail: string }[] = []
+  // Bull Case: verifizierter Filing-/Call-Insight zuerst + stärkste Moat-/Scorecard-Säulen (niemals erfunden)
+  const blockSaetze = sp.block.saetze.map((si) => {
+    const st = sp.p.saetze[si]!
+    const tz = sp.t.saetze[si]!
+    return { from: tz.from, text: st.text, woerter: tz.woerter }
+  })
+
+  const bullInsight = sp.p.forensicInsights?.bullInsight ?? null
+  const bullInsightTrigger = bullInsight
+    ? ermittleForensicTriggerFrame({
+        saetze: blockSaetze,
+        keywords: bullInsight.headlineMetric
+          .split(/[^a-zA-Z0-9]+/)
+          .map((w) => w.toLowerCase())
+          .filter((w) => w.length >= 4),
+        fallbackFrame: karten[0]?.ab ?? sp.block.from,
+      })
+    : null
+
+  const bullItems: { title: string; detail: string; alpha: number }[] = []
+  if (bullInsight) {
+    const a = bullInsightTrigger != null && jetzt >= bullInsightTrigger ? ein(jetzt - bullInsightTrigger, 0, 12) : 0
+    bullItems.push({ title: bullInsight.headlineMetric, detail: bullInsight.detailText, alpha: a })
+  }
   const topPillars = [...(sp.p.moat?.pfeiler ?? [])]
     .filter((p) => p.score >= 7)
     .sort((a, b) => b.score - a.score)
   for (const p of topPillars) {
     if (bullItems.length >= 3) break
     const detail = englischeSaetze(p.begruendung, 2) ?? `Rated ${p.score}/10 competitive strength`
-    bullItems.push({ title: `${p.label} · ${p.score}/10`, detail })
+    bullItems.push({ title: `${p.label} · ${p.score}/10`, detail, alpha: ein(frame, 6 + bullItems.length * 6, 12) })
   }
   if (bullItems.length < 2) {
     for (const sc of sp.p.scorecard ?? []) {
@@ -105,12 +128,24 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         bullItems.push({
           title: `${sc.titel} · ${sc.score}/10`,
           detail: topBar ? `${topBar.label}: ${topBar.wertText}` : 'Strong fundamental quality score',
+          alpha: ein(frame, 6 + bullItems.length * 6, 12),
         })
       }
     }
   }
 
-  const bearCards = karten.slice(0, 3)
+  const riskInsight = sp.p.forensicInsights?.riskInsight ?? null
+  const riskInsightTrigger = riskInsight
+    ? ermittleForensicTriggerFrame({
+        saetze: blockSaetze,
+        keywords: riskInsight.headlineMetric
+          .split(/[^a-zA-Z0-9]+/)
+          .map((w) => w.toLowerCase())
+          .filter((w) => w.length >= 4),
+        fallbackFrame: karten[0]?.ab ?? sp.block.from,
+      })
+    : null
+  const bearCards = karten.slice(0, riskInsight ? 2 : 3)
 
   return (
     <AbsoluteFill style={{ padding: '90px 88px 64px', justifyContent: 'center' }}>
@@ -138,8 +173,8 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             }}
           >
             <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_GRUEN }}>BULL CASE · MOAT &amp; QUALITY</div>
-            {bullItems.map((b, k) => (
-              <div key={b.title} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', opacity: ein(frame, 6 + k * 6, 12) }}>
+            {bullItems.map((b) => (
+              <div key={b.title} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', opacity: b.alpha }}>
                 <div
                   style={{
                     width: 28,
@@ -161,8 +196,8 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                   ✓
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.4, color: LONG_GRUEN }}>{b.title.toUpperCase()}</div>
-                  <div style={{ fontFamily: LONG_SERIF, fontSize: 22, lineHeight: 1.32, color: LONG_TEXT, marginTop: 4 }}>{b.detail}</div>
+                  <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 1.3, color: LONG_GRUEN }}>{b.title.toUpperCase()}</div>
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 21, lineHeight: 1.32, color: LONG_TEXT, marginTop: 4 }}>{b.detail}</div>
                 </div>
               </div>
             ))}
@@ -181,6 +216,49 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           }}
         >
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: LONG_ROT }}>BEAR CASE · WHAT COULD BREAK IT</div>
+          {riskInsight ? (
+            <div
+              style={{
+                display: 'flex',
+                gap: 16,
+                alignItems: 'flex-start',
+                padding: '14px 16px',
+                borderRadius: 16,
+                background: 'rgba(239, 106, 90, 0.08)',
+                border: '1px solid rgba(239, 106, 90, 0.35)',
+                opacity: riskInsightTrigger != null && jetzt >= riskInsightTrigger ? ein(jetzt - riskInsightTrigger, 0, 12) : 0,
+              }}
+            >
+              <div
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 15,
+                  background: 'rgba(239, 106, 90, 0.16)',
+                  border: '1.5px solid rgba(239, 106, 90, 0.65)',
+                  color: LONG_ROT,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontFamily: LONG_MONO,
+                  fontWeight: 900,
+                  fontSize: 17,
+                  flexShrink: 0,
+                  marginTop: 2,
+                }}
+              >
+                !
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 1.3, color: LONG_ROT }}>
+                  {riskInsight.headlineMetric.toUpperCase()}
+                </div>
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 21, lineHeight: 1.32, color: LONG_TEXT, marginTop: 4 }}>
+                  {riskInsight.detailText}
+                </div>
+              </div>
+            </div>
+          ) : null}
           {bearCards.map((k) => {
             const gesprochen = k.ab <= jetzt + 1
             const istAktiv = k.id === aktiv
