@@ -261,7 +261,7 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
     throw new Error(`Datenqualitäts-Gate blockiert ${frisch.ticker}: ${contentKritisch.join('; ')}`)
   }
 
-  await schrittUpdate(aid, 'Generiere Leitfrage & alle 7 Kapitel-Skripte…`, 28, { projekt_id: projekt.id })
+  await schrittUpdate(aid, 'Generiere Leitfrage & alle 7 Kapitel-Skripte…', 28, { projekt_id: projekt.id })
   const verlauf = await ladeVerlauf(projekt.id)
   const frueher = verlauf.flatMap((v) => v.kernphrasen)
   const dokumente = await ladeDokumente(z)

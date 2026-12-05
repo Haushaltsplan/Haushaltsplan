@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import {
+  berechnePcmLautstaerkeAusWav,
   bewerteAudioMessung,
   fasseQaBerichtZusammen,
   parseFfmpegAudioAusgabe,
@@ -1991,6 +1992,25 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
   })
   assert.equal(failBericht.gesamtStatus, 'FAIL')
   assert.equal(failBericht.uploadErlaubt, false)
+
+  // 5) WAV PCM Pegel-Berechnung (für Remotion-ffmpeg ohne volumedetect)
+  const wavHeader = Buffer.alloc(44 + 8)
+  wavHeader.write('RIFF', 0, 'ascii')
+  wavHeader.writeUInt32LE(44, 4)
+  wavHeader.write('WAVEfmt ', 8, 'ascii')
+  wavHeader.writeUInt32LE(16, 16)
+  wavHeader.writeUInt16LE(1, 20)
+  wavHeader.writeUInt16LE(1, 22)
+  wavHeader.writeUInt32LE(8000, 24)
+  wavHeader.write('data', 36, 'ascii')
+  wavHeader.writeUInt32LE(8, 40)
+  wavHeader.writeInt16LE(16384, 44)
+  wavHeader.writeInt16LE(-16384, 46)
+  wavHeader.writeInt16LE(16384, 48)
+  wavHeader.writeInt16LE(-16384, 50)
+  const pegel = berechnePcmLautstaerkeAusWav(wavHeader)
+  assert.ok(pegel.meanVolumeDb != null && pegel.meanVolumeDb > -7 && pegel.meanVolumeDb < -5.5)
+  assert.ok(pegel.maxVolumeDb != null && pegel.maxVolumeDb > -6.5 && pegel.maxVolumeDb < -5.8)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

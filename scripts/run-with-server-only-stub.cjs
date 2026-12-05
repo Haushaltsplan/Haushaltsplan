@@ -8,7 +8,7 @@ if (!scriptPath) {
   process.exit(1)
 }
 
-const stubPath = path.resolve(__dirname, 'stub-server-only.cjs')
+const stubPath = path.resolve(__dirname, 'stub-server-only.cjs').replace(/\\/g, '/')
 const prevOpts = process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''
 const env = { ...process.env, NODE_OPTIONS: `${prevOpts}-r "${stubPath}"` }
 

@@ -144,6 +144,49 @@ export function parseFfmpegAudioAusgabe(ffprobeJson: string, ffmpegStderr: strin
   }
 }
 
+/** Misst RMS- und Peak-Pegel (dBFS) direkt aus einer 16-bit-PCM-WAV-Datei (unabhängig vom ffmpeg-Filterset). */
+export function berechnePcmLautstaerkeAusWav(wavBuf: Buffer): {
+  meanVolumeDb: number | null
+  maxVolumeDb: number | null
+} {
+  if (wavBuf.length < 44 || wavBuf.toString('ascii', 0, 4) !== 'RIFF') {
+    return { meanVolumeDb: null, maxVolumeDb: null }
+  }
+  let pos = 12
+  let dataStart = -1
+  let dataEnd = wavBuf.length
+  while (pos + 8 <= wavBuf.length) {
+    const id = wavBuf.toString('ascii', pos, pos + 4)
+    const size = wavBuf.readUInt32LE(pos + 4)
+    if (id === 'data') {
+      dataStart = pos + 8
+      dataEnd = Math.min(wavBuf.length, dataStart + size)
+      break
+    }
+    pos += 8 + size + (size % 2)
+  }
+  if (dataStart < 0 || dataEnd - dataStart < 2) {
+    return { meanVolumeDb: null, maxVolumeDb: null }
+  }
+
+  let sumSq = 0
+  let maxAbs = 0
+  let count = 0
+  for (let i = dataStart; i + 1 < dataEnd; i += 2) {
+    const sample = wavBuf.readInt16LE(i)
+    const abs = Math.abs(sample)
+    if (abs > maxAbs) maxAbs = abs
+    sumSq += sample * sample
+    count += 1
+  }
+  if (!count) return { meanVolumeDb: null, maxVolumeDb: null }
+
+  const rms = Math.sqrt(sumSq / count)
+  const meanVolumeDb = rms > 0 ? Number((20 * Math.log10(rms / 32768)).toFixed(2)) : -96
+  const maxVolumeDb = maxAbs > 0 ? Number((20 * Math.log10(maxAbs / 32768)).toFixed(2)) : -96
+  return { meanVolumeDb, maxVolumeDb }
+}
+
 export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentVideoTyp): AgentAudioQaBericht {
   const kritischeFehler: string[] = []
   const warnungen: string[] = []
