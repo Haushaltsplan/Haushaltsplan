@@ -190,21 +190,21 @@ export function Ch01RealityCheck({
           </div>
         </div>
 
-        {/* S&P 500 Vergleichs-Zähler oben rechts */}
+        {/* S&P 500 Vergleichs- & Outperformance-Zähler oben rechts */}
         {curSpyUsd != null && (
           <div
             style={{
               background: LONG_PANEL,
-              border: `1px solid ${spyHighlighted ? mitAlpha(LONG_SPY, 0.7) : 'rgba(243,241,236,0.10)'}`,
+              border: `1px solid ${spyHighlighted ? mitAlpha(d.stockEndUsd != null && d.spyEndUsd != null && d.stockEndUsd >= d.spyEndUsd ? LONG_GRUEN : LONG_SPY, 0.7) : 'rgba(243,241,236,0.10)'}`,
               borderRadius: 20,
               padding: '22px 28px',
               opacity: inDrawdownFocus ? 0.3 : 1,
               transition: 'opacity 0.2s',
-              minWidth: 340,
+              minWidth: 360,
             }}
           >
             <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: LONG_SPY }}>
-              S&P 500 BENCHMARK (SPY)
+              S&amp;P 500 BENCHMARK (SPY)
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 18, marginTop: 10 }}>
               <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 48, color: LONG_TEXT, lineHeight: 1 }}>
@@ -216,6 +216,27 @@ export function Ch01RealityCheck({
                 </span>
               )}
             </div>
+            {spyHighlighted && d.stockEndUsd != null && d.spyEndUsd != null && (
+              <div
+                style={{
+                  marginTop: 14,
+                  paddingTop: 12,
+                  borderTop: '1px solid rgba(243,241,236,0.08)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'baseline',
+                  gap: 12,
+                }}
+              >
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: d.stockEndUsd >= d.spyEndUsd ? LONG_GRUEN : LONG_ROT }}>
+                  {d.stockEndUsd >= d.spyEndUsd ? 'OUTPERFORMANCE VS. S&P 500' : 'UNDERPERFORMANCE VS. S&P 500'}
+                </span>
+                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: d.stockEndUsd >= d.spyEndUsd ? LONG_GRUEN : LONG_ROT }}>
+                  {d.stockEndUsd >= d.spyEndUsd ? '+' : '-'}
+                  {fmtUsdLive(Math.abs(d.stockEndUsd - d.spyEndUsd))}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -265,6 +286,15 @@ export function Ch01RealityCheck({
                 fill={mitAlpha(LONG_ROT, 0.16)}
               />
               <line
+                x1={X0}
+                y1={geo.y(pts[dd.troughIndex]!.stockUsd)}
+                x2={geo.x(dd.troughIndex)}
+                y2={geo.y(pts[dd.troughIndex]!.stockUsd)}
+                stroke={mitAlpha(LONG_ROT, 0.65)}
+                strokeWidth={1.6}
+                strokeDasharray="6 5"
+              />
+              <line
                 x1={geo.x(dd.troughIndex)}
                 y1={Y0}
                 x2={geo.x(dd.troughIndex)}
@@ -288,7 +318,7 @@ export function Ch01RealityCheck({
                   MAX DRAWDOWN · {dd.troughDate.slice(0, 7)}
                 </text>
                 <text x={18} y={54} fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={800}>
-                  {dd.pct.toFixed(1)}% ({fmtUsdLive(dd.troughPortfolioUsd)})
+                  {dd.pct.toFixed(1)}% ({fmtUsdLive(pts[dd.troughIndex]!.stockUsd)})
                 </text>
               </g>
             </g>
@@ -374,8 +404,20 @@ export function Ch01RealityCheck({
             opacity: openLoopSpring,
           }}
         >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: accent, marginBottom: 10 }}>
-            THE CORE QUESTION
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: accent }}>
+              THE CORE QUESTION
+            </div>
+            {d.stockCagrPct != null && (
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED }}>
+                  FUTURE COMPOUNDING?
+                </span>
+                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 32, color: accent }}>
+                  {d.stockCagrPct.toFixed(1)}% ?
+                </span>
+              </div>
+            )}
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 44, lineHeight: 1.18, color: LONG_TEXT }}>
             {plan.openLoopQuestion}

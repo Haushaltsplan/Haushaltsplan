@@ -12,6 +12,8 @@
  *  4. TTS-Doppelartikel-Bereinigung sowie 15-Frame Audio-Ducking & 15-Minuten Track-Variation.
  */
 
+import { dollarImText, usd } from './longform-format'
+
 export type WortZeit = { text: string; from: number; bis: number }
 
 export const AMBIENT_TRACKS_STANDARD = ['youtube-music/brain-trust.mp3', 'youtube-music/know-myself.mp3'] as const
@@ -1055,4 +1057,284 @@ export function planeMusikSegmente(opts: {
   }
 
   return out
+}
+
+/**
+ * Findet Peak- und exakten Portfolio-Tiefpunkt-Index innerhalb des historischen Drawdown-Fensters,
+ * sodass Drawdown-Marker, rote Linie und Tiefstwert ($XX,XXX) exakt dem Kurvenminimum entsprechen.
+ */
+export function findeDrawdownIndizes(
+  punkte: { d: string; aktie: number }[],
+  hochDatum: string,
+  tiefDatum: string,
+): { peakIdx: number; troughIdx: number; troughWert: number } {
+  const n = punkte.length
+  if (n === 0) return { peakIdx: 0, troughIdx: 0, troughWert: 0 }
+  const findIdx = (d: string) => {
+    const idx = punkte.findIndex((p) => p.d >= d)
+    return idx < 0 ? n - 1 : idx
+  }
+  const peakIdx = findIdx(hochDatum)
+  const rawTrough = Math.max(peakIdx, findIdx(tiefDatum))
+  let troughIdx = rawTrough
+  let troughWert = punkte[rawTrough]!.aktie
+  const scanEnd = Math.min(n - 1, Math.max(peakIdx, rawTrough + 2))
+  for (let k = peakIdx; k <= scanEnd; k++) {
+    const val = punkte[k]!.aktie
+    if (val < troughWert) {
+      troughWert = val
+      troughIdx = k
+    }
+  }
+  return { peakIdx, troughIdx, troughWert }
+}
+
+export type Chart10kHudItem = {
+  id: string
+  label: string
+  text: string
+  ton: 'neutral' | 'gruen' | 'rot' | 'akzent'
+  suffix?: string
+  istFrage?: boolean
+}
+
+const CHART10K_PRIORITAET = [
+  'k10.nur_kurs',
+  'k10.dividenden_usd',
+  'k10.endwert',
+  'k10.rendite',
+  'k10.cagr',
+  'k10.spy_endwert',
+  'k10.spy_rendite',
+  'k10.vs_spy',
+  'k10.sektor_endwert',
+  'k10.sektor_rendite',
+  'k10.vs_sektor',
+  'k10.drawdown',
+  'k10.drawdown_wert',
+] as const
+
+const OUTPERF_RE = /\b(beat|outperform\w*|ahead\s+of|trail\w*|behind|lagged|advantage|gap)\b/i
+const COMPOUND_FRAGE_RE = /\b(compound\w*|cagr|a\s+year|per\s+year|annual\w*|return)\b/i
+
+function findeCueFrameInSatz(
+  woerter: WortZeit[],
+  satzText: string,
+  satzFrom: number,
+  satzDauer: number,
+  cues: string[],
+  numStr: string,
+): number | null {
+  const cleanDigits = numStr.replace(/[^0-9]/g, '')
+  const decMatch = /(\d+)\.(\d+)/.exec(numStr)
+
+  if (woerter.length > 0) {
+    for (let i = 0; i < woerter.length; i++) {
+      const tok = normToken(woerter[i]!.text)
+      if (!tok) continue
+      if (decMatch) {
+        const w1 = normToken(woerter[i + 1]?.text ?? '')
+        const w2 = normToken(woerter[i + 2]?.text ?? '')
+        if (tok === decMatch[1] && w1 === 'point' && w2.startsWith(decMatch[2]!)) {
+          return woerter[i]!.from
+        }
+      }
+      if (cleanDigits.length >= 2 && tok.replace(/[^0-9]/g, '') === cleanDigits) {
+        return woerter[i]!.from
+      }
+      if (cues.some((c) => tok === c || tok.startsWith(c))) {
+        return woerter[i]!.from
+      }
+    }
+  }
+
+  const low = satzText.toLowerCase()
+  const positions: number[] = []
+  const rawNum = numStr.replace(/^[+-]/, '').toLowerCase()
+  if (rawNum) {
+    const ni = low.indexOf(rawNum)
+    if (ni >= 0) positions.push(ni)
+  }
+  for (const c of cues) {
+    const m = new RegExp(`\\b${c}`, 'i').exec(low)
+    if (m) positions.push(m.index)
+  }
+  if (positions.length && low.length > 0) {
+    const pos = Math.min(...positions)
+    return satzFrom + Math.max(0, Math.round((pos / low.length) * Math.max(30, satzDauer)))
+  }
+  return null
+}
+
+/**
+ * Ermittelt die aktuell oben rechts einzublendende Kennzahl in Kapitel 1 (inkl. Outperformance +$XX,XXX,
+ * exaktem Drawdown-Minimum, Open-Loop-Frage `XX.X% ?` und Wort-Timestamp-Wechsel innerhalb eines Satzes).
+ */
+export function ermittleChart10kHud(opts: {
+  satzText: string
+  faktIds: string[]
+  woerter: WortZeit[]
+  satzFrom: number
+  satzDauer: number
+  betonFrame?: number | null
+  frameAbs: number
+  istLetzterSatz: boolean
+  fakten: Record<string, { label: string; text: string; wert: number | null }>
+  endwertGesamt?: number | null
+  endwertSpy?: number | null
+  endwertSektor?: number | null
+  sektorEtf?: string | null
+  troughWert?: number | null
+}): { item: Chart10kHudItem; startFrame: number } | null {
+  const {
+    satzText,
+    faktIds,
+    woerter,
+    satzFrom,
+    satzDauer,
+    betonFrame,
+    frameAbs,
+    istLetzterSatz,
+    fakten,
+    endwertGesamt,
+    endwertSpy,
+    endwertSektor,
+    sektorEtf,
+    troughWert,
+  } = opts
+
+  const kandidaten: Chart10kHudItem[] = []
+  const hatId = (id: string) => kandidaten.some((k) => k.id === id)
+
+  const baueItem = (id: string): Chart10kHudItem | null => {
+    if (id === 'k10.vs_spy') {
+      const f = fakten[id]
+      let diff: number | null = endwertGesamt != null && endwertSpy != null ? endwertGesamt - endwertSpy : null
+      if (diff == null && f?.wert != null) {
+        const behind = /\b(behind|trail|below|less)\b/i.test(f.label)
+        diff = behind ? -Math.abs(f.wert) : Math.abs(f.wert)
+      }
+      if (diff == null) return null
+      const ahead = diff >= 0
+      return {
+        id,
+        label: ahead ? 'OUTPERFORMANCE VS. S&P 500' : 'UNDERPERFORMANCE VS. S&P 500',
+        text: `${ahead ? '+' : '-'}${usd(Math.abs(diff))}`,
+        ton: ahead ? 'gruen' : 'rot',
+      }
+    }
+    if (id === 'k10.vs_sektor') {
+      const f = fakten[id]
+      let diff: number | null = endwertGesamt != null && endwertSektor != null ? endwertGesamt - endwertSektor : null
+      if (diff == null && f?.wert != null) {
+        const behind = /\b(behind|trail|below|less)\b/i.test(f.label)
+        diff = behind ? -Math.abs(f.wert) : Math.abs(f.wert)
+      }
+      if (diff == null) return null
+      const ahead = diff >= 0
+      const labelTarget = (sektorEtf || 'SECTOR').toUpperCase()
+      return {
+        id,
+        label: ahead ? `OUTPERFORMANCE VS. ${labelTarget}` : `UNDERPERFORMANCE VS. ${labelTarget}`,
+        text: `${ahead ? '+' : '-'}${usd(Math.abs(diff))}`,
+        ton: ahead ? 'gruen' : 'rot',
+      }
+    }
+
+    const f = fakten[id]
+    if (!f) return null
+    if (id === 'k10.drawdown_wert' && troughWert != null && troughWert > 0) {
+      return { id, label: f.label.toUpperCase(), text: usd(troughWert), ton: 'rot' }
+    }
+    const text = dollarImText(f.text, f.wert)
+    const isPct = id.includes('rendite') || id.includes('cagr') || id === 'k10.drawdown'
+    const ton: Chart10kHudItem['ton'] =
+      id === 'k10.drawdown' || id === 'k10.drawdown_wert'
+        ? 'rot'
+        : isPct
+          ? f.wert != null && f.wert < 0
+            ? 'rot'
+            : 'gruen'
+          : 'neutral'
+    return { id, label: f.label.toUpperCase(), text, ton }
+  }
+
+  for (const id of faktIds) {
+    if ((CHART10K_PRIORITAET as readonly string[]).includes(id) && !hatId(id)) {
+      const built = baueItem(id)
+      if (built) kandidaten.push(built)
+    }
+  }
+  if (!kandidaten.length) {
+    for (const id of faktIds) {
+      const built = baueItem(id)
+      if (built) {
+        kandidaten.push(built)
+        break
+      }
+    }
+  }
+
+  // Fallback: wenn im Satz von Outperformance/Beat vs. S&P 500 gesprochen wird, k10.vs_spy ergänzen
+  if (!hatId('k10.vs_spy') && OUTPERF_RE.test(satzText) && (fakten['k10.vs_spy'] || (endwertGesamt != null && endwertSpy != null))) {
+    const built = baueItem('k10.vs_spy')
+    if (built) kandidaten.push(built)
+  }
+
+  // Open-Loop-Frage am Kapitelende: visuell mit Fragezeichen & FUTURE COMPOUNDING? abheben
+  const istFrageSatz = satzText.trim().endsWith('?') || (istLetzterSatz && satzText.includes('?'))
+  if (istFrageSatz) {
+    const cagrItem = kandidaten.find((k) => k.id === 'k10.cagr') ?? (COMPOUND_FRAGE_RE.test(satzText) ? baueItem('k10.cagr') : null)
+    if (cagrItem) {
+      return {
+        item: {
+          ...cagrItem,
+          label: 'FUTURE COMPOUNDING?',
+          ton: 'akzent',
+          suffix: '?',
+          istFrage: true,
+        },
+        startFrame: betonFrame ?? satzFrom,
+      }
+    }
+    if (kandidaten[0]) {
+      return {
+        item: {
+          ...kandidaten[0],
+          label: 'KEY QUESTION?',
+          ton: 'akzent',
+          suffix: '?',
+          istFrage: true,
+        },
+        startFrame: betonFrame ?? satzFrom,
+      }
+    }
+  }
+
+  if (!kandidaten.length) return null
+
+  const cuesFuer = (id: string): string[] => {
+    if (id === 'k10.vs_spy' || id === 'k10.vs_sektor') return ['beat', 'outperform', 'ahead', 'trail', 'behind', 'lag']
+    if (id === 'k10.drawdown_wert') return ['low', 'bottom', 'worth', 'fell', 'trough', 'just']
+    if (id === 'k10.drawdown') return ['drawdown', 'drop', 'dropped', 'fall', 'fell', 'crash', 'loss']
+    if (id === 'k10.cagr') return ['compound', 'annual', 'annually', 'cagr', 'year']
+    return []
+  }
+
+  // Chronologische Reihenfolge innerhalb des Satzes bestimmen
+  const zeitpunkte = kandidaten.map((item, idx) => {
+    const cues = cuesFuer(item.id)
+    const erkannt = findeCueFrameInSatz(woerter, satzText, satzFrom, satzDauer, cues, item.text)
+    const startFrame = idx === 0 ? Math.min(betonFrame ?? satzFrom, erkannt ?? satzFrom) : (erkannt ?? satzFrom + Math.round((idx / kandidaten.length) * satzDauer))
+    return { item, startFrame: Math.max(satzFrom, startFrame) }
+  })
+
+  // Spätesten bereits erreichten Zeitpunkt wählen
+  let aktiv = zeitpunkte[0]!
+  for (const zp of zeitpunkte) {
+    if (zp.startFrame <= frameAbs && zp.startFrame >= aktiv.startFrame) {
+      aktiv = zp
+    }
+  }
+  return aktiv
 }

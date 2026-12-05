@@ -24,10 +24,13 @@ import {
   bereinigeAktienklassenImText,
   bereinigeDoppelteArtikel,
   bereinigeFirmenname,
+  ermittleChart10kHud,
+  findeDrawdownIndizes,
   findeGeoStartFrame,
   findeSegmentStartFrame,
   planeMusikSegmente,
 } from '@/lib/youtube/longform/longform-sync'
+import { feder } from '@/remotion/longform/long-motion'
 import { LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
@@ -738,6 +741,95 @@ test('Bugfix Musik: baueAnalyseProps liefert Ambient-Fallback und normalisiert 0
   assert.equal(props.musik.pegel, 50)
   assert.equal(props.musik.tracks.length, 2)
   assert.ok(props.musik.tracks[0]!.src.includes('youtube-music/'))
+})
+
+test('Bugfix Kap.1: Drawdown-Minimum, kein -40.8%-Hänger, Outperformance +$36,023 & Open-Loop XX.X% ?', () => {
+  // 1) Drawdown-Tiefpunkt rastet exakt auf dem tatsächlichen Portfolio-Minimum ($23,063) ein
+  const punkte = [
+    { d: '2021-11-01', aktie: 39150 },
+    { d: '2022-06-01', aktie: 28400 },
+    { d: '2022-10-31', aktie: 24100 },
+    { d: '2022-11-04', aktie: 23063 },
+    { d: '2023-03-01', aktie: 29500 },
+  ]
+  const dd = findeDrawdownIndizes(punkte, '2021-11-01', '2022-11-02')
+  assert.equal(dd.peakIdx, 0)
+  assert.equal(dd.troughIdx, 3)
+  assert.equal(dd.troughWert, 23063)
+
+  // 2) Normalisierte feder()-Kurve erreicht exakt 1.0 innerhalb von 15 Frames (kein -40.8%-Hänger)
+  assert.equal(feder(15, 30, 0), 1)
+  assert.ok(feder(12, 30, 0) >= 0.99, `Erwartet >= 0.99 bei Frame 12, erhalten: ${feder(12, 30, 0)}`)
+
+  const fakten = {
+    'k10.spy_endwert': { label: 'Same $10,000 in the S&P 500 (SPY)', text: '$38,700', wert: 38700 },
+    'k10.vs_spy': { label: 'Ahead of the S&P 500 by', text: '$36,023', wert: 36023 },
+    'k10.cagr': { label: 'Annual return (CAGR)', text: '22.3%', wert: 22.3 },
+    'k10.drawdown_wert': { label: 'Your $10,000 at that low', text: '$24,100', wert: 24100 },
+  }
+
+  // 3) Outperformance (+$36,023) blendet direkt ab "beat" im Satz in Grün ein
+  const satzSpyText = 'The S&P 500 turned that into $38,700, yet Alphabet beat it by $36,023.'
+  const woerterSpy = [
+    { text: 'The', from: 100, bis: 105 },
+    { text: '$38,700,', from: 130, bis: 145 },
+    { text: 'yet', from: 150, bis: 158 },
+    { text: 'Alphabet', from: 158, bis: 170 },
+    { text: 'beat', from: 170, bis: 180 },
+    { text: 'by', from: 185, bis: 192 },
+    { text: '$36,023.', from: 192, bis: 210 },
+  ]
+  const vorBeat = ermittleChart10kHud({
+    satzText: satzSpyText,
+    faktIds: ['k10.spy_endwert', 'k10.vs_spy'],
+    woerter: woerterSpy,
+    satzFrom: 100,
+    satzDauer: 120,
+    betonFrame: 130,
+    frameAbs: 140,
+    istLetzterSatz: false,
+    fakten,
+    endwertGesamt: 74723,
+    endwertSpy: 38700,
+  })
+  assert.equal(vorBeat?.item.id, 'k10.spy_endwert')
+  assert.equal(vorBeat?.item.text, '$38,700')
+
+  const abBeat = ermittleChart10kHud({
+    satzText: satzSpyText,
+    faktIds: ['k10.spy_endwert'],
+    woerter: woerterSpy,
+    satzFrom: 100,
+    satzDauer: 120,
+    betonFrame: 130,
+    frameAbs: 175,
+    istLetzterSatz: false,
+    fakten,
+    endwertGesamt: 74723,
+    endwertSpy: 38700,
+  })
+  assert.equal(abBeat?.item.id, 'k10.vs_spy')
+  assert.equal(abBeat?.item.label, 'OUTPERFORMANCE VS. S&P 500')
+  assert.equal(abBeat?.item.text, '+$36,023')
+  assert.equal(abBeat?.item.ton, 'gruen')
+
+  // 4) Open-Loop Abschlussfrage zeigt "22.3% ?" unter FUTURE COMPOUNDING?
+  const openLoopHud = ermittleChart10kHud({
+    satzText: "can Alphabet still compound at 22.3% a year from today's valuation?",
+    faktIds: ['k10.cagr'],
+    woerter: [],
+    satzFrom: 300,
+    satzDauer: 140,
+    betonFrame: 310,
+    frameAbs: 340,
+    istLetzterSatz: true,
+    fakten,
+  })
+  assert.equal(openLoopHud?.item.label, 'FUTURE COMPOUNDING?')
+  assert.equal(openLoopHud?.item.text, '22.3%')
+  assert.equal(openLoopHud?.item.suffix, '?')
+  assert.equal(openLoopHud?.item.istFrage, true)
+  assert.equal(openLoopHud?.item.ton, 'akzent')
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
