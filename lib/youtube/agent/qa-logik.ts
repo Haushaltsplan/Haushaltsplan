@@ -17,6 +17,8 @@ import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import { LONG_FPS, type AktienAnalyseProps } from '@/remotion/longform/long-types'
 import { berechneMoatShortTimeline } from '@/remotion/moat-short-timeline'
 import { MOAT_SHORT_FPS, type MoatShortProps } from '@/remotion/moat-short-types'
+import { berechneStockRaceTimeline } from '@/remotion/stock-race-timeline'
+import { STOCK_RACE_FPS, type StockRaceProps } from '@/remotion/stock-race-types'
 
 /** Wählt gleichmäßig über alle Szenen & Kapitel verteilte Prüf-Frames aus einem Longform-Video. */
 export function waehleLongformQaZeitpunkte(props: AktienAnalyseProps, maxFrames = 22): AgentQaZeitpunkt[] {
@@ -80,6 +82,61 @@ export function waehleShortQaZeitpunkte(props: MoatShortProps): AgentQaZeitpunkt
     })
   }
   return out
+}
+
+/** Erkennt Stock-Race-Paare wie „GOOGL-VS-MSFT“, „GOOGL vs MSFT“ oder „SPGI vs. MCO“. */
+export function parseStockRacePair(ticker: string): { tickerA: string; tickerB: string } | null {
+  const m = String(ticker || '')
+    .trim()
+    .match(/^([A-Z0-9.]{1,10})(?:\s+VS\.?\s+|-VS-)([A-Z0-9.]{1,10})$/i)
+  if (!m) return null
+  const tickerA = m[1]!.trim().toUpperCase()
+  const tickerB = m[2]!.trim().toUpperCase()
+  if (!tickerA || !tickerB || tickerA === tickerB) return null
+  return { tickerA, tickerB }
+}
+
+/** Wählt die 3 wichtigsten Prüf-Frames eines Stock-Race-Shorts (Start, Wendepunkt, Sieger). */
+export function waehleStockRaceQaZeitpunkte(props: StockRaceProps): AgentQaZeitpunkt[] {
+  const tl = berechneStockRaceTimeline(props)
+  const startFrame = Math.max(
+    1,
+    Math.min(tl.durationInFrames - 2, tl.chartTakt.fruehFrame > 4 ? tl.chartTakt.fruehFrame : Math.round(tl.durationInFrames * 0.18)),
+  )
+  const turnFrame = Math.max(
+    1,
+    Math.min(tl.durationInFrames - 2, tl.chartTakt.wendeFrame + 10),
+  )
+  const verdictFrame = Math.max(
+    1,
+    Math.min(tl.durationInFrames - 2, Math.round((tl.verdictFrom + tl.durationInFrames) / 2)),
+  )
+  return [
+    {
+      id: 'race-start',
+      label: 'Start ($10k)',
+      sekunden: Number((startFrame / STOCK_RACE_FPS).toFixed(2)),
+      frame: startFrame,
+      szene: 'start',
+      erwarteterText: props.start,
+    },
+    {
+      id: 'race-turn',
+      label: `Wendepunkt (${props.eventLabel})`,
+      sekunden: Number((turnFrame / STOCK_RACE_FPS).toFixed(2)),
+      frame: turnFrame,
+      szene: 'turn',
+      erwarteterText: props.turn,
+    },
+    {
+      id: 'race-verdict',
+      label: 'Sieger-Stempel',
+      sekunden: Number((verdictFrame / STOCK_RACE_FPS).toFixed(2)),
+      frame: verdictFrame,
+      szene: 'finish',
+      erwarteterText: props.finish,
+    },
+  ]
 }
 
 /** Parst JSON aus `ffprobe` und stderr aus `ffmpeg` (`volumedetect` + `silencedetect`). */
@@ -294,7 +351,7 @@ export function parseWochenplanText(text: string): WochenplanEingabeEintrag[] {
 
     const findeTyp = (s: string): AgentVideoTyp | null => {
       const l = s.toLowerCase()
-      if (l.includes('short') || l === 's') return 'short'
+      if (l.includes('short') || l.includes('race') || l.includes('kurs') || l.includes('vergleich') || l === 's') return 'short'
       if (l.includes('long') || l.includes('lang') || l === 'l') return 'longform'
       return null
     }
@@ -326,7 +383,11 @@ export function parseWochenplanText(text: string): WochenplanEingabeEintrag[] {
       }
     }
 
-    const sauberTicker = ticker.replace(/[^A-Z0-9.\-]/g, '').slice(0, 20)
+    const sauberTicker = ticker
+      .replace(/\s+VS\.?\s+/gi, '-VS-')
+      .toUpperCase()
+      .replace(/[^A-Z0-9.\-]/g, '')
+      .slice(0, 20)
     if (!sauberTicker) continue
     out.push({ geplantFuer, typ, ticker: sauberTicker, thema })
   }

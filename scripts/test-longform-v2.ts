@@ -11,12 +11,15 @@ import {
   bewerteAudioMessung,
   fasseQaBerichtZusammen,
   parseFfmpegAudioAusgabe,
+  parseStockRacePair,
   parseWochenplanText,
   waehleLongformQaZeitpunkte,
   waehleShortQaZeitpunkte,
+  waehleStockRaceQaZeitpunkte,
 } from '@/lib/youtube/agent/qa-logik'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS } from '@/remotion/longform/long-types'
 import { MOAT_SHORT_DEFAULT_PROPS } from '@/remotion/moat-short-types'
+import { STOCK_RACE_DEFAULT_PROPS } from '@/remotion/stock-race-types'
 import {
   bereinigeSegmentLabel,
   istUngueltigerSegmentName,
@@ -2422,6 +2425,28 @@ test('Senior-Analyst Bausteine 2–4: Accounting-Anomalien, 5J-Renditespanne & T
   const p2 = baueAnalyseProps(z2, [])
   assert.ok(p2.renditeSpanne5J)
   assert.ok(p2.thesisGuardrails)
+})
+
+test('Stock Race Agent-Support: Paar-Parser, Wochenplan-Text & QA-Keyframes', () => {
+  assert.deepEqual(parseStockRacePair('GOOGL-VS-MSFT'), { tickerA: 'GOOGL', tickerB: 'MSFT' })
+  assert.deepEqual(parseStockRacePair('spgi vs. mco'), { tickerA: 'SPGI', tickerB: 'MCO' })
+  assert.equal(parseStockRacePair('ISRG'), null)
+  assert.equal(parseStockRacePair('MSFT-VS-MSFT'), null)
+
+  const plan = parseWochenplanText(`
+Sonntag (06.12.) | Kursvergleich | GOOGL vs MSFT
+Montag (07.12.) | Short | ISRG | Moat-Check
+Mittwoch (09.12.) | Longform | SPGI | Aktienanalyse
+`)
+  assert.equal(plan.length, 3)
+  assert.equal(plan[0]!.typ, 'short')
+  assert.equal(plan[0]!.ticker, 'GOOGL-VS-MSFT')
+  assert.equal(plan[1]!.ticker, 'ISRG')
+  assert.equal(plan[2]!.typ, 'longform')
+
+  const kf = waehleStockRaceQaZeitpunkte(STOCK_RACE_DEFAULT_PROPS)
+  assert.equal(kf.length, 3)
+  assert.ok(kf[0]!.frame < kf[1]!.frame && kf[1]!.frame < kf[2]!.frame)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

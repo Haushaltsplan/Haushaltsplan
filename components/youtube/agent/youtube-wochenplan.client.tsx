@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfolio-analyse/pa-aktien-suche-input'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
-import { parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
-import type { AgentAuftrag, AgentAuftragStatus, AgentVideoTyp } from '@/lib/youtube/agent/types'
+import { parseStockRacePair, parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
+import type { AgentAuftrag } from '@/lib/youtube/agent/types'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 
 const WOCHENTAGE = [
@@ -59,14 +59,19 @@ function statusAnzeige(a: AgentAuftrag): { text: string; klasse: string } {
   }
 }
 
-function tagSortierRang(tag: string): number {
-  const idx = WOCHENTAGE.findIndex((w) => w.toLowerCase() === tag.trim().toLowerCase())
-  return idx >= 0 ? idx : 99
+function datumSortierRang(geplantFuer: string): { datum: number | null; tag: number } {
+  const m = geplantFuer.match(/(\d{1,2})\.(\d{1,2})\./)
+  const datum = m ? Number(m[2]) * 100 + Number(m[1]) : null
+  const low = geplantFuer.toLowerCase()
+  const idx = WOCHENTAGE.findIndex((w) => low.includes(w.toLowerCase()))
+  return { datum, tag: idx >= 0 ? idx : 99 }
 }
 
-const BEISPIEL_PLAN = `Montag | Short | MSFT
-Mittwoch | Longform | V | Fokus auf Netzwerkeffekt und Preismacht
-Freitag | Short | ASML`
+const BEISPIEL_PLAN = `Sonntag (06.12.) | Short | GOOGL vs MSFT | Aktienkursentwicklung
+Montag (07.12.) | Short | ISRG | Moat-Check
+Mittwoch (09.12.) | Longform | SPGI | Fokus auf Preismacht`
+
+type VideoFormatWahl = 'longform' | 'short' | 'stock_race'
 
 export function YoutubeWochenplan() {
   const [auftraege, setAuftraege] = useState<AgentAuftrag[]>([])
@@ -76,12 +81,18 @@ export function YoutubeWochenplan() {
   const [speichert, setSpeichert] = useState(false)
 
   const [geplantFuer, setGeplantFuer] = useState<string>('Montag')
-  const [typ, setTyp] = useState<AgentVideoTyp>('longform')
+  const [format, setFormat] = useState<VideoFormatWahl>('longform')
   const [gewaehlt, setGewaehlt] = useState<{
     ticker: string
     firmenname: string
     isin: string | null
   } | null>(null)
+  const [gewaehltB, setGewaehltB] = useState<{
+    ticker: string
+    firmenname: string
+    isin: string | null
+  } | null>(null)
+  const [sucheFehlerB, setSucheFehlerB] = useState<string | null>(null)
   const [thema, setThema] = useState('')
   const [privacy, setPrivacy] = useState<YoutubePrivacy>('private')
   const [planText, setPlanText] = useState('')
@@ -120,21 +131,35 @@ export function YoutubeWochenplan() {
 
   const sortierteAuftraege = useMemo(() => {
     return [...auftraege].sort((a, b) => {
-      const diffTag = tagSortierRang(a.geplantFuer) - tagSortierRang(b.geplantFuer)
-      if (diffTag !== 0) return diffTag
-      return b.erstelltAm.localeCompare(a.erstelltAm)
+      const ra = datumSortierRang(a.geplantFuer)
+      const rb = datumSortierRang(b.geplantFuer)
+      if (ra.datum != null && rb.datum != null && ra.datum !== rb.datum) return ra.datum - rb.datum
+      if (ra.datum != null && rb.datum == null) return -1
+      if (ra.datum == null && rb.datum != null) return 1
+      if (ra.tag !== rb.tag) return ra.tag - rb.tag
+      if (a.typ !== b.typ) return a.typ === 'longform' ? -1 : 1
+      return a.erstelltAm.localeCompare(b.erstelltAm)
     })
   }, [auftraege])
 
-  function uebernehmeAktie(auswahl: AktienSucheAuswahl) {
+  function zuAuswahl(auswahl: AktienSucheAuswahl) {
     const rohSym = auswahl.meta.symbolYahoo?.trim() || auswahl.meta.name
     const ticker = rohSym.split('.')[0]?.trim().toUpperCase() || rohSym.toUpperCase()
-    setGewaehlt({
+    return {
       ticker,
       firmenname: auswahl.meta.name,
       isin: auswahl.isin ?? null,
-    })
+    }
+  }
+
+  function uebernehmeAktie(auswahl: AktienSucheAuswahl) {
+    setGewaehlt(zuAuswahl(auswahl))
     setSucheFehler(null)
+  }
+
+  function uebernehmeAktieB(auswahl: AktienSucheAuswahl) {
+    setGewaehltB(zuAuswahl(auswahl))
+    setSucheFehlerB(null)
   }
 
   async function kopiereBefehl(befehl: string) {
@@ -151,21 +176,36 @@ export function YoutubeWochenplan() {
       toast.error('Bitte zuerst in Schritt 3 eine Aktie suchen und anklicken.')
       return
     }
+    if (format === 'stock_race') {
+      if (!gewaehltB) {
+        toast.error('Bitte auch Aktie B für das Stock-Race-Duell auswählen.')
+        return
+      }
+      if (gewaehlt.ticker === gewaehltB.ticker) {
+        toast.error('Bitte zwei unterschiedliche Aktien auswählen.')
+        return
+      }
+    }
     setSpeichert(true)
     try {
+      const istRace = format === 'stock_race' && gewaehltB != null
+      const sendTicker = istRace ? `${gewaehlt.ticker}-VS-${gewaehltB.ticker}` : gewaehlt.ticker
+      const sendFirma = istRace ? `${gewaehlt.firmenname} vs. ${gewaehltB.firmenname}` : gewaehlt.firmenname
+      const sendThema = istRace ? thema.trim() || 'Aktienkursentwicklung · 10J Stock Race' : thema
       await lfApi('/api/youtube/agent', {
         json: {
           geplantFuer,
-          typ,
-          ticker: gewaehlt.ticker,
-          isin: gewaehlt.isin,
-          firmenname: gewaehlt.firmenname,
-          thema,
+          typ: format === 'longform' ? 'longform' : 'short',
+          ticker: sendTicker,
+          isin: istRace ? null : gewaehlt.isin,
+          firmenname: sendFirma,
+          thema: sendThema,
           privacy,
         },
       })
-      toast.success(`${gewaehlt.firmenname} (${gewaehlt.ticker}) für ${geplantFuer} eingeplant.`)
+      toast.success(`${sendFirma} (${sendTicker}) für ${geplantFuer} eingeplant.`)
       setGewaehlt(null)
+      setGewaehltB(null)
       setThema('')
       await ladeAuftraege(true)
     } catch (e) {
@@ -300,64 +340,111 @@ export function YoutubeWochenplan() {
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
               2. Video-Format wählen
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-3">
               <button
                 type="button"
-                onClick={() => setTyp('longform')}
+                onClick={() => setFormat('longform')}
                 className={`rounded-xl border p-3 text-left transition-colors ${
-                  typ === 'longform'
+                  format === 'longform'
                     ? 'border-red-500 bg-red-500/10 text-[var(--app-text)]'
                     : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
                 }`}
               >
-                <div className="text-sm font-semibold">Longform (ca. 15 Min · 16:9)</div>
+                <div className="text-sm font-semibold">Longform (ca. 14 Min · 16:9)</div>
                 <div className="mt-0.5 text-xs opacity-80">Komplette 7-Kapitel-Analyse inkl. Moat, Bewertung & Kaufzone</div>
               </button>
               <button
                 type="button"
-                onClick={() => setTyp('short')}
+                onClick={() => setFormat('short')}
                 className={`rounded-xl border p-3 text-left transition-colors ${
-                  typ === 'short'
+                  format === 'short'
                     ? 'border-red-500 bg-red-500/10 text-[var(--app-text)]'
                     : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
                 }`}
               >
-                <div className="text-sm font-semibold">Short (ca. 35 Sek · 9:16)</div>
-                <div className="mt-0.5 text-xs opacity-80">Schneller Moat-Check mit Score, Crack & Loop</div>
+                <div className="text-sm font-semibold">Short · Moat-Check (ca. 35 Sek)</div>
+                <div className="mt-0.5 text-xs opacity-80">Schneller Burggraben-Check mit Score, Crack & Loop</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('stock_race')}
+                className={`rounded-xl border p-3 text-left transition-colors ${
+                  format === 'stock_race'
+                    ? 'border-cyan-500 bg-cyan-500/10 text-[var(--app-text)]'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                }`}
+              >
+                <div className="text-sm font-semibold">Short · Aktienkursentwicklung (20 Sek)</div>
+                <div className="mt-0.5 text-xs opacity-80">10-Jahres-Duell $10k vs. $10k zweier Aktien (A vs B)</div>
               </button>
             </div>
           </div>
 
           <div>
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
-              3. Aktie auswählen
+              {format === 'stock_race' ? '3. Zwei Aktien für das Kurs-Duell auswählen' : '3. Aktie auswählen'}
             </div>
-            {gewaehlt ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5">
-                <div>
-                  <div className="text-sm font-semibold text-[var(--app-text)]">
-                    {gewaehlt.firmenname} <span className="text-emerald-300">({gewaehlt.ticker})</span>
+            <div className={format === 'stock_race' ? 'grid gap-3 sm:grid-cols-2' : undefined}>
+              <div>
+                {format === 'stock_race' ? <div className="mb-1 text-[11px] font-medium text-[var(--app-text-muted)]">Aktie A</div> : null}
+                {gewaehlt ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--app-text)]">
+                        {gewaehlt.firmenname} <span className="text-emerald-300">({gewaehlt.ticker})</span>
+                      </div>
+                      <div className="text-xs text-[var(--app-text-muted)]">
+                        {gewaehlt.isin ? `ISIN: ${gewaehlt.isin} · ` : ''}Live-Daten werden beim Produktionsstart frisch geholt
+                      </div>
+                    </div>
+                    <button type="button" className={LF_KNOPF} onClick={() => setGewaehlt(null)}>
+                      Andere Aktie
+                    </button>
                   </div>
-                  <div className="text-xs text-[var(--app-text-muted)]">
-                    {gewaehlt.isin ? `ISIN: ${gewaehlt.isin} · ` : ''}Live-Daten werden beim Produktionsstart frisch geholt
-                  </div>
-                </div>
-                <button type="button" className={LF_KNOPF} onClick={() => setGewaehlt(null)}>
-                  Andere Aktie
-                </button>
+                ) : (
+                  <PaAktienSucheInput
+                    nurSuche
+                    kompakt
+                    fehler={sucheFehler}
+                    onFehler={setSucheFehler}
+                    placeholder="Firmenname, Ticker oder ISIN tippen (z. B. Alphabet, S&P Global)…"
+                    onAuswahl={(auswahl) => {
+                      uebernehmeAktie(auswahl)
+                    }}
+                  />
+                )}
               </div>
-            ) : (
-              <PaAktienSucheInput
-                nurSuche
-                kompakt
-                fehler={sucheFehler}
-                onFehler={setSucheFehler}
-                placeholder="Firmenname, Ticker oder ISIN tippen (z. B. Cintas, Visa, Microsoft)…"
-                onAuswahl={(auswahl) => {
-                  uebernehmeAktie(auswahl)
-                }}
-              />
-            )}
+
+              {format === 'stock_race' ? (
+                <div>
+                  <div className="mb-1 text-[11px] font-medium text-[var(--app-text-muted)]">Aktie B (Gegner)</div>
+                  {gewaehltB ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5">
+                      <div>
+                        <div className="text-sm font-semibold text-[var(--app-text)]">
+                          {gewaehltB.firmenname} <span className="text-cyan-300">({gewaehltB.ticker})</span>
+                        </div>
+                        <div className="text-xs text-[var(--app-text-muted)]">Live-Kursvergleich 10 Jahre</div>
+                      </div>
+                      <button type="button" className={LF_KNOPF} onClick={() => setGewaehltB(null)}>
+                        Andere Aktie
+                      </button>
+                    </div>
+                  ) : (
+                    <PaAktienSucheInput
+                      nurSuche
+                      kompakt
+                      fehler={sucheFehlerB}
+                      onFehler={setSucheFehlerB}
+                      placeholder="Zweite Aktie suchen (z. B. Microsoft, Meta, Moody's)…"
+                      onAuswahl={(auswahl) => {
+                        uebernehmeAktieB(auswahl)
+                      }}
+                    />
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <details className="rounded-xl border border-[var(--app-border)] px-3 py-2 text-xs">
@@ -391,14 +478,18 @@ export function YoutubeWochenplan() {
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-[var(--app-text-muted)]">
-              {gewaehlt
-                ? `Auswahl: ${geplantFuer} · ${typ === 'short' ? 'Short' : 'Longform'} · ${gewaehlt.firmenname} (${gewaehlt.ticker})`
-                : 'Oben Tag, Format und Aktie wählen — dann einplanen.'}
+              {format === 'stock_race'
+                ? gewaehlt && gewaehltB
+                  ? `Auswahl: ${geplantFuer} · Short Kursvergleich · ${gewaehlt.ticker} vs ${gewaehltB.ticker}`
+                  : 'Oben Tag, Format und beide Aktien wählen — dann einplanen.'
+                : gewaehlt
+                  ? `Auswahl: ${geplantFuer} · ${format === 'short' ? 'Short Moat-Check' : 'Longform'} · ${gewaehlt.firmenname} (${gewaehlt.ticker})`
+                  : 'Oben Tag, Format und Aktie wählen — dann einplanen.'}
             </span>
             <button
               type="button"
               className={LF_KNOPF_PRIMAER}
-              disabled={speichert || !gewaehlt}
+              disabled={speichert || !gewaehlt || (format === 'stock_race' && !gewaehltB)}
               onClick={() => void aktieEinplanen()}
             >
               {speichert ? 'Speichert…' : `+ Für ${geplantFuer} einplanen`}
@@ -461,17 +552,26 @@ export function YoutubeWochenplan() {
             const st = statusAnzeige(a)
             const qa = a.qaBericht
             const zeigeQa = Boolean(offenQa[a.id])
+            const racePair = a.typ === 'short' ? parseStockRacePair(a.ticker) : null
+            const formatLabel = a.typ === 'longform' ? 'Longform' : racePair ? 'Short · Kursvergleich' : 'Short · Moat-Check'
+            const displayTicker = racePair ? `${racePair.tickerA} vs ${racePair.tickerB}` : a.ticker
             const kannWiederholen =
               a.status === 'fehler' || a.status === 'qa_fehler' || a.status === 'fertig' || a.status === 'qa_warnung'
             return (
               <div key={a.id} className="space-y-2 rounded-xl border border-[var(--app-border)] p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-20 text-xs font-semibold text-[var(--app-text)]">{a.geplantFuer}</span>
-                  <span className="rounded-md border border-[var(--app-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--app-text-muted)]">
-                    {a.typ === 'short' ? 'Short' : 'Longform'}
+                  <span className="min-w-28 text-xs font-semibold text-[var(--app-text)]">{a.geplantFuer}</span>
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                      racePair
+                        ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                        : 'border-[var(--app-border)] text-[var(--app-text-muted)]'
+                    }`}
+                  >
+                    {formatLabel}
                   </span>
                   <span className="text-sm font-semibold text-[var(--app-text)]">
-                    {a.firmenname ? `${a.firmenname} (${a.ticker})` : a.ticker}
+                    {a.firmenname ? `${a.firmenname} (${displayTicker})` : displayTicker}
                   </span>
                   <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${st.klasse}`}>{st.text}</span>
                   <span className="text-xs text-[var(--app-text-muted)]">· {PRIVACY_LABEL[a.privacy]}</span>

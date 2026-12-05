@@ -23,9 +23,11 @@ import { pruefeVideoAudio } from '@/lib/youtube/agent/audio-qa-server'
 import {
   berechneShortAgentMusikGain,
   fasseQaBerichtZusammen,
+  parseStockRacePair,
   SHORT_AGENT_MUSIK_PEGEL_STANDARD,
   waehleLongformQaZeitpunkte,
   waehleShortQaZeitpunkte,
+  waehleStockRaceQaZeitpunkte,
 } from '@/lib/youtube/agent/qa-logik'
 import {
   aktualisiereAgentAuftrag,
@@ -77,13 +79,18 @@ import {
   baueLongformYoutubeTitel,
 } from '@/lib/youtube/longform/longform-youtube-meta'
 import { MOAT_SHORT_KATALOG_PFADE, musikTrack, trackZumUrteil } from '@/lib/youtube/moat-short-musik'
-import { rendereAktienAnalyse, rendereMoatShort } from '@/lib/youtube/moat-short-render-server'
+import { erzeugeStockRaceMusik } from '@/lib/youtube/elevenlabs-musik-server'
+import { rendereAktienAnalyse, rendereMoatShort, rendereStockRace } from '@/lib/youtube/moat-short-render-server'
 import { generiereMoatShort } from '@/lib/youtube/moat-short-script-server'
+import { STOCK_RACE_MUSIK_VOLUME } from '@/lib/youtube/stock-race/stock-race-musik'
+import { generiereStockRace } from '@/lib/youtube/stock-race/stock-race-script-server'
+import { erzeugeStockRaceStimme } from '@/lib/youtube/stock-race/stock-race-voice-server'
 import { moatShortSprechzeilen } from '@/lib/youtube/moat-short-voice'
 import { erzeugeMoatShortStimme, MOAT_STIMME_SPEED } from '@/lib/youtube/moat-short-voice-server'
 import { youtubeShortsUrl, youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 import { MOAT_SHORT_FPS, type MoatShortProps } from '@/remotion/moat-short-types'
+import type { StockRaceProps } from '@/remotion/stock-race-types'
 
 function ladeEnvLocal() {
   try {
@@ -533,6 +540,139 @@ async function verarbeiteShort(auftrag: AgentAuftrag | null, params: {
   log(`Short-Upload fertig: ${url} | Studio: ${up.studioUrl}`)
 }
 
+async function verarbeiteStockRace(auftrag: AgentAuftrag | null, params: {
+  tickerA: string
+  tickerB: string
+  privacy: YoutubePrivacy
+  skipUpload: boolean
+  skipVision: boolean
+  forceUpload: boolean
+}) {
+  const aid = auftrag?.id ?? null
+  await schrittUpdate(aid, `Lade Live-Kurse & Vergleiche ${params.tickerA} vs ${params.tickerB}…`, 14)
+  const ergebnis = await generiereStockRace({
+    tickerA: params.tickerA,
+    tickerB: params.tickerB,
+    zeitraum: '10y',
+  })
+
+  await schrittUpdate(
+    aid,
+    `Erzeuge Stock-Race-Stimme (${ergebnis.props.nameA} vs ${ergebnis.props.nameB})…`,
+    34,
+    { firmenname: `${ergebnis.props.nameA} vs. ${ergebnis.props.nameB}` },
+  )
+  const stimme = await erzeugeStockRaceStimme(ergebnis.props.spoken)
+  const audioServer = await starteAudioServer(Buffer.from(stimme.audioBase64, 'base64'))
+
+  const musicSrc = await erzeugeStockRaceMusik()
+    .then((m) => `/${m.relativ}`)
+    .catch((e) => {
+      log(`Hinweis Stock-Race-Musik übersprungen: ${e instanceof Error ? e.message : String(e)}`)
+      return null
+    })
+
+  let rendered: { dateiname: string; ziel: string }
+  let raceProps: StockRaceProps
+  try {
+    raceProps = {
+      ...ergebnis.props,
+      voiceSrc: audioServer.url,
+      voiceAlignment: stimme.woerter,
+      musicSrc,
+      musicGain: STOCK_RACE_MUSIK_VOLUME,
+    }
+    await schrittUpdate(aid, 'Rendere StockRace headless…', 62)
+    rendered = await rendereStockRace(raceProps)
+  } finally {
+    await audioServer.schliessen()
+  }
+
+  await schrittUpdate(aid, 'Führe Audio- & Vision-Gegenchecks für Stock Race durch…', 82)
+  const audioQa = await pruefeVideoAudio(rendered.ziel, 'short')
+  const zeitpunkte = waehleStockRaceQaZeitpunkte(raceProps)
+  const visionQa = await visionOderSkip({
+    skipVision: params.skipVision,
+    mp4Pfad: rendered.ziel,
+    typ: 'short',
+    zeitpunkte,
+    ticker: `${params.tickerA}-VS-${params.tickerB}`,
+    firmenname: `${ergebnis.props.nameA} vs. ${ergebnis.props.nameB}`,
+  })
+
+  const contentQa: AgentContentQaBericht = {
+    ok: true,
+    kritischeFehler: [],
+    warnungen: ergebnis.warnungen ?? [],
+  }
+  const qa = fasseQaBerichtZusammen({
+    content: contentQa,
+    audio: audioQa,
+    vision: visionQa,
+    datenStand: new Date().toISOString(),
+  })
+
+  if (!qa.uploadErlaubt && !params.forceUpload) {
+    if (aid) {
+      await aktualisiereAgentAuftrag(aid, {
+        status: 'qa_fehler',
+        schritt: `QA blockiert Upload (Score ${qa.vision.score}/100)`,
+        fortschritt: 88,
+        qa_bericht: qa,
+        fehler: [...qa.audio.kritischeFehler, ...qa.vision.befunde.filter((b) => b.status === 'fehler').map((b) => b.beschreibung)].join(' | '),
+        beendet_am: new Date().toISOString(),
+      })
+    }
+    throw new Error(`Short-QA gestoppt (${qa.gesamtStatus}).`)
+  }
+
+  if (params.skipUpload) {
+    if (aid) {
+      await aktualisiereAgentAuftrag(aid, {
+        status: qa.gesamtStatus === 'WARN' ? 'qa_warnung' : 'fertig',
+        schritt: `Lokal fertig (--skip-upload): ${rendered.dateiname}`,
+        fortschritt: 100,
+        qa_bericht: qa,
+        beendet_am: new Date().toISOString(),
+      })
+    }
+    log(`Stock-Race fertig (ohne Upload): ${rendered.ziel}`)
+    return
+  }
+
+  await schrittUpdate(aid, `Lade Stock-Race Short auf YouTube (${params.privacy}) hoch…`, 93)
+  const tags = [
+    params.tickerA,
+    params.tickerB,
+    ergebnis.props.nameA,
+    ergebnis.props.nameB,
+    'stock race',
+    'stock comparison',
+    'shorts',
+  ]
+  const up = await ladeLongformVideoAufYoutubeHoch({
+    filePath: rendered.ziel,
+    title: ergebnis.props.title.slice(0, 100),
+    description: ergebnis.props.description,
+    tags,
+    privacy: params.privacy,
+  })
+  const url = youtubeShortsUrl(up.videoId)
+  if (aid) {
+    await aktualisiereAgentAuftrag(aid, {
+      status: qa.gesamtStatus === 'WARN' ? 'qa_warnung' : 'fertig',
+      schritt: `Hochgeladen (${params.privacy})`,
+      fortschritt: 100,
+      youtube_video_id: up.videoId,
+      youtube_url: url,
+      studio_url: up.studioUrl,
+      qa_bericht: qa,
+      beendet_am: new Date().toISOString(),
+    })
+  }
+  log(`Stock-Race-Upload fertig: ${url} | Studio: ${up.studioUrl}`)
+}
+
 async function bearbeiteAuftrag(auftrag: AgentAuftrag, opts: WorkerOpts) {
   await aktualisiereAgentAuftrag(auftrag.id, {
     status: 'laeuft',
@@ -544,14 +684,26 @@ async function bearbeiteAuftrag(auftrag: AgentAuftrag, opts: WorkerOpts) {
   })
   try {
     if (auftrag.typ === 'short') {
-      await verarbeiteShort(auftrag, {
-        ticker: auftrag.ticker,
-        isin: auftrag.isin,
-        privacy: auftrag.privacy,
-        skipUpload: opts.skipUpload,
-        skipVision: opts.skipVision,
-        forceUpload: opts.forceUpload,
-      })
+      const race = parseStockRacePair(auftrag.ticker)
+      if (race) {
+        await verarbeiteStockRace(auftrag, {
+          tickerA: race.tickerA,
+          tickerB: race.tickerB,
+          privacy: auftrag.privacy,
+          skipUpload: opts.skipUpload,
+          skipVision: opts.skipVision,
+          forceUpload: opts.forceUpload,
+        })
+      } else {
+        await verarbeiteShort(auftrag, {
+          ticker: auftrag.ticker,
+          isin: auftrag.isin,
+          privacy: auftrag.privacy,
+          skipUpload: opts.skipUpload,
+          skipVision: opts.skipVision,
+          forceUpload: opts.forceUpload,
+        })
+      }
     } else {
       await verarbeiteLongform(auftrag, {
         ticker: auftrag.ticker,
@@ -597,14 +749,26 @@ async function einmalAusfuehren(opts: WorkerOpts) {
 
   if (opts.ticker) {
     if (opts.typ === 'short') {
-      await verarbeiteShort(null, {
-        ticker: opts.ticker,
-        isin: null,
-        privacy: opts.privacy,
-        skipUpload: opts.skipUpload,
-        skipVision: opts.skipVision,
-        forceUpload: opts.forceUpload,
-      })
+      const race = parseStockRacePair(opts.ticker)
+      if (race) {
+        await verarbeiteStockRace(null, {
+          tickerA: race.tickerA,
+          tickerB: race.tickerB,
+          privacy: opts.privacy,
+          skipUpload: opts.skipUpload,
+          skipVision: opts.skipVision,
+          forceUpload: opts.forceUpload,
+        })
+      } else {
+        await verarbeiteShort(null, {
+          ticker: opts.ticker,
+          isin: null,
+          privacy: opts.privacy,
+          skipUpload: opts.skipUpload,
+          skipVision: opts.skipVision,
+          forceUpload: opts.forceUpload,
+        })
+      }
     } else {
       await verarbeiteLongform(null, {
         ticker: opts.ticker,

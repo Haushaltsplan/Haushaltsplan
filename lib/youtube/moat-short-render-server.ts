@@ -8,6 +8,7 @@ import path from 'node:path'
 import { stelleTracksSicher } from '@/lib/youtube/moat-short-musik-server'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
 import type { MoatShortProps } from '@/remotion/moat-short-types'
+import type { StockRaceProps } from '@/remotion/stock-race-types'
 
 export const MOAT_SHORT_OUT_ORDNER = path.join(process.cwd(), 'out', 'youtube')
 
@@ -153,6 +154,19 @@ export async function starteMoatShortRender(props: MoatShortProps): Promise<{ da
   return starteRender({ composition: 'MoatShort', props: fertig, ticker: fertig.ticker, longform: false })
 }
 
+export async function starteStockRaceRender(props: StockRaceProps): Promise<{ dateiname: string }> {
+  const fertig: StockRaceProps = {
+    ...props,
+    musicSrc: musikPfadOk(props.musicSrc),
+  }
+  return starteRender({
+    composition: 'StockRace',
+    props: fertig,
+    ticker: `${props.tickerA}VS${props.tickerB}`,
+    longform: false,
+  })
+}
+
 export async function starteAktienAnalyseRender(props: AktienAnalyseProps): Promise<{ dateiname: string }> {
   return starteRender({ composition: 'AktienAnalyseStudio', props, ticker: props.ticker, longform: true })
 }
@@ -221,6 +235,16 @@ async function starteRender(opts: { composition: string; props: unknown; ticker:
 
 export async function rendereMoatShort(props: MoatShortProps): Promise<{ dateiname: string; ziel: string }> {
   const { dateiname } = await starteMoatShortRender(props)
+  for (;;) {
+    const stand = await leseRenderStatus(dateiname)
+    if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
+    if (stand.status === 'fehler') throw new Error(stand.fehler)
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+}
+
+export async function rendereStockRace(props: StockRaceProps): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteStockRaceRender(props)
   for (;;) {
     const stand = await leseRenderStatus(dateiname)
     if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
