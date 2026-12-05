@@ -145,6 +145,9 @@ export function LongformStudio() {
   const [renderProzent, setRenderProzent] = useState<number | null>(null)
   const [renderId, setRenderId] = useState<LongformAbschnittId | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [musikLaeuft, setMusikLaeuft] = useState(false)
+  const [musikFehler, setMusikFehler] = useState<string | null>(null)
+  const [musikLauf, setMusikLauf] = useState(0)
   const uploadZiel = useRef<LongformAbschnittId | null>(null)
   const dateiEingabe = useRef<HTMLInputElement>(null)
 
@@ -212,35 +215,123 @@ export function LongformStudio() {
       .catch(() => undefined)
   }, [ladeListe])
 
-  const musikText = useMemo(() => {
-    if (dirty || !z?.skript) return ''
-    return z.skript.abschnitte.map((a) => `${a.id}\n${a.saetze.map((s) => s.text).join('\n')}`).join('\n\n')
-  }, [dirty, z])
+  const musikSignatur = useMemo(() => {
+    if (!z?.skript) return ''
+    return z.skript.abschnitte
+      .map((a) => {
+        const zeilen = a.saetze.map((s) => {
+          const st = z.stimme.saetze[s.id]
+          const take = st?.takes.find((t) => t.id === st.aktiv) ?? st?.takes[st.takes.length - 1]
+          return `${s.id}:${take?.dauerMs ?? 0}:${s.text.trim()}`
+        })
+        return `${a.id}\n${zeilen.join('\n')}`
+      })
+      .join('\n\n')
+  }, [z?.skript, z?.stimme.saetze])
+
+  const sichereElevenMusik = useCallback(
+    async (projektId: string, abschnittId?: LongformAbschnittId): Promise<LongformProjektZustand | null> => {
+      setMusikLaeuft(true)
+      setMusikFehler(null)
+      let aktuellZustand: LongformProjektZustand | null = null
+      try {
+        if (abschnittId) {
+          const r = await lfApi<ZustandAntwort & { offen: number; erzeugtFuer?: LongformAbschnittId | null }>(
+            '/api/youtube/longform/musik',
+            { json: { id: projektId, abschnittId, forceAktiv: true } },
+          )
+          aktuellZustand = r.zustand
+          setProjekt((aktuell) => {
+            if (!aktuell || aktuell.id !== projektId) return aktuell
+            return {
+              ...aktuell,
+              zustand: {
+                ...aktuell.zustand,
+                musik: { ...aktuell.zustand.musik, aktiv: true },
+                musikStuecke: r.zustand.musikStuecke,
+              },
+            }
+          })
+          return aktuellZustand
+        }
+        let offen = 1
+        let runden = 0
+        while (offen > 0 && runden < 14) {
+          runden += 1
+          const vorherOffen = offen
+          const r = await lfApi<ZustandAntwort & { offen: number; erzeugtFuer?: LongformAbschnittId | null }>(
+            '/api/youtube/longform/musik',
+            { json: { id: projektId, forceAktiv: true } },
+          )
+          aktuellZustand = r.zustand
+          setProjekt((aktuell) => {
+            if (!aktuell || aktuell.id !== projektId) return aktuell
+            return {
+              ...aktuell,
+              zustand: {
+                ...aktuell.zustand,
+                musik: { ...aktuell.zustand.musik, aktiv: true },
+                musikStuecke: r.zustand.musikStuecke,
+              },
+            }
+          })
+          offen = r.offen
+          if (!r.erzeugtFuer && offen >= vorherOffen) break
+        }
+        return aktuellZustand
+      } finally {
+        setMusikLaeuft(false)
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     const id = projekt?.id
-    if (!id || !musikText || !z?.musik.aktiv) return
+    if (!id || !musikSignatur || !z?.musik.aktiv) return
     let stop = false
+    setMusikLaeuft(true)
+    setMusikFehler(null)
     void (async () => {
       try {
         let offen = 1
-        while (offen > 0 && !stop) {
-          const r = await lfApi<ZustandAntwort & { offen: number }>('/api/youtube/longform/musik', { json: { id } })
+        let runden = 0
+        while (offen > 0 && !stop && runden < 14) {
+          runden += 1
+          const vorherOffen = offen
+          const r = await lfApi<ZustandAntwort & { offen: number; erzeugtFuer?: LongformAbschnittId | null }>(
+            '/api/youtube/longform/musik',
+            { json: { id, forceAktiv: true } },
+          )
           if (stop) return
           offen = r.offen
           setProjekt((aktuell) => {
             if (!aktuell || aktuell.id !== id) return aktuell
-            return { ...aktuell, zustand: { ...aktuell.zustand, musik: r.zustand.musik, musikStuecke: r.zustand.musikStuecke } }
+            return {
+              ...aktuell,
+              zustand: {
+                ...aktuell.zustand,
+                musik: { ...aktuell.zustand.musik, aktiv: true },
+                musikStuecke: r.zustand.musikStuecke,
+              },
+            }
           })
+          if (!r.erzeugtFuer && offen >= vorherOffen) break
         }
       } catch (e) {
-        if (!stop) toast.error(e instanceof Error ? e.message : 'Musik fehlgeschlagen')
+        if (!stop) {
+          const msg = e instanceof Error ? e.message : 'Musik fehlgeschlagen'
+          setMusikFehler(msg)
+          toast.error(msg)
+        }
+      } finally {
+        if (!stop) setMusikLaeuft(false)
       }
     })()
     return () => {
       stop = true
     }
-  }, [projekt?.id, musikText, z?.musik.aktiv])
+  }, [projekt?.id, musikSignatur, z?.musik.aktiv, musikLauf])
 
   async function aktion<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     setLaeuft(name)
@@ -428,16 +519,33 @@ export function LongformStudio() {
         throw new Error('Vor dem Fazit die Disclosure wählen. Sie wird in diese Datei gesprochen.')
       }
       const frisch = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(projekt.id)}`)
-      setProjekt(frisch.projekt)
-      const skript = frisch.projekt.zustand.skript
+      let arbeitsZustand = frisch.projekt.zustand
+      if (arbeitsZustand.musik.aktiv) {
+        try {
+          const mitMusik = await sichereElevenMusik(projekt.id, abschnittId)
+          if (mitMusik) {
+            arbeitsZustand = {
+              ...arbeitsZustand,
+              musik: { ...arbeitsZustand.musik, aktiv: true },
+              musikStuecke: mitMusik.musikStuecke,
+            }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
+          setMusikFehler(msg)
+          toast.error(`${msg} — Export nutzt Ambient-Fallback.`)
+        }
+      }
+      setProjekt({ ...frisch.projekt, zustand: arbeitsZustand })
+      const skript = arbeitsZustand.skript
       const abschnitt = skript?.abschnitte.find((a) => a.id === abschnittId)
       if (!abschnitt?.saetze.length || !skript) throw new Error('Dieses Kapitel hat noch kein Skript.')
-      if (abschnitt.saetze.some((s) => !frisch.projekt.zustand.stimme.saetze[s.id]?.aktiv)) {
+      if (abschnitt.saetze.some((s) => !arbeitsZustand.stimme.saetze[s.id]?.aktiv)) {
         throw new Error('Erst alle Sätze dieses Kapitels sprechen.')
       }
-      const roh = baueAnalyseProps({ ...frisch.projekt.zustand, skript: { ...skript, abschnitte: [abschnitt] } }, katalog)
+      const roh = baueAnalyseProps({ ...arbeitsZustand, skript: { ...skript, abschnitte: [abschnitt] } }, katalog)
       if (!roh) throw new Error('Kapitel lässt sich nicht bauen.')
-      const start = filmStartFuerKapitel(frisch.projekt.zustand, abschnittId, katalog)
+      const start = filmStartFuerKapitel(arbeitsZustand, abschnittId, katalog)
       const props = { ...roh, filmStartFrame: start ?? -1 }
       const hatAbo = berechneLongTimeline(props).abos.length > 0
       const ticker = frisch.projekt.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'LF'
@@ -502,10 +610,26 @@ export function LongformStudio() {
       await speichereLokal()
       if (!projekt) throw new Error('Kein Projekt.')
       const frisch = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(projekt.id)}`)
-      const stand = frisch.projekt.zustand
+      let stand = frisch.projekt.zustand
       if (!stand.skript) throw new Error('Noch kein Skript.')
       if (!kapitelStimmenFertig(stand)) throw new Error('Erst alle Sätze in allen Kapiteln sprechen.')
       if (stand.investiert == null) throw new Error('Vor dem ganzen Video die Disclosure wählen.')
+      if (stand.musik.aktiv) {
+        try {
+          const mitMusik = await sichereElevenMusik(projekt.id)
+          if (mitMusik) {
+            stand = {
+              ...stand,
+              musik: { ...stand.musik, aktiv: true },
+              musikStuecke: mitMusik.musikStuecke,
+            }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
+          setMusikFehler(msg)
+          toast.error(`${msg} — Export nutzt Ambient-Fallback.`)
+        }
+      }
       const props = baueAnalyseProps(stand, katalog)
       if (!props) throw new Error('Film lässt sich nicht bauen.')
       const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
@@ -514,7 +638,7 @@ export function LongformStudio() {
           `Stimme fehlt bei ${ohneStimme} von ${props.saetze.length} Sätzen. Die Audiodateien sind gespeichert, aber die Links kamen nicht an. Es wird kein stummes Video geschrieben.`,
         )
       }
-      setProjekt(frisch.projekt)
+      setProjekt({ ...frisch.projekt, zustand: stand })
       const ticker = frisch.projekt.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'LF'
       setRenderProzent(0)
       const blob = await rendereAktienAnalyseImBrowser({ ...props, filmStartFrame: null }, (p) => {
@@ -1074,8 +1198,11 @@ export function LongformStudio() {
                 type="checkbox"
                 checked={z.musik.aktiv}
                 onChange={(e) => {
-                  setProjekt({ ...projekt, zustand: { ...z, musik: { ...z.musik, aktiv: e.target.checked } } })
+                  const aktiv = e.target.checked
+                  setMusikFehler(null)
+                  setProjekt({ ...projekt, zustand: { ...z, musik: { ...z.musik, aktiv } } })
                   setDirty(true)
+                  if (aktiv) setMusikLauf((n) => n + 1)
                 }}
               />
               Musik an
@@ -1094,10 +1221,36 @@ export function LongformStudio() {
               />
             </label>
             {z.musik.aktiv && z.skript?.abschnitte.length ? (
-              <span className="text-xs text-[var(--app-text-muted)]">
-                Musik: {Object.keys(z.musikStuecke ?? {}).length}/{z.skript.abschnitte.length} Eleven-Betten
-                {Object.keys(z.musikStuecke ?? {}).length < z.skript.abschnitte.length ? ' (Rest: Ambient-Fallback)' : ''}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-[var(--app-text-muted)]">
+                  {musikLaeuft
+                    ? `ElevenLabs-Musik wird erzeugt… (${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length})`
+                    : `Musik: ${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length} Eleven-Betten${
+                        Object.keys(z.musikStuecke ?? {}).length < z.skript.abschnitte.length ? ' (Rest: Ambient-Fallback)' : ''
+                      }`}
+                </span>
+                <button
+                  type="button"
+                  className={LF_KNOPF}
+                  disabled={laeuft != null || musikLaeuft || !z.skript.abschnitte.some((a) => a.saetze.length > 0)}
+                  onClick={() => {
+                    void (async () => {
+                      try {
+                        await speichereLokal()
+                        await sichereElevenMusik(projekt.id)
+                        toast.success('ElevenLabs-Musikbetten sind aktuell.')
+                      } catch (e) {
+                        const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
+                        setMusikFehler(msg)
+                        toast.error(msg)
+                      }
+                    })()
+                  }}
+                >
+                  {musikLaeuft ? 'Musik wird erzeugt…' : 'ElevenLabs-Musik erzeugen'}
+                </button>
+                {musikFehler ? <span className="text-xs text-red-400">{musikFehler}</span> : null}
+              </div>
             ) : null}
             <button
               type="button"

@@ -8,6 +8,7 @@ import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { elevenLabsKonfiguriert } from '@/lib/youtube/moat-short-voice-server'
 import { ladeProjekt, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
+import { fuegeMusikStueckeZusammen } from '@/lib/youtube/longform/longform-musik-logik'
 import { normiereEinstellungen, sprichSatz, stimmeFingerprint } from '@/lib/youtube/longform/longform-stimme-server'
 import type { LongformProjektZustand, LongformSatzStimme } from '@/lib/youtube/longform/longform-types'
 
@@ -43,7 +44,15 @@ export async function POST(req: Request) {
         const s = z.stimme.saetze[satzId]
         if (!s?.takes.some((t) => t.id === body.takeId)) return { ok: false as const, fehler: 'Take nicht gefunden.' }
         z = { ...z, stimme: { ...z.stimme, saetze: { ...z.stimme.saetze, [satzId]: { ...s, aktiv: String(body.takeId) } } } }
-        await speichereProjekt(id, z)
+        const aktuell = await ladeProjekt(id)
+      if (aktuell) {
+        z = {
+          ...z,
+          musik: aktuell.zustand.musik,
+          musikStuecke: fuegeMusikStueckeZusammen(z.musikStuecke, aktuell.zustand.musikStuecke),
+        }
+      }
+      await speichereProjekt(id, z)
         return { ok: true as const, zustand: await mitUrls(z), offen: 0 }
       }
 
@@ -56,7 +65,15 @@ export async function POST(req: Request) {
           const einstellungen = body.einstellungen ? normiereEinstellungen(body.einstellungen as never, z.stimme.global) : null
           z = { ...z, stimme: { ...z.stimme, saetze: { ...z.stimme.saetze, [satzId]: { ...alt, einstellungen } } } }
         }
-        await speichereProjekt(id, z)
+        const aktuell = await ladeProjekt(id)
+      if (aktuell) {
+        z = {
+          ...z,
+          musik: aktuell.zustand.musik,
+          musikStuecke: fuegeMusikStueckeZusammen(z.musikStuecke, aktuell.zustand.musikStuecke),
+        }
+      }
+      await speichereProjekt(id, z)
         return { ok: true as const, zustand: await mitUrls(z), offen: 0 }
       }
 
@@ -88,6 +105,14 @@ export async function POST(req: Request) {
         } catch (e) {
           fehler.push(e instanceof Error ? e.message : 'Stimme fehlgeschlagen')
           if (fehler.length >= 2) break
+        }
+      }
+      const aktuell = await ladeProjekt(id)
+      if (aktuell) {
+        z = {
+          ...z,
+          musik: aktuell.zustand.musik,
+          musikStuecke: fuegeMusikStueckeZusammen(z.musikStuecke, aktuell.zustand.musikStuecke),
         }
       }
       await speichereProjekt(id, z)

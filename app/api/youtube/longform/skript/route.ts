@@ -8,6 +8,7 @@
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
+import { fuegeMusikStueckeZusammen } from '@/lib/youtube/longform/longform-musik-logik'
 import { ergaenzeKapitelAusExport, erneuereChart10k, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
@@ -173,6 +174,14 @@ export async function POST(req: Request) {
           return { ok: false as const, fehler: 'Unbekannte Aktion.' }
       }
       if (z.skript) haengeLikeAnMoat(z.skript.abschnitte)
+      const aktuell = await ladeProjekt(id)
+      if (aktuell) {
+        z = {
+          ...z,
+          musik: aktuell.zustand.musik,
+          musikStuecke: fuegeMusikStueckeZusammen(z.musikStuecke, aktuell.zustand.musikStuecke),
+        }
+      }
       await speichereProjekt(id, z)
       return { ok: true as const, zustand: await mitUrls(z) }
     } catch (e) {

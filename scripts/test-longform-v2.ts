@@ -13,6 +13,13 @@ import {
 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { LONGFORM_MUSIK_FALLBACK } from '@/lib/youtube/longform/longform-musik'
+import {
+  fuegeMusikStueckeZusammen,
+  musikFingerprint,
+  musikPrompt,
+  offeneMusikAbschnitte,
+  waehleNaechstenMusikAbschnitt,
+} from '@/lib/youtube/longform/longform-musik-logik'
 import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
@@ -1553,6 +1560,146 @@ test('Bugfix Kap.7 Finale: Kein Rücksprung auf Bull/Bear, -9% Forward-Fazit kon
   assert.equal(fazitProps?.musik.aktiv, true)
   assert.equal(fazitProps?.musik.pegel, 50)
   assert.ok((fazitProps?.musik.tracks.length ?? 0) >= 1)
+})
+
+test('Bugfix ElevenLabs-Musik: Fingerprint auf dauerMs, gezielte Kapitelwahl & Race-Merge', () => {
+  const basisZustand: LongformProjektZustand = {
+    version: 1,
+    thema: 'Test',
+    faktenblatt: {
+      ticker: 'AAPL',
+      firmenname: 'Apple',
+      sektor: 'Technology',
+      branche: 'Consumer Electronics',
+      datum: '2026-01-01',
+      waehrung: 'USD',
+      fakten: [],
+      chart: null,
+      moat: null,
+      burggraben: null,
+      scorecard: [],
+      segmente: null,
+      geografien: null,
+      reihen: [],
+      logoUrl: null,
+      hinweise: [],
+    },
+    quellen: [],
+    hooks: null,
+    gewaehlterHook: null,
+    skript: {
+      leitfrage: 'Can Apple compound?',
+      hookTyp: 'frage',
+      abschnitte: [
+        {
+          id: 'chart10k',
+          titel: '10 years',
+          saetze: [
+            {
+              id: 'c1',
+              text: 'Imagine investing ten thousand dollars into Apple ten years ago.',
+              faktIds: [],
+              visual: { szene: 'chart10k', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+        {
+          id: 'fazit',
+          titel: 'Verdict',
+          saetze: [
+            {
+              id: 'f1',
+              text: 'On a forward basis, Apple looks fairly valued.',
+              faktIds: [],
+              visual: { szene: 'kaufzone', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+      ],
+      kernphrasen: [],
+    },
+    stimme: {
+      global: { tempo: 1, stabilitaet: 0.5, stil: 0.2 },
+      saetze: {
+        c1: { aktiv: 't1', takes: [{ id: 't1', pfad: 'u/p/stimme/c1.mp3', dauerMs: 12000, woerter: [], fp: 'a' }] },
+        f1: { aktiv: 't2', takes: [{ id: 't2', pfad: 'u/p/stimme/f1.mp3', dauerMs: 14000, woerter: [], fp: 'b' }] },
+      },
+    },
+    bilder: {},
+    musik: { aktiv: true, pegel: 50 },
+    musikStuecke: {},
+    varianten: {
+      hookSzene: 'hook_zahl',
+      chartStil: 'linie_flaeche',
+      moatLayout: 'karten',
+      aboPosition: 0.5,
+      aboText: 'Subscribe',
+      akzent: '#E9B44C',
+      kameraSeed: 1,
+    },
+    denkstufe: 'medium',
+    investiert: true,
+    wiedergabeTempo: 1,
+  }
+
+  const cAbschnitt = basisZustand.skript!.abschnitte[0]!
+  const fAbschnitt = basisZustand.skript!.abschnitte[1]!
+  const fpC12 = musikFingerprint(musikPrompt(basisZustand, cAbschnitt), 12000)
+  const fpF14 = musikFingerprint(musikPrompt(basisZustand, fAbschnitt), 14000)
+
+  // 1) SHA-1 16-Hex deterministisch & empfindlich auf dauerMs und Text
+  assert.match(fpC12, /^[0-9a-f]{16}$/)
+  assert.notEqual(fpC12, musikFingerprint(musikPrompt(basisZustand, cAbschnitt), 15000))
+  assert.notEqual(fpC12, musikFingerprint(`${musikPrompt(basisZustand, cAbschnitt)} extra`, 12000))
+
+  // 2) Fehlendes Kapitel (fazit fehlt -> offen) und aktualisiertes dauerMs (-> chart10k offen)
+  const nurChart = {
+    ...basisZustand,
+    musikStuecke: { chart10k: { pfad: 'u/p/musik/chart10k.mp3', fp: fpC12 } },
+  }
+  assert.deepEqual(
+    offeneMusikAbschnitte(nurChart).map((a) => a.id),
+    ['fazit'],
+  )
+
+  const geaenderteDauer = {
+    ...nurChart,
+    stimme: {
+      ...nurChart.stimme,
+      saetze: {
+        ...nurChart.stimme.saetze,
+        c1: { aktiv: 't1b', takes: [{ id: 't1b', pfad: 'u/p/stimme/c1b.mp3', dauerMs: 18500, woerter: [], fp: 'a2' }] },
+      },
+    },
+  }
+  assert.deepEqual(
+    offeneMusikAbschnitte(geaenderteDauer).map((a) => a.id),
+    ['chart10k', 'fazit'],
+  )
+
+  // 3) Gezielte Kapitelauswahl priorisiert 'fazit', obwohl 'chart10k' noch offen ist
+  const zielFazit = waehleNaechstenMusikAbschnitt(geaenderteDauer, { abschnittId: 'fazit' })
+  assert.equal(zielFazit.ziel?.id, 'fazit')
+  assert.equal(zielFazit.offenGesamt, 2)
+  assert.equal(zielFazit.offenNachZiel, 1)
+
+  const alleAktuell = {
+    ...nurChart,
+    musikStuecke: {
+      chart10k: { pfad: 'u/p/musik/chart10k.mp3', fp: fpC12 },
+      fazit: { pfad: 'u/p/musik/fazit.mp3', fp: fpF14 },
+    },
+  }
+  assert.equal(waehleNaechstenMusikAbschnitt(alleAktuell, { abschnittId: 'fazit' }).ziel, null)
+  assert.equal(waehleNaechstenMusikAbschnitt(alleAktuell, { abschnittId: 'fazit', erzwingen: true }).ziel?.id, 'fazit')
+
+  // 4) Race-Condition-Merge erhält bestehende/parallele ElevenLabs-Betten
+  const gemergt = fuegeMusikStueckeZusammen(
+    { chart10k: { pfad: 'u/p/musik/chart10k.mp3', fp: fpC12 } },
+    { fazit: { pfad: 'u/p/musik/fazit.mp3', fp: fpF14 } },
+  )
+  assert.equal(gemergt?.chart10k?.fp, fpC12)
+  assert.equal(gemergt?.fazit?.fp, fpF14)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

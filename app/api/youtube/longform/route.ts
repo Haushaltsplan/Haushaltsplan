@@ -93,8 +93,13 @@ export async function PATCH(req: Request) {
     try {
       const alt = await ladeProjekt(id)
       if (!alt) return { ok: false as const, fehler: 'Projekt nicht gefunden.' }
-      // Das Faktenblatt ist die Quelle der Wahrheit und wird nie vom Client überschrieben.
-      const aktualisiertAm = await speichereProjekt(id, { ...zustand, faktenblatt: alt.zustand.faktenblatt, quellen: alt.zustand.quellen })
+      // Das Faktenblatt und serverseitig erzeugte Musikbetten werden nie vom Client überschrieben.
+      const aktualisiertAm = await speichereProjekt(id, {
+        ...zustand,
+        faktenblatt: alt.zustand.faktenblatt,
+        quellen: alt.zustand.quellen,
+        musikStuecke: alt.zustand.musikStuecke,
+      })
       return { ok: true as const, aktualisiertAm }
     } catch (e) {
       return { ok: false as const, fehler: e instanceof Error ? e.message : 'Speichern fehlgeschlagen.' }
