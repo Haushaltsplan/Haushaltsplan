@@ -223,6 +223,8 @@ export type LongformFaktenblatt = {
   }
   /** Verifizierte Forensic-Analyst-Insights aus 10-Q/10-K & Earnings Calls (strikte Belegpflicht). */
   forensicInsights?: LongformForensicInsights | null
+  /** Deterministisch berechnete 5-Jahres-Renditespanne aus Konsens-Wachstum & Exit-Multiples. */
+  renditeSpanne5J?: LongformRenditeSpanne5J | null
 }
 
 /** Insight 1 (Kapitel 2): Konkreter Segment-Treiber oder -Gegenwind aus Filing/Call. */
@@ -266,12 +268,35 @@ export type LongformThesisInsight = {
   sourceLabel: string
 }
 
+export type LongformRenditeSpanne5J = {
+  baseCagrPct: number
+  bullCagrPct: number
+  baseExitMultiple: number
+  bullExitMultiple: number
+  currentMultiple: number
+  multipleBasisLabel: string
+  multipleRangeText: string
+  growthCagrPct: number
+  growthQuelle: string
+  divYieldPct: number
+}
+
+export type LongformThesisGuardrails = {
+  holdsIf: [string, string]
+  exitIf: [string, string]
+  holdsVoiceover: string
+  exitVoiceover: string
+  sourceEvidence: string
+  sourceLabel: string
+}
+
 export type LongformForensicInsights = {
   extractedAt: string
   segmentInsight: LongformSegmentInsight | null
   accountingInsight: LongformAccountingInsight | null
   bullInsight: LongformThesisInsight | null
   riskInsight: LongformThesisInsight | null
+  thesisGuardrails?: LongformThesisGuardrails | null
 }
 
 export type LongformHookKarte = { wert: string; label: string; quelle: string }

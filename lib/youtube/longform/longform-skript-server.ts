@@ -9,7 +9,11 @@ import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } f
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { faktenFuerPrompt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
-import { formatiereForensicFuerPrompt } from '@/lib/youtube/longform/longform-forensic-logik'
+import {
+  baueDeterministischeGuardrails,
+  berechneRenditeSpanne5J,
+  formatiereForensicFuerPrompt,
+} from '@/lib/youtube/longform/longform-forensic-logik'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
@@ -141,6 +145,9 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId, hatForwardFazit =
         (!hatForwardFazit && (id === 'val.ev_ebitda_abstand' || id === 'val.ev_ebitda_mitte')) ||
         id === 'reihe.ev_ebitda.schnitt' ||
         /^reihe\.ev_ebitda\.e\.\d{4}$/.test(id) ||
+        id === 'val.cagr5y_base' ||
+        id === 'val.cagr5y_bull' ||
+        id === 'val.cagr5y_range' ||
         id === 'moat.score' ||
         id === 'fazit.urteil'
       )
@@ -184,7 +191,12 @@ function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: Lon
           ? `REVENUE MIX available: product/service (${fb.segmente.art}, seg.* facts)${fb.geografien ? ' AND geographic regions (geo.* facts)' : ''}.`
           : 'REVENUE MIX: not available, do not use scene moat_segmente.'
         : '',
-    opt?.abschnitt ? formatiereForensicFuerPrompt(fb.forensicInsights, opt.abschnitt) : '',
+    opt?.abschnitt
+      ? formatiereForensicFuerPrompt(fb.forensicInsights, opt.abschnitt, {
+          renditeSpanne5J: fb.renditeSpanne5J ?? berechneRenditeSpanne5J(fb),
+          fallbackGuardrails: baueDeterministischeGuardrails(fb),
+        })
+      : '',
     `FACT SHEET (id | label | allowed text | date):\n${faktenFuerPrompt(blatt)}`,
   ]
     .filter(Boolean)
@@ -567,11 +579,13 @@ Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_p
       return `risiken (about 45 to 75 seconds): scene risiko_karte. One sentence per risk.* fact and, if present, km.net_debt_ebitda and km.aktien_verwaesserung. faktIds is exactly one of those ids. Say only what that fact says.`
     case 'scorecard':
       return `scorecard (about 45 to 75 seconds): scene scorecard_spalten. One sentence per sc.* fact (dividendenertrag, dividendenwachstum, gewinnwachstum, burggraben). fokus = the id without the sc. prefix.`
-    case 'fazit':
-      return `fazit (TARGET: ~290 to 330 spoken words, ~2 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, and Accumulation Zone Logic, NO scene bild and NO spoken like/subscribe):
+    case 'fazit': {
+      const hat5Y = fb.fakten.some((f) => f.id === 'val.cagr5y_range')
+      return `fazit (TARGET: ~310 to 340 spoken words, ~2 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, Accumulation Zone, 5Y Return Range & Thesis Guardrails; NO scene bild and NO spoken like/subscribe):
 1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present).
 2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts). Use exact moat verdict thresholds consistent with Chapter 3: Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0 (never call a 7/10 moat "narrow moat").
-3. Valuation & Accumulation Zone (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda (e.g. FY26e forward EV/EBITDA) and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative (a forward discount vs. 10Y average), explicitly state that on a forward basis the stock ALREADY trades at a discount below its historical average — do NOT argue against a 5Y middle or claim it is overpriced. Cite moat.score and end with fazit.urteil cleanly without a duplicate conclusion or like-and-subscribe pitch.`
+3. Valuation, 5-Year Return Range & Guardrails (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative, explicitly state that on a forward basis the stock ALREADY trades at a discount below its historical average. ${hat5Y ? 'State the pre-computed implied 5-year return range using val.cagr5y_range (never invent your own return math).' : ''} Cite moat.score, then close the chapter with the two Thesis Guardrail sentences (fokus = "guardrails_hold" followed by fokus = "guardrails_exit") right before the disclaimer without adding a duplicate conclusion or like-and-subscribe pitch.`
+    }
     default:
       return `${id}: ${LONGFORM_ABSCHNITT_TITEL[id]}`
   }
@@ -608,7 +622,7 @@ export async function erzeugeSkript(opts: {
       ? `CREATOR NOTES FOR THIS OPENING (shape the spoken lines to these notes. Every number still needs a fact id. Leave out any number the notes ask for that is not in the fact sheet):\n${z.hookHinweis.trim()}`
       : '',
     `TASK: Write only this section. ${nur !== 'fazit' ? 'Keep the guiding question alive without answering it.' : 'This is the final section. Do not write the verdict sentence.'}\n- ${abschnittAuftrag(nur, fb)}${nur === 'hook' && z.hookHinweis?.trim() ? ' The creator notes outrank keeping the opening word for word: keep its angle, change the lines so the notes are met.' : ''}
-For every sentence choose the scene that best shows what is being said. Consecutive sentences may share a scene. For moat: between pillars, exactly one scene bild, one complete English sentence of about 8 to 16 words with a subject and a verb, about the advantage of the pillar just finished, using only that pillar's reason. No new number, no new company, no caption, and do not restart who pays for what. ${bildWunschRegel(fb)} Pillar sentences, the closing threat, and the like line stay as they are. For chart10k: one sentence per core beat; at most one scene bild in the chapter, never between two chart_linie sentences. One core number per chart sentence; faktIds + betonung must match that spoken number so on-screen HUD syncs with the voice. For geschaeft: never use scene bild — only moat_geschaeft and moat_segmente. Every bild / hook_bild sentence MUST include a concrete English bildWunsch for an image generator.
+For every sentence choose the scene that best shows what is being said. Consecutive sentences may share a scene. NO AI-generated images (never use scene bild or hook_bild — leave bildWunsch null); use clean Dark-UI vector charts and typography only. For chart10k: one sentence per core beat; one core number per chart sentence so faktIds + betonung sync cleanly with the HUD. For geschaeft: use only moat_geschaeft and moat_segmente.
 Never cite a hook.* fact in any section. Leave konkurrenten empty (visuals are 100% typographic without company logos).
 kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks in later videos).`,
   ].join('\n\n')
@@ -832,12 +846,20 @@ export function setzeFazit(abschnitte: LongformAbschnitt[], fb: LongformFaktenbl
   const urteil = fb.fakten.find((f) => f.id === 'fazit.urteil')
   if (!fazit || !urteil) return
   fazit.saetze = fazit.saetze.filter((s) => !s.faktIds.includes('fazit.urteil'))
-  fazit.saetze.push({
+  const urteilSatz: LongformSatz = {
     id: neueSatzId('fazit'),
     text: urteil.text,
     faktIds: ['fazit.urteil'],
     visual: { szene: 'fazit_antwort', fokus: null, betonung: null, bildWunsch: null },
-  })
+  }
+  const guardIdx = fazit.saetze.findIndex(
+    (s) => s.visual.fokus === 'guardrails_hold' || s.visual.fokus === 'guardrails_exit',
+  )
+  if (guardIdx >= 0) {
+    fazit.saetze.splice(guardIdx, 0, urteilSatz)
+  } else {
+    fazit.saetze.push(urteilSatz)
+  }
 }
 
 const SCHLUSS_SZENEN = new Set(['abo_karte', 'disclaimer', 'schluss'])

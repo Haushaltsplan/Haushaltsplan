@@ -5,8 +5,10 @@ import type {
   LongformForensicInsights,
   LongformJahresreihe,
   LongformMoat,
+  LongformRenditeSpanne5J,
   LongformScorecardSpalte,
   LongformSegmente,
+  LongformThesisGuardrails,
   LongformVarianten,
   LongformVisual,
   LongformWort,
@@ -71,6 +73,10 @@ export type AktienAnalyseProps = {
   wiedergabeTempo?: 1 | 1.1
   /** Verifizierte Forensic-Insights aus 10-Q/10-K & Earnings Calls (optional). */
   forensicInsights?: LongformForensicInsights | null
+  /** Deterministische 5-Jahres-Renditespanne (Kapitel 7). */
+  renditeSpanne5J?: LongformRenditeSpanne5J | null
+  /** Aufgelöste Thesis-Guardrails (Kapitel 7 Abschluss). */
+  thesisGuardrails?: LongformThesisGuardrails | null
 }
 
 export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
@@ -122,4 +128,6 @@ export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
   hookBasis: { marketCap: null, wkn: null, isin: null },
   wiedergabeTempo: 1,
   forensicInsights: null,
+  renditeSpanne5J: null,
+  thesisGuardrails: null,
 }

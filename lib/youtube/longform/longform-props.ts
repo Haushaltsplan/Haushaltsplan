@@ -4,6 +4,7 @@ import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
 import { LONGFORM_MUSIK_FALLBACK, waehleMusik, type LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
 import { bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
+import { baueDeterministischeGuardrails, berechneRenditeSpanne5J } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
   LONGFORM_ABSCHNITT_TITEL,
   type LongformChart10k,
@@ -166,6 +167,8 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
     hookBasis: fb.hookBasis ?? { marketCap: null, wkn: null, isin: fb.isin },
     wiedergabeTempo: tempo,
     forensicInsights: fb.forensicInsights ?? null,
+    renditeSpanne5J: fb.renditeSpanne5J ?? berechneRenditeSpanne5J(fb),
+    thesisGuardrails: fb.forensicInsights?.thesisGuardrails ?? baueDeterministischeGuardrails(fb),
   }
 }
 

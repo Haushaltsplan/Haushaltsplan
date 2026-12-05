@@ -53,6 +53,9 @@ import {
 } from '@/lib/youtube/longform/longform-youtube-meta'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import {
+  baueDeterministischeGuardrails,
+  berechneRenditeSpanne5J,
+  erkenneAccountingAnomalien,
   ermittleForensicTriggerFrame,
   formatiereForensicFuerPrompt,
   passtSegmentName,
@@ -2206,6 +2209,219 @@ test('Forensic Analyst: Verifikation, Grounding, Word-Sync, Prompt & Props', () 
   } as unknown as LongformProjektZustand
   const props = baueAnalyseProps(zustand, [])
   assert.equal(props.forensicInsights?.bullInsight?.headlineMetric, '~30% LOWER AI COMPUTE COST')
+  assert.ok(props.thesisGuardrails)
+})
+
+test('Senior-Analyst Bausteine 2–4: Accounting-Anomalien, 5J-Renditespanne & Thesis Guardrails', () => {
+  const fb: Parameters<typeof berechneRenditeSpanne5J>[0] = {
+    ticker: 'GOOGL',
+    symbolYahoo: 'GOOGL',
+    isin: 'US02079K1079',
+    firmenname: 'Alphabet',
+    branche: 'Internet',
+    sektor: 'Communication Services',
+    waehrung: 'USD',
+    exportDatum: '2026-12-05',
+    kursDatum: '2026-12-05',
+    fakten: [
+      { id: 'moat.score', label: 'Moat Score', wert: 8.5, text: '8.5 / 10', einheit: 'score', stichtag: '2026-12-05', quelle: 'Moat' },
+      { id: 'val.fwd_ev_ebitda_abstand', label: 'Fwd Distance', wert: -8, text: '-8%', einheit: 'pct', stichtag: '2026-12-05', quelle: 'Est' },
+      { id: 'km.dividendenrendite', label: 'Dividend Yield', wert: 0.5, text: '0.5%', einheit: 'pct', stichtag: '2026-12-05', quelle: 'TTM' },
+    ],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    segmente: {
+      art: 'produkt',
+      jahr: 2025,
+      eintraege: [{ name: 'Google Search & other', anteilPct: 57, margePct: null, wachstumPct: 12 }],
+    },
+    geografien: null,
+    reihen: [
+      {
+        id: 'marge',
+        label: 'Operating & Net Margin',
+        einheit: 'pct',
+        art: 'linien',
+        wacc: null,
+        schnitt: null,
+        quelle: 'Financials',
+        gross: null,
+        linien: [
+          { id: 'marge_op', label: 'Operating Margin', punkte: [{ jahr: 2025, wert: 31.0, schaetzung: false }] },
+          { id: 'marge_netto', label: 'Net Margin', punkte: [{ jahr: 2025, wert: 34.2, schaetzung: false }] },
+        ],
+      },
+      {
+        id: 'capex',
+        label: 'Capital Expenditures',
+        einheit: 'usd',
+        art: 'balken',
+        wacc: null,
+        schnitt: null,
+        quelle: 'Financials',
+        gross: null,
+        linien: [
+          {
+            id: 'capex',
+            label: 'CapEx',
+            punkte: [
+              { jahr: 2024, wert: 52_000, schaetzung: false },
+              { jahr: 2025, wert: 80_000, schaetzung: false },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'gewinn',
+        label: 'Net Income',
+        einheit: 'usd',
+        art: 'balken',
+        wacc: null,
+        schnitt: null,
+        quelle: 'Financials',
+        gross: null,
+        linien: [
+          {
+            id: 'gewinn',
+            label: 'Net Income',
+            punkte: [
+              { jahr: 2025, wert: 100_000, schaetzung: false },
+              { jahr: 2027, wert: 125_440, schaetzung: true }, // 12% consensus CAGR
+            ],
+          },
+        ],
+      },
+      {
+        id: 'kgv',
+        label: 'P/E Ratio',
+        einheit: 'x',
+        art: 'linien',
+        wacc: null,
+        schnitt: { wert: 24, label: '10Y Avg', jahre: 10, farbig: false, nurPositiv: true },
+        quelle: 'Valuation',
+        gross: null,
+        linien: [
+          {
+            id: 'kgv',
+            label: 'P/E',
+            punkte: [
+              { jahr: 2025, wert: 23, schaetzung: false },
+              { jahr: 2026, wert: 21, schaetzung: true },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'roic',
+        label: 'ROIC',
+        einheit: 'pct',
+        art: 'roic',
+        wacc: 9.2,
+        schnitt: null,
+        quelle: 'Efficiency',
+        gross: null,
+        linien: [{ id: 'roic', label: 'ROIC', punkte: [{ jahr: 2025, wert: 28, schaetzung: false }] }],
+      },
+    ],
+    logoUrl: null,
+    imDepot: null,
+    hinweise: [],
+  }
+
+  // 1) Accounting-Anomalie-Check erkennt Net Margin > Operating Margin (+3.2pp) + CapEx-Sprung (+54%)
+  const anomalien = erkenneAccountingAnomalien(fb)
+  assert.equal(anomalien.beschreibungen.length >= 2, true)
+  assert.ok(anomalien.deterministicFallback)
+  assert.equal(anomalien.deterministicFallback.targetReihe, 'marge')
+
+  // 2) Deterministische 5-Jahres-Renditespanne + haengeRisikoUndFazit-Fakten
+  const mitFazit = haengeRisikoUndFazit({ ...fb, fakten: [...fb.fakten] })
+  assert.ok(mitFazit.renditeSpanne5J)
+  assert.equal(mitFazit.renditeSpanne5J.multipleBasisLabel, 'Forward P/E')
+  assert.equal(mitFazit.renditeSpanne5J.baseExitMultiple, 21)
+  assert.ok(mitFazit.renditeSpanne5J.bullCagrPct > mitFazit.renditeSpanne5J.baseCagrPct)
+  assert.ok(mitFazit.fakten.some((f) => f.id === 'val.cagr5y_range'))
+  assert.ok(mitFazit.fakten.some((f) => f.id === 'val.cagr5y_base'))
+  assert.ok(mitFazit.fakten.some((f) => f.id === 'val.cagr5y_bull'))
+
+  // 3) Deterministische & quellenbelegte Thesis Guardrails
+  const detGuard = baueDeterministischeGuardrails(mitFazit)
+  assert.equal(detGuard.holdsIf.length, 2)
+  assert.equal(detGuard.exitIf.length, 2)
+  assert.ok(detGuard.holdsIf[0].includes('Google Search'))
+
+  const quellen = 'Management noted Cloud growth > 20% and operating margin > 28% keeps the core thesis intact, whereas Search growth < 5% for 2 quarters triggers caution.'
+  const okGuard = validiereForensicInsights(
+    {
+      segmentInsight: null,
+      accountingInsight: null,
+      bullInsight: null,
+      riskInsight: null,
+      thesisGuardrails: {
+        holdsIf: ['Cloud growth > 20%', 'Operating margin > 28%'],
+        exitIf: ['Search growth < 5% for 2 quarters', 'Operating margin < 28%'],
+        holdsVoiceover: 'The thesis holds if Cloud growth stays above 20 percent and operating margin stays above 28 percent.',
+        exitVoiceover: 'The exit trigger hits if Search growth falls below 5 percent for 2 quarters or margin drops below 28 percent.',
+        sourceEvidence: quellen,
+        sourceLabel: 'Q4 2025 Call',
+      },
+    },
+    { quellenText: quellen, faktenblatt: mitFazit },
+  )
+  assert.ok(okGuard?.thesisGuardrails)
+  assert.equal(okGuard.thesisGuardrails.holdsIf[0], 'Cloud growth > 20%')
+
+  // Halluziniertes Zitat bei thesisGuardrails wird sauber abgelehnt
+  const badGuard = validiereForensicInsights(
+    {
+      segmentInsight: null,
+      accountingInsight: null,
+      bullInsight: null,
+      riskInsight: null,
+      thesisGuardrails: {
+        holdsIf: ['Cloud growth > 99%', 'Operating margin > 28%'],
+        exitIf: ['Search growth < 5%', 'Margin < 28%'],
+        holdsVoiceover: 'Holds if 99 percent.',
+        exitVoiceover: 'Exits if below 5 percent.',
+        sourceEvidence: 'HALLUCINATED QUOTE NOT IN FILE',
+        sourceLabel: 'Call',
+      },
+    },
+    { quellenText: quellen, faktenblatt: mitFazit },
+  )
+  assert.equal(badGuard, null)
+
+  // Prompt-Injektion für Kapitel 7 enthält 5Y-Renditespanne + Thesis Guardrails
+  const promptFazit = formatiereForensicFuerPrompt(okGuard, 'fazit', {
+    renditeSpanne5J: mitFazit.renditeSpanne5J,
+    fallbackGuardrails: detGuard,
+  })
+  assert.ok(promptFazit.includes('val.cagr5y_range'))
+  assert.ok(promptFazit.includes('guardrails_hold'))
+  assert.ok(promptFazit.includes('guardrails_exit'))
+
+  // baueAnalyseProps liefert renditeSpanne5J & thesisGuardrails sauber aus
+  const z2 = {
+    version: 1 as const,
+    thema: 'Alphabet',
+    faktenblatt: mitFazit,
+    varianten: AKTIEN_ANALYSE_DEFAULT_PROPS.varianten,
+    hookAuswahl: null,
+    skript: {
+      leitfrage: 'Worth owning?',
+      abschnitte: [{ id: 'fazit' as const, titel: 'Conclusion', saetze: [] }],
+      kernphrasen: [],
+    },
+    stimme: { stimmId: LONGFORM_STIMME_STANDARD, saetze: {} },
+    bilder: {},
+    musik: { aktiv: false, pegel: 50 },
+    kapitelDateien: {},
+    wiedergabeTempo: 1 as const,
+  } as unknown as LongformProjektZustand
+  const p2 = baueAnalyseProps(z2, [])
+  assert.ok(p2.renditeSpanne5J)
+  assert.ok(p2.thesisGuardrails)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

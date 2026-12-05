@@ -453,11 +453,13 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const firma = bereinigeFirmenname(sp.p.firmenname)
   const gesehen = new Set<string>()
   const fazitFaktIds: string[] = []
+  const fazitSaetze: { from: number; text: string; woerter?: typeof sp.t.saetze[number]['woerter']; fokus: string | null }[] = []
   let urteil: FazitUrteil | null = null
   for (let i = 0; i < sp.p.saetze.length; i++) {
     const s = sp.p.saetze[i]
     const z = sp.t.saetze[i]
     if (!s || !z || s.abschnittId !== sp.block.abschnittId || s.visual.szene !== 'fazit_antwort') continue
+    fazitSaetze.push({ from: z.from, text: s.text, woerter: z.woerter, fokus: s.visual.fokus ?? null })
     for (const id of s.faktIds) fazitFaktIds.push(id)
     if (z.from > jetzt + 1) continue
     const ab = z.from - start
@@ -565,12 +567,62 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const bridgeWidth = hatDualBridge ? Math.abs(bewertung!.trailingSliderPosPct! - bewertung!.sliderPosPct) : 0
   const zeigeBuyZoneMarker = buyZoneAktiv && (bewertung?.sliderPosPct ?? 50) >= 38
 
+  const renditeSpanne = sp.p.renditeSpanne5J ?? null
+  const cagr5yTriggerAbs = renditeSpanne
+    ? ermittleForensicTriggerFrame({
+        saetze: fazitSaetze,
+        keywords: ['base case', 'bull case', 'five-year', '5-year', 'per year', 'cagr', 'return'],
+        fallbackFrame: fazitSaetze[0]?.from != null ? fazitSaetze[0].from + 10 : start + 10,
+      })
+    : null
+  const cagr5yAlpha = cagr5yTriggerAbs != null && jetzt >= cagr5yTriggerAbs ? ein(jetzt - cagr5yTriggerAbs, 0, 12) : 0
+
+  const guardrails = sp.p.thesisGuardrails ?? sp.p.forensicInsights?.thesisGuardrails ?? null
+  const holdSatz = fazitSaetze.find((fs) => fs.fokus === 'guardrails_hold')
+  const holdsTriggerAbs = guardrails
+    ? (holdSatz?.from ??
+      ermittleForensicTriggerFrame({
+        saetze: fazitSaetze,
+        keywords: ['thesis', 'intact', 'holds', 'stays above', 'compound'],
+        fallbackFrame: urteil ? start + urteil.ab + 18 : start + 30,
+      }))
+    : null
+  const exitSatz = fazitSaetze.find((fs) => fs.fokus === 'guardrails_exit')
+  const exitTriggerAbs = guardrails
+    ? (exitSatz?.from ??
+      ermittleForensicTriggerFrame({
+        saetze: fazitSaetze,
+        keywords: ['exit', 'trigger', 'revisit', 'warning', 'falls below', 'contracts'],
+        fallbackFrame: (holdsTriggerAbs ?? start + 30) + 38,
+      }))
+    : null
+  const holdsAlpha = holdsTriggerAbs != null && jetzt >= holdsTriggerAbs ? ein(jetzt - holdsTriggerAbs, 0, 12) : 0
+  const exitAlpha = exitTriggerAbs != null && jetzt >= exitTriggerAbs ? ein(jetzt - exitTriggerAbs, 0, 12) : 0
+
   return (
     <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: 96, paddingRight: 96, opacity: rein }}>
       <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED }}>
         SCORECARD &amp; ACCUMULATION ZONE
       </div>
-      <div style={{ position: 'absolute', right: LONG_RAND_X, top: 58, display: 'flex', alignItems: 'center', gap: 18 }}>
+      <div style={{ position: 'absolute', right: LONG_RAND_X, top: 58, display: 'flex', alignItems: 'center', gap: 16 }}>
+        {urteil && ton ? (
+          <span
+            style={{
+              padding: '6px 16px',
+              borderRadius: 999,
+              background: `${ton.farbe}22`,
+              border: `1.5px solid ${ton.farbe}`,
+              fontFamily: LONG_MONO,
+              fontWeight: 800,
+              fontSize: 16,
+              letterSpacing: 2,
+              color: ton.farbe,
+              opacity: urteilEin,
+            }}
+          >
+            {ton.badge}
+          </span>
+        ) : null}
         {gesamtScore != null ? (
           <span
             style={{
@@ -595,9 +647,9 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         {bewertung ? (
           <div
             style={{
-              maxWidth: 860,
+              maxWidth: 1320,
               margin: '0 auto',
-              padding: '24px 34px',
+              padding: '22px 34px',
               borderRadius: 24,
               background: 'rgba(243,241,236,0.04)',
               border: `1.5px solid ${mainFarbe}66`,
@@ -658,188 +710,309 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           </div>
         ) : null}
 
-        {/* Dual-Marker Bewertungs-/Kaufzonen-Schieberegler (Trailing FY25 vs. Forward FY26e + Buy-Zone-Animation) */}
-        {bewertung ? (
-          <div style={{ maxWidth: 1120, margin: '34px auto 0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.5, marginBottom: bewertung.trailingSliderPosPct != null ? 44 : 12 }}>
-              <span style={{ color: LONG_GRUEN, fontWeight: buyZoneAktiv ? 800 : 600 }}>
-                TARGET ACCUMULATION ZONE · &lt; AVG{buyZoneAktiv ? ' ★' : ''}
-              </span>
-              <span style={{ color: LONG_MUTED }}>
-                FAIR VALUE · {bewertung.avgLabel}
-                {bewertung.avgWertText ? ` (${bewertung.avgWertText})` : ''}
-              </span>
-              <span style={{ color: LONG_ROT }}>EXTENDED / PREMIUM</span>
-            </div>
-            <div style={{ position: 'relative' }}>
-              {/* Grauer Referenz-Marker (FY25 Trailing) oberhalb des Sliders */}
-              {bewertung.trailingSliderPosPct != null && bewertung.trailingLabel ? (
-                <div
-                  style={{
-                    position: 'absolute',
-                    left: `${bewertung.trailingSliderPosPct}%`,
-                    top: -36,
-                    transform: 'translateX(-50%)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    zIndex: 2,
-                  }}
-                >
-                  <div
-                    style={{
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      background: 'rgba(24,24,28,0.92)',
-                      border: '1px solid rgba(243,241,236,0.24)',
-                      fontFamily: LONG_MONO,
-                      fontSize: 12,
-                      color: LONG_MUTED,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {bewertung.trailingLabel}
-                    {bewertung.trailingMultipleText ? ` · ${bewertung.trailingMultipleText}` : ''}
-                  </div>
-                  <div style={{ width: 2, height: 14, background: 'rgba(243,241,236,0.35)' }} />
+        {/* Dual-Marker Bewertungs-/Kaufzonen-Schieberegler + Deterministische 5-Jahres-Renditespanne */}
+        {bewertung || renditeSpanne ? (
+          <div
+            style={{
+              maxWidth: 1320,
+              margin: '28px auto 0',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 32,
+            }}
+          >
+            {bewertung ? (
+              <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.5, marginBottom: bewertung.trailingSliderPosPct != null ? 44 : 12 }}>
+                  <span style={{ color: LONG_GRUEN, fontWeight: buyZoneAktiv ? 800 : 600 }}>
+                    TARGET ACCUMULATION ZONE · &lt; AVG{buyZoneAktiv ? ' ★' : ''}
+                  </span>
+                  <span style={{ color: LONG_MUTED }}>
+                    FAIR VALUE · {bewertung.avgLabel}
+                    {bewertung.avgWertText ? ` (${bewertung.avgWertText})` : ''}
+                  </span>
+                  <span style={{ color: LONG_ROT }}>EXTENDED / PREMIUM</span>
                 </div>
-              ) : null}
-
-              <div
-                style={{
-                  position: 'relative',
-                  height: 22,
-                  borderRadius: 11,
-                  overflow: 'hidden',
-                  display: 'flex',
-                  border: '1px solid rgba(243,241,236,0.14)',
-                }}
-              >
-                <div
-                  style={{
-                    width: '40%',
-                    height: '100%',
-                    background: buyZoneAktiv
-                      ? `rgba(111, 211, 154, ${(0.34 + 0.24 * buyZoneEin + 0.14 * buyZonePulse).toFixed(2)})`
-                      : 'rgba(111, 211, 154, 0.34)',
-                    boxShadow: buyZoneAktiv ? `inset 0 0 18px rgba(111, 211, 154, ${(0.55 * buyZoneEin).toFixed(2)})` : 'none',
-                  }}
-                />
-                <div style={{ width: '20%', height: '100%', background: 'rgba(243, 241, 236, 0.10)' }} />
-                <div style={{ width: '40%', height: '100%', background: 'rgba(239, 106, 90, 0.30)' }} />
-                {hatDualBridge ? (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      left: `${bridgeLeft}%`,
-                      width: `${bridgeWidth}%`,
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      borderTop: '2.5px dashed rgba(255,255,255,0.6)',
-                    }}
-                  />
-                ) : null}
-              </div>
-
-              <div style={{ position: 'relative', height: 48 }}>
-                {/* Animierter Ziel-Marker in der grünen Accumulation Zone sobald Rücksetzer erwähnt werden */}
-                {zeigeBuyZoneMarker ? (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      left: `${24 + (1 - buyZoneEin) * 10}%`,
-                      top: -28,
-                      transform: 'translateX(-50%)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      opacity: buyZoneEin,
-                    }}
-                  >
+                <div style={{ position: 'relative' }}>
+                  {/* Grauer Referenz-Marker (FY25 Trailing) oberhalb des Sliders */}
+                  {bewertung.trailingSliderPosPct != null && bewertung.trailingLabel ? (
                     <div
                       style={{
-                        width: 6,
-                        height: 34,
-                        borderRadius: 3,
-                        background: LONG_GRUEN,
-                        boxShadow: `0 0 ${10 + 10 * buyZonePulse}px ${LONG_GRUEN}`,
-                      }}
-                    />
-                    <div
-                      style={{
-                        marginTop: 6,
-                        padding: '4px 12px',
-                        borderRadius: 999,
-                        background: 'rgba(14, 24, 18, 0.96)',
-                        border: `1.5px solid ${LONG_GRUEN}`,
-                        fontFamily: LONG_MONO,
-                        fontWeight: 700,
-                        fontSize: 13,
-                        color: LONG_GRUEN,
-                        whiteSpace: 'nowrap',
+                        position: 'absolute',
+                        left: `${bewertung.trailingSliderPosPct}%`,
+                        top: -36,
+                        transform: 'translateX(-50%)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        zIndex: 2,
                       }}
                     >
-                      BUY ZONE · &lt; {bewertung.avgWertText ?? bewertung.avgLabel}
+                      <div
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          background: 'rgba(24,24,28,0.92)',
+                          border: '1px solid rgba(243,241,236,0.24)',
+                          fontFamily: LONG_MONO,
+                          fontSize: 12,
+                          color: LONG_MUTED,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {bewertung.trailingLabel}
+                        {bewertung.trailingMultipleText ? ` · ${bewertung.trailingMultipleText}` : ''}
+                      </div>
+                      <div style={{ width: 2, height: 14, background: 'rgba(243,241,236,0.35)' }} />
                     </div>
-                  </div>
-                ) : null}
+                  ) : null}
 
-                {/* Leuchtender Haupt-Marker (FY26e Forward) */}
-                <div
-                  style={{
-                    position: 'absolute',
-                    left: `${bewertung.sliderPosPct}%`,
-                    top: -28,
-                    transform: 'translateX(-50%)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    zIndex: 3,
-                  }}
-                >
-                  <div style={{ width: 6, height: 34, borderRadius: 3, background: '#FFFFFF', boxShadow: '0 0 14px rgba(255,255,255,0.7)' }} />
                   <div
                     style={{
-                      marginTop: 6,
-                      padding: '4px 14px',
-                      borderRadius: 999,
-                      background: 'rgba(18,18,22,0.96)',
-                      border: `1.5px solid ${mainFarbe}`,
-                      fontFamily: LONG_MONO,
-                      fontWeight: 700,
-                      fontSize: 14,
-                      color: mainFarbe,
-                      whiteSpace: 'nowrap',
+                      position: 'relative',
+                      height: 22,
+                      borderRadius: 11,
+                      overflow: 'hidden',
+                      display: 'flex',
+                      border: '1px solid rgba(243,241,236,0.14)',
                     }}
                   >
-                    {bewertung.forwardLabel ?? 'CURRENT'}:{' '}
-                    {bewertung.forwardMultipleText ? `${bewertung.forwardMultipleText} (${bewertung.text})` : `${bewertung.text} vs. ${bewertung.avgLabel}`}
+                    <div
+                      style={{
+                        width: '40%',
+                        height: '100%',
+                        background: buyZoneAktiv
+                          ? `rgba(111, 211, 154, ${(0.34 + 0.24 * buyZoneEin + 0.14 * buyZonePulse).toFixed(2)})`
+                          : 'rgba(111, 211, 154, 0.34)',
+                        boxShadow: buyZoneAktiv ? `inset 0 0 18px rgba(111, 211, 154, ${(0.55 * buyZoneEin).toFixed(2)})` : 'none',
+                      }}
+                    />
+                    <div style={{ width: '20%', height: '100%', background: 'rgba(243, 241, 236, 0.10)' }} />
+                    <div style={{ width: '40%', height: '100%', background: 'rgba(239, 106, 90, 0.30)' }} />
+                    {hatDualBridge ? (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: `${bridgeLeft}%`,
+                          width: `${bridgeWidth}%`,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          borderTop: '2.5px dashed rgba(255,255,255,0.6)',
+                        }}
+                      />
+                    ) : null}
+                  </div>
+
+                  <div style={{ position: 'relative', height: 48 }}>
+                    {/* Animierter Ziel-Marker in der grünen Accumulation Zone sobald Rücksetzer erwähnt werden */}
+                    {zeigeBuyZoneMarker ? (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: `${24 + (1 - buyZoneEin) * 10}%`,
+                          top: -28,
+                          transform: 'translateX(-50%)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          opacity: buyZoneEin,
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 6,
+                            height: 34,
+                            borderRadius: 3,
+                            background: LONG_GRUEN,
+                            boxShadow: `0 0 ${10 + 10 * buyZonePulse}px ${LONG_GRUEN}`,
+                          }}
+                        />
+                        <div
+                          style={{
+                            marginTop: 6,
+                            padding: '4px 12px',
+                            borderRadius: 999,
+                            background: 'rgba(14, 24, 18, 0.96)',
+                            border: `1.5px solid ${LONG_GRUEN}`,
+                            fontFamily: LONG_MONO,
+                            fontWeight: 700,
+                            fontSize: 13,
+                            color: LONG_GRUEN,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          BUY ZONE · &lt; {bewertung.avgWertText ?? bewertung.avgLabel}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Leuchtender Haupt-Marker (FY26e Forward) */}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: `${bewertung.sliderPosPct}%`,
+                        top: -28,
+                        transform: 'translateX(-50%)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        zIndex: 3,
+                      }}
+                    >
+                      <div style={{ width: 6, height: 34, borderRadius: 3, background: '#FFFFFF', boxShadow: '0 0 14px rgba(255,255,255,0.7)' }} />
+                      <div
+                        style={{
+                          marginTop: 6,
+                          padding: '4px 14px',
+                          borderRadius: 999,
+                          background: 'rgba(18,18,22,0.96)',
+                          border: `1.5px solid ${mainFarbe}`,
+                          fontFamily: LONG_MONO,
+                          fontWeight: 700,
+                          fontSize: 14,
+                          color: mainFarbe,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {bewertung.forwardLabel ?? 'CURRENT'}:{' '}
+                        {bewertung.forwardMultipleText ? `${bewertung.forwardMultipleText} (${bewertung.text})` : `${bewertung.text} vs. ${bewertung.avgLabel}`}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            ) : null}
+
+            {renditeSpanne ? (
+              <div style={{ flex: bewertung ? '0 0 390px' : '0 0 460px', margin: bewertung ? undefined : '0 auto', opacity: cagr5yAlpha }}>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 2, color: LONG_MUTED, marginBottom: 8 }}>
+                  IMPLIED 5Y RETURN
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.04)',
+                      border: '1px solid rgba(255, 255, 255, 0.14)',
+                      borderRadius: 14,
+                      padding: '12px 14px',
+                    }}
+                  >
+                    <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>BASE CASE</div>
+                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_TEXT, marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+                      ~{Math.round(renditeSpanne.baseCagrPct)}% / YR
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      background: 'rgba(34, 197, 94, 0.08)',
+                      border: '1px solid rgba(34, 197, 94, 0.35)',
+                      borderRadius: 14,
+                      padding: '12px 14px',
+                    }}
+                  >
+                    <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_GRUEN }}>BULL CASE</div>
+                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_GRUEN, marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+                      ~{Math.round(renditeSpanne.bullCagrPct)}% / YR
+                    </div>
+                  </div>
+                </div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, marginTop: 8 }}>
+                  {renditeSpanne.multipleRangeText}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
-        {urteil && ton ? (
-          <div style={{ marginTop: 28, textAlign: 'center', opacity: urteilEin, transform: `translateY(${(1 - urteilEin) * 16}px)` }}>
+        {guardrails ? (
+          <div style={{ maxWidth: 1320, margin: '26px auto 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 22 }}>
             <div
               style={{
-                display: 'inline-block',
-                padding: '9px 26px',
-                borderRadius: 999,
-                background: `${ton.farbe}22`,
-                border: `2px solid ${ton.farbe}`,
-                fontFamily: LONG_MONO,
-                fontWeight: 800,
-                fontSize: 22,
-                letterSpacing: 3,
-                color: ton.farbe,
+                background: 'rgba(34, 197, 94, 0.05)',
+                border: '1px solid rgba(34, 197, 94, 0.35)',
+                borderRadius: 18,
+                padding: '18px 22px',
+                opacity: holdsAlpha,
+                transform: `translateY(${(1 - holdsAlpha) * 10}px)`,
               }}
             >
-              {ton.badge}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 12,
+                    background: 'rgba(34, 197, 94, 0.16)',
+                    border: '1px solid rgba(34, 197, 94, 0.5)',
+                    color: LONG_GRUEN,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: LONG_MONO,
+                    fontWeight: 900,
+                    fontSize: 13,
+                  }}
+                >
+                  ✓
+                </span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 700, letterSpacing: 2, color: LONG_GRUEN }}>
+                  THESIS HOLDS IF
+                </span>
+              </div>
+              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {guardrails.holdsIf.map((cond, idx) => (
+                  <div key={idx} style={{ fontFamily: LONG_MONO, fontSize: 16, lineHeight: 1.35, color: LONG_TEXT }}>
+                    · {cond}
+                  </div>
+                ))}
+              </div>
             </div>
-            <div style={{ marginTop: 14, fontFamily: LONG_SERIF_KURSIV, fontSize: urteilSchrift, lineHeight: 1.05, color: LONG_TEXT }}>{anzeigeUrteilText}</div>
+
+            <div
+              style={{
+                background: 'rgba(239, 68, 68, 0.05)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                borderRadius: 18,
+                padding: '18px 22px',
+                opacity: exitAlpha,
+                transform: `translateY(${(1 - exitAlpha) * 10}px)`,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 12,
+                    background: 'rgba(239, 68, 68, 0.16)',
+                    border: '1px solid rgba(239, 68, 68, 0.5)',
+                    color: LONG_ROT,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: LONG_MONO,
+                    fontWeight: 900,
+                    fontSize: 14,
+                  }}
+                >
+                  !
+                </span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 700, letterSpacing: 2, color: LONG_ROT }}>
+                  EXIT TRIGGER IF
+                </span>
+              </div>
+              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {guardrails.exitIf.map((cond, idx) => (
+                  <div key={idx} style={{ fontFamily: LONG_MONO, fontSize: 16, lineHeight: 1.35, color: LONG_TEXT }}>
+                    · {cond}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : urteil && ton ? (
+          <div style={{ marginTop: 28, textAlign: 'center', opacity: urteilEin, transform: `translateY(${(1 - urteilEin) * 16}px)` }}>
+            <div style={{ fontFamily: LONG_SERIF_KURSIV, fontSize: urteilSchrift, lineHeight: 1.05, color: LONG_TEXT }}>{anzeigeUrteilText}</div>
           </div>
         ) : null}
       </div>

@@ -447,7 +447,7 @@ export function LongJahresChart(sp: SzeneProps) {
     const passtReihe =
       reihe.id === acct.targetReihe ||
       (acct.targetReihe === 'fcf' && reihe.id === 'umsatz' && Boolean(fcfComboLinie)) ||
-      (acct.targetReihe === 'gewinn' && reihe.id === 'marge')
+      (acct.targetReihe === 'gewinn' && (reihe.id === 'marge' || reihe.id === 'kgv'))
     if (!passtReihe && acct.kapitel !== sp.block.abschnittId) return null
 
     const kandidatenSaetze = sp.block.saetze

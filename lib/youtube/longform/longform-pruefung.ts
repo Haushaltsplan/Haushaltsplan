@@ -4,7 +4,7 @@
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
-import { forensicZahlenTexte, zahlenImTextBelegt } from '@/lib/youtube/longform/longform-forensic-logik'
+import { baueDeterministischeGuardrails, forensicZahlenTexte, zahlenImTextBelegt } from '@/lib/youtube/longform/longform-forensic-logik'
 import type { LongformFakt, LongformFaktenblatt, LongformPruefHinweis, LongformSatz, LongformSkript } from '@/lib/youtube/longform/longform-types'
 
 /** Zahlen, die in Eigennamen stecken und keine Behauptung sind. */
@@ -78,7 +78,15 @@ export function pruefeSatz(satz: LongformSatz, ctx: PruefKontext): LongformSatz 
     return false
   })
 
-  const forensicBasis = forensicZahlenTexte(ctx.faktenblatt.forensicInsights).join('\n')
+  const guardrailBasis = ctx.faktenblatt.forensicInsights?.thesisGuardrails
+    ? ''
+    : (() => {
+        const g = baueDeterministischeGuardrails(ctx.faktenblatt)
+        return [...g.holdsIf, ...g.exitIf, g.holdsVoiceover, g.exitVoiceover].join('\n')
+      })()
+  const forensicBasis = [forensicZahlenTexte(ctx.faktenblatt.forensicInsights).join('\n'), guardrailBasis]
+    .filter(Boolean)
+    .join('\n')
 
   for (const z of zahlenImText(textOhneEigennamen(satz.text))) {
     const referenziert = faktIds.map((id) => byId.get(id)!).some((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))

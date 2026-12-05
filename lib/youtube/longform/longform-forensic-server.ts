@@ -13,7 +13,7 @@ import {
   type SecExportPaket,
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-anreichern-server'
 import { faktenFuerPrompt } from '@/lib/youtube/longform/longform-fakten'
-import { validiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-logik'
+import { erkenneAccountingAnomalien, validiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-logik'
 import type { LongformFaktenblatt, LongformForensicInsights } from '@/lib/youtube/longform/longform-types'
 
 const MAX_QUELLEN_ZEICHEN = 45_000
@@ -142,8 +142,20 @@ function buildSchema(): Record<string, unknown> {
         },
         required: ['headlineMetric', 'detailText', 'voiceoverFact', 'sourceEvidence', 'sourceLabel'],
       },
+      thesisGuardrails: {
+        type: ['object', 'null'],
+        properties: {
+          holdsIf: { type: 'array', items: { type: 'string' } },
+          exitIf: { type: 'array', items: { type: 'string' } },
+          holdsVoiceover: { type: 'string' },
+          exitVoiceover: { type: 'string' },
+          sourceEvidence: { type: 'string' },
+          sourceLabel: { type: 'string' },
+        },
+        required: ['holdsIf', 'exitIf', 'holdsVoiceover', 'exitVoiceover', 'sourceEvidence', 'sourceLabel'],
+      },
     },
-    required: ['segmentInsight', 'accountingInsight', 'bullInsight', 'riskInsight'],
+    required: ['segmentInsight', 'accountingInsight', 'bullInsight', 'riskInsight', 'thesisGuardrails'],
   }
 }
 
@@ -162,6 +174,7 @@ export async function extrahiereForensicInsights(opts: {
     const provider = resolveCoachProviderFromMode('gemini')
     if (!provider || provider.provider !== 'gemini') return null
 
+    const anomalien = erkenneAccountingAnomalien(faktenblatt)
     const dbAnreicherung = await ladeFundamentalExportAnreicherung({ ticker }).catch(() => ({
       earningsCalls: null,
       secBerichte: null,
@@ -174,7 +187,17 @@ export async function extrahiereForensicInsights(opts: {
       dbEarnings: dbAnreicherung.earningsCalls,
       dbSec: dbAnreicherung.secBerichte,
     })
-    if (quellenText.trim().length < 80) return null
+    if (quellenText.trim().length < 80) {
+      if (!anomalien.deterministicFallback) return null
+      return {
+        extractedAt: new Date().toISOString(),
+        segmentInsight: null,
+        accountingInsight: anomalien.deterministicFallback,
+        bullInsight: null,
+        riskInsight: null,
+        thesisGuardrails: null,
+      }
+    }
 
     const segListe = (faktenblatt.segmente?.eintraege ?? []).map((e) => `${e.name} (${e.anteilPct}%)`).join(', ')
     const reihenListe = faktenblatt.reihen.map((r) => `${r.id}: ${r.label}`).join(', ')
@@ -183,23 +206,28 @@ export async function extrahiereForensicInsights(opts: {
 CRITICAL ANTI-HALLUCINATION RULES:
 1. Use ONLY numbers, percentages, dollar figures, and causal explanations explicitly present in the provided SCRAPED SOURCES or VERIFIED FACT SHEET. Never calculate, extrapolate, or invent numbers.
 2. For EVERY non-null insight, copy an exact, verbatim substring (at least 20 characters, unmodified, in the original language of the source text) from SCRAPED SOURCES into "sourceEvidence". If you cannot quote an exact verbatim line from SCRAPED SOURCES, return null for that insight.
-3. All viewer-facing fields ("calloutText", "pillText", "headlineMetric", "detailText", "voiceoverFact") MUST be written in natural, concise ENGLISH (even if SCRAPED SOURCES is in German — translate accurately without altering numbers).
+3. All viewer-facing fields ("calloutText", "pillText", "headlineMetric", "detailText", "voiceoverFact", "holdsIf", "exitIf", "holdsVoiceover", "exitVoiceover") MUST be written in natural, concise ENGLISH (even if SCRAPED SOURCES is in German — translate accurately without altering numbers).
 4. Length caps:
    - segmentInsight.calloutText: max 12 words (compact one-line note, e.g. "3-yr decline · AI summaries reduce clicks to third-party sites").
    - accountingInsight.pillText: max 10 words in UPPERCASE (e.g. "GAAP NET INCOME LIFTED BY NON-OPERATING GAINS").
    - bullInsight.headlineMetric / riskInsight.headlineMetric: max 6 words in UPPERCASE (e.g. "~30% LOWER AI COMPUTE COST", "$205B CAPEX WAVE").
    - bullInsight.detailText / riskInsight.detailText: 1 short two-line factual sentence (max 22 words).
-   - voiceoverFact: 1 crisp English sentence (10-22 words) suitable for TTS narration; prefer clean readable amounts.`
+   - thesisGuardrails.holdsIf / exitIf: arrays of exactly 2 crisp, measurable KPI condition strings (max 10 words each, e.g. "Search growth > 5%", "Operating margin < 28%").
+   - voiceoverFact / holdsVoiceover / exitVoiceover: 1 crisp English sentence (10-22 words) suitable for TTS narration.`
 
     const nutzer = [
       `COMPANY: ${faktenblatt.firmenname} (${ticker})`,
       segListe ? `KNOWN PRODUCT SEGMENTS (match segmentName to one of these exact names if applicable): ${segListe}` : 'KNOWN PRODUCT SEGMENTS: none (set segmentInsight to null)',
       reihenListe ? `AVAILABLE CHART SERIES (use one id in accountingInsight.targetReihe, e.g. marge, capex, gewinn, fcf, ev_ebitda, kgv): ${reihenListe}` : '',
+      anomalien.beschreibungen.length
+        ? `PRE-DETECTED FINANCIAL STATEMENT ANOMALIES (check SCRAPED SOURCES for the root cause):\n${anomalien.beschreibungen.map((b) => `- ${b}`).join('\n')}`
+        : '',
       `VERIFIED FACT SHEET SUMMARY:\n${faktenFuerPrompt(faktenblatt).slice(0, 6000)}`,
-      `TASK: Extract 3 specific forensic insights as JSON:\n` +
-        `1. segmentInsight (Chapter 2): One specific segment driving growth ("rueckenwind") or showing notable headwind/deceleration/backlog shift ("gegenwind") and WHY according to management. Set to null if segments unavailable or unsupported.\n` +
-        `2. accountingInsight (Chapter 4 "zahlen" OR Chapter 6 "bewertung"): Real accounting/margin/CapEx reality check (e.g., Net Margin > Operating Margin due to non-operating investment gains, depreciation life change, CapEx surge compressing FCF, SBC impact, or GAAP vs operating earnings gap). Choose triggerKeywords (2-5 lowercase English keywords likely spoken when discussing that line/series).\n` +
-        `3. bullInsight & riskInsight (Chapter 7): bullInsight = one quantitative competitive/economic moat advantage from call/filing; riskInsight = most concrete operational risk raised in management commentary or analyst Q&A.`,
+      `TASK: Extract 4 specific forensic structures as JSON:\n` +
+        `1. segmentInsight (Chapter 2): Identify the most notable segment divergence (multi-year headwind/deceleration or standout backlog tailwind) and management's reason, framed to contrast with the headline story. Set to null if segments unavailable or unsupported.\n` +
+        `2. accountingInsight (Chapter 4 "zahlen" OR Chapter 6 "bewertung"): Real accounting/margin/CapEx/SBC reality check (especially explaining any pre-detected anomaly such as Net Margin > Operating Margin due to non-operating investment gains, depreciation changes, CapEx surges, or SBC dilution). Choose triggerKeywords (2-5 lowercase English keywords likely spoken when discussing that line/series).\n` +
+        `3. bullInsight & riskInsight (Chapter 7): bullInsight = one quantitative competitive/economic moat advantage from call/filing; riskInsight = most concrete operational risk raised in management commentary or analyst Q&A.\n` +
+        `4. thesisGuardrails (End of Chapter 7): Derive 2 measurable KPI thresholds under holdsIf (when the thesis remains intact) and 2 measurable warning triggers under exitIf (when to revisit/exit), grounded in filings/analyst Q&A + company KPIs.`,
       `SCRAPED SOURCES (quote verbatim substrings from here in "sourceEvidence"):\n${quellenText}`,
     ]
       .filter(Boolean)
@@ -217,9 +245,34 @@ CRITICAL ANTI-HALLUCINATION RULES:
       timeoutMs: 90_000,
     })
 
-    if (!r.ok || !r.reply) return null
+    if (!r.ok || !r.reply) {
+      if (!anomalien.deterministicFallback) return null
+      return {
+        extractedAt: new Date().toISOString(),
+        segmentInsight: null,
+        accountingInsight: anomalien.deterministicFallback,
+        bullInsight: null,
+        riskInsight: null,
+        thesisGuardrails: null,
+      }
+    }
     const parsed = JSON.parse(r.reply)
-    return validiereForensicInsights(parsed, { quellenText, faktenblatt })
+    const validated = validiereForensicInsights(parsed, { quellenText, faktenblatt })
+    if (!validated) {
+      if (!anomalien.deterministicFallback) return null
+      return {
+        extractedAt: new Date().toISOString(),
+        segmentInsight: null,
+        accountingInsight: anomalien.deterministicFallback,
+        bullInsight: null,
+        riskInsight: null,
+        thesisGuardrails: null,
+      }
+    }
+    if (!validated.accountingInsight && anomalien.deterministicFallback) {
+      validated.accountingInsight = anomalien.deterministicFallback
+    }
+    return validated
   } catch (e) {
     console.warn('[longform-forensic] Extraktion fehlgeschlagen (Fallback auf Standard-Skript):', e instanceof Error ? e.message : e)
     return null

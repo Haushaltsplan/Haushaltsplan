@@ -10,8 +10,10 @@ import type {
   LongformAccountingInsight,
   LongformFaktenblatt,
   LongformForensicInsights,
+  LongformRenditeSpanne5J,
   LongformSegmentInsight,
   LongformSegmente,
+  LongformThesisGuardrails,
   LongformThesisInsight,
 } from './longform-types'
 
@@ -236,6 +238,49 @@ function validiereThesis(
   return { headlineMetric, detailText, voiceoverFact, sourceEvidence, sourceLabel }
 }
 
+function validiereGuardrails(
+  raw: unknown,
+  quellenText: string,
+  faktenText: string,
+): LongformThesisGuardrails | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const holdsRaw = Array.isArray(r.holdsIf) ? r.holdsIf : []
+  const exitRaw = Array.isArray(r.exitIf) ? r.exitIf : []
+  const holds = holdsRaw.map((x) => asNonEmptyString(x, 110)).filter((x): x is string => Boolean(x))
+  const exits = exitRaw.map((x) => asNonEmptyString(x, 110)).filter((x): x is string => Boolean(x))
+  const holdsVoiceover = asNonEmptyString(r.holdsVoiceover, 280)
+  const exitVoiceover = asNonEmptyString(r.exitVoiceover, 280)
+  const sourceEvidence = asNonEmptyString(r.sourceEvidence, 800)
+  const sourceLabel = asNonEmptyString(r.sourceLabel, 80) ?? 'SEC / Earnings Call'
+
+  if (holds.length < 2 || exits.length < 2 || !holdsVoiceover || !exitVoiceover || !sourceEvidence) return null
+  if (holds.slice(0, 2).some((s) => wortAnzahl(s) > 12) || exits.slice(0, 2).some((s) => wortAnzahl(s) > 12)) {
+    return null
+  }
+  if (!verifiziereSourceEvidence(sourceEvidence, quellenText)) return null
+  const belegBasis = `${sourceEvidence}\n${faktenText}`
+  if (
+    !zahlenImTextBelegt(holds[0]!, belegBasis) ||
+    !zahlenImTextBelegt(holds[1]!, belegBasis) ||
+    !zahlenImTextBelegt(exits[0]!, belegBasis) ||
+    !zahlenImTextBelegt(exits[1]!, belegBasis) ||
+    !zahlenImTextBelegt(holdsVoiceover, belegBasis) ||
+    !zahlenImTextBelegt(exitVoiceover, belegBasis)
+  ) {
+    return null
+  }
+
+  return {
+    holdsIf: [holds[0]!, holds[1]!],
+    exitIf: [exits[0]!, exits[1]!],
+    holdsVoiceover,
+    exitVoiceover,
+    sourceEvidence,
+    sourceLabel,
+  }
+}
+
 /**
  * Validiert das komplette Forensic-JSON unabhängig pro Insight:
  * Fehlt für einen Insight ein wörtlicher Quellenbeleg oder enthält er unbelegte Zahlen,
@@ -328,8 +373,9 @@ export function validiereForensicInsights(
 
   const bullInsight = validiereThesis(o.bullInsight, quellenText, faktenText)
   const riskInsight = validiereThesis(o.riskInsight, quellenText, faktenText)
+  const thesisGuardrails = validiereGuardrails(o.thesisGuardrails, quellenText, faktenText)
 
-  if (!segmentInsight && !accountingInsight && !bullInsight && !riskInsight) return null
+  if (!segmentInsight && !accountingInsight && !bullInsight && !riskInsight && !thesisGuardrails) return null
 
   return {
     extractedAt: opts.extractedAt ?? new Date().toISOString(),
@@ -337,6 +383,261 @@ export function validiereForensicInsights(
     accountingInsight,
     bullInsight,
     riskInsight,
+    thesisGuardrails,
+  }
+}
+
+function runde1(n: number): number {
+  return Math.round(n * 10) / 10
+}
+
+function formatMultipleKurz(n: number): string {
+  const r = runde1(n)
+  return Number.isInteger(r) ? `${r}x` : `${r.toFixed(1)}x`
+}
+
+/**
+ * Baustein 2 (Code-Ebene): Erkennt Buchhaltungs- & Margen-Anomalien deterministisch
+ * aus `fb.reihen` (Net Margin > Operating Margin, CapEx-Sprung >= 35 %, SBC-Verwässerung >= 1.5 %/yr).
+ */
+export function erkenneAccountingAnomalien(fb: LongformFaktenblatt): {
+  beschreibungen: string[]
+  deterministicFallback: LongformAccountingInsight | null
+} {
+  const beschreibungen: string[] = []
+  let deterministicFallback: LongformAccountingInsight | null = null
+
+  // 1) Net Margin > Operating Margin (nicht-operative Gewinne / Steuer-Einmaleffekte)
+  const margeReihe = fb.reihen.find((r) => r.id === 'marge')
+  if (margeReihe && margeReihe.linien.length >= 2) {
+    const netLinie = margeReihe.linien.find((l) => /net/i.test(l.id) || /net/i.test(l.label))
+    const opLinie = margeReihe.linien.find((l) => /op/i.test(l.id) || /operating/i.test(l.label))
+    const netIst = netLinie?.punkte.filter((p) => !p.schaetzung).sort((a, b) => a.jahr - b.jahr) ?? []
+    const opIst = opLinie?.punkte.filter((p) => !p.schaetzung).sort((a, b) => a.jahr - b.jahr) ?? []
+    const netLast = netIst[netIst.length - 1]
+    const opSameYear = netLast ? opIst.find((p) => p.jahr === netLast.jahr) : opIst[opIst.length - 1]
+    if (netLast && opSameYear && netLast.wert > opSameYear.wert + 1.5) {
+      const diff = runde1(netLast.wert - opSameYear.wert)
+      beschreibungen.push(
+        `Net margin (${runde1(netLast.wert)}%) exceeds operating margin (${runde1(opSameYear.wert)}%) by ${diff} percentage points in ${netLast.jahr}, signaling non-operating gains or tax effects.`,
+      )
+      if (diff >= 2.0) {
+        deterministicFallback = {
+          kapitel: 'zahlen',
+          targetReihe: 'marge',
+          triggerKeywords: ['net margin', 'operating margin', 'non-operating', 'gaap'],
+          pillText: 'NET MARGIN EXCEEDS OPERATING MARGIN · CHECK NON-OPERATING GAINS',
+          voiceoverFact: `Notice that GAAP net margin sits ${diff} percentage points above operating margin at ${runde1(netLast.wert)} percent, boosted by non-operating items below the operating line.`,
+          sourceEvidence: 'Deterministic financial statement check',
+          sourceLabel: 'Financial Statements',
+        }
+      }
+    }
+  }
+
+  // 2) CapEx-Sprung >= 35 % YoY
+  const capexReihe = fb.reihen.find((r) => r.id === 'capex')
+  const capexPunkte = capexReihe?.linien[0]?.punkte.slice().sort((a, b) => a.jahr - b.jahr) ?? []
+  if (capexPunkte.length >= 2) {
+    const last = capexPunkte[capexPunkte.length - 1]!
+    const prev = capexPunkte[capexPunkte.length - 2]!
+    if (prev.wert > 0 && last.wert > 0) {
+      const yoy = ((last.wert - prev.wert) / prev.wert) * 100
+      if (yoy >= 35) {
+        beschreibungen.push(
+          `Capital expenditures jumped ${Math.round(yoy)}% in ${last.jahr}${last.schaetzung ? 'e' : ''} vs ${prev.jahr}, which can compress free cash flow and lift future depreciation.`,
+        )
+      }
+    }
+  }
+
+  // 3) Verwässerung / Share-Count-Ausweitung >= +1.5 %/yr
+  const aktienReihe = fb.reihen.find((r) => r.id === 'aktien')
+  const aktienIst = aktienReihe?.linien[0]?.punkte.filter((p) => !p.schaetzung).sort((a, b) => a.jahr - b.jahr) ?? []
+  if (aktienIst.length >= 3) {
+    const first = aktienIst[0]!
+    const last = aktienIst[aktienIst.length - 1]!
+    const span = last.jahr - first.jahr
+    if (span >= 2 && first.wert > 0 && last.wert > 0) {
+      const cagr = (Math.pow(last.wert / first.wert, 1 / span) - 1) * 100
+      if (cagr >= 1.5) {
+        beschreibungen.push(
+          `Share count expanded at ${runde1(cagr)}% per year from ${first.jahr} to ${last.jahr}, reflecting meaningful equity or acquisition dilution.`,
+        )
+      }
+    }
+  }
+
+  return { beschreibungen, deterministicFallback }
+}
+
+function berechneLinienWachstum(fb: LongformFaktenblatt): { cagrPct: number; quelle: string } | null {
+  const kandidaten: { id: 'gewinn' | 'fcf' | 'umsatz'; konsensLabel: string; histLabel: string }[] = [
+    { id: 'gewinn', konsensLabel: 'Consensus Earnings CAGR', histLabel: 'Historical Earnings CAGR' },
+    { id: 'fcf', konsensLabel: 'Consensus FCF CAGR', histLabel: 'Historical FCF CAGR' },
+    { id: 'umsatz', konsensLabel: 'Consensus Revenue CAGR', histLabel: 'Historical Revenue CAGR' },
+  ]
+
+  for (const k of kandidaten) {
+    const reihe = fb.reihen.find((r) => r.id === k.id)
+    const punkte = reihe?.linien[0]?.punkte.slice().sort((a, b) => a.jahr - b.jahr) ?? []
+    if (punkte.length < 2) continue
+
+    const ists = punkte.filter((p) => !p.schaetzung && p.wert > 0)
+    const ests = punkte.filter((p) => p.schaetzung && p.wert > 0)
+    const anchor = ists[ists.length - 1]
+    const furthEst = ests[ests.length - 1]
+    if (anchor && furthEst && furthEst.jahr > anchor.jahr) {
+      const jahre = furthEst.jahr - anchor.jahr
+      const raw = (Math.pow(furthEst.wert / anchor.wert, 1 / jahre) - 1) * 100
+      if (Number.isFinite(raw)) {
+        return { cagrPct: runde1(Math.max(-5, Math.min(25, raw))), quelle: k.konsensLabel }
+      }
+    }
+
+    if (ists.length >= 3) {
+      const start = ists[Math.max(0, ists.length - 6)]!
+      const end = ists[ists.length - 1]!
+      const jahre = end.jahr - start.jahr
+      if (jahre >= 2 && start.wert > 0 && end.wert > 0) {
+        const raw = (Math.pow(end.wert / start.wert, 1 / jahre) - 1) * 100
+        if (Number.isFinite(raw)) {
+          return { cagrPct: runde1(Math.max(-5, Math.min(20, raw))), quelle: k.histLabel }
+        }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Baustein 3 (Deterministische Mathematik, kein LLM-Kopfrechnen):
+ * Berechnet aus Konsens-Wachstum + konservativer bis historischer Exit-Multiple-Spanne
+ * die rechnerische 5-Jahres-Rendite p.a. (Base Case & Bull Case).
+ */
+export function berechneRenditeSpanne5J(fb: LongformFaktenblatt): LongformRenditeSpanne5J | null {
+  const kgv = fb.reihen.find((r) => r.id === 'kgv')
+  const ev = fb.reihen.find((r) => r.id === 'ev_ebitda')
+
+  const pickMultiple = (reihe: typeof kgv, minM: number, maxM: number, labelBase: string) => {
+    const pts = reihe?.linien[0]?.punkte.slice().sort((a, b) => a.jahr - b.jahr) ?? []
+    const est = pts.find((p) => p.schaetzung && Number.isFinite(p.wert) && p.wert > minM && p.wert < maxM)
+    if (est) {
+      return {
+        current: runde1(est.wert),
+        basisLabel: `Forward ${labelBase}`,
+        histAvg: reihe?.schnitt?.wert && reihe.schnitt.wert > minM ? reihe.schnitt.wert : runde1(est.wert),
+        floor: minM === 3 ? 8 : 6,
+      }
+    }
+    const ists = pts.filter((p) => !p.schaetzung && Number.isFinite(p.wert) && p.wert > minM && p.wert < maxM)
+    const last = ists[ists.length - 1]
+    if (!last) return null
+    return {
+      current: runde1(last.wert),
+      basisLabel: labelBase,
+      histAvg: reihe?.schnitt?.wert && reihe.schnitt.wert > minM ? reihe.schnitt.wert : runde1(last.wert),
+      floor: minM === 3 ? 8 : 6,
+    }
+  }
+
+  const mult = pickMultiple(kgv, 3, 120, 'P/E') ?? pickMultiple(ev, 2, 80, 'EV/EBITDA')
+  if (!mult) return null
+
+  const growth = berechneLinienWachstum(fb)
+  if (!growth) return null
+
+  const divFakt =
+    fb.fakten.find((f) => f.id === 'km.dividendenrendite') ??
+    fb.fakten.find((f) => f.id === 'sc.dividendenertrag')
+  const divYieldPct =
+    divFakt?.wert != null && Number.isFinite(divFakt.wert) && divFakt.wert > 0 && divFakt.wert < 12
+      ? runde1(divFakt.wert)
+      : 0
+
+  const baseExitMultiple = runde1(Math.max(mult.floor, Math.min(mult.current, mult.histAvg * 0.95)))
+  const bullExitMultiple = runde1(
+    Math.max(baseExitMultiple + 2, Math.min(Math.max(mult.current * 1.05, mult.histAvg * 1.05), baseExitMultiple * 1.28)),
+  )
+
+  const baseGrowth = Math.max(-5, growth.cagrPct * 0.85)
+  const bullGrowth = growth.cagrPct
+
+  const baseCagrPct = runde1(((1 + baseGrowth / 100) * Math.pow(baseExitMultiple / mult.current, 1 / 5) - 1) * 100 + divYieldPct)
+  const bullCagrPct = runde1(((1 + bullGrowth / 100) * Math.pow(bullExitMultiple / mult.current, 1 / 5) - 1) * 100 + divYieldPct)
+
+  return {
+    baseCagrPct,
+    bullCagrPct,
+    baseExitMultiple,
+    bullExitMultiple,
+    currentMultiple: mult.current,
+    multipleBasisLabel: mult.basisLabel,
+    multipleRangeText: `at ${formatMultipleKurz(baseExitMultiple)}–${formatMultipleKurz(bullExitMultiple)} ${mult.basisLabel}`,
+    growthCagrPct: growth.cagrPct,
+    growthQuelle: growth.quelle,
+    divYieldPct,
+  }
+}
+
+/**
+ * Baustein 4 Fallback: Leitet 2 messbare `THESIS HOLDS IF`- und 2 `EXIT TRIGGER IF`-Schwellenwerte
+ * deterministisch aus den realen KPIs des Unternehmens ab.
+ */
+export function baueDeterministischeGuardrails(fb: LongformFaktenblatt): LongformThesisGuardrails {
+  const topSeg = fb.segmente?.eintraege[0] ?? null
+  const roicReihe = fb.reihen.find((r) => r.id === 'roic')
+  const roicPts = roicReihe?.linien[0]?.punkte.filter((p) => !p.schaetzung) ?? []
+  const lastRoic = roicPts[roicPts.length - 1]?.wert ?? fb.fakten.find((f) => f.id === 'km.roic')?.wert ?? null
+  const wacc = roicReihe?.wacc ?? null
+
+  const margeReihe = fb.reihen.find((r) => r.id === 'marge')
+  const opLinie = margeReihe?.linien.find((l) => /op/i.test(l.id) || /operating/i.test(l.label))
+  const opPts = opLinie?.punkte.filter((p) => !p.schaetzung) ?? []
+  const lastOpMargin = opPts[opPts.length - 1]?.wert ?? fb.fakten.find((f) => f.id === 'km.marge_operativ')?.wert ?? null
+
+  const revReihe = fb.reihen.find((r) => r.id === 'umsatz')
+  const revIst = revReihe?.linien[0]?.punkte.filter((p) => !p.schaetzung && p.wert > 0).sort((a, b) => a.jahr - b.jahr) ?? []
+  let revSchwelle = 5
+  if (revIst.length >= 2) {
+    const a = revIst[revIst.length - 2]!.wert
+    const b = revIst[revIst.length - 1]!.wert
+    const yoy = ((b - a) / a) * 100
+    if (yoy >= 12) revSchwelle = 8
+    else if (yoy < 5) revSchwelle = 3
+  }
+
+  const hold1 = topSeg ? `${topSeg.name} growth > ${revSchwelle}%` : `Revenue growth > ${revSchwelle}%`
+  const exit1 = topSeg
+    ? `${topSeg.name} growth < ${revSchwelle}% for 2 quarters`
+    : `Revenue growth < ${revSchwelle}% for 2 quarters`
+
+  let hold2 = 'Operating margin stays stable'
+  let exit2 = 'Operating margin compresses meaningfully'
+  if (lastRoic != null && wacc != null && lastRoic > wacc) {
+    const roicFloor = Math.max(Math.round(wacc + 2), Math.min(20, Math.round(lastRoic * 0.75)))
+    hold2 = `ROIC stays above ${roicFloor}% (vs ${runde1(wacc)}% WACC)`
+    exit2 = `ROIC falls below ${Math.round(wacc + 1)}% cost of capital`
+  } else if (lastOpMargin != null && lastOpMargin > 8) {
+    const floor = Math.max(5, Math.floor(lastOpMargin - 4))
+    hold2 = `Operating margin holds >= ${floor}%`
+    exit2 = `Operating margin drops below ${floor}%`
+  } else {
+    const nd = fb.fakten.find((f) => f.id === 'km.net_debt_ebitda')?.wert ?? null
+    if (nd != null && Number.isFinite(nd)) {
+      const cap = Math.max(2, Math.ceil(nd + 1))
+      hold2 = `Net debt / EBITDA < ${cap}x`
+      exit2 = `Net debt / EBITDA rises > ${cap}x`
+    }
+  }
+
+  return {
+    holdsIf: [hold1, hold2],
+    exitIf: [exit1, exit2],
+    holdsVoiceover: `The investment thesis stays intact as long as ${hold1.toLowerCase()} and ${hold2.toLowerCase()}.`,
+    exitVoiceover: `The exit trigger fires if ${exit1.toLowerCase()} or ${exit2.toLowerCase()}.`,
+    sourceEvidence: 'Deterministic company KPI thresholds',
+    sourceLabel: 'Financial KPIs',
   }
 }
 
@@ -409,6 +710,10 @@ export function forensicZahlenTexte(insights: LongformForensicInsights | null | 
     if ('pillText' in entry) out.push(entry.pillText)
     if ('headlineMetric' in entry) out.push(entry.headlineMetric, entry.detailText)
   }
+  if (insights.thesisGuardrails) {
+    const g = insights.thesisGuardrails
+    out.push(...g.holdsIf, ...g.exitIf, g.holdsVoiceover, g.exitVoiceover, g.sourceEvidence)
+  }
   return out
 }
 
@@ -419,44 +724,79 @@ export function forensicZahlenTexte(insights: LongformForensicInsights | null | 
 export function formatiereForensicFuerPrompt(
   insights: LongformForensicInsights | null | undefined,
   abschnitt: LongformAbschnittId,
+  opts?: {
+    renditeSpanne5J?: LongformRenditeSpanne5J | null
+    fallbackGuardrails?: LongformThesisGuardrails | null
+  },
 ): string {
-  if (!insights) return ''
-
-  if (abschnitt === 'geschaeft' && insights.segmentInsight) {
+  if (abschnitt === 'geschaeft' && insights?.segmentInsight) {
     const s = insights.segmentInsight
     return [
       `VERIFIED FILING / EARNINGS CALL INSIGHT (Chapter 2 — Segments, source: ${s.sourceLabel}):`,
       `- Affected segment: "${s.segmentName}" (${s.direction === 'gegenwind' ? 'headwind' : 'tailwind'}).`,
+      `- Contrast "${s.segmentName}" directly against the core headline story (e.g., "While [core segment] keeps compounding, ${s.segmentName}...").`,
       `- Replace ONE generic segment filler sentence with this exact factual insight: "${s.voiceoverFact}"`,
-      `- Keep spoken length identical (~260 words total); mention the exact segment name "${s.segmentName}" cleanly in that sentence so the on-screen callout syncs.`,
+      `- Keep spoken length identical (~260 words total); mention the exact segment name "${s.segmentName}" cleanly so the on-screen callout syncs.`,
     ].join('\n')
   }
 
-  if ((abschnitt === 'zahlen' || abschnitt === 'bewertung') && insights.accountingInsight?.kapitel === abschnitt) {
+  if ((abschnitt === 'zahlen' || abschnitt === 'bewertung') && insights?.accountingInsight?.kapitel === abschnitt) {
     const a = insights.accountingInsight
     return [
       `VERIFIED ACCOUNTING / FILING REALITY CHECK (source: ${a.sourceLabel}):`,
       `- Relevant metric / series: ${a.targetReihe}.`,
-      `- Replace ONE generic commentary filler sentence while discussing that metric with this verified fact: "${a.voiceoverFact}"`,
+      `- Replace ONE generic commentary filler sentence while discussing that metric with this verified fact in ONE crisp sentence: "${a.voiceoverFact}"`,
       `- Use at least one of these exact keywords in that sentence so the on-screen GAAP note pill activates cleanly: ${a.triggerKeywords.slice(0, 4).join(', ')}.`,
       `- Do NOT add extra sentences or length.`,
     ].join('\n')
   }
 
-  if ((abschnitt === 'fazit' || abschnitt === 'risiken') && (insights.bullInsight || insights.riskInsight)) {
-    const lines = ['VERIFIED FILING & ANALYST Q&A INSIGHTS (Chapter 7 — Bull Case vs. Key Risks):']
+  if (abschnitt === 'risiken' && (insights?.bullInsight || insights?.riskInsight)) {
+    const lines = ['VERIFIED FILING & ANALYST Q&A INSIGHTS (Bull Case vs. Key Risks):']
     if (insights.bullInsight) {
-      lines.push(
-        `- BULL CASE lever (${insights.bullInsight.sourceLabel} · ${insights.bullInsight.headlineMetric}): Replace one generic moat/quality praise sentence with: "${insights.bullInsight.voiceoverFact}"`,
-      )
+      lines.push(`- BULL CASE lever (${insights.bullInsight.sourceLabel}): "${insights.bullInsight.voiceoverFact}"`)
     }
     if (insights.riskInsight) {
-      lines.push(
-        `- KEY RISK (${insights.riskInsight.sourceLabel} · ${insights.riskInsight.headlineMetric}): Replace one generic risk sentence with: "${insights.riskInsight.voiceoverFact}"`,
+      lines.push(`- KEY RISK (${insights.riskInsight.sourceLabel}): "${insights.riskInsight.voiceoverFact}"`)
+    }
+    return lines.join('\n')
+  }
+
+  if (abschnitt === 'fazit') {
+    const bloecke: string[] = []
+    if (insights?.bullInsight || insights?.riskInsight) {
+      bloecke.push('VERIFIED FILING & ANALYST Q&A INSIGHTS (Chapter 7 — Bull Case vs. Key Risks):')
+      if (insights.bullInsight) {
+        bloecke.push(
+          `- BULL CASE lever (${insights.bullInsight.sourceLabel} · ${insights.bullInsight.headlineMetric}): Replace one generic moat/quality praise sentence with: "${insights.bullInsight.voiceoverFact}"`,
+        )
+      }
+      if (insights.riskInsight) {
+        bloecke.push(
+          `- KEY RISK (${insights.riskInsight.sourceLabel} · ${insights.riskInsight.headlineMetric}): Replace one generic risk sentence with: "${insights.riskInsight.voiceoverFact}"`,
+        )
+      }
+    }
+    if (opts?.renditeSpanne5J) {
+      const r = opts.renditeSpanne5J
+      bloecke.push(
+        `DETERMINISTIC 5-YEAR RETURN RANGE (NEVER do mental math — use these exact pre-computed figures via val.cagr5y_range):`,
+        `- Base Case: ~${Math.round(r.baseCagrPct)}% per year | Bull Case: ~${Math.round(r.bullCagrPct)}% per year (${r.multipleRangeText}, based on ${r.growthQuelle} of ${r.growthCagrPct}%).`,
+        `- Cite val.cagr5y_range once in scene fazit_antwort instead of generic valuation filler.`,
       )
     }
-    lines.push('- Keep total Chapter 7 word count unchanged (~330 words); integrate cleanly without adding scenes or padding.')
-    return lines.join('\n')
+    const guardrails = insights?.thesisGuardrails ?? opts?.fallbackGuardrails ?? null
+    if (guardrails) {
+      bloecke.push(
+        `THESIS GUARDRAILS CLOSING (end Chapter 7 right before the disclaimer — replace generic wrap-up sentences):`,
+        `- Sentence A (scene: "fazit_antwort", fokus: "guardrails_hold"): "${guardrails.holdsVoiceover}" (On-screen THESIS HOLDS IF: ${guardrails.holdsIf.join(' & ')})`,
+        `- Sentence B (scene: "fazit_antwort", fokus: "guardrails_exit"): "${guardrails.exitVoiceover}" (On-screen EXIT TRIGGER IF: ${guardrails.exitIf.join(' or ')})`,
+      )
+    }
+    if (bloecke.length > 0) {
+      bloecke.push('- Keep total Chapter 7 word count ~310 to 340 words; integrate cleanly without adding padding.')
+      return bloecke.join('\n')
+    }
   }
 
   return ''

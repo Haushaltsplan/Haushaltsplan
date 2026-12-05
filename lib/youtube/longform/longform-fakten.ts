@@ -7,6 +7,7 @@ import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentald
 import { gesamtScoreAusPfeilern, type MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { istMuellSegmentName, sektorBrancheEnglisch } from '@/lib/youtube/longform/longform-en'
 import { bereinigeFirmenname, bewertungsFazitAusForward, moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
+import { berechneRenditeSpanne5J } from '@/lib/youtube/longform/longform-forensic-logik'
 import { pruefeDatenQualitaetFaktenblatt, waehleVerifizierteSegmente } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { monatJahr, moatTextEnglisch, multiple, pct, scorecardTextEnglisch, usd } from '@/lib/youtube/longform/longform-format'
 import { metrikenAusPaket } from '@/lib/youtube/moat-short-zahlen'
@@ -481,6 +482,41 @@ export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFakten
       einheit: 'text',
       stichtag: blatt.exportDatum,
       quelle: 'Regel aus Burggraben und Forward-Bewertung',
+    })
+  }
+
+  // Deterministische 5-Jahres-Renditespanne (Konsens-Wachstum + Exit-Multiple-Spanne)
+  const spanne5j = berechneRenditeSpanne5J(blatt)
+  blatt.renditeSpanne5J = spanne5j
+  if (spanne5j) {
+    const baseRound = Math.round(spanne5j.baseCagrPct)
+    const bullRound = Math.round(spanne5j.bullCagrPct)
+    upsert({
+      id: 'val.cagr5y_base',
+      label: `Implied 5Y Base Case Return (${spanne5j.multipleRangeText})`,
+      wert: spanne5j.baseCagrPct,
+      text: `${baseRound}% per year`,
+      einheit: 'pct',
+      stichtag: blatt.exportDatum,
+      quelle: `${spanne5j.growthQuelle} & ${spanne5j.multipleBasisLabel}`,
+    })
+    upsert({
+      id: 'val.cagr5y_bull',
+      label: `Implied 5Y Bull Case Return (${spanne5j.multipleRangeText})`,
+      wert: spanne5j.bullCagrPct,
+      text: `${bullRound}% per year`,
+      einheit: 'pct',
+      stichtag: blatt.exportDatum,
+      quelle: `${spanne5j.growthQuelle} & ${spanne5j.multipleBasisLabel}`,
+    })
+    upsert({
+      id: 'val.cagr5y_range',
+      label: `Implied 5Y Total Return Range`,
+      wert: null,
+      text: `${baseRound}% to ${bullRound}% per year ${spanne5j.multipleRangeText}`,
+      einheit: 'text',
+      stichtag: blatt.exportDatum,
+      quelle: `${spanne5j.growthQuelle} & ${spanne5j.multipleBasisLabel}`,
     })
   }
   return blatt
