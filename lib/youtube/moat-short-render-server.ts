@@ -28,7 +28,7 @@ function freierPort(): Promise<number> {
 const DATEINAME = /^[A-Z0-9]{1,16}(-LF)?-\d{12,14}\.mp4$/
 const RENDER_TIMEOUT_MS = 8 * 60 * 1000
 /** 15 Minuten 1080p brauchen lokal deutlich länger als ein Short. */
-const LONGFORM_TIMEOUT_MS = 90 * 60 * 1000
+const LONGFORM_TIMEOUT_MS = 150 * 60 * 1000
 
 export type MoatShortRenderStand =
   | { ok: true; status: 'laeuft'; dateiname: string; sekunden: number }

@@ -47,7 +47,7 @@ import {
   ladeLongformVideoAufYoutubeHoch,
   pruefeDepotPositionCli,
 } from '@/lib/youtube/longform-v2/youtube-cli-upload'
-import { ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
+import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { erzeugeNaechstesBett, aktuellerMusikModus, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
 import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
@@ -249,84 +249,110 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
   forceUpload: boolean
 }) {
   const aid = auftrag?.id ?? null
-  await schrittUpdate(aid, `Hole frische Live-Daten für ${params.ticker}…`, 8)
-  const frisch = await holeFrischeUnternehmensdaten({ ticker: params.ticker, isin: params.isin })
+  let projektId: string
+  let z: LongformProjektZustand
+  let datenStand: string
 
-  await schrittUpdate(aid, `Erstelle Studio-Projekt & frische Moat-Bewertung (${frisch.firmenname})…`, 18, {
-    firmenname: frisch.firmenname,
-    isin: frisch.isin,
-  })
-  const projekt = await erstelleProjekt(frisch.exportEingabe, params.thema, { moatNeu: true })
-  let z = projekt.zustand
-  if (z.investiert == null) {
-    const depotFlag = await pruefeDepotPositionCli(frisch.ticker, frisch.firmenname)
-    if (depotFlag != null) z = { ...z, investiert: depotFlag }
-  }
-
-  const dq = pruefeDatenQualitaetFaktenblatt(z.faktenblatt)
-  const contentKritisch: string[] = dq.checks.filter((c) => c.severity === 'error').map((c) => `${c.label}: ${c.detail}`)
-  const contentWarnungen: string[] = dq.checks.filter((c) => c.severity === 'warn').map((c) => `${c.label}: ${c.detail}`)
-  if (contentKritisch.length > 0) {
-    throw new Error(`Datenqualitäts-Gate blockiert ${frisch.ticker}: ${contentKritisch.join('; ')}`)
-  }
-
-  await schrittUpdate(aid, 'Generiere Leitfrage & alle 7 Kapitel-Skripte…', 28, { projekt_id: projekt.id })
-  const verlauf = await ladeVerlauf(projekt.id)
-  const frueher = verlauf.flatMap((v) => v.kernphrasen)
-  const dokumente = await ladeDokumente(z)
-  const hook = await erzeugeLeitfrage({
-    zustand: z,
-    fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
-    dokumente,
-  })
-  z = {
-    ...z,
-    hooks: [hook],
-    gewaehlterHook: 0,
-    skript: { leitfrage: hook.leitfrage, hookTyp: hook.typ, abschnitte: [], kernphrasen: [] },
-  }
-  await speichereProjekt(projekt.id, z)
-
-  for (let i = 0; i < LONGFORM_AKTIVE_ABSCHNITTE.length; i++) {
-    const abschnittId = LONGFORM_AKTIVE_ABSCHNITTE[i]!
-    const fortschritt = 30 + Math.round(((i + 1) / LONGFORM_AKTIVE_ABSCHNITTE.length) * 20)
-    await schrittUpdate(aid, `Schreibe Kapitel ${i + 1}/${LONGFORM_AKTIVE_ABSCHNITTE.length} (${abschnittId})…`, fortschritt)
-    z = await ergaenzeKapitelAusExport(projekt.id, z)
-    z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
-    const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
-    const stueck = teil.abschnitte[0]
-    if (!stueck?.saetze.length) throw new Error(`Kapitel ${abschnittId} wurde leer generiert.`)
-    const bisher = (z.skript?.abschnitte ?? []).filter((a) => a.id !== abschnittId)
-    const abschnitte = LONGFORM_ABSCHNITTE.flatMap((k) => {
-      if (k === abschnittId) return [stueck]
-      const alt = bisher.find((a) => a.id === k)
-      return alt ? [alt] : []
-    })
-    if (abschnittId === 'fazit') {
-      setzeFazit(abschnitte, z.faktenblatt)
-      haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
-    }
-    const skript: LongformSkript = pruefeSkript(
-      {
-        leitfrage: z.skript?.leitfrage ?? hook.leitfrage,
-        hookTyp: z.skript?.hookTyp ?? hook.typ,
-        abschnitte,
-        kernphrasen: [...new Set([...(z.skript?.kernphrasen ?? []), ...teil.kernphrasen])],
-      },
-      { faktenblatt: z.faktenblatt, frueher },
+  const altProjekt = auftrag?.projektId ? await ladeProjekt(auftrag.projektId).catch(() => null) : null
+  const hatAlleKapitel =
+    altProjekt != null &&
+    LONGFORM_AKTIVE_ABSCHNITTE.every((k) =>
+      altProjekt.zustand.skript?.abschnitte.some((a) => a.id === k && a.saetze.length > 0),
     )
-    z = { ...z, skript }
+
+  let contentKritisch: string[]
+  let contentWarnungen: string[]
+
+  if (hatAlleKapitel && altProjekt) {
+    projektId = altProjekt.id
+    z = altProjekt.zustand
+    datenStand = z.faktenblatt.exportDatum || new Date().toISOString()
+    await schrittUpdate(aid, `Verwende gespeichertes Longform-Projekt & Stimmen-Cache (${z.faktenblatt.firmenname})…`, 52)
+    const dq = pruefeDatenQualitaetFaktenblatt(z.faktenblatt)
+    contentKritisch = dq.checks.filter((c) => c.severity === 'error').map((c) => `${c.label}: ${c.detail}`)
+    contentWarnungen = dq.checks.filter((c) => c.severity === 'warn').map((c) => `${c.label}: ${c.detail}`)
+  } else {
+    await schrittUpdate(aid, `Hole frische Live-Daten für ${params.ticker}…`, 8)
+    const frisch = await holeFrischeUnternehmensdaten({ ticker: params.ticker, isin: params.isin })
+    datenStand = frisch.geholtAm
+
+    await schrittUpdate(aid, `Erstelle Studio-Projekt & frische Moat-Bewertung (${frisch.firmenname})…`, 18, {
+      firmenname: frisch.firmenname,
+      isin: frisch.isin,
+    })
+    const projekt = await erstelleProjekt(frisch.exportEingabe, params.thema, { moatNeu: true })
+    projektId = projekt.id
+    z = projekt.zustand
+    if (z.investiert == null) {
+      const depotFlag = await pruefeDepotPositionCli(frisch.ticker, frisch.firmenname)
+      if (depotFlag != null) z = { ...z, investiert: depotFlag }
+    }
+
+    const dq = pruefeDatenQualitaetFaktenblatt(z.faktenblatt)
+    contentKritisch = dq.checks.filter((c) => c.severity === 'error').map((c) => `${c.label}: ${c.detail}`)
+    contentWarnungen = dq.checks.filter((c) => c.severity === 'warn').map((c) => `${c.label}: ${c.detail}`)
+    if (contentKritisch.length > 0) {
+      throw new Error(`Datenqualitäts-Gate blockiert ${frisch.ticker}: ${contentKritisch.join('; ')}`)
+    }
+
+    await schrittUpdate(aid, 'Generiere Leitfrage & alle 7 Kapitel-Skripte…', 28, { projekt_id: projekt.id })
+    const verlauf = await ladeVerlauf(projekt.id)
+    const frueher = verlauf.flatMap((v) => v.kernphrasen)
+    const dokumente = await ladeDokumente(z)
+    const hook = await erzeugeLeitfrage({
+      zustand: z,
+      fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
+      dokumente,
+    })
+    z = {
+      ...z,
+      hooks: [hook],
+      gewaehlterHook: 0,
+      skript: { leitfrage: hook.leitfrage, hookTyp: hook.typ, abschnitte: [], kernphrasen: [] },
+    }
+    await speichereProjekt(projekt.id, z)
+
+    for (let i = 0; i < LONGFORM_AKTIVE_ABSCHNITTE.length; i++) {
+      const abschnittId = LONGFORM_AKTIVE_ABSCHNITTE[i]!
+      const fortschritt = 30 + Math.round(((i + 1) / LONGFORM_AKTIVE_ABSCHNITTE.length) * 20)
+      await schrittUpdate(aid, `Schreibe Kapitel ${i + 1}/${LONGFORM_AKTIVE_ABSCHNITTE.length} (${abschnittId})…`, fortschritt)
+      z = await ergaenzeKapitelAusExport(projekt.id, z)
+      z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+      const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
+      const stueck = teil.abschnitte[0]
+      if (!stueck?.saetze.length) throw new Error(`Kapitel ${abschnittId} wurde leer generiert.`)
+      const bisher = (z.skript?.abschnitte ?? []).filter((a) => a.id !== abschnittId)
+      const abschnitte = LONGFORM_ABSCHNITTE.flatMap((k) => {
+        if (k === abschnittId) return [stueck]
+        const alt = bisher.find((a) => a.id === k)
+        return alt ? [alt] : []
+      })
+      if (abschnittId === 'fazit') {
+        setzeFazit(abschnitte, z.faktenblatt)
+        haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+      }
+      const skript: LongformSkript = pruefeSkript(
+        {
+          leitfrage: z.skript?.leitfrage ?? hook.leitfrage,
+          hookTyp: z.skript?.hookTyp ?? hook.typ,
+          abschnitte,
+          kernphrasen: [...new Set([...(z.skript?.kernphrasen ?? []), ...teil.kernphrasen])],
+        },
+        { faktenblatt: z.faktenblatt, frueher },
+      )
+      z = { ...z, skript }
+    }
+    if (z.skript) haengeLikeAnMoat(z.skript.abschnitte)
+    await speichereProjekt(projektId, z)
   }
-  if (z.skript) haengeLikeAnMoat(z.skript.abschnitte)
-  await speichereProjekt(projekt.id, z)
 
   await schrittUpdate(aid, 'Erzeuge ElevenLabs-Stimme für alle Sätze…', 56)
-  z = await bereiteStimmenFuerLongform(projekt.id, z)
-  await speichereProjekt(projekt.id, z)
+  z = await bereiteStimmenFuerLongform(projektId, z)
+  await speichereProjekt(projektId, z)
 
   await schrittUpdate(aid, 'Erzeuge ElevenLabs-Kapitelmusik…', 66)
-  z = await bereiteMusikFuerLongform(projekt.id, z)
-  await speichereProjekt(projekt.id, z)
+  z = await bereiteMusikFuerLongform(projektId, z)
+  await speichereProjekt(projektId, z)
 
   const katalog = await ladeMusikKatalog()
   const mitSigniertenUrls = await mitUrls(z)
@@ -347,8 +373,8 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
     mp4Pfad: rendered.ziel,
     typ: 'longform',
     zeitpunkte,
-    ticker: frisch.ticker,
-    firmenname: frisch.firmenname,
+    ticker: z.faktenblatt.ticker || params.ticker,
+    firmenname: z.faktenblatt.firmenname,
   })
 
   const contentQa: AgentContentQaBericht = {
@@ -360,7 +386,7 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
     content: contentQa,
     audio: audioQa,
     vision: visionQa,
-    datenStand: frisch.geholtAm,
+    datenStand,
   })
 
   if (!qa.uploadErlaubt && !params.forceUpload) {

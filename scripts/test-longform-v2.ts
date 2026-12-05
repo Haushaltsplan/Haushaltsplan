@@ -2449,4 +2449,88 @@ Mittwoch (09.12.) | Longform | SPGI | Aktienanalyse
   assert.ok(kf[0]!.frame < kf[1]!.frame && kf[1]!.frame < kf[2]!.frame)
 })
 
+test('SPGI Longform QA-Fixes: Bewertungs-Ausreißer, aktiver Block-Satz & Longform-Audio-Lücken', () => {
+  // 1) Führender Extrem-Ausreißer bei EV/EBITDA (87x vs ~20x) wird entfernt
+  const bereinigt = bereinigeBewertungsReihen([
+    {
+      id: 'ev_ebitda',
+      label: 'EV/EBITDA',
+      einheit: 'x',
+      linien: [
+        {
+          id: 'ev_ebitda',
+          label: 'EV/EBITDA',
+          punkte: [
+            { jahr: 2014, wert: 87.2, schaetzung: false },
+            { jahr: 2015, wert: 18.4, schaetzung: false },
+            { jahr: 2016, wert: 19.1, schaetzung: false },
+            { jahr: 2017, wert: 20.5, schaetzung: false },
+            { jahr: 2018, wert: 21.2, schaetzung: false },
+            { jahr: 2026, wert: 22.0, schaetzung: true },
+          ],
+        },
+      ],
+    },
+  ])
+  const pts = bereinigt[0]!.linien[0]!.punkte
+  assert.equal(pts.some((p) => p.jahr === 2014), false)
+  assert.equal(pts[0]!.jahr, 2015)
+
+  // 2) waehleLongformQaZeitpunkte nimmt bei Multi-Satz-Blöcken exakt den Satz am Prüf-Frame
+  const multiProps = {
+    ...AKTIEN_ANALYSE_DEFAULT_PROPS,
+    saetze: [
+      {
+        id: 's-1',
+        abschnittId: 'inhaber' as const,
+        text: 'First sentence about share count.',
+        visual: { szene: 'zahl_reihe' as const, fokus: 'aktien' },
+        faktIds: [],
+        audioUrl: null,
+        dauerMs: 3000,
+        woerter: [],
+        bildUrl: null,
+        bildArt: null,
+        bildCredit: null,
+      },
+      {
+        id: 's-2',
+        abschnittId: 'inhaber' as const,
+        text: 'Second sentence about debt and cash.',
+        visual: { szene: 'zahl_reihe' as const, fokus: 'schulden' },
+        faktIds: [],
+        audioUrl: null,
+        dauerMs: 5000,
+        woerter: [],
+        bildUrl: null,
+        bildArt: null,
+        bildCredit: null,
+      },
+    ],
+  }
+  const lfFrames = waehleLongformQaZeitpunkte(multiProps, 10)
+  assert.equal(lfFrames.length, 1)
+  assert.equal(lfFrames[0]!.erwarteterText, 'Second sentence about debt and cash.')
+
+  // 3) Longform Audio-Bewertung toleriert 2.55s Kapitel-Bumper-Lücke, blockiert >4.2s
+  const lfProbe = JSON.stringify({ format: { duration: '900' }, streams: [{ codec_type: 'video' }, { codec_type: 'audio' }] })
+  const lfBumperFf = `
+[Parsed_volumedetect_0 @ 0x1] mean_volume: -30.5 dB
+[Parsed_volumedetect_0 @ 0x1] max_volume: -7.1 dB
+[silencedetect @ 0x2] silence_start: 250.7
+[silencedetect @ 0x2] silence_end: 253.25 | silence_duration: 2.55
+`
+  const lfOk = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBumperFf), 'longform')
+  assert.equal(lfOk.ok, true)
+
+  const lfBrokenFf = `
+[Parsed_volumedetect_0 @ 0x1] mean_volume: -30.5 dB
+[Parsed_volumedetect_0 @ 0x1] max_volume: -7.1 dB
+[silencedetect @ 0x2] silence_start: 250.0
+[silencedetect @ 0x2] silence_end: 255.0 | silence_duration: 5.0
+`
+  const lfFail = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBrokenFf), 'longform')
+  assert.equal(lfFail.ok, false)
+})
+
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

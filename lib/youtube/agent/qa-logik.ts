@@ -41,10 +41,23 @@ export function waehleLongformQaZeitpunkte(props: AktienAnalyseProps, maxFrames 
     const b = bloecke[idx]!
     // 55 % innerhalb des Blocks trifft stabile Animationen statt Fade-In auf Frame 0
     const frame = Math.max(1, Math.min(tl.durationInFrames - 2, Math.round(b.from + b.dauer * 0.55)))
-    const textTeile = b.saetze
+    // Exakt den Satz wählen, der an diesem Frame gesprochen wird (verhindert Fehl-Vergleiche bei Multi-Chart-Blöcken)
+    let aktivIdx =
+      b.saetze.find((sIdx) => {
+        const tz = tl.saetze[sIdx]
+        return tz != null && frame >= tz.from && frame < tz.from + tz.dauer
+      }) ?? null
+    if (aktivIdx == null) {
+      for (const sIdx of b.saetze) {
+        const tz = tl.saetze[sIdx]
+        if (tz != null && tz.from <= frame) aktivIdx = sIdx
+      }
+    }
+    const textTeile = [aktivIdx, ...b.saetze.filter((x) => x !== aktivIdx).slice(0, 1)]
+      .filter((x): x is number => x != null)
+      .slice(0, aktivIdx != null ? 1 : 2)
       .map((sIdx) => props.saetze[sIdx]?.text?.trim() ?? '')
       .filter(Boolean)
-      .slice(0, 2)
     return {
       id: `lf-${pos + 1}`,
       label: `${b.abschnittId} · ${b.familie}`,
@@ -273,15 +286,18 @@ export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentVideoT
     warnungen.push(`Mögliches Audio-Clipping erkannt (max_volume: ${messung.maxVolumeDb.toFixed(1)} dB).`)
   }
 
-  const langeLuecken = messung.stilleLuecken.filter((l) => l.dauerSek > 1.8)
-  const sehrLangeLuecken = messung.stilleLuecken.filter((l) => l.dauerSek > 3.5)
-  if (sehrLangeLuecken.length > 0 || langeLuecken.length > 2) {
+  const langeSchwelle = typ === 'longform' ? 2.8 : 1.8
+  const sehrLangeSchwelle = typ === 'longform' ? 4.2 : 3.5
+  const maxLangeLuecken = typ === 'longform' ? 3 : 2
+  const langeLuecken = messung.stilleLuecken.filter((l) => l.dauerSek > langeSchwelle)
+  const sehrLangeLuecken = messung.stilleLuecken.filter((l) => l.dauerSek > sehrLangeSchwelle)
+  if (sehrLangeLuecken.length > 0 || langeLuecken.length > maxLangeLuecken) {
     kritischeFehler.push(
       `Zu lange Stille-Lücken im Audio: ${langeLuecken.map((l) => `${l.startSek}s–${l.endSek}s (${l.dauerSek}s)`).join(', ')}.`,
     )
   } else if (langeLuecken.length > 0) {
     warnungen.push(
-      `Kurze Stille-Lücke > 1.8s: ${langeLuecken.map((l) => `${l.startSek}s (${l.dauerSek}s)`).join(', ')}.`,
+      `Kurze Stille-Lücke > ${langeSchwelle}s: ${langeLuecken.map((l) => `${l.startSek}s (${l.dauerSek}s)`).join(', ')}.`,
     )
   }
 

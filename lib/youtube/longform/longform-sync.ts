@@ -1887,13 +1887,15 @@ export function bereinigeBewertungsReihen<
 
   const arbeitsKopie = [...reihen]
 
-  // 1) Führenden Ausreißer bei fcf_rendite entfernen (z. B. 2013 ~58 % vs. 2014–2025 ~1.8–5.5 %)
+  // 1) Führende Extrem-Ausreißer bei Bewertungs-Reihen entfernen (z. B. 2013 ~58% FCF-Yield oder 2014 ~87x EV/EBITDA)
   for (const idx of valIndices) {
     const r = arbeitsKopie[idx]!
-    if (r.id !== 'fcf_rendite' || !r.linien[0]) continue
+    if (!r.linien[0]) continue
     let ist = [...r.linien[0].punkte]
       .filter((p) => !p.schaetzung && Number.isFinite(p.wert))
       .sort((a, b) => a.jahr - b.jahr)
+    const minOutlier = r.id === 'fcf_rendite' ? 20 : 45
+    const multOutlier = r.id === 'fcf_rendite' ? 4 : 2.8
     const dropJahre = new Set<number>()
     while (ist.length >= 5) {
       const restPos = ist
@@ -1902,7 +1904,7 @@ export function bereinigeBewertungsReihen<
         .filter((v) => v > 0)
         .sort((a, b) => a - b)
       const med = restPos.length ? restPos[Math.floor(restPos.length / 2)]! : 0
-      if (med > 0 && ist[0]!.wert > Math.max(20, med * 4)) {
+      if (med > 0 && ist[0]!.wert > Math.max(minOutlier, med * multOutlier)) {
         dropJahre.add(ist[0]!.jahr)
         ist = ist.slice(1)
       } else {
