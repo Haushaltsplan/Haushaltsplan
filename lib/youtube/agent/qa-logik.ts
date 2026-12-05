@@ -187,6 +187,19 @@ export function berechnePcmLautstaerkeAusWav(wavBuf: Buffer): {
   return { meanVolumeDb, maxVolumeDb }
 }
 
+/** Standard-Musikpegel (in % des Studio-Sliders) für autonom produzierte Shorts. */
+export const SHORT_AGENT_MUSIK_PEGEL_STANDARD = 15
+
+/** Berechnet lineares `musicGain` aus Track-Gain und gewünschtem Slider-Pegel (0..100). */
+export function berechneShortAgentMusikGain(
+  trackGain: number | null | undefined,
+  pegelProzent = SHORT_AGENT_MUSIK_PEGEL_STANDARD,
+): number {
+  const basis = trackGain != null && Number.isFinite(trackGain) ? Math.max(0, trackGain) : 1
+  const prozent = Number.isFinite(pegelProzent) ? Math.min(100, Math.max(0, pegelProzent)) : SHORT_AGENT_MUSIK_PEGEL_STANDARD
+  return Number((basis * (prozent / 100)).toFixed(4))
+}
+
 export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentVideoTyp): AgentAudioQaBericht {
   const kritischeFehler: string[] = []
   const warnungen: string[] = []

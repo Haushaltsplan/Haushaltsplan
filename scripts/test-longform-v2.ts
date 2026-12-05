@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import {
   berechnePcmLautstaerkeAusWav,
+  berechneShortAgentMusikGain,
   bewerteAudioMessung,
   fasseQaBerichtZusammen,
   parseFfmpegAudioAusgabe,
@@ -2011,6 +2012,12 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
   const pegel = berechnePcmLautstaerkeAusWav(wavHeader)
   assert.ok(pegel.meanVolumeDb != null && pegel.meanVolumeDb > -7 && pegel.meanVolumeDb < -5.5)
   assert.ok(pegel.maxVolumeDb != null && pegel.maxVolumeDb > -6.5 && pegel.maxVolumeDb < -5.8)
+
+  // 6) Agent-Short-Musikpegel Standard 15% + Clamping
+  assert.equal(berechneShortAgentMusikGain(1), 0.15)
+  assert.equal(berechneShortAgentMusikGain(0.8, 25), 0.2)
+  assert.equal(berechneShortAgentMusikGain(1, 250), 1)
+  assert.equal(berechneShortAgentMusikGain(1, -10), 0)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

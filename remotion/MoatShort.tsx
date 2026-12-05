@@ -140,7 +140,17 @@ export const MoatShort: React.FC<MoatShortProps> = (roh) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: bg, color: TEXT, fontFamily: DISPLAY }}>
-      {props.backgroundImageUrl ? <HintergrundBild src={props.backgroundImageUrl} dauer={durationInFrames} /> : null}
+      {props.backgroundImageUrl ? (
+        <HintergrundBild src={props.backgroundImageUrl} dauer={durationInFrames} />
+      ) : (
+        <StandardWallpaper
+          logoUrl={props.logoUrl}
+          firmenname={props.firmenname}
+          ticker={props.ticker}
+          verdict={props.verdict}
+          dauer={durationInFrames}
+        />
+      )}
       <AbsoluteFill style={{ zIndex: 1, backgroundColor: 'transparent' }}>
         <Sequence
           from={hook.from}
@@ -397,6 +407,175 @@ function HintergrundBild({ src, dauer }: { src: string; dauer: number }) {
             bottom: 0,
             height: '28%',
             background: 'linear-gradient(to bottom, rgba(11,11,11,0) 0%, rgba(11,11,11,0.55) 55%, #0B0B0B 100%)',
+          }}
+        />
+      </div>
+    </AbsoluteFill>
+  )
+}
+
+/** Automatisches Dark-Brand-Wallpaper im unteren Drittel, falls kein eigenes Bild hochgeladen wurde. */
+function StandardWallpaper({
+  logoUrl,
+  firmenname,
+  ticker,
+  verdict,
+  dauer,
+}: {
+  logoUrl: string | null
+  firmenname: string
+  ticker: string
+  verdict: MoatShortVerdict
+  dauer: number
+}) {
+  const frame = useCurrentFrame()
+  const zoom = interpolate(frame, [0, Math.max(1, dauer - 1)], [1, 1.06], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
+  const driftX = interpolate(frame, [0, Math.max(1, dauer - 1)], [-12, 16], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
+  const akzent = verdict === 'none' ? 'rgba(239,106,90,0.22)' : verdict === 'wide' ? 'rgba(111,211,154,0.20)' : 'rgba(120,165,255,0.22)'
+  const prisma2 = verdict === 'none' ? 'rgba(165,70,120,0.18)' : 'rgba(155,105,255,0.18)'
+  const zone = Math.round(MOAT_SHORT_HEIGHT * 0.38)
+  const nameSauber = firmenname.replace(/\s+(Corporation|Corp\.?|Incorporated|Inc\.?|Limited|Ltd\.?|PLC|NV|SE|AG)\.?$/i, '').trim() || ticker
+  const cleanTicker = ticker.replace(/[^A-Za-z0-9.\-]/g, '').toUpperCase()
+
+  return (
+    <AbsoluteFill style={{ zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: zone,
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            inset: -24,
+            transform: `scale(${zoom}) translateX(${driftX}px)`,
+            transformOrigin: '30% 75%',
+          }}
+        >
+          {/* Dunkle Prisma-Facetten links/unten */}
+          <svg
+            width="100%"
+            height="100%"
+            viewBox="0 0 1080 760"
+            preserveAspectRatio="none"
+            style={{ position: 'absolute', inset: 0 }}
+          >
+            <defs>
+              <radialGradient id="wp-glow-1" cx="22%" cy="68%" r="58%">
+                <stop offset="0%" stopColor={akzent} />
+                <stop offset="48%" stopColor={prisma2} />
+                <stop offset="100%" stopColor="rgba(11,11,11,0)" />
+              </radialGradient>
+              <linearGradient id="wp-beam-1" x1="15%" y1="65%" x2="88%" y2="22%">
+                <stop offset="0%" stopColor="rgba(195,220,255,0.18)" />
+                <stop offset="45%" stopColor="rgba(150,115,245,0.08)" />
+                <stop offset="100%" stopColor="rgba(11,11,11,0)" />
+              </linearGradient>
+              <linearGradient id="wp-beam-2" x1="18%" y1="70%" x2="78%" y2="92%">
+                <stop offset="0%" stopColor="rgba(120,210,225,0.14)" />
+                <stop offset="55%" stopColor="rgba(120,110,210,0.05)" />
+                <stop offset="100%" stopColor="rgba(11,11,11,0)" />
+              </linearGradient>
+            </defs>
+            <rect width="1080" height="760" fill="url(#wp-glow-1)" />
+            <polygon points="220,510 1080,120 1080,410" fill="url(#wp-beam-1)" />
+            <polygon points="220,510 1020,760 660,760" fill="url(#wp-beam-2)" />
+            <polygon points="0,330 225,510 0,720" fill="rgba(255,255,255,0.03)" />
+            <polygon points="90,760 225,510 410,760" fill="rgba(255,255,255,0.02)" />
+          </svg>
+
+          {/* Dezentes Firmen-Wasserzeichen rechts unten */}
+          <div
+            style={{
+              position: 'absolute',
+              right: 88,
+              bottom: 135,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 12,
+              opacity: 0.26,
+            }}
+          >
+            {logoUrl ? (
+              <div
+                style={{
+                  position: 'relative',
+                  width: 148,
+                  height: 148,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 34,
+                  overflow: 'hidden',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'rgba(255,255,255,0.02)',
+                }}
+              >
+                <Img
+                  src={logoSrc(logoUrl)}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    filter: 'grayscale(1) brightness(0.85) contrast(1.25)',
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    background: 'radial-gradient(circle, rgba(11,11,11,0) 38%, rgba(11,11,11,0.72) 100%)',
+                  }}
+                />
+              </div>
+            ) : null}
+            <div
+              style={{
+                fontFamily: SANS,
+                fontSize: 28,
+                fontWeight: 700,
+                letterSpacing: 3.5,
+                textTransform: 'uppercase',
+                color: 'rgba(243,241,236,0.72)',
+                textAlign: 'center',
+              }}
+            >
+              {cleanTicker ? `$${cleanTicker}` : nameSauber}
+            </div>
+          </div>
+        </div>
+
+        {/* Obsidian-Weichzeichner oben & unten für maximalen Caption-Kontrast */}
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 0,
+            height: '44%',
+            background: 'linear-gradient(to bottom, #0B0B0B 0%, rgba(11,11,11,0.75) 45%, rgba(11,11,11,0) 100%)',
+          }}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: '30%',
+            background: 'linear-gradient(to bottom, rgba(11,11,11,0) 0%, rgba(11,11,11,0.58) 55%, #0B0B0B 100%)',
           }}
         />
       </div>
@@ -734,8 +913,8 @@ function LiveScore({
   const ruhe = plan.finalScore >= 8 ? VERDICT_FARBE.wide : TEXT
   const zahl = interpolateColors(stand.rot, [0, 1], [ruhe, VERDICT_FARBE.none])
   const name = ticker.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'LIVE'
-  /** Unter zweizeiligen Captions, oberhalb der YouTube-UI. */
-  const top = Math.min(Math.max(captionOben + 250, 1320), MOAT_SHORT_HEIGHT - SAFE_BOTTOM - 88)
+  /** Unter zwei- bis dreizeiligen Captions, sauber oberhalb der YouTube-UI. */
+  const top = Math.min(Math.max(captionOben + 292, 1340), MOAT_SHORT_HEIGHT - SAFE_BOTTOM - 64)
   return (
     <div
       style={{

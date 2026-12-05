@@ -21,7 +21,9 @@ import { runWithPrimaeremOwner } from '@/lib/request-owner'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
 import { pruefeVideoAudio } from '@/lib/youtube/agent/audio-qa-server'
 import {
+  berechneShortAgentMusikGain,
   fasseQaBerichtZusammen,
+  SHORT_AGENT_MUSIK_PEGEL_STANDARD,
   waehleLongformQaZeitpunkte,
   waehleShortQaZeitpunkte,
 } from '@/lib/youtube/agent/qa-logik'
@@ -438,12 +440,13 @@ async function verarbeiteShort(auftrag: AgentAuftrag | null, params: {
   try {
     const musicSrc = trackZumUrteil(ergebnis.props.verdict, MOAT_SHORT_KATALOG_PFADE)
     const track = musicSrc ? musikTrack(musicSrc) : null
+    const shortPegel = Number(process.env.SHORT_MUSIK_PEGEL ?? SHORT_AGENT_MUSIK_PEGEL_STANDARD)
     shortProps = {
       ...ergebnis.props,
       voiceSrc: audioServer.url,
       voiceAlignment: stimme.woerter,
       musicSrc,
-      musicGain: (track?.gain ?? 1) * 0.5,
+      musicGain: berechneShortAgentMusikGain(track?.gain, Number.isFinite(shortPegel) ? shortPegel : SHORT_AGENT_MUSIK_PEGEL_STANDARD),
       musicTrim: Math.round((track?.startSekunden ?? 0) * MOAT_SHORT_FPS),
       sfx: true,
     }
