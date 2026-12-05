@@ -377,186 +377,348 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   )
 }
 
+function RadarChart4Axis({
+  pfeiler,
+  activeId,
+  progress,
+  akzent,
+  size = 440,
+}: {
+  pfeiler: { id: string; label: string; score: number }[]
+  activeId: string | null
+  progress: number
+  akzent: string
+  size?: number
+}) {
+  const cx = size / 2
+  const cy = size / 2
+  const r = size * 0.34
+  const ordered = pfeiler.slice(0, 4)
+  const angles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]
+  const pt = (idx: number, scoreRatio: number) => {
+    const a = angles[idx % 4]!
+    return { x: cx + Math.cos(a) * r * scoreRatio, y: cy + Math.sin(a) * r * scoreRatio }
+  }
+
+  const polyPoints = ordered
+    .map((p, idx) => {
+      const pos = pt(idx, (Math.max(0, Math.min(10, p.score)) / 10) * progress)
+      return `${pos.x.toFixed(1)},${pos.y.toFixed(1)}`
+    })
+    .join(' ')
+
+  const gridLevels = [0.25, 0.5, 0.75, 1]
+  return (
+    <div style={{ position: 'relative', width: size + 160, height: size + 90, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ overflow: 'visible' }}>
+        {gridLevels.map((lvl) => {
+          const ring = ordered.map((_, idx) => {
+            const q = pt(idx, lvl)
+            return `${q.x.toFixed(1)},${q.y.toFixed(1)}`
+          })
+          return (
+            <polygon
+              key={lvl}
+              points={ring.join(' ')}
+              fill="none"
+              stroke={lvl === 1 ? 'rgba(243,241,236,0.2)' : 'rgba(243,241,236,0.08)'}
+              strokeWidth={lvl === 1 ? 1.5 : 1}
+              strokeDasharray={lvl < 1 ? '4 4' : undefined}
+            />
+          )
+        })}
+
+        {ordered.map((p, idx) => {
+          const end = pt(idx, 1)
+          const an = !activeId || p.id === activeId
+          const farbe = farbeFuerScore(p.score, akzent)
+          return (
+            <line
+              key={p.id}
+              x1={cx}
+              y1={cy}
+              x2={end.x}
+              y2={end.y}
+              stroke={activeId && an ? farbe : 'rgba(243,241,236,0.16)'}
+              strokeWidth={activeId && an ? 2.5 : 1}
+              opacity={an ? 1 : 0.35}
+            />
+          )
+        })}
+
+        {ordered.length >= 3 ? (
+          <polygon
+            points={polyPoints}
+            fill={mitAlpha(akzent, 0.22)}
+            stroke={akzent}
+            strokeWidth={3}
+            strokeLinejoin="round"
+          />
+        ) : null}
+
+        {ordered.map((p, idx) => {
+          const pos = pt(idx, (Math.max(0, Math.min(10, p.score)) / 10) * progress)
+          const an = !activeId || p.id === activeId
+          const farbe = farbeFuerScore(p.score, akzent)
+          return (
+            <g key={`dot-${p.id}`} opacity={an ? 1 : 0.32}>
+              {activeId && an ? <circle cx={pos.x} cy={pos.y} r={14} fill={mitAlpha(farbe, 0.24)} /> : null}
+              <circle cx={pos.x} cy={pos.y} r={activeId && an ? 8 : 6} fill={farbe} stroke="#0C0C0E" strokeWidth={2} />
+            </g>
+          )
+        })}
+      </svg>
+
+      {/* Achsen-Labels außen herum ohne Clipping */}
+      {ordered.map((p, idx) => {
+        const an = !activeId || p.id === activeId
+        const farbe = farbeFuerScore(p.score, akzent)
+        const posStyle: React.CSSProperties =
+          idx === 0
+            ? { top: 0, left: '50%', transform: 'translateX(-50%)', textAlign: 'center' }
+            : idx === 1
+              ? { right: 0, top: '50%', transform: 'translateY(-50%)', textAlign: 'left' }
+              : idx === 2
+                ? { bottom: 0, left: '50%', transform: 'translateX(-50%)', textAlign: 'center' }
+                : { left: 0, top: '50%', transform: 'translateY(-50%)', textAlign: 'right' }
+        return (
+          <div
+            key={`lbl-${p.id}`}
+            style={{
+              position: 'absolute',
+              ...posStyle,
+              maxWidth: 180,
+              opacity: an ? 1 : 0.32,
+              transition: 'opacity 0.25s',
+            }}
+          >
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: activeId && an ? farbe : LONG_MUTED }}>
+              {p.label.toUpperCase()}
+            </div>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: activeId && an ? 28 : 22, color: LONG_TEXT, marginTop: 2 }}>
+              {p.score}/10
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const frame = useCurrentFrame()
+  const { fps } = useVideoConfig()
   const m = sp.p.moat
   if (!m) return null
   const akzent = sp.p.varianten.akzent
-  const fokus = sp.p.saetze[aktiverSatz(sp, frame + lauf.from)]!.visual.fokus ?? null
+  const idxSatz = aktiverSatz(sp, frame + lauf.from)
+  const fokus = sp.p.saetze[idxSatz]!.visual.fokus ?? null
   const nur = fokus != null ? m.pfeiler.find((x) => x.id === fokus) : null
+  const radarProg = feder(frame, fps, 2)
+  const minScore = Math.min(...m.pfeiler.map((x) => x.score))
+
   if (nur) {
     const farbe = farbeFuerScore(nur.score, akzent)
-    const f = ein(frame, 8, 18)
+    const f = ein(frame, 6, 18)
     const punkte = stichpunkte(nur.begruendung, nur.risiko)
-    const idx = aktiverSatz(sp, frame + lauf.from)
-    const zSatz = sp.t.saetze[idx]
+    const zSatz = sp.t.saetze[idxSatz]
     const relSatz = zSatz ? Math.max(0, frame - (zSatz.from - sp.block.from)) : frame
     const satzDauer = Math.max(45, zSatz?.dauer ?? 120)
     const aktivPunkt = punkte.length > 1 ? Math.min(punkte.length - 1, Math.floor((relSatz / satzDauer) * punkte.length)) : 0
     return (
-      <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 80 }}>
-          <div style={{ flex: '0 0 820px' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 4, color: LONG_MUTED, opacity: ein(frame, 0, 12) }}>THE MOAT</div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 84, color: LONG_TEXT, marginTop: 12, opacity: ein(frame, 4, 14) }}>{nur.label}</div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginTop: 24 }}>
-              <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 160, color: LONG_TEXT, lineHeight: 0.9 }}>{nur.score}</span>
-              <span style={{ fontFamily: LONG_MONO, fontSize: 36, color: LONG_MUTED }}>/ 10</span>
+      <AbsoluteFill style={{ padding: '92px 96px 68px', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 56 }}>
+          {/* Links: 4-Achsen-Radar mit aktiver Säule */}
+          <div style={{ flex: '0 0 46%', display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: ein(frame, 0, 12) }}>
+            <RadarChart4Axis pfeiler={m.pfeiler} activeId={nur.id} progress={radarProg} akzent={akzent} size={420} />
+          </div>
+
+          {/* Rechts: Detail-Karte für die gerade besprochene Säule */}
+          <div
+            style={{
+              flex: 1,
+              minWidth: 0,
+              background: LONG_PANEL,
+              borderRadius: 28,
+              padding: '38px 42px',
+              border: `2px solid ${mitAlpha(farbe, 0.55)}`,
+              boxShadow: `0 24px 64px ${mitAlpha(farbe, 0.14)}`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: farbe }}>4-PILLAR ECONOMIC MOAT</div>
+              {nur.score === minScore && minScore <= 8 ? (
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, padding: '5px 12px', borderRadius: 999, background: mitAlpha(farbe, 0.16), color: farbe }}>
+                  KEY LIMITATION
+                </span>
+              ) : null}
             </div>
-            <div style={{ marginTop: 32, height: 10, width: 640, borderRadius: 5, background: 'rgba(243,241,236,0.08)' }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 10, lineHeight: 1.05 }}>{nur.label}</div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, marginTop: 18 }}>
+              <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 112, color: farbe, lineHeight: 0.9 }}>{nur.score}</span>
+              <span style={{ fontFamily: LONG_MONO, fontSize: 28, color: LONG_MUTED }}>/ 10</span>
+            </div>
+            <div style={{ marginTop: 22, height: 10, width: '100%', borderRadius: 5, background: 'rgba(243,241,236,0.08)', overflow: 'hidden' }}>
               <div style={{ width: `${nur.score * 10 * f}%`, height: '100%', borderRadius: 5, background: farbe }} />
             </div>
+
+            {punkte.length ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 28 }}>
+                {punkte.map((zeile, pk) => {
+                  const startP = Math.round((pk / Math.max(1, punkte.length)) * satzDauer * 0.62)
+                  const reveal = ein(relSatz, startP, 12)
+                  const isCur = pk === aktivPunkt
+                  return (
+                    <div
+                      key={zeile}
+                      style={{
+                        display: 'flex',
+                        gap: 14,
+                        alignItems: 'flex-start',
+                        opacity: reveal * (punkte.length > 1 && !isCur && relSatz > 20 ? 0.5 : 1),
+                        transform: `translateY(${(1 - reveal) * 12}px)`,
+                      }}
+                    >
+                      <div style={{ width: 8, height: 8, borderRadius: 4, background: farbe, marginTop: 12, flexShrink: 0 }} />
+                      <div style={{ fontFamily: LONG_SANS, fontSize: 25, lineHeight: 1.35, color: LONG_TEXT }}>{zeile}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
           </div>
-          {punkte.length ? (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 28 }}>
-              {punkte.map((zeile, pk) => {
-                const startP = Math.round((pk / Math.max(1, punkte.length)) * satzDauer * 0.65)
-                const reveal = ein(relSatz, startP, 14)
-                const isCur = pk === aktivPunkt
-                return (
-                  <div
-                    key={zeile}
-                    style={{
-                      display: 'flex',
-                      gap: 18,
-                      alignItems: 'flex-start',
-                      opacity: reveal * (punkte.length > 1 && !isCur && relSatz > 25 ? 0.55 : 1),
-                      transform: `translateY(${(1 - reveal) * 14}px)`,
-                      transition: 'opacity 0.25s',
-                    }}
-                  >
-                    <div style={{ width: 10, height: 10, borderRadius: 5, background: farbe, marginTop: 14, flexShrink: 0 }} />
-                    <div style={{ fontFamily: LONG_SERIF, fontSize: 36, lineHeight: 1.25, color: LONG_TEXT }}>{zeile}</div>
-                  </div>
-                )
-              })}
-            </div>
-          ) : null}
         </div>
       </AbsoluteFill>
     )
   }
+
   const hatFokus = fokus != null && m.pfeiler.some((x) => x.id === fokus)
-
-  if (sp.p.varianten.moatLayout === 'balken') {
-    return (
-      <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-        <div style={{ marginBottom: 48 }}>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 72, color: LONG_TEXT, opacity: ein(frame, 0, 16) }}>The moat, pillar by pillar</div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 1, color: LONG_MUTED, marginTop: 10, opacity: ein(frame, 6, 16) }}>
-            {`OVERALL ${m.score} / 10${englischOderLeer(m.urteil) ? ` · ${englischOderLeer(m.urteil)!.toUpperCase()}` : ''}`}
+  const urteilClean = englischOderLeer(m.urteil)?.toUpperCase() || (m.score >= 7 ? 'WIDE MOAT' : m.score >= 5 ? 'NARROW MOAT' : 'WEAK MOAT')
+  return (
+    <AbsoluteFill style={{ padding: '92px 96px 68px', justifyContent: 'center' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 56 }}>
+        {/* Links: 4-Achsen-Radar-Chart + Gesamturteil */}
+        <div style={{ flex: '0 0 46%', display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: ein(frame, 0, 14) }}>
+          <RadarChart4Axis pfeiler={m.pfeiler} activeId={hatFokus ? fokus : null} progress={radarProg} akzent={akzent} size={410} />
+          <div
+            style={{
+              marginTop: 14,
+              padding: '10px 22px',
+              borderRadius: 999,
+              background: mitAlpha(farbeFuerScore(m.score, akzent), 0.16),
+              border: `1.5px solid ${mitAlpha(farbeFuerScore(m.score, akzent), 0.5)}`,
+              fontFamily: LONG_MONO,
+              fontWeight: 700,
+              fontSize: 18,
+              letterSpacing: 2,
+              color: farbeFuerScore(m.score, akzent),
+            }}
+          >
+            {urteilClean} · {m.score} / 10
           </div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 34 }}>
-          {m.pfeiler.map((x, k) => {
-            const f = ein(frame, 14 + k * 9, 22)
-            const dim = hatFokus && x.id !== fokus ? 0.35 : 1
-            return (
-              <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 36, opacity: ein(frame, 10 + k * 9, 12) * dim }}>
-                <div style={{ width: 420, fontFamily: LONG_SANS, fontWeight: 700, fontSize: 34, color: LONG_TEXT }}>{x.label}</div>
-                <div style={{ flex: 1, height: 22, borderRadius: 11, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
-                  <div style={{ width: `${(x.score / 10) * 100 * f}%`, height: '100%', borderRadius: 11, background: farbeFuerScore(x.score, akzent) }} />
-                </div>
-                <div style={{ width: 110, textAlign: 'right', fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 46, color: LONG_TEXT }}>{x.score}</div>
-              </div>
-            )
-          })}
-        </div>
-      </AbsoluteFill>
-    )
-  }
 
-  const spalten = m.pfeiler.length > 4 ? 3 : 2
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, paddingRight: LONG_RAND_X }}>
-      <div style={{ marginBottom: 40 }}>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 72, color: LONG_TEXT, opacity: ein(frame, 0, 16) }}>Where the moat comes from</div>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 24, letterSpacing: 1, color: LONG_MUTED, marginTop: 10, opacity: ein(frame, 6, 16) }}>
-          {`OVERALL ${m.score} / 10${englischOderLeer(m.urteil) ? ` · ${englischOderLeer(m.urteil)!.toUpperCase()}` : ''}`}
+        {/* Rechts: 4 vertikale Score-Säulen + Detail-Zeilen */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: akzent }}>4-PILLAR ECONOMIC MOAT</div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 58, color: LONG_TEXT, marginTop: 6, marginBottom: 32 }}>
+            Pillar Breakdown
+          </div>
+
+          {/* 4 vertikale Säulen */}
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, m.pfeiler.length)}, 1fr)`, gap: 18, alignItems: 'end', height: 340, paddingBottom: 16 }}>
+            {m.pfeiler.map((x, k) => {
+              const barF = ein(frame, 10 + k * 8, 20)
+              const aktiv = !hatFokus || x.id === fokus
+              const farbe = farbeFuerScore(x.score, akzent)
+              const barH = Math.round((x.score / 10) * 230 * barF)
+              return (
+                <div
+                  key={x.id}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    height: '100%',
+                    justifyContent: 'flex-end',
+                    opacity: aktiv ? 1 : 0.34,
+                  }}
+                >
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: farbe, marginBottom: 10 }}>
+                    {x.score}<span style={{ fontSize: 18, color: LONG_MUTED }}>/10</span>
+                  </div>
+                  <div style={{ width: '72%', height: 230, borderRadius: 14, background: 'rgba(243,241,236,0.06)', display: 'flex', alignItems: 'flex-end', overflow: 'hidden', border: `1px solid ${mitAlpha(farbe, 0.35)}` }}>
+                    <div style={{ width: '100%', height: barH, background: farbe, borderRadius: 12 }} />
+                  </div>
+                  <div style={{ marginTop: 14, fontFamily: LONG_SANS, fontWeight: 700, fontSize: 17, color: LONG_TEXT, textAlign: 'center', lineHeight: 1.2 }}>
+                    {x.label}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${spalten}, 1fr)`, gap: 28 }}>
-        {m.pfeiler.map((x, k) => {
-          const o = ein(frame, 12 + k * 7, 14)
-          const aktiv = hatFokus && x.id === fokus
-          const dim = hatFokus && !aktiv ? 0.38 : 1
-          const farbe = farbeFuerScore(x.score, akzent)
-          return (
-            <div
-              key={x.id}
-              style={{
-                background: LONG_PANEL,
-                borderRadius: 18,
-                padding: '28px 32px',
-                border: `2px solid ${aktiv ? farbe : LONG_LINIE}`,
-                opacity: o * dim,
-                transform: `translateY(${(1 - o) * 18}px)`,
-                boxShadow: aktiv ? `0 0 0 1px ${farbe}, 0 18px 40px rgba(0,0,0,0.35)` : 'none',
-              }}
-            >
-              <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 30, color: LONG_MUTED }}>{x.label}</div>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 14 }}>
-                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 92, color: LONG_TEXT, lineHeight: 1 }}>{x.score}</span>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 28, color: LONG_MUTED }}>/ 10</span>
-              </div>
-              <div style={{ height: 8, borderRadius: 4, background: 'rgba(243,241,236,0.07)', marginTop: 20 }}>
-                <div style={{ width: `${x.score * 10 * ein(frame, 20 + k * 7, 20)}%`, height: '100%', borderRadius: 4, background: farbe }} />
-              </div>
-            </div>
-          )
-        })}
       </div>
     </AbsoluteFill>
   )
 }
 
-/** Dieselben vier Pfeiler wie die Einzelkarte, Note von 10. Keine Rohkennzahl daneben. */
+/** Radar + Moat-Gesamtbewertung (moat_scorecard). */
 function Scorecard({ sp }: { sp: SzeneProps }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
   const m = sp.p.moat
   if (!m?.pfeiler.length) return null
   const akzent = sp.p.varianten.akzent
+  const radarProg = feder(frame, fps, 4)
+  const urteil = englischOderLeer(m.urteil)?.toUpperCase() || (m.score >= 7 ? 'WIDE MOAT' : m.score >= 5 ? 'NARROW MOAT' : 'WEAK MOAT')
+  const badgeColor = farbeFuerScore(m.score, akzent)
+
   return (
-    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ width: 1080, background: LONG_PANEL, borderRadius: 28, padding: '44px 56px', border: `1px solid ${LONG_LINIE}`, opacity: ein(frame, 0, 16), transform: `scale(${0.96 + 0.04 * ein(frame, 0, 18)})` }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 36 }}>
-          <div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT }}>Moat</div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 22, color: LONG_MUTED, letterSpacing: 1 }}>PILLARS OUT OF 10</div>
-          </div>
-          <div
-            style={{
-              width: 132,
-              height: 132,
-              borderRadius: 66,
-              border: `5px solid ${farbeFuerScore(m.score, akzent)}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontFamily: LONG_DISPLAY,
-              fontWeight: 900,
-              fontSize: 64,
-              color: LONG_TEXT,
-            }}
-          >
-            {m.score}
-          </div>
+    <AbsoluteFill style={{ padding: '92px 96px 68px', justifyContent: 'center' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 56 }}>
+        <div style={{ flex: '0 0 46%', display: 'flex', justifyContent: 'center', opacity: ein(frame, 0, 14) }}>
+          <RadarChart4Axis pfeiler={m.pfeiler} activeId={null} progress={radarProg} akzent={akzent} size={420} />
         </div>
-        {m.pfeiler.map((p, k) => {
-          const f = feder(frame, fps, 8 + k * 3)
-          return (
-            <div key={p.id} style={{ marginBottom: 26, opacity: ein(frame, 6 + k * 6, 10) }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_SANS, fontWeight: 600, fontSize: 28, color: LONG_TEXT, marginBottom: 10 }}>
-                <span>{p.label}</span>
-                <span style={{ fontFamily: LONG_MONO, color: LONG_MUTED }}>{p.score} / 10</span>
-              </div>
-              <div style={{ height: 12, borderRadius: 6, background: 'rgba(243,241,236,0.08)' }}>
-                <div style={{ width: `${p.score * 10 * f}%`, height: '100%', borderRadius: 6, background: farbeFuerScore(p.score, akzent) }} />
-              </div>
+        <div style={{ flex: 1, minWidth: 0, background: LONG_PANEL, borderRadius: 28, padding: '38px 44px', border: `1px solid ${LONG_LINIE}`, opacity: ein(frame, 4, 16) }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 30 }}>
+            <div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: badgeColor }}>MOAT VERDICT</div>
+              <div style={{ fontFamily: LONG_SERIF, fontSize: 56, color: LONG_TEXT, marginTop: 4 }}>{urteil}</div>
             </div>
-          )
-        })}
+            <div
+              style={{
+                width: 120,
+                height: 120,
+                borderRadius: 60,
+                border: `5px solid ${badgeColor}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontFamily: LONG_DISPLAY,
+                fontWeight: 900,
+                fontSize: 56,
+                color: LONG_TEXT,
+              }}
+            >
+              {m.score}
+            </div>
+          </div>
+          {m.pfeiler.map((p, k) => {
+            const f = feder(frame, fps, 8 + k * 4)
+            return (
+              <div key={p.id} style={{ marginBottom: 22, opacity: ein(frame, 6 + k * 5, 10) }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_SANS, fontWeight: 600, fontSize: 25, color: LONG_TEXT, marginBottom: 8 }}>
+                  <span>{p.label}</span>
+                  <span style={{ fontFamily: LONG_MONO, color: LONG_MUTED }}>{p.score} / 10</span>
+                </div>
+                <div style={{ height: 11, borderRadius: 6, background: 'rgba(243,241,236,0.08)' }}>
+                  <div style={{ width: `${p.score * 10 * f}%`, height: '100%', borderRadius: 6, background: farbeFuerScore(p.score, akzent) }} />
+                </div>
+              </div>
+            )
+          })}
+        </div>
       </div>
     </AbsoluteFill>
   )

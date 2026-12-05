@@ -7,7 +7,7 @@ import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
 import { LONG_MUSIK_UNTER_STIMME } from './long-look'
 import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongFamilie, type LongTimeline } from './long-timeline'
 import type { AktienAnalyseProps } from './long-types'
-import { LongAbo } from './LongAbo'
+import { SilentSubscribeBanner } from './v2/SilentSubscribeBanner'
 import { LongBild, LongBumper, LongTitelKarte } from './LongBild'
 import { LongKapitel } from './LongKapitel'
 import { LongChart } from './LongChart'
@@ -214,11 +214,16 @@ export function AktienAnalyse(p: AktienAnalyseProps) {
         </Sequence>
       ))}
       <KornAbSekunde />
-      {t.abos.map((abo) => (
-        <Sequence key={abo.from} from={abo.from} durationInFrames={abo.dauer}>
-          <LongAbo dauer={abo.dauer} text={bereinigt.varianten.aboText} akzent={bereinigt.varianten.akzent} kanalName={bereinigt.kanalName} kanalLogoUrl={bereinigt.kanalLogoUrl} />
+      {t.silentBanner ? (
+        <Sequence from={t.silentBanner.from} durationInFrames={t.silentBanner.dauer}>
+          <SilentSubscribeBanner
+            durationInFrames={t.silentBanner.dauer}
+            kanalName={bereinigt.kanalName || 'DailyMoat'}
+            kanalLogoUrl={null}
+            accentColor={bereinigt.varianten.akzent}
+          />
         </Sequence>
-      ))}
+      ) : null}
       <Ton p={bereinigt} t={t} />
     </AbsoluteFill>
   )

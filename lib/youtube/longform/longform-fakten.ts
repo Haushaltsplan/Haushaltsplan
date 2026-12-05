@@ -282,6 +282,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     geografien,
     reihen,
     logoUrl: e.logoUrl,
+    waehrung: (paket.waehrung || 'USD').toUpperCase(),
     imDepot: e.imDepot,
     hinweise,
   }

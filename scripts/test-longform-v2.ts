@@ -12,6 +12,7 @@ import {
   waehleVerifizierteSegmente,
 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
   aktiverGeoIndexAusWoertern,
   aktiverSegmentIndexAusWoertern,
@@ -19,6 +20,8 @@ import {
   bereinigeFirmenname,
   findeGeoStartFrame,
 } from '@/lib/youtube/longform/longform-sync'
+import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
+import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
@@ -326,6 +329,31 @@ test('Segment-zu-Geo-Wechsel koppelt exakt an das Ende aller Segment-Sätze und 
     aktiverSegmentIndexAusWoertern({ woerter: saetze[1]!.woerter, frameAbs: 210, segmente }),
     2,
   )
+})
+
+test('Multi-Währung Formatter & Web-Studio Timeline setzen dynamische Achsen und stumme 06:30 Bauchbinde', () => {
+  assert.equal(waehrungSymbol('EUR'), '€')
+  assert.equal(waehrungSymbol('GBP'), '£')
+  assert.equal(waehrungSymbol('CHF'), 'CHF ')
+  assert.equal(geldKurz(15_200_000_000, 'EUR'), '€15.2B')
+  assert.equal(geldKurz(480_000_000, 'GBP'), '£480M')
+  assert.equal(geldKurz(2_400_000_000, 'CHF'), 'CHF 2.4B')
+
+  // Kurzes Einzelsatz-Demo -> keine Bauchbinde
+  const shortTl = berechneLongTimeline(AKTIEN_ANALYSE_DEFAULT_PROPS)
+  assert.equal(shortTl.silentBanner, null)
+
+  // Volles 14-Minuten-Video -> stumme Bauchbinde exakt bei 06:30 (390 * 30 = 11700 Frames)
+  const longProps = structuredClone(AKTIEN_ANALYSE_DEFAULT_PROPS)
+  longProps.saetze = Array.from({ length: 14 }, (_, k) => ({
+    ...AKTIEN_ANALYSE_DEFAULT_PROPS.saetze[0]!,
+    id: `s-${k}`,
+    abschnittId: k < 2 ? 'chart10k' : 'zahlen',
+    dauerMs: 60_000,
+  }))
+  const fullTl = berechneLongTimeline(longProps)
+  assert.ok(fullTl.silentBanner != null)
+  assert.equal(fullTl.silentBanner.from, 390 * LONG_FPS)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

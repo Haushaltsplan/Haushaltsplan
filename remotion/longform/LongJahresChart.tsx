@@ -2,7 +2,7 @@
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolateColors, useCurrentFrame, useVideoConfig } from 'remotion'
 import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
-import { pct, usdKurz } from '../../lib/youtube/longform/longform-format'
+import { geldKurz, pct } from '../../lib/youtube/longform/longform-format'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
 import { feder } from './long-motion'
@@ -95,7 +95,7 @@ function achsenTicks(min: number, max: number): { ticks: number[]; oben: number 
   return { ticks: out, oben }
 }
 
-function achseText(wert: number, einheit: LongformJahresreihe['einheit']): string {
+function achseText(wert: number, einheit: LongformJahresreihe['einheit'], waehrung = 'USD'): string {
   if (Object.is(wert, -0)) wert = 0
   if (einheit === 'pct') {
     const r = Math.abs(wert) >= 100 ? Math.round(wert) : Math.round(wert * 10) / 10
@@ -109,14 +109,14 @@ function achseText(wert: number, einheit: LongformJahresreihe['einheit']): strin
     const r = Math.abs(wert) >= 100 ? Math.round(wert) : Math.round(wert * 10) / 10
     return `${r}x`
   }
-  return usdKurz(wert * 1_000_000)
+  return geldKurz(wert * 1_000_000, waehrung)
 }
 
-function einheitTitel(einheit: LongformJahresreihe['einheit']): string {
+function einheitTitel(einheit: LongformJahresreihe['einheit'], waehrung = 'USD'): string {
   if (einheit === 'pct') return 'Percent'
   if (einheit === 'aktien') return 'Million shares'
   if (einheit === 'x') return 'Multiple'
-  return 'USD'
+  return waehrung
 }
 
 function balkenFarbe(wert: number, schaetzung: boolean, basis: string, basisEst: string): string {
@@ -232,13 +232,22 @@ function linienStuecke(punkte: LongformJahrespunkt[]): { schaetzung: boolean; pu
 export function LongJahresChart(sp: SzeneProps) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const waehrung = sp.p.waehrung || 'USD'
   const i = aktiverSatz(sp, frame)
   const reihe = reiheVon(sp, i)
+  // Kapitel 4 Multi-Chart A: Umsatz-Balken kombiniert mit Free-Cashflow-Linie
+  const fcfComboLinie = useMemo(() => {
+    if (!reihe || reihe.id !== 'umsatz') return null
+    const fcfR = sp.p.reihen.find((r) => r.id === 'fcf')
+    return fcfR?.linien[0] ?? null
+  }, [reihe, sp.p.reihen])
+
   const geo = useMemo(() => {
     if (!reihe || !reihe.linien.length) return null
-    const jahre = jahreAus(reihe.linien)
+    const alleLinien = fcfComboLinie ? [...reihe.linien, fcfComboLinie] : reihe.linien
+    const jahre = jahreAus(alleLinien)
     if (jahre.length < 2) return null
-    const werte = reihe.linien.flatMap((l) => l.punkte.map((p) => p.wert))
+    const werte = alleLinien.flatMap((l) => l.punkte.map((p) => p.wert))
     if (reihe.wacc != null) werte.push(reihe.wacc)
     if (reihe.schnitt) werte.push(reihe.schnitt.wert)
     const min = Math.min(0, ...werte)
@@ -252,7 +261,7 @@ export function LongJahresChart(sp: SzeneProps) {
     }
     const y = (v: number) => Y1 - ((Y1 - Y0) * (v - min)) / (oben - min || 1)
     return { jahre, x, y, band, nullLinie: y(0), ticks }
-  }, [reihe])
+  }, [reihe, fcfComboLinie])
 
   if (!reihe || !geo) return null
 
@@ -312,10 +321,122 @@ export function LongJahresChart(sp: SzeneProps) {
   const etiketten = etikettBoxen(reihe, geo, balkenBreite, zahlen.marken, hero?.id ?? null)
   const labelEin = ein(frame, startRel + 24, 10)
 
+  // --- HIGH-END SPEZIAL-BADGES JE CHART-TYP (GEMINI.md) ---
+  // 1) FCF-Conversion für Umsatz+FCF Kombi
+  let fcfConversionPct: number | null = null
+  if (fcfComboLinie && reihe.linien[0]) {
+    const revIst = reihe.linien[0].punkte.filter((p) => !p.schaetzung)
+    const lastRev = revIst[revIst.length - 1]
+    const matchFcf = lastRev ? fcfComboLinie.punkte.find((p) => p.jahr === lastRev.jahr && !p.schaetzung) : null
+    if (lastRev && matchFcf && lastRev.wert > 0) {
+      fcfConversionPct = Math.round((matchFcf.wert / lastRev.wert) * 1000) / 10
+    }
+  }
+
+  // 2) Value Spread für ROIC vs. WACC
+  const roicIst = reihe.art === 'roic' && reihe.linien[0] ? reihe.linien[0].punkte.filter((p) => !p.schaetzung) : []
+  const lastRoic = roicIst[roicIst.length - 1]
+  const valueSpreadPp = lastRoic && reihe.wacc != null ? Math.round((lastRoic.wert - reihe.wacc) * 10) / 10 : null
+
+  // 3) Share Count CAGR / Buyback vs. Dilution Badge
+  let shareCagrPct: number | null = null
+  if (reihe.id === 'aktien' && reihe.linien[0]) {
+    const shIst = reihe.linien[0].punkte.filter((p) => !p.schaetzung && p.wert > 0)
+    if (shIst.length >= 2) {
+      const f = shIst[0]!
+      const l = shIst[shIst.length - 1]!
+      const yrs = Math.max(1, l.jahr - f.jahr)
+      shareCagrPct = Math.round((Math.pow(l.wert / f.wert, 1 / yrs) - 1) * 1000) / 10
+    }
+  }
+
+  // 4) Balance-Sheet Ampel Pill (Debt vs. Cash & Net Debt / EBITDA)
+  let balancePill: { text: string; color: string } | null = null
+  if (reihe.id === 'schulden' && reihe.linien.length >= 2) {
+    const dIst = reihe.linien[0]!.punkte.filter((p) => !p.schaetzung)
+    const cIst = reihe.linien[1]!.punkte.filter((p) => !p.schaetzung)
+    const dLast = dIst[dIst.length - 1]?.wert ?? null
+    const cLast = cIst[cIst.length - 1]?.wert ?? null
+    const ndFakt = sp.p.fakten['km.net_debt_ebitda']
+    if (cLast != null && dLast != null && cLast >= dLast) {
+      balancePill = { text: 'NET CASH POSITION', color: LONG_GRUEN }
+    } else if (ndFakt?.wert != null && Number.isFinite(ndFakt.wert)) {
+      const v = ndFakt.wert
+      balancePill = {
+        text: `NET DEBT / EBITDA ${v.toFixed(1)}x`,
+        color: v < 1.5 ? LONG_GRUEN : v <= 3.0 ? GOLD : LONG_ROT,
+      }
+    }
+  }
+
+  // 5) Fair-Value Korridor & Abstand vs. 10Y Avg
+  const hoeherIstGuenstiger = reihe.id === 'fcf_rendite'
+  let korridorDeltaPct: number | null = null
+  let korridorGuenstiger: boolean | null = null
+  let korridorLetzterPunkt: LongformJahrespunkt | null = null
+  if (reihe.schnitt && reihe.linien[0]) {
+    const mIst = reihe.linien[0].punkte.filter((p) => !p.schaetzung)
+    const mLast = mIst[mIst.length - 1] ?? null
+    korridorLetzterPunkt = mLast
+    if (mLast && reihe.schnitt.wert > 0) {
+      korridorDeltaPct = Math.round(((mLast.wert - reihe.schnitt.wert) / reihe.schnitt.wert) * 1000) / 10
+      korridorGuenstiger = hoeherIstGuenstiger ? mLast.wert >= reihe.schnitt.wert : mLast.wert <= reihe.schnitt.wert
+    }
+  }
+
+  const headerBadge = (() => {
+    if (fcfConversionPct != null) {
+      return { text: `FCF CONVERSION ${fcfConversionPct.toFixed(1)}%`, color: CASH }
+    }
+    if (valueSpreadPp != null) {
+      return {
+        text: `VALUE SPREAD ${valueSpreadPp >= 0 ? '+' : ''}${valueSpreadPp.toFixed(1)} pp`,
+        color: valueSpreadPp >= 0 ? LONG_GRUEN : LONG_ROT,
+      }
+    }
+    if (shareCagrPct != null) {
+      const isBuyback = shareCagrPct <= -0.3
+      const isDilute = shareCagrPct >= 0.3
+      return {
+        text: `${shareCagrPct > 0 ? '+' : ''}${shareCagrPct.toFixed(1)}% / yr · ${isBuyback ? 'BUYBACKS' : isDilute ? 'DILUTION' : 'STABLE'}`,
+        color: isBuyback ? LONG_GRUEN : isDilute ? LONG_ROT : GOLD,
+      }
+    }
+    if (balancePill) return balancePill
+    if (korridorDeltaPct != null && korridorGuenstiger != null) {
+      return {
+        text: `${korridorDeltaPct > 0 ? '+' : ''}${korridorDeltaPct.toFixed(1)}% vs. ${reihe.schnitt?.jahre ?? 10}Y AVG`,
+        color: korridorGuenstiger ? LONG_GRUEN : LONG_ROT,
+      }
+    }
+    return null
+  })()
+
   return (
     <AbsoluteFill style={{ opacity: einblend }}>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 88, maxWidth: hero || reihe.linien.length > 1 ? 860 : 1200 }}>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 68, color: LONG_TEXT }}>{reihe.label}</div>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 78, maxWidth: hero || reihe.linien.length > 1 ? 860 : 1200 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT }}>
+            {fcfComboLinie ? 'Revenue & Free Cash Flow' : reihe.label}
+          </div>
+          {headerBadge ? (
+            <span
+              style={{
+                padding: '7px 16px',
+                borderRadius: 999,
+                background: mitAlpha(headerBadge.color, 0.16),
+                border: `1.5px solid ${mitAlpha(headerBadge.color, 0.5)}`,
+                fontFamily: LONG_MONO,
+                fontWeight: 700,
+                fontSize: 16,
+                letterSpacing: 1.2,
+                color: headerBadge.color,
+              }}
+            >
+              {headerBadge.text}
+            </span>
+          ) : null}
+        </div>
         <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 2, color: LONG_MUTED, marginTop: 8 }}>
           {von}–{bis}
           {hatSchaetzung ? ' · estimates marked' : ''}
@@ -360,8 +481,26 @@ export function LongJahresChart(sp: SzeneProps) {
           </clipPath>
         </defs>
         <rect x={X0} y={Y0} width={X1 - X0} height={Y1 - Y0} fill="rgba(243, 241, 236, 0.025)" />
+        {/* Fair-Value-Korridor: grün vs. rot ober-/unterhalb des historischen Durchschnitts */}
+        {reihe.schnitt ? (() => {
+          const yAvg = Math.max(Y0, Math.min(Y1, geo.y(reihe.schnitt.wert)))
+          const topFill = hoeherIstGuenstiger ? 'rgba(111, 211, 154, 0.10)' : 'rgba(239, 106, 90, 0.09)'
+          const botFill = hoeherIstGuenstiger ? 'rgba(239, 106, 90, 0.09)' : 'rgba(111, 211, 154, 0.10)'
+          return (
+            <g>
+              <rect x={X0} y={Y0} width={X1 - X0} height={Math.max(0, yAvg - Y0)} fill={topFill} />
+              <rect x={X0} y={yAvg} width={X1 - X0} height={Math.max(0, Y1 - yAvg)} fill={botFill} />
+              <text x={X1 - 12} y={Math.max(Y0 + 22, yAvg - 12)} textAnchor="end" fill={hoeherIstGuenstiger ? CASH : LONG_ROT} fontFamily={LONG_MONO} fontSize={13} opacity={0.8}>
+                {hoeherIstGuenstiger ? 'CHEAPER THAN AVG' : 'ABOVE HISTORICAL AVG'}
+              </text>
+              <text x={X1 - 12} y={Math.min(Y1 - 12, yAvg + 22)} textAnchor="end" fill={hoeherIstGuenstiger ? LONG_ROT : CASH} fontFamily={LONG_MONO} fontSize={13} opacity={0.8}>
+                {hoeherIstGuenstiger ? 'BELOW AVG YIELD' : 'DISCOUNT / CHEAPER'}
+              </text>
+            </g>
+          )
+        })() : null}
         <text x={X0} y={Y0 - 16} fill={ACHSE} fontFamily={LONG_MONO} fontSize={14} letterSpacing={1.5}>
-          {einheitTitel(reihe.einheit)}
+          {einheitTitel(reihe.einheit, waehrung)}
         </text>
         {hero?.spanne && hero.jahre.length >= 2 && (hero.id.endsWith('.wachstum') || hero.id.startsWith('km.')) && heroEin > 0 ? (
           <g opacity={heroEin}>
@@ -381,7 +520,7 @@ export function LongJahresChart(sp: SzeneProps) {
           <g key={t}>
             <line x1={X0} x2={X1} y1={geo.y(t)} y2={geo.y(t)} stroke={t === 0 ? 'rgba(243, 241, 236, 0.28)' : LONG_LINIE} strokeWidth={t === 0 ? 1.5 : 1} />
             <text x={X0 - 14} y={geo.y(t) + 5} textAnchor="end" fill={ACHSE} fontFamily={LONG_MONO} fontSize={15}>
-              {achseText(t, reihe.einheit)}
+              {achseText(t, reihe.einheit, waehrung)}
             </text>
           </g>
         ))}
@@ -431,13 +570,60 @@ export function LongJahresChart(sp: SzeneProps) {
               </g>
             ))
           : null}
+        {/* Revenue + FCF Overlay-Linie auf Umsatz-Balken */}
+        {fcfComboLinie && fcfComboLinie.punkte.length >= 2 ? (
+          <g clipPath="url(#lf-zahlen-clip)">
+            {linienStuecke(fcfComboLinie.punkte).map((st, si) =>
+              st.punkte.length < 2 ? null : (
+                <path
+                  key={`fcf-combo-${si}`}
+                  d={pfad(st.punkte, geo.x, geo.y)}
+                  fill="none"
+                  stroke={CASH}
+                  strokeWidth={3.5}
+                  strokeLinejoin="round"
+                  strokeDasharray={st.schaetzung ? '7 6' : undefined}
+                  opacity={st.schaetzung ? 0.72 : 1}
+                />
+              ),
+            )}
+            {fcfComboLinie.punkte.map((p) => (
+              <circle
+                key={`fcf-dot-${p.jahr}`}
+                cx={geo.x(p.jahr)}
+                cy={geo.y(p.wert)}
+                r={5}
+                fill={p.schaetzung ? '#0C0C0E' : CASH}
+                stroke={CASH}
+                strokeWidth={2.5}
+              />
+            ))}
+          </g>
+        ) : null}
         {reihe.art === 'linien' || reihe.art === 'roic' ? (
           <g clipPath="url(#lf-zahlen-clip)">
             {reihe.art === 'roic' && reihe.wacc != null && reihe.linien[0] ? (
-              <path d={spreadPfad(reihe.linien[0].punkte, reihe.wacc, geo.x, geo.y)} fill="rgba(232, 195, 106, 0.16)" opacity={dimmen && !hero?.id.includes('spread') ? 0.35 : 1} />
+              <path
+                d={spreadPfad(reihe.linien[0].punkte, reihe.wacc, geo.x, geo.y)}
+                fill={valueSpreadPp != null && valueSpreadPp < 0 ? 'rgba(239, 106, 90, 0.22)' : 'rgba(111, 211, 154, 0.24)'}
+                opacity={dimmen && !hero?.id.includes('spread') ? 0.35 : 1}
+              />
+            ) : null}
+            {/* Share-Count Flächendiagramm (grün bei Rückkäufen, rot bei Verwässerung) */}
+            {reihe.id === 'aktien' && reihe.linien[0] && reihe.linien[0].punkte.length >= 2 ? (
+              <path
+                d={(() => {
+                  const pts = [...reihe.linien[0]!.punkte].sort((a, b) => a.jahr - b.jahr)
+                  return `M${geo.x(pts[0]!.jahr).toFixed(1)},${Y1.toFixed(1)}${pts.map((p) => `L${geo.x(p.jahr).toFixed(1)},${geo.y(p.wert).toFixed(1)}`).join('')}L${geo.x(pts[pts.length - 1]!.jahr).toFixed(1)},${Y1.toFixed(1)}Z`
+                })()}
+                fill={shareCagrPct != null && shareCagrPct > 0.3 ? 'rgba(239, 106, 90, 0.16)' : 'rgba(111, 211, 154, 0.16)'}
+              />
             ) : null}
             {reihe.linien.map((linie, li) => {
-              const farbe = LINIEN_FARBEN[li % LINIEN_FARBEN.length]!
+              const farbe =
+                reihe.id === 'aktien'
+                  ? (shareCagrPct != null && shareCagrPct > 0.3 ? LONG_ROT : CASH)
+                  : LINIEN_FARBEN[li % LINIEN_FARBEN.length]!
               const linieAlpha = !dimmen || !hero?.linieId || hero.linieId === linie.id ? 1 : 0.32
               return (
                 <g key={linie.id}>
@@ -475,20 +661,26 @@ export function LongJahresChart(sp: SzeneProps) {
                     : null}
                   {linie.punkte.map((p, pi) => {
                     const an = stufe(p.jahr) === 'an' && (!hero?.linieId || hero.linieId === linie.id)
-                    const istLetzterPunkt = !hero && pi === linie.punkte.length - 1
+                    const istLetzterPunkt =
+                      (korridorLetzterPunkt != null && p.jahr === korridorLetzterPunkt.jahr) ||
+                      (!hero && pi === linie.punkte.length - 1)
                     const pulse = istLetzterPunkt ? 0.5 + 0.5 * Math.sin(frame * 0.16) : 0
+                    const dotColor =
+                      korridorLetzterPunkt && p.jahr === korridorLetzterPunkt.jahr && korridorGuenstiger != null
+                        ? (korridorGuenstiger ? CASH : LONG_ROT)
+                        : farbe
                     return (
                       <g key={`${linie.id}-punkt-${p.jahr}`} opacity={punktAlpha(p.jahr, linie.id)}>
                         {an ? <line x1={geo.x(p.jahr)} x2={geo.x(p.jahr)} y1={geo.y(p.wert)} y2={Y1} stroke={farbe} strokeWidth={1.5} opacity={0.45} /> : null}
                         {istLetzterPunkt && zeichnen >= 0.99 ? (
-                          <circle cx={geo.x(p.jahr)} cy={geo.y(p.wert)} r={10 + pulse * 8} fill={mitAlpha(farbe, 0.25 * (1 - pulse * 0.5))} />
+                          <circle cx={geo.x(p.jahr)} cy={geo.y(p.wert)} r={11 + pulse * 8} fill={mitAlpha(dotColor, 0.28 * (1 - pulse * 0.5))} />
                         ) : null}
                         <circle
                           cx={geo.x(p.jahr)}
                           cy={geo.y(p.wert)}
-                          r={an ? 7 : istLetzterPunkt ? 6 : 4.5}
-                          fill={p.schaetzung ? '#0C0C0E' : farbe}
-                          stroke={farbe}
+                          r={an || (korridorLetzterPunkt && p.jahr === korridorLetzterPunkt.jahr) ? 7 : istLetzterPunkt ? 6 : 4.5}
+                          fill={p.schaetzung ? '#0C0C0E' : dotColor}
+                          stroke={dotColor}
                           strokeWidth={an ? 3 : 2}
                         />
                       </g>
@@ -500,10 +692,10 @@ export function LongJahresChart(sp: SzeneProps) {
           </g>
         ) : null}
         {reihe.art === 'roic' && reihe.wacc != null ? (
-          <g opacity={dimmen && !waccBetont ? 0.4 : 1}>
-            <line x1={X0} x2={X1} y1={geo.y(reihe.wacc)} y2={geo.y(reihe.wacc)} stroke={BLAU} strokeWidth={waccBetont ? 3 : 2} strokeDasharray="10 7" />
-            <text x={X1 - 8} y={geo.y(reihe.wacc) - 12} textAnchor="end" fill={BLAU} fontFamily={LONG_MONO} fontSize={waccBetont ? 18 : 16}>
-              WACC
+          <g opacity={dimmen && !waccBetont ? 0.45 : 1}>
+            <line x1={X0} x2={X1} y1={geo.y(reihe.wacc)} y2={geo.y(reihe.wacc)} stroke={LONG_ROT} strokeWidth={waccBetont ? 3.5 : 2.5} strokeDasharray="10 7" />
+            <text x={X1 - 8} y={geo.y(reihe.wacc) - 12} textAnchor="end" fill={LONG_ROT} fontFamily={LONG_MONO} fontSize={waccBetont ? 18 : 16}>
+              WACC {reihe.wacc.toFixed(1)}%
             </text>
           </g>
         ) : null}
@@ -541,8 +733,16 @@ export function LongJahresChart(sp: SzeneProps) {
           </text>
         ))}
       </svg>
-      {hero && reihe.linien.length > 1 ? (
-        <Legende linien={reihe.linien} fort={1} unten aktivId={hero.linieId} farben={reihe.id === 'schulden' ? [GOLD, CASH] : undefined} />
+      {hero && (reihe.linien.length > 1 || fcfComboLinie) ? (
+        <Legende
+          linien={fcfComboLinie ? [...reihe.linien, fcfComboLinie] : reihe.linien}
+          fort={1}
+          unten
+          aktivId={hero.linieId}
+          farben={reihe.id === 'schulden' || fcfComboLinie ? [GOLD, CASH] : undefined}
+        />
+      ) : fcfComboLinie && !hero ? (
+        <Legende linien={[...reihe.linien, fcfComboLinie]} fort={fort} farben={[GOLD, CASH]} />
       ) : null}
       <div style={{ position: 'absolute', left: LONG_RAND_X, bottom: 36, fontFamily: LONG_MONO, fontSize: 16, color: mitAlpha(LONG_TEXT, 0.45) }}>
         {reihe.quelle}

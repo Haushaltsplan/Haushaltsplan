@@ -103,6 +103,7 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
     ticker: fb.ticker,
     firmenname: bereinigeFirmenname(fb.firmenname),
     logoUrl: null,
+    waehrung: fb.waehrung || 'USD',
     branche: industrieZeileEnglisch(fb.sektor, fb.branche),
     leitfrage: skript.leitfrage,
     varianten: z.varianten,

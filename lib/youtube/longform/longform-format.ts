@@ -22,14 +22,39 @@ export function usd(n: number): string {
   return `${vz}$${Math.round(abs).toLocaleString('en-US')}`
 }
 
-/** Chart-Achse: $12.4B, eine Nachkommastelle, kein $12.40B. */
-export function usdKurz(n: number): string {
+const WAEHRUNG_SYM: Record<string, string> = {
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+  CHF: 'CHF ',
+  CAD: 'C$',
+  AUD: 'A$',
+  HKD: 'HK$',
+  DKK: 'DKK ',
+  SEK: 'SEK ',
+  NOK: 'NOK ',
+}
+
+export function waehrungSymbol(waehrung?: string | null): string {
+  const code = (waehrung || 'USD').trim().toUpperCase()
+  return WAEHRUNG_SYM[code] ?? `${code} `
+}
+
+/** Chart-Achse: $12.4B / €12.4B / CHF 12.4B, eine Nachkommastelle, kein $12.40B. */
+export function geldKurz(n: number, waehrung?: string | null): string {
   const abs = Math.abs(n)
   const vz = n < 0 ? '-' : ''
-  if (abs >= 1e12) return `${vz}$${usdZahl(abs / 1e12)}T`
-  if (abs >= 1e9) return `${vz}$${usdZahl(abs / 1e9)}B`
-  if (abs >= 1e6) return `${vz}$${usdZahl(abs / 1e6)}M`
-  return `${vz}$${Math.round(abs).toLocaleString('en-US')}`
+  const sym = waehrungSymbol(waehrung)
+  if (abs >= 1e12) return `${vz}${sym}${usdZahl(abs / 1e12)}T`
+  if (abs >= 1e9) return `${vz}${sym}${usdZahl(abs / 1e9)}B`
+  if (abs >= 1e6) return `${vz}${sym}${usdZahl(abs / 1e6)}M`
+  return `${vz}${sym}${Math.round(abs).toLocaleString('en-US')}`
+}
+
+/** Chart-Achse: $12.4B, eine Nachkommastelle, kein $12.40B. */
+export function usdKurz(n: number): string {
+  return geldKurz(n, 'USD')
 }
 
 const USD_SUFFIX: Record<string, number> = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }

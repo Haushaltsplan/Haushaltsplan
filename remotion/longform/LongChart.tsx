@@ -4,6 +4,7 @@ import { AbsoluteFill, interpolate, interpolateColors, useCurrentFrame, useVideo
 import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
 import { fitText } from '@remotion/layout-utils'
 import { dollarImText, monatJahr, pct, usd } from '../../lib/youtube/longform/longform-format'
+import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
 import { LONGFORM_INVEST_USD } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
 import { feder } from './long-motion'
@@ -159,11 +160,41 @@ export function LongChart(sp: SzeneProps) {
 
   const i = aktiverSatz(sp, frame)
   const szene = sp.p.saetze[i]!.visual.szene
-  const zeichnen = schon ? 1 : ein(frame, 8, 120)
+  const firma = bereinigeFirmenname(sp.p.firmenname)
+
+  // Synchrones Chart-Wachstum mit kurzer 0,5s Drawdown-Pause am größten historischen Rücksetzer
+  const ddFrac = geo.dd && c.punkte.length > 2 ? geo.dd.b / Math.max(1, c.punkte.length - 1) : 0
+  let zeichnen = 1
+  let inDrawdownPause = false
+  if (!schon) {
+    if (geo.dd && ddFrac > 0.12 && ddFrac < 0.88) {
+      const tStart = 8
+      const pauseLen = 16 // ~0,53 Sek. bei 30 fps
+      const drawSpan = 124
+      const preLen = Math.round(drawSpan * ddFrac)
+      const pauseStart = tStart + preLen
+      const pauseEnd = pauseStart + pauseLen
+      const tEnd = pauseEnd + (drawSpan - preLen)
+      if (frame < pauseStart) {
+        zeichnen = interpolate(frame, [tStart, pauseStart], [0, ddFrac], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+      } else if (frame < pauseEnd) {
+        zeichnen = ddFrac
+        inDrawdownPause = true
+      } else {
+        zeichnen = interpolate(frame, [pauseEnd, tEnd], [ddFrac, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+      }
+    } else {
+      zeichnen = ein(frame, 8, 125)
+    }
+  }
+
+  const curIdx = Math.min(c.punkte.length - 1, Math.max(0, Math.round(zeichnen * (c.punkte.length - 1))))
+  const liveStockUsd = c.punkte[curIdx]?.aktie ?? LONGFORM_INVEST_USD
+  const liveSpyUsd = c.punkte[curIdx]?.spy ?? null
 
   const fDd = ersterFrame(sp, 'chart_drawdown')
   const fSpy = ersterFrame(sp, 'chart_vergleich')
-  const ddAktiv = szene === 'chart_drawdown' && geo.dd
+  const ddAktiv = (szene === 'chart_drawdown' || inDrawdownPause) && geo.dd
   const spyBeton = fSpy != null ? ein(frame, fSpy, 40) : szene === 'chart_vergleich' ? 1 : 0
 
   const ddMitte = geo.dd ? (geo.x(geo.dd.a) + geo.x(geo.dd.b)) / 2 : 960
@@ -199,25 +230,89 @@ export function LongChart(sp: SzeneProps) {
 
   const sektLabel = c.sektorEtf ?? 'Sector'
   const ddLabelX = geo.dd ? Math.min(Math.max(LONG_RAND_X, geo.x(geo.dd.b) - 40), 1180) : LONG_RAND_X
-  const ddLabelY = 262
+  const ddLabelY = Y0 + 14
 
   return (
     <AbsoluteFill>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 72, maxWidth: 920 }}>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, opacity: ein(frame, 0, 18) }}>
-          {usd(LONGFORM_INVEST_USD)} in {sp.p.ticker}
-          {geo.spy ? <span style={{ color: LONG_MUTED, fontSize: 44 }}> vs S&P{geo.sektor ? ` · ${sektLabel}` : ''}</span> : null}
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, maxWidth: 920 }}>
+        <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, opacity: ein(frame, 0, 18) }}>
+          {usd(LONGFORM_INVEST_USD)} in {firma}
+          {geo.spy ? <span style={{ color: LONG_MUTED, fontSize: 40 }}> vs S&amp;P 500{geo.sektor ? ` · ${sektLabel}` : ''}</span> : null}
         </div>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 20, color: LONG_MUTED, marginTop: 10, letterSpacing: 1, opacity: ein(frame, 8, 18) }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 19, color: LONG_MUTED, marginTop: 8, letterSpacing: 1, opacity: ein(frame, 8, 18) }}>
           {monatJahr(c.startDatum).toUpperCase()} – {monatJahr(c.endDatum).toUpperCase()} · USD
         </div>
+      </div>
+
+      {/* Live-Portfolio-Zähler oben links ($10,000 -> $XX,XXX) */}
+      <div
+        style={{
+          position: 'absolute',
+          left: LONG_RAND_X,
+          top: 234,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 18,
+          opacity: ein(frame, 8, 14),
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'baseline',
+            gap: 10,
+            padding: '7px 16px',
+            borderRadius: 12,
+            background: 'rgba(20,20,23,0.9)',
+            border: `1.5px solid ${inDrawdownPause ? LONG_ROT : mitAlpha(akzent, 0.45)}`,
+          }}
+        >
+          <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>$10,000 →</span>
+          <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: inDrawdownPause ? LONG_ROT : akzent, fontVariantNumeric: 'tabular-nums' }}>
+            ${Math.round(liveStockUsd).toLocaleString('en-US')}
+          </span>
+        </div>
+        {liveSpyUsd != null ? (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 8,
+              padding: '7px 14px',
+              borderRadius: 12,
+              background: 'rgba(243,241,236,0.04)',
+              border: '1px solid rgba(243,241,236,0.1)',
+            }}
+          >
+            <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>S&amp;P 500</span>
+            <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 22, color: LONG_TEXT, fontVariantNumeric: 'tabular-nums' }}>
+              ${Math.round(liveSpyUsd).toLocaleString('en-US')}
+            </span>
+          </div>
+        ) : null}
+        {inDrawdownPause && c.drawdown ? (
+          <span
+            style={{
+              padding: '6px 12px',
+              borderRadius: 999,
+              background: mitAlpha(LONG_ROT, 0.18),
+              border: `1px solid ${mitAlpha(LONG_ROT, 0.55)}`,
+              fontFamily: LONG_MONO,
+              fontWeight: 700,
+              fontSize: 14,
+              color: LONG_ROT,
+            }}
+          >
+            {pct(c.drawdown.pct, { vorzeichen: true })} MAX DRAWDOWN
+          </span>
+        ) : null}
       </div>
 
       <div
         style={{
           position: 'absolute',
           left: LONG_RAND_X,
-          top: 200,
+          top: 192,
           display: 'flex',
           gap: 22,
           flexWrap: 'wrap',
@@ -274,8 +369,8 @@ export function LongChart(sp: SzeneProps) {
           ))}
           <line x1={X0} x2={X1} y1={geo.y(LONGFORM_INVEST_USD)} y2={geo.y(LONGFORM_INVEST_USD)} stroke={mitAlpha('#F3F1EC', 0.35)} strokeDasharray="6 8" strokeWidth={2} />
 
-          {geo.dd && fDd != null && frame >= fDd ? (
-            <g opacity={ddAktiv ? ein(frame, fDd, 12) : 0.35}>
+          {geo.dd && ((fDd != null && frame >= fDd) || inDrawdownPause) ? (
+            <g opacity={ddAktiv ? (inDrawdownPause ? 1 : ein(frame, fDd ?? 0, 12)) : 0.35}>
               <rect
                 x={geo.x(geo.dd.a)}
                 y={Y0}

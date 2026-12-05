@@ -32,6 +32,7 @@ export type LongTimeline = {
   abschnitte: { id: LongformAbschnittId; from: number; bis: number }[]
   sprechen: [number, number][]
   abos: { from: number; dauer: number }[]
+  silentBanner: { from: number; dauer: number } | null
   disclosure: { from: number; dauer: number } | null
 }
 
@@ -201,7 +202,24 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
     .filter((z) => p.saetze[z.index]?.visual.szene === 'abo_karte')
     .map((z) => ({ from: z.from, dauer: z.dauer }))
 
-  return { durationInFrames, saetze, bloecke, bumper, abschnitte, sprechen, abos, disclosure }
+  const targetBannerFrame = 390 * LONG_FPS // 06:30 gemäß GEMINI.md
+  let silentBanner: LongTimeline['silentBanner'] = null
+  if (p.filmStartFrame == null) {
+    if (durationInFrames >= LONG_FPS * 90) {
+      const bannerFrom =
+        durationInFrames > targetBannerFrame + LONG_ABO_DAUER + 90
+          ? targetBannerFrame
+          : Math.max(LONG_FPS * 10, Math.round(durationInFrames * 0.43))
+      silentBanner = { from: bannerFrom, dauer: LONG_ABO_DAUER }
+    }
+  } else if (p.filmStartFrame >= 0) {
+    const rel = targetBannerFrame - p.filmStartFrame
+    if (rel >= 0 && rel + LONG_ABO_DAUER <= durationInFrames) {
+      silentBanner = { from: rel, dauer: LONG_ABO_DAUER }
+    }
+  }
+
+  return { durationInFrames, saetze, bloecke, bumper, abschnitte, sprechen, abos, silentBanner, disclosure }
 }
 
 /** Volle Datei, wenn die Länge bekannt ist. Alte Takes enden am letzten Wort und bekommen den Ausklang dazu. */

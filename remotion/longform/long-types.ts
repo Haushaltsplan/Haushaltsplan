@@ -36,6 +36,7 @@ export type AktienAnalyseProps = {
   ticker: string
   firmenname: string
   logoUrl: string | null
+  waehrung?: string
   /** „Technology · Semiconductors“ — englisch aus Yahoo, kein KI-Text. */
   branche: string | null
   leitfrage: string
@@ -73,6 +74,7 @@ export const AKTIEN_ANALYSE_DEFAULT_PROPS: AktienAnalyseProps = {
   ticker: 'DEMO',
   firmenname: 'Demo Corp',
   logoUrl: null,
+  waehrung: 'USD',
   branche: null,
   leitfrage: 'Is Demo Corp still worth owning?',
   varianten: {

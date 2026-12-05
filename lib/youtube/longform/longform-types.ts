@@ -206,6 +206,8 @@ export type LongformFaktenblatt = {
   /** Jahresreihen aus paket.zeilen. Leer, wenn der Export sie nicht hat. */
   reihen: LongformJahresreihe[]
   logoUrl: string | null
+  /** Berichts-/Handelswährung des Exports (USD, EUR, GBP, CHF ...). */
+  waehrung?: string
   /** true/false aus dem Cloud-Depot, null = unbekannt. */
   imDepot: boolean | null
   hinweise: string[]
