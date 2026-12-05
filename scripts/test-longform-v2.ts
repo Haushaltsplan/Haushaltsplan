@@ -15,10 +15,15 @@ import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtub
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
   aktiverGeoIndexAusWoertern,
+  aktiverMonotonerGeoIndex,
+  aktiverMonotonerSegmentIndex,
   aktiverSegmentIndexAusWoertern,
+  berechneMusikDuckingVolumen,
   bereinigeAktienklassenImText,
+  bereinigeDoppelteArtikel,
   bereinigeFirmenname,
   findeGeoStartFrame,
+  planeMusikSegmente,
 } from '@/lib/youtube/longform/longform-sync'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
@@ -380,6 +385,138 @@ test('Multi-Währung Formatter & Web-Studio Timeline setzen dynamische Achsen un
   const fullTl = berechneLongTimeline(longProps)
   assert.ok(fullTl.silentBanner != null)
   assert.equal(fullTl.silentBanner.from, 390 * LONG_FPS)
+})
+
+test('Monotones Vorwärts-Highlighting springt nie auf abgeschlossene Segmente oder Regionen zurück', () => {
+  const segmente = [
+    { name: 'Google Search & other' },
+    { name: 'Google subscriptions, platforms & devices' },
+    { name: 'Google Cloud' },
+    { name: 'YouTube ads' },
+    { name: 'Google Network' },
+  ]
+  const saetze = [
+    {
+      index: 0,
+      text: 'YouTube ads contribute 10 percent of revenue.',
+      faktIds: ['seg.3'],
+      fokus: 'seg.3',
+      from: 0,
+      bis: 120,
+      woerter: [
+        { text: 'YouTube', from: 0, bis: 15 },
+        { text: 'ads', from: 15, bis: 30 },
+        { text: 'contribute', from: 30, bis: 50 },
+      ],
+    },
+    {
+      index: 1,
+      text: 'Google Network adds another 8 percent, unlike YouTube which sells directly.',
+      faktIds: ['seg.4'],
+      fokus: 'seg.4',
+      from: 120,
+      bis: 280,
+      woerter: [
+        { text: 'Google', from: 120, bis: 132 },
+        { text: 'Network', from: 132, bis: 148 },
+        { text: 'adds', from: 148, bis: 160 },
+        { text: 'unlike', from: 200, bis: 215 },
+        { text: 'YouTube', from: 215, bis: 235 },
+        { text: 'directly.', from: 255, bis: 275 },
+      ],
+    },
+  ]
+
+  // Bei Frame 225 wird "YouTube" im Google-Network-Satz erwähnt — Fokus MUSS strikt auf Index 4 ("Google Network") bleiben!
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 20, segmente }), 3)
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 140, segmente }), 4)
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 225, segmente }), 4)
+  assert.equal(
+    aktiverSegmentIndexAusWoertern({ woerter: saetze[1]!.woerter, frameAbs: 225, segmente, monotonVorwaerts: true }),
+    4,
+  )
+
+  // Auch bei Regionen: nach APAC (Index 2) darf eine spätere Erwähnung der United States nicht auf Index 0 zurückspringen
+  const geos = [{ name: 'United States' }, { name: 'EMEA' }, { name: 'APAC' }, { name: 'Other Americas' }]
+  const geoSaetze = [
+    {
+      index: 0,
+      text: 'The United States leads, followed by EMEA and APAC.',
+      faktIds: ['geo.0', 'geo.1', 'geo.2'],
+      fokus: null,
+      from: 300,
+      bis: 480,
+      woerter: [
+        { text: 'The', from: 300, bis: 305 },
+        { text: 'United', from: 305, bis: 315 },
+        { text: 'States', from: 315, bis: 325 },
+        { text: 'EMEA', from: 360, bis: 375 },
+        { text: 'APAC', from: 410, bis: 425 },
+      ],
+    },
+    {
+      index: 1,
+      text: 'APAC grows faster than the United States right now.',
+      faktIds: ['geo.2'],
+      fokus: 'geo.2',
+      from: 480,
+      bis: 620,
+      woerter: [
+        { text: 'APAC', from: 485, bis: 500 },
+        { text: 'United', from: 540, bis: 552 },
+        { text: 'States', from: 552, bis: 565 },
+      ],
+    },
+  ]
+  assert.equal(aktiverMonotonerGeoIndex({ saetze: geoSaetze, frameAbs: 320, geos, geoStartFrame: 300 }), 0)
+  assert.equal(aktiverMonotonerGeoIndex({ saetze: geoSaetze, frameAbs: 420, geos, geoStartFrame: 300 }), 2)
+  assert.equal(aktiverMonotonerGeoIndex({ saetze: geoSaetze, frameAbs: 560, geos, geoStartFrame: 300 }), 2)
+})
+
+test('Doppelte Artikel ("a another", "the the") werden im Skript und TTS-Sanitizer sauber entfernt', () => {
+  assert.equal(
+    bereinigeDoppelteArtikel('Google adds a another 10% in the the US. A another point is of of note.'),
+    'Google adds another 10% in the US. Another point is of note.',
+  )
+  const tts = formatiereFuerElevenLabs('Google adds a another 10% in the the US.')
+  assert.equal(tts, 'Google adds another 10 percent in the US.')
+  assert.equal(pruefeTtsSanity(tts).length, 0)
+})
+
+test('Hintergrundmusik Auto-Ducking (0.07 -> 0.14 über 15 Frames) und 15-Minuten Track-Variation', () => {
+  const sprechen: [number, number][] = [
+    [20, 100],
+    [106, 150], // nur 6 Frames Lücke -> kein Pumpen!
+    [195, 400], // 45 Frames Lücke [150..195] -> sanfter Anstieg auf 0.14 und Abblenden
+  ]
+  const eps = 1e-4
+
+  // Im gesprochenen Block konstant 0.07
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 60, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+  // Kleine 6-Frame-Lücke zwischen Sätzen bleibt bei 0.07 (kein Pumpen)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 103, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+
+  // Echte 45-Frame Übergangspause [150..195]: steigt über 15 Frames auf 0.14 und fällt 15 Frames vorher wieder auf 0.07
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 150, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+  const mid = berechneMusikDuckingVolumen({ frame: 157.5, sprechen, von: 0, bis: 1000 })
+  assert.ok(Math.abs(mid - 0.105) < 0.005, `Erwartet ~0.105 zur Halbzeit, erhalten: ${mid}`)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 165, sprechen, von: 0, bis: 1000 }) - 0.14) < eps)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 180, sprechen, von: 0, bis: 1000 }) - 0.14) < eps)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 195, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+
+  // 15-Minuten Video (27.000 Frames, 7 Kapitel) wechselt automatisch zwischen zwei Ambient-Tracks
+  const chapters = Array.from({ length: 7 }, (_, k) => ({
+    from: k * 3850,
+    bis: (k + 1) * 3850,
+    src: 'youtube-music/brain-trust.mp3',
+  }))
+  const plan = planeMusikSegmente({ abschnitte: chapters, totalFrames: 26_950, maxDauerFrames: 5400, crossfadeFrames: 15 })
+  assert.ok(plan.length >= 3, `Erwartete Track-Wechsel bei 15 Min, erhalten: ${plan.length}`)
+  assert.equal(plan[0]!.src, 'youtube-music/brain-trust.mp3')
+  assert.equal(plan[1]!.src, 'youtube-music/know-myself.mp3')
+  assert.equal(plan[2]!.src, 'youtube-music/brain-trust.mp3')
+  // 15-Frame Crossfade-Überlapp an jeder Übergangsstelle
+  assert.equal(plan[1]!.von, plan[0]!.bis - 15)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

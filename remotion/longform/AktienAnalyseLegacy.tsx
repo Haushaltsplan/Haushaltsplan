@@ -3,8 +3,8 @@ import { Audio } from '@remotion/media'
 import { useEffect, useMemo } from 'react'
 import { AbsoluteFill, Easing, Sequence, interpolate, prefetch, useCurrentFrame } from 'remotion'
 import { Hintergrund, Korn, easeOut, oeffentlichSrc, type SzeneProps } from './long-bausteine'
-import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
-import { LONG_MUSIK_UNTER_STIMME } from './long-look'
+import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
+import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from './long-look'
 import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongFamilie, type LongTimeline } from './long-timeline'
 import type { AktienAnalyseProps } from './long-types'
 import { SilentSubscribeBanner } from './v2/SilentSubscribeBanner'
@@ -62,36 +62,6 @@ function weicherSchnitt(a: LongFamilie, b: LongFamilie): boolean {
   return (bildOderHook(a) && (bildOderHook(b) || grafikFamilie(b))) || (grafikFamilie(a) && bildOderHook(b))
 }
 
-function szeneBei(p: AktienAnalyseProps, t: LongTimeline, frame: number): string | null {
-  for (const z of t.saetze) {
-    if (frame >= z.from && frame < z.from + z.dauer) return p.saetze[z.index]?.visual.szene ?? null
-  }
-  return null
-}
-
-function musikZiel(p: AktienAnalyseProps, t: LongTimeline, frame: number): number {
-  if (t.bumper.some((b) => frame >= b.from && frame < b.from + b.dauer)) return LONG_MUSIK_UNTER_STIMME
-  const szene = szeneBei(p, t, frame)
-  if (!szene) return 0
-  if (szene.startsWith('hook_') || szene === 'bild' || szene === 'abo_karte' || szene === 'schluss') return LONG_MUSIK_UNTER_STIMME
-  // Erklärkapitel: leises Bett unter der Stimme, nicht tote Stille nach dem Bumper.
-  if (szene.startsWith('moat_') || szene.startsWith('chart_') || szene === 'zahl_reihe' || szene === 'fazit_antwort') {
-    return LONG_MUSIK_UNTER_STIMME
-  }
-  return LONG_MUSIK_UNTER_STIMME * 0.7
-}
-
-function musikVolumen(f: number, p: AktienAnalyseProps, t: LongTimeline, basis: number, von: number, bis: number): number {
-  const jetzt = musikZiel(p, t, f)
-  const satz = t.saetze.find((z) => f >= z.from && f < z.from + z.dauer)
-  const vorher = satz ? t.saetze[t.saetze.indexOf(satz) - 1] : undefined
-  const start = satz?.from ?? f
-  const alt = vorher ? musikZiel(p, t, vorher.from) : 0
-  const mischung = f - start >= 15 ? jetzt : alt + (jetzt - alt) * ((f - start) / 15)
-  const kante = Math.min(1, (f - von) / 15, (bis - f) / 15)
-  return Math.max(0, mischung * basis * Math.max(0, kante))
-}
-
 /** Satz beginnt, wenn der vorige zu Ende ist. Volle Lautstärke, kein Überlapp. */
 function satzFenster(t: LongTimeline, i: number) {
   const z = t.saetze[i]!
@@ -103,16 +73,16 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
   const tempo = p.wiedergabeTempo === 1.1 ? 1.1 : 1
   const musikTeile = useMemo(() => {
     if (!p.musik.aktiv) return []
-    const teile: { src: string; von: number; bis: number; start: number }[] = []
-    for (const a of t.abschnitte) {
+    const abschnitteMitTrack = t.abschnitte.flatMap((a) => {
       const track = p.musik.tracks.find((x) => x.abschnittId === a.id)
-      if (!track) continue
-      const letzter = teile[teile.length - 1]
-      if (letzter && letzter.src === track.src && letzter.bis >= a.from - 2) letzter.bis = a.bis
-      else teile.push({ src: track.src, von: Math.max(0, a.from - 10), bis: a.bis, start: track.startSek ?? 0 })
-    }
-    if (teile.length) teile[teile.length - 1]!.bis = t.durationInFrames
-    return teile
+      return track ? [{ from: a.from, bis: a.bis, src: track.src, startSek: track.startSek ?? 0 }] : []
+    })
+    return planeMusikSegmente({
+      abschnitte: abschnitteMitTrack,
+      totalFrames: t.durationInFrames,
+      maxDauerFrames: 5400,
+      crossfadeFrames: 15,
+    })
   }, [p.musik, t])
 
   return (
@@ -134,14 +104,25 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
         )
       })}
       {musikTeile.map((m, k) => (
-        <Sequence key={k} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
+        <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
           <Audio
             src={oeffentlichSrc(m.src)}
             loop
             playbackRate={tempo}
             preservePitch={tempo !== 1}
             trimBefore={m.start > 0 ? Math.round(m.start * 30) : undefined}
-            volume={(f) => musikVolumen(f + m.von, p, t, basis, m.von, m.bis)}
+            volume={(f) =>
+              berechneMusikDuckingVolumen({
+                frame: f + m.von,
+                sprechen: t.sprechen,
+                von: m.von,
+                bis: m.bis,
+                basis,
+                unterStimme: LONG_MUSIK_UNTER_STIMME,
+                frei: LONG_MUSIK_FREI,
+                fadeFrames: 15,
+              })
+            }
           />
         </Sequence>
       ))}

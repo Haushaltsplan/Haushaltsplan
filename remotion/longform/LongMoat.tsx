@@ -3,8 +3,8 @@ import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotio
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
 import {
-  aktiverGeoIndexAusWoertern,
-  aktiverSegmentIndexAusWoertern,
+  aktiverMonotonerGeoIndex,
+  aktiverMonotonerSegmentIndex,
   bereinigeAktienklassenImText,
   bereinigeFirmenname,
   findeGeoStartFrame,
@@ -513,7 +513,16 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const akzent = sp.p.varianten.akzent
   const idxSatz = aktiverSatz(sp, frame + lauf.from)
   const fokus = sp.p.saetze[idxSatz]!.visual.fokus ?? null
-  const nur = fokus != null ? m.pfeiler.find((x) => x.id === fokus) : null
+  const maxPillarIdx = lauf.saetze.reduce((best, si) => {
+    if (si > idxSatz) return best
+    const fId = sp.p.saetze[si]?.visual.fokus ?? null
+    const pIdx = fId != null ? m.pfeiler.findIndex((x) => x.id === fId) : -1
+    return pIdx > best ? pIdx : best
+  }, -1)
+  const rawPillarIdx = fokus != null ? m.pfeiler.findIndex((x) => x.id === fokus) : -1
+  const effectivePillarIdx = rawPillarIdx >= 0 ? Math.max(rawPillarIdx, maxPillarIdx) : -1
+  const effectiveFokus = effectivePillarIdx >= 0 ? m.pfeiler[effectivePillarIdx]!.id : fokus
+  const nur = effectivePillarIdx >= 0 ? m.pfeiler[effectivePillarIdx]! : null
   const radarProg = feder(frame, fps, 2)
   const minScore = Math.min(...m.pfeiler.map((x) => x.score))
 
@@ -592,14 +601,14 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     )
   }
 
-  const hatFokus = fokus != null && m.pfeiler.some((x) => x.id === fokus)
+  const hatFokus = effectiveFokus != null && m.pfeiler.some((x) => x.id === effectiveFokus)
   const urteilClean = englischOderLeer(m.urteil)?.toUpperCase() || (m.score >= 7 ? 'WIDE MOAT' : m.score >= 5 ? 'NARROW MOAT' : 'WEAK MOAT')
   return (
     <AbsoluteFill style={{ padding: '92px 96px 68px', justifyContent: 'center' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 56 }}>
         {/* Links: 4-Achsen-Radar-Chart + Gesamturteil */}
         <div style={{ flex: '0 0 46%', display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: ein(frame, 0, 14) }}>
-          <RadarChart4Axis pfeiler={m.pfeiler} activeId={hatFokus ? fokus : null} progress={radarProg} akzent={akzent} size={410} />
+          <RadarChart4Axis pfeiler={m.pfeiler} activeId={hatFokus ? effectiveFokus : null} progress={radarProg} akzent={akzent} size={410} />
           <div
             style={{
               marginTop: 14,
@@ -629,7 +638,7 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, m.pfeiler.length)}, 1fr)`, gap: 18, alignItems: 'end', height: 340, paddingBottom: 16 }}>
             {m.pfeiler.map((x, k) => {
               const barF = ein(frame, 10 + k * 8, 20)
-              const aktiv = !hatFokus || x.id === fokus
+              const aktiv = !hatFokus || x.id === effectiveFokus
               const farbe = farbeFuerScore(x.score, akzent)
               const barH = Math.round((x.score / 10) * 230 * barF)
               return (
@@ -1078,23 +1087,23 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
 
   if (zeigeGeo) {
     const geoLocal = geoStartFrame != null ? Math.max(0, frameAbs - geoStartFrame) : local
-    const aktivGeo = aktiverGeoIndexAusWoertern({
-      woerter: z.woerter,
+    const aktivGeo = aktiverMonotonerGeoIndex({
+      saetze: laufSaetze,
       frameAbs,
       geos,
-      fallbackGeoIdx: expliziterGeoFallbackIdx(sp, i, geos),
+      geoStartFrame,
+      fallbackFuerSatz: (si) => expliziterGeoFallbackIdx(sp, si, geos),
     })
     return <GeografieAnsicht sp={sp} geos={geos} aktivIdx={aktivGeo} local={geoLocal} frame={frame} akzent={akzent} />
   }
 
   if (!seg) return null
   const namen = seg.eintraege.map((e) => e.name)
-  const fallbackIdx = segmentIndexMitBeispiel(sp, i, namen)
-  const idx = aktiverSegmentIndexAusWoertern({
-    woerter: z.woerter,
+  const idx = aktiverMonotonerSegmentIndex({
+    saetze: laufSaetze,
     frameAbs,
     segmente: seg.eintraege,
-    fallbackSegIdx: fallbackIdx,
+    fallbackFuerSatz: (si) => segmentIndexMitBeispiel(sp, si, namen),
   })
   const aktiv = idx != null ? seg.eintraege[idx] : null
   const beispielSatz = istSegmentBeispielSatz(sp, i)

@@ -4,7 +4,7 @@
  * sauber ausgeschrieben, damit ElevenLabs beim Vorlesen nichts verschluckt.
  */
 import { createHash } from 'node:crypto'
-import { bereinigeAktienklassenImText } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
 
 export type TtsSanityIssue = {
   token: string
@@ -34,7 +34,7 @@ const SCALE_WORDS: Record<string, string> = {
  *   "EV/EBITDA"   -> "E V to EBITDA"
  */
 export function formatiereFuerElevenLabs(raw: string): string {
-  let t = bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim()
+  let t = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim())
 
   // 1. Typografische Zeichen & Minuszeichen vereinheitlichen
   t = t
@@ -159,13 +159,15 @@ export function formatiereFuerElevenLabs(raw: string): string {
   // 12. Verbleibende negative Zahlen mit führendem Minus (nicht Teil von Bindestrich-Wörtern wie "10-year")
   t = t.replace(/(^|[\s,(])-(\d+(?:\.\d+)?)\b/g, '$1minus $2')
 
-  // 13. Aufräumen von Interpunktion & Leerzeichen
-  t = t
-    .replace(/\s+,/g, ',')
-    .replace(/,\s*,+/g, ',')
-    .replace(/\s+\./g, '.')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
+  // 13. Aufräumen von Interpunktion, Leerzeichen & eventuellen Rest-Doppelartikeln
+  t = bereinigeDoppelteArtikel(
+    t
+      .replace(/\s+,/g, ',')
+      .replace(/,\s*,+/g, ',')
+      .replace(/\s+\./g, '.')
+      .replace(/\s{2,}/g, ' ')
+      .trim(),
+  )
 
   return t
 }
@@ -182,6 +184,7 @@ export function pruefeTtsSanity(ttsText: string): TtsSanityIssue[] {
     { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
     { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
     { re: /\b\d+\/\d+\b/g, reason: 'Schrägstrich-Score (z. B. 8/10) gefunden' },
+    { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
   ]
   for (const { re, reason } of checks) {
     for (const m of ttsText.matchAll(re)) {

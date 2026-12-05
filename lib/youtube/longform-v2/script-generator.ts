@@ -8,7 +8,7 @@
  *   (Value-Flow in Kap. 2, Moat-Begründungen in Kap. 3, Bull/Bear-Punkte in Kap. 7) und den TTS-bereinigten Text.
  */
 import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
-import { bereinigeAktienklassenImText, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   KAPITEL_SPECS,
   type BullBearItem,
@@ -605,7 +605,7 @@ export async function generiereVideoPlan(opts: {
       })
     }
 
-    resp.scriptText = bereinigeAktienklassenImText(resp.scriptText)
+    resp.scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
 
     // Kapitel-spezifische Grafik-Strukturen zurück in data schreiben
     if (spec.id === 'ch01_reality_check' && resp.openLoopQuestion?.trim()) {

@@ -46,12 +46,29 @@ export function Ch03EconomicMoat({
   const focus = beat?.focusTarget ?? 'overview'
   const isVerdict = focus === 'verdict' || frame >= durationInFrames - 90
   const isWeakestCallout = focus === 'weakest_callout'
-  const activePillarId: MoatPillarId | null = isWeakestCallout
+  const highestOrderIdx = beats.reduce((best, b) => {
+    if (b.localFrom > frame) return best
+    const id = PILLAR_ORDER.findIndex((pid) => (b.focusTarget ?? '').includes(pid))
+    return id > best ? id : best
+  }, -1)
+  const rawPillarId: MoatPillarId | null = isWeakestCallout
     ? d.weakestPillarId
     : PILLAR_ORDER.find((id) => focus.includes(id)) ?? null
-
-  // Sequenzielles Aufbauen der 4 Säulen
-  const activeOrderIdx = activePillarId ? PILLAR_ORDER.indexOf(activePillarId) : isVerdict ? 3 : Math.min(3, beatIdx)
+  const rawOrderIdx = rawPillarId ? PILLAR_ORDER.indexOf(rawPillarId) : -1
+  // Strikte Vorwärtsprogression während des 4-Säulen-Walkthroughs (kein Zurückspringen)
+  const activeOrderIdx =
+    isVerdict
+      ? 3
+      : isWeakestCallout
+        ? Math.max(highestOrderIdx, rawOrderIdx)
+        : rawOrderIdx >= 0
+          ? Math.max(highestOrderIdx, rawOrderIdx)
+          : Math.max(highestOrderIdx, Math.min(3, beatIdx))
+  const activePillarId: MoatPillarId | null = isWeakestCallout
+    ? d.weakestPillarId
+    : rawOrderIdx >= 0
+      ? PILLAR_ORDER[Math.max(highestOrderIdx, rawOrderIdx)]!
+      : null
 
   const cx = 395
   const cy = 540

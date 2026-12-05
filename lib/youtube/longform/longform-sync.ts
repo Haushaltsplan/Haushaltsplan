@@ -7,11 +7,52 @@
  *  1. Aktienklassen- & Rechtsform-Suffixe aus Firmennamen und Voiceover-Texten entfernen
  *     (z. B. "Alphabet 'C'" -> "Alphabet", "Berkshire Hathaway 'B'" -> "Berkshire Hathaway").
  *  2. Token-basiertes Word-Level-Matching für Segmente & Geografien ohne Substring-False-Positives
- *     (nie wieder "the" -> "Other Americas" oder verfrühten Geo-Wechsel durch "international").
+ *     und mit strikt monotonem Vorwärts-Highlighting (`currentIndex >= previousIndex`).
  *  3. Exakter Frame-Sync für den Übergang Produktsegmente -> Geografie anhand echter Wort-Timestamps.
+ *  4. TTS-Doppelartikel-Bereinigung sowie 15-Frame Audio-Ducking & 15-Minuten Track-Variation.
  */
 
 export type WortZeit = { text: string; from: number; bis: number }
+
+export const AMBIENT_TRACKS_STANDARD = ['youtube-music/brain-trust.mp3', 'youtube-music/know-myself.mp3'] as const
+
+export function komplementaerAmbientTrack(src: string): string {
+  return src.toLowerCase().includes('know-myself') ? AMBIENT_TRACKS_STANDARD[0] : AMBIENT_TRACKS_STANDARD[1]
+}
+
+/**
+ * Entfernt doppelte englische Artikel und direkt aufeinanderfolgende Funktionswort-Dopplungen
+ * (z. B. "a another" -> "another", "an another" -> "another", "the the" -> "the") unter Erhalt der Großschreibung.
+ */
+export function bereinigeDoppelteArtikel(text: string): string {
+  if (!text) return text
+  let t = text
+  // "a another" / "an another" -> "another" / "Another"
+  t = t.replace(/\b(a|an)\s+(another)\b/gi, (_, first: string, second: string) => {
+    const startsUpper = first[0] === first[0]?.toUpperCase() && first[0] !== first[0]?.toLowerCase()
+    const base = second.toLowerCase()
+    return startsUpper ? `${base[0]!.toUpperCase()}${base.slice(1)}` : base
+  })
+  // "a an" -> "an", "an a" -> "a"
+  t = t.replace(/\b(a)\s+(an)\b/gi, (_, first: string, second: string) => {
+    const startsUpper = first[0] === first[0]?.toUpperCase() && first[0] !== first[0]?.toLowerCase()
+    const base = second.toLowerCase()
+    return startsUpper ? `${base[0]!.toUpperCase()}${base.slice(1)}` : base
+  })
+  t = t.replace(/\b(an)\s+(a)\b/gi, (_, first: string, second: string) => {
+    const startsUpper = first[0] === first[0]?.toUpperCase() && first[0] !== first[0]?.toLowerCase()
+    const base = second.toLowerCase()
+    return startsUpper ? `${base[0]!.toUpperCase()}${base.slice(1)}` : base
+  })
+  // Konsekutive Wortdopplungen (auch 3-fach durch 2 Durchläufe)
+  for (let pass = 0; pass < 2; pass++) {
+    t = t.replace(
+      /\b(the|a|an|of|to|in|for|and|with|is|are|on|at|by|from)\s+\1\b/gi,
+      (_, first: string) => first,
+    )
+  }
+  return t.replace(/\s{2,}/g, ' ').trim()
+}
 
 export function normToken(w: string): string {
   return w.replace(/['’]s\b/gi, '').toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -196,6 +237,7 @@ function scanLastMatchedIndex(
   frameLimit: number | null,
   patterns: MatchPattern[],
   onCueFrame?: (frame: number) => void,
+  opts?: { minIndex?: number | null; monotonVorwaerts?: boolean },
 ): { lastIdx: number | null; anyMatchedInAll: boolean; firstMatchFrame: number | null } {
   const tokens = woerter.flatMap((w) =>
     w.text
@@ -207,6 +249,8 @@ function scanLastMatchedIndex(
       .filter((t) => Boolean(t.tok)),
   )
   const sorted = [...patterns].sort((a, b) => b.length - a.length)
+  const monoton = opts?.monotonVorwaerts ?? false
+  let floor = opts?.minIndex != null ? opts.minIndex : -1
 
   let lastIdx: number | null = null
   let firstMatchFrame: number | null = null
@@ -241,7 +285,10 @@ function scanLastMatchedIndex(
       anyMatchedInAll = true
       if (firstMatchFrame == null) firstMatchFrame = t0.from
       if (frameLimit == null || t0.from <= frameLimit) {
-        lastIdx = matched.idx
+        if (!monoton || matched.idx >= floor) {
+          lastIdx = matched.idx
+          if (monoton) floor = matched.idx
+        }
       }
       i += matched.length - 1
     }
@@ -376,27 +423,34 @@ export function baueGeoMatcher(geos: { name: string }[]): MatchPattern[] {
 
 /**
  * Gibt den Index der Region zurück, über die bis `frameAbs` tatsächlich gesprochen wird.
- * Kein automatischer Fallback auf das letzte Element!
+ * Strikt monotones Vorwärts-Highlighting (`currentIndex >= previousIndex`), kein automatischer Fallback auf das letzte Element!
  */
 export function aktiverGeoIndexAusWoertern(opts: {
   woerter: WortZeit[]
   frameAbs: number
   geos: { name: string }[]
   fallbackGeoIdx?: number | null
+  minIndex?: number | null
+  monotonVorwaerts?: boolean
 }): number | null {
-  const { woerter, frameAbs, geos, fallbackGeoIdx = null } = opts
+  const { woerter, frameAbs, geos, fallbackGeoIdx = null, minIndex = null, monotonVorwaerts = true } = opts
   if (!geos.length) return null
 
   const patterns = baueGeoMatcher(geos)
   if (woerter.length > 0) {
-    const res = scanLastMatchedIndex(woerter, frameAbs + 3, patterns)
+    const res = scanLastMatchedIndex(woerter, frameAbs + 3, patterns, undefined, {
+      minIndex,
+      monotonVorwaerts,
+    })
     if (res.lastIdx != null) return res.lastIdx
-    // Wenn irgendwann im Satz ein explizites Regionswort fällt, vorher NICHT highlighten (warten bis Wort kommt).
-    if (res.anyMatchedInAll) return null
-    return fallbackGeoIdx
+    // Wenn irgendwann im Satz ein explizites Regionswort fällt, vorher NICHT vorauseilen (bisherigen Stand halten).
+    if (res.anyMatchedInAll) return minIndex != null && minIndex >= 0 ? minIndex : null
   }
 
-  return fallbackGeoIdx
+  if (fallbackGeoIdx != null && (!monotonVorwaerts || minIndex == null || fallbackGeoIdx >= minIndex)) {
+    return fallbackGeoIdx
+  }
+  return minIndex != null && minIndex >= 0 ? minIndex : null
 }
 
 /**
@@ -460,16 +514,91 @@ export function aktiverSegmentIndexAusWoertern(opts: {
   frameAbs: number
   segmente: { name: string }[]
   fallbackSegIdx?: number | null
+  minIndex?: number | null
+  monotonVorwaerts?: boolean
 }): number | null {
-  const { woerter, frameAbs, segmente, fallbackSegIdx = null } = opts
+  const { woerter, frameAbs, segmente, fallbackSegIdx = null, minIndex = null, monotonVorwaerts = true } = opts
   if (!segmente.length) return null
-  if (!woerter.length) return fallbackSegIdx
 
-  const patterns = baueSegmentMatcher(segmente)
-  const res = scanLastMatchedIndex(woerter, frameAbs + 3, patterns)
-  if (res.lastIdx != null) return res.lastIdx
-  if (res.anyMatchedInAll) return null
-  return fallbackSegIdx
+  if (woerter.length > 0) {
+    const patterns = baueSegmentMatcher(segmente)
+    const res = scanLastMatchedIndex(woerter, frameAbs + 3, patterns, undefined, {
+      minIndex,
+      monotonVorwaerts,
+    })
+    if (res.lastIdx != null) return res.lastIdx
+    if (res.anyMatchedInAll) return minIndex != null && minIndex >= 0 ? minIndex : null
+  }
+
+  if (fallbackSegIdx != null && (!monotonVorwaerts || minIndex == null || fallbackSegIdx >= minIndex)) {
+    return fallbackSegIdx
+  }
+  return minIndex != null && minIndex >= 0 ? minIndex : null
+}
+
+/**
+ * Berechnet über einen gesamten Satz-Block hinweg strikt vorwärtslaufend (`current >= previous`) das aktive Produktsegment.
+ */
+export function aktiverMonotonerSegmentIndex(opts: {
+  saetze: SyncSatzEingabe[]
+  frameAbs: number
+  segmente: { name: string }[]
+  fallbackFuerSatz?: (satzIndex: number) => number | null
+}): number | null {
+  const { saetze, frameAbs, segmente, fallbackFuerSatz } = opts
+  if (!segmente.length || !saetze.length) return null
+
+  let bestIdx: number | null = null
+  for (const s of saetze) {
+    if (s.from > frameAbs) break
+    const limit = Math.min(frameAbs, s.bis)
+    const hit = aktiverSegmentIndexAusWoertern({
+      woerter: s.woerter,
+      frameAbs: limit,
+      segmente,
+      fallbackSegIdx: fallbackFuerSatz?.(s.index) ?? null,
+      minIndex: bestIdx,
+      monotonVorwaerts: true,
+    })
+    if (hit != null && (bestIdx == null || hit >= bestIdx)) {
+      bestIdx = hit
+    }
+  }
+  return bestIdx
+}
+
+/**
+ * Berechnet über den Geo-Teil eines Satz-Blocks strikt vorwärtslaufend (`current >= previous`) die aktive Weltregion.
+ */
+export function aktiverMonotonerGeoIndex(opts: {
+  saetze: SyncSatzEingabe[]
+  frameAbs: number
+  geos: { name: string }[]
+  geoStartFrame: number | null
+  fallbackFuerSatz?: (satzIndex: number) => number | null
+}): number | null {
+  const { saetze, frameAbs, geos, geoStartFrame, fallbackFuerSatz } = opts
+  if (!geos.length || !saetze.length) return null
+
+  let bestIdx: number | null = null
+  for (const s of saetze) {
+    if (s.from > frameAbs) break
+    if (geoStartFrame != null && s.bis <= geoStartFrame) continue
+    const woerter = geoStartFrame != null && s.from < geoStartFrame ? s.woerter.filter((w) => w.from >= geoStartFrame) : s.woerter
+    const limit = Math.min(frameAbs, s.bis)
+    const hit = aktiverGeoIndexAusWoertern({
+      woerter,
+      frameAbs: limit,
+      geos,
+      fallbackGeoIdx: fallbackFuerSatz?.(s.index) ?? null,
+      minIndex: bestIdx,
+      monotonVorwaerts: true,
+    })
+    if (hit != null && (bestIdx == null || hit >= bestIdx)) {
+      bestIdx = hit
+    }
+  }
+  return bestIdx
 }
 
 export type SyncSatzEingabe = {
@@ -582,4 +711,148 @@ function minNullable(a: number | null, b: number | null): number | null {
   if (a == null) return b
   if (b == null) return a
   return Math.min(a, b)
+}
+
+/**
+ * Berechnet sanftes 15-Frame Auto-Ducking für Hintergrundmusik:
+ * - Unter Sprache (und Mikro-Pausen < `fadeFrames` zwischen Sätzen): konstantes `unterStimme` (z. B. 0.07)
+ * - In echten Kapitelübergängen / Pausen >= `fadeFrames`: weicher 15-Frame-Anstieg auf `frei` (z. B. 0.14)
+ *   und weiches 15-Frame-Abblenden vor dem nächsten Sprachbeginn.
+ */
+export function berechneMusikDuckingVolumen(opts: {
+  frame: number
+  sprechen: [number, number][]
+  von: number
+  bis: number
+  basis?: number
+  unterStimme?: number
+  frei?: number
+  fadeFrames?: number
+}): number {
+  const { frame, sprechen, von, bis, basis = 1, unterStimme = 0.07, frei = 0.14, fadeFrames = 15 } = opts
+  const fade = Math.max(1, fadeFrames)
+
+  // Benachbarte Sprachintervalle mit kleiner Lücke (< fade) verschmelzen, um nervöses Pumpen zu verhindern
+  const sorted = [...sprechen].sort((a, b) => a[0] - b[0])
+  const merged: [number, number][] = []
+  for (const [start, end] of sorted) {
+    if (end <= start) continue
+    const last = merged[merged.length - 1]
+    if (last && start - last[1] < fade) {
+      last[1] = Math.max(last[1], end)
+    } else {
+      merged.push([start, end])
+    }
+  }
+
+  let lift = 0
+  let inSpeech = false
+  let prevEnd: number | null = null
+  let nextStart: number | null = null
+
+  for (const [a, b] of merged) {
+    if (frame >= a && frame <= b) {
+      inSpeech = true
+      break
+    }
+    if (b < frame) {
+      prevEnd = b
+    } else if (a > frame && nextStart == null) {
+      nextStart = a
+      break
+    }
+  }
+
+  if (!inSpeech) {
+    const rampUp = prevEnd == null ? 1 : (frame - prevEnd) / fade
+    const rampDown = nextStart == null ? 1 : (nextStart - frame) / fade
+    lift = Math.max(0, Math.min(1, rampUp, rampDown))
+  }
+
+  const edge = Math.max(0, Math.min(1, (frame - von) / fade, (bis - frame) / fade))
+  const target = unterStimme + (frei - unterStimme) * lift
+  return Math.max(0, target * Math.max(0, basis) * edge)
+}
+
+/**
+ * Plant die Hintergrundmusik über die gesamte Videolänge:
+ * - Fasst aufeinanderfolgende Abschnitte mit demselben Track zusammen.
+ * - Falls ein einzelner Track länger als `maxDauerFrames` (~3 Min = 5400 Frames) läuft,
+ *   wird an Kapitelgrenzen automatisch zwischen zwei dezenten Ambient-Tracks mit 15-Frame-Crossfade abgewechselt.
+ */
+export function planeMusikSegmente(opts: {
+  abschnitte: { from: number; bis: number; src: string; startSek?: number }[]
+  totalFrames: number
+  maxDauerFrames?: number
+  crossfadeFrames?: number
+}): { src: string; von: number; bis: number; start: number }[] {
+  const { abschnitte, totalFrames, maxDauerFrames = 5400, crossfadeFrames = 15 } = opts
+  if (!abschnitte.length || totalFrames <= 0) return []
+
+  const merged: { src: string; von: number; bis: number; start: number; boundaries: number[] }[] = []
+  for (const a of abschnitte) {
+    if (!a.src) continue
+    const last = merged[merged.length - 1]
+    if (last && last.src === a.src && last.bis >= a.from - crossfadeFrames - 30) {
+      last.bis = Math.max(last.bis, a.bis)
+      last.boundaries.push(a.from)
+    } else {
+      merged.push({
+        src: a.src,
+        von: Math.max(0, a.from - 10),
+        bis: a.bis,
+        start: a.startSek ?? 0,
+        boundaries: [],
+      })
+    }
+  }
+  if (!merged.length) return []
+  merged[merged.length - 1]!.bis = Math.max(merged[merged.length - 1]!.bis, totalFrames)
+
+  const out: { src: string; von: number; bis: number; start: number }[] = []
+  for (const seg of merged) {
+    const dur = seg.bis - seg.von
+    if (dur <= maxDauerFrames) {
+      out.push({ src: seg.src, von: seg.von, bis: seg.bis, start: seg.start })
+      continue
+    }
+
+    // In Sub-Segmente entlang passender Kapitelgrenzen (oder maxDauerFrames-Raster) teilen
+    const splits: number[] = []
+    let curStart = seg.von
+    for (const b of seg.boundaries) {
+      if (b <= curStart + Math.round(maxDauerFrames * 0.55) || b >= seg.bis - 300) continue
+      if (b - curStart >= maxDauerFrames || seg.boundaries.every((nb) => nb <= b || nb - curStart > maxDauerFrames * 1.45)) {
+        if (b - curStart >= Math.round(maxDauerFrames * 0.7)) {
+          splits.push(b)
+          curStart = b
+        }
+      }
+    }
+    // Falls keine Kapitelgrenze griff (z. B. ein Block > 3 Min), regelmäßig nach maxDauerFrames splitten
+    if (!splits.length) {
+      for (let f = seg.von + maxDauerFrames; f < seg.bis - 300; f += maxDauerFrames) {
+        splits.push(f)
+      }
+    } else {
+      // Lücken nach dem letzten Split > maxDauerFrames * 1.4 ebenfalls auffangen
+      while (seg.bis - curStart > maxDauerFrames * 1.35) {
+        const candidate = seg.boundaries.find((b) => b >= curStart + Math.round(maxDauerFrames * 0.65) && b < seg.bis - 300)
+        const nextSplit = candidate ?? curStart + maxDauerFrames
+        if (nextSplit >= seg.bis - 300) break
+        splits.push(nextSplit)
+        curStart = nextSplit
+      }
+    }
+
+    const pts = [seg.von, ...splits, seg.bis]
+    for (let k = 0; k < pts.length - 1; k++) {
+      const sVon = k === 0 ? pts[k]! : Math.max(0, pts[k]! - crossfadeFrames)
+      const sBis = pts[k + 1]!
+      const src = k % 2 === 0 ? seg.src : komplementaerAmbientTrack(seg.src)
+      out.push({ src, von: sVon, bis: sBis, start: k === 0 ? seg.start : 0 })
+    }
+  }
+
+  return out
 }

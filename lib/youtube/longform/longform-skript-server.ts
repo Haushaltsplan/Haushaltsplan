@@ -9,7 +9,7 @@ import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } f
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { faktenFuerPrompt } from '@/lib/youtube/longform/longform-fakten'
-import { bereinigeAktienklassenImText, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
   LONGFORM_HOOK_TYPEN,
@@ -222,7 +222,7 @@ function satzAusRoh(r: SatzRoh, abschnitt: LongformAbschnittId, fb: LongformFakt
   if (szene === 'chart_drawdown' && !fb.chart?.drawdown) szene = 'chart_linie'
   if (szene === 'chart_vergleich' && fb.chart?.endwertSpy == null) szene = 'chart_endwert'
   if (abschnitt !== 'burggraben' && (szene === 'moat_pfeiler' || szene === 'moat_scorecard') && !fb.moat && !fb.burggraben) szene = 'moat_geschaeft'
-  const text = bereinigeAktienklassenImText(r.text.replace(/\s+/g, ' ').trim())
+  const text = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(r.text.replace(/\s+/g, ' ').trim()))
   const faktIds = [...new Set(r.faktIds ?? [])].filter((id) => !id.startsWith('hook.'))
   if (abschnitt === 'burggraben' && faktIds.some((id) => id.startsWith('km.'))) szene = 'moat_finanzen'
   const bildSzene = szene === 'bild' || szene === 'hook_bild'

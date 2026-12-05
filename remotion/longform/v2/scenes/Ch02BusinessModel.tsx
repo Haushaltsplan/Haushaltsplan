@@ -322,6 +322,7 @@ export function Ch02BusinessModel({
       frameAbs: frame,
       geos: d.geographies,
       fallbackGeoIdx: null,
+      monotonVorwaerts: true,
     })
     return (
       <AbsoluteFill style={{ padding: '100px 100px 72px' }}>
@@ -365,6 +366,7 @@ export function Ch02BusinessModel({
     frameAbs: frame,
     segmente: d.segments,
     fallbackSegIdx: isCoreFocus ? 0 : isGrowthFocus && d.segments.length > 1 ? 1 : null,
+    monotonVorwaerts: true,
   })
 
   return (
