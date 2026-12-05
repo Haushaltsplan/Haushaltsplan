@@ -1555,3 +1555,247 @@ export function berechneJahresAchse(minWert: number, maxRoh: number): { ticks: n
   const oben = Math.max(maxMitLuft, out[out.length - 1]!)
   return { ticks: out, oben }
 }
+
+export type BesitzScheibeEingabe = {
+  id: string
+  label: string
+  text: string
+  gruppe: 'halter' | 'institutionen' | 'insider' | 'rest'
+}
+
+export type BesitzFokusErgebnis = {
+  aktivIds: Set<string>
+  eineId: string | null
+  modus: 'einzeln' | 'institutionen' | 'insider' | 'keine'
+  zeigeInsiderNetto: boolean
+  lokalStartFrame: number
+}
+
+const BESITZ_GENERISCH = new Set([
+  'group',
+  'inc',
+  'corp',
+  'corporation',
+  'company',
+  'companies',
+  'holdings',
+  'hold',
+  'llc',
+  'ltd',
+  'plc',
+  'lp',
+  'the',
+  'trust',
+  'capital',
+  'management',
+  'partners',
+  'advisors',
+  'asset',
+  'global',
+  'fund',
+  'funds',
+  'bank',
+  'co',
+  'and',
+  'of',
+])
+
+function halterSuchwoerter(label: string): { all: string[]; distinct: string[] } {
+  const all = label
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  const distinct = all.filter((w) => w.length >= 3 && !BESITZ_GENERISCH.has(w))
+  return { all, distinct: distinct.length ? distinct : all.slice(0, 2) }
+}
+
+function findeHalterStart(
+  woerter: WortZeit[],
+  satzText: string,
+  satzFrom: number,
+  satzDauer: number,
+  label: string,
+  numStr: string,
+): number | null {
+  const { all, distinct } = halterSuchwoerter(label)
+  if (!distinct.length) return null
+
+  if (woerter.length > 0 && distinct.length >= 2) {
+    for (let i = 0; i < woerter.length - 1; i++) {
+      if (normToken(woerter[i]!.text) === distinct[0] && normToken(woerter[i + 1]!.text) === distinct[1]) {
+        return woerter[i]!.from
+      }
+    }
+  }
+  if (woerter.length > 0) {
+    const haupt = distinct[distinct.length - 1]!
+    const wMatch = woerter.find((w) => normToken(w.text) === haupt || (haupt.length >= 4 && normToken(w.text).startsWith(haupt)))
+    if (wMatch) return wMatch.from
+  }
+
+  const low = satzText.toLowerCase()
+  const phrasen = [all.slice(0, 2).join(' '), distinct.slice(0, 2).join(' ')].filter((p) => p.includes(' '))
+  for (const p of phrasen) {
+    const idx = low.indexOf(p)
+    if (idx >= 0 && low.length > 0) {
+      return satzFrom + Math.max(0, Math.round((idx / low.length) * Math.max(30, satzDauer)))
+    }
+  }
+
+  return findeCueFrameInSatz(woerter, satzText, satzFrom, satzDauer, distinct, numStr)
+}
+
+/**
+ * Löst das Highlighting und Donut-Popout im Ownership-Chart (Kapitel 5) streng sequenziell
+ * entlang der gesprochenen Wort-Timestamps auf: Gesamt-Institutionen -> einzelne Großaktionäre
+ * (BlackRock, Vanguard, State Street, …) -> Insiders inkl. 90-Tage-Insideraktivität.
+ */
+export function ermittleBesitzFokus(
+  saetze: Array<{ text: string; faktIds: string[]; visual: { fokus?: string | null } }>,
+  satzZeiten: Array<{ from: number; dauer?: number; bis?: number; woerter?: WortZeit[] }>,
+  blockFrom: number,
+  frame: number,
+  satzIndex: number,
+  liste: BesitzScheibeEingabe[],
+  insiderNettoText?: string,
+): BesitzFokusErgebnis {
+  const leer: BesitzFokusErgebnis = {
+    aktivIds: new Set(),
+    eineId: null,
+    modus: 'keine',
+    zeigeInsiderNetto: false,
+    lokalStartFrame: Math.max(0, frame),
+  }
+  const satz = saetze[satzIndex]
+  const tz = satzZeiten[satzIndex]
+  if (!satz || !tz) return leer
+
+  const absFrame = blockFrom + frame
+  const satzDauer = Math.max(1, tz.dauer ?? (tz.bis != null ? tz.bis - tz.from : 1))
+  const woerter = tz.woerter ?? []
+  const text = satz.text
+  const fokus = satz.visual.fokus
+  const halterListe = liste.filter((s) => s.gruppe === 'halter')
+  const instIds = new Set(liste.filter((s) => s.gruppe === 'halter' || s.gruppe === 'institutionen').map((s) => s.id))
+  const hatInsiderSlice = liste.some((s) => s.id === 'own.insider')
+
+  type Schritt = {
+    key: string
+    from: number
+    modus: 'einzeln' | 'institutionen' | 'insider'
+    eineId: string | null
+    aktivIds: Set<string>
+  }
+  const schritte: Schritt[] = []
+
+  const halterTreffer = halterListe
+    .map((h) => {
+      const erkannt = findeHalterStart(woerter, text, tz.from, satzDauer, h.label, h.text)
+      const imFakt = satz.faktIds.includes(h.id) || fokus === h.id
+      if (erkannt == null && !imFakt) return null
+      return { halter: h, pos: erkannt }
+    })
+    .filter((x): x is { halter: BesitzScheibeEingabe; pos: number | null } => x != null)
+
+  const willInst =
+    satz.faktIds.includes('own.institutionen') ||
+    fokus === 'own.institutionen' ||
+    /\binstitution(?:s|al)?\b/i.test(text)
+
+  const hatExplicitHalterMitPos = halterTreffer.some((x) => x.pos != null)
+
+  if (willInst && instIds.size > 0) {
+    const instPos = findeCueFrameInSatz(woerter, text, tz.from, satzDauer, ['institution', 'institutions', 'institutional'], '')
+    schritte.push({
+      key: 'institutionen',
+      from: tz.from,
+      modus: 'institutionen',
+      eineId: null,
+      aktivIds: new Set(instIds),
+    })
+    if (instPos != null && !hatExplicitHalterMitPos && halterTreffer.length > 0 && halterTreffer.every((x) => x.pos == null)) {
+      // Satz nennt nur allgemein Institutionen, Halter hängen lediglich pauschal in faktIds -> nicht künstlich aufspalten
+      halterTreffer.length = 0
+    }
+  }
+
+  // Halter chronologisch nach Wort-Timestamp einordnen
+  const benannteHalter = halterTreffer
+    .filter((x) => x.pos != null || !willInst)
+    .sort((a, b) => (a.pos ?? Number.MAX_SAFE_INTEGER) - (b.pos ?? Number.MAX_SAFE_INTEGER))
+
+  for (let i = 0; i < benannteHalter.length; i++) {
+    const h = benannteHalter[i]!
+    const prevFrom = schritte.length ? schritte[schritte.length - 1]!.from : tz.from - 4
+    const fallbackFrom =
+      schritte.length === 0
+        ? tz.from
+        : Math.min(tz.from + satzDauer - 8, prevFrom + Math.max(8, Math.round(satzDauer / (benannteHalter.length + (willInst ? 1 : 0)))))
+    const rawFrom = h.pos ?? fallbackFrom
+    const from = Math.max(tz.from, prevFrom + (schritte.length ? 4 : 0), rawFrom)
+    schritte.push({
+      key: h.halter.id,
+      from,
+      modus: 'einzeln',
+      eineId: h.halter.id,
+      aktivIds: new Set([h.halter.id]),
+    })
+  }
+
+  const willInsider =
+    satz.faktIds.includes('own.insider') ||
+    satz.faktIds.includes('own.insider_netto') ||
+    fokus === 'own.insider' ||
+    fokus === 'own.insider_netto' ||
+    /\binsiders?\b/i.test(text) ||
+    /\b(sold|bought|purchased)\b/i.test(text)
+
+  const willNetto =
+    satz.faktIds.includes('own.insider_netto') ||
+    fokus === 'own.insider_netto' ||
+    /\b(sold|bought|purchased|over\s+the\s+past\s+\d+\s+days|90[\s-]day)\b/i.test(text)
+
+  if (willInsider && hatInsiderSlice) {
+    const insCue = findeCueFrameInSatz(woerter, text, tz.from, satzDauer, ['insider', 'insiders'], '')
+    const prevFrom = schritte.length ? schritte[schritte.length - 1]!.from : tz.from - 4
+    const from = schritte.length === 0 ? tz.from : Math.max(tz.from, prevFrom + 4, insCue ?? prevFrom + 12)
+    schritte.push({
+      key: 'insider',
+      from,
+      modus: 'insider',
+      eineId: 'own.insider',
+      aktivIds: new Set(['own.insider']),
+    })
+  }
+
+  if (!schritte.length) return leer
+
+  let aktiv = schritte[0]!
+  for (let i = 1; i < schritte.length; i++) {
+    if (absFrame >= schritte[i]!.from) aktiv = schritte[i]!
+  }
+
+  let zeigeInsiderNetto = false
+  if (aktiv.modus === 'insider' && willNetto) {
+    const nettoCue = findeCueFrameInSatz(
+      woerter,
+      text,
+      tz.from,
+      satzDauer,
+      ['sold', 'bought', 'purchased', 'worth', '90', 'days'],
+      insiderNettoText ?? '',
+    )
+    const nurNettoSatz = !satz.faktIds.includes('own.insider') && !/\binsiders?\s+(?:own|hold)\b/i.test(text) && satz.faktIds.includes('own.insider_netto')
+    const nettoAb = nurNettoSatz ? aktiv.from : Math.max(aktiv.from, nettoCue ?? aktiv.from + 10)
+    zeigeInsiderNetto = absFrame >= nettoAb
+  }
+
+  return {
+    aktivIds: aktiv.aktivIds,
+    eineId: aktiv.eineId,
+    modus: aktiv.modus,
+    zeigeInsiderNetto,
+    lokalStartFrame: Math.max(0, aktiv.from - blockFrom),
+  }
+}

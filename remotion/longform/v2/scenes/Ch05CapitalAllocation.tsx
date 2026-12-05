@@ -41,7 +41,7 @@ export function Ch05CapitalAllocation({
     beat?.visualType ??
     (frame < durationInFrames * 0.45 ? 'share_count_area' : frame < durationInFrames * 0.8 ? 'balance_sheet_pill' : 'ownership_split')
 
-  const grow = spring({ frame, fps, config: { damping: 18, mass: 0.8 } })
+  const grow = spring({ frame: frame + 2, fps, config: { damping: 18, mass: 0.8 } })
 
   // Share Count Area Chart Koordinaten (linke große Karte)
   const pts = d.shareCountSeries

@@ -26,6 +26,7 @@ import {
   bereinigeAktienklassenImText,
   bereinigeDoppelteArtikel,
   bereinigeFirmenname,
+  ermittleBesitzFokus,
   ermittleChart10kHud,
   ermittleMoatFinanzKarten,
   findeDrawdownIndizes,
@@ -974,6 +975,93 @@ test('Bugfix Kap.4: 15% Y-Achsen-Headroom, Dezimal-Word-Sync ohne Zwischenhänge
   // 3) Free Cash Flow Balken starten sofort ab Frame 1 (relInChart = 0 -> > 0.25 Höhe, kein leeres Koordinatensystem)
   const zeichnenFrame1 = ein(0 + 2, 0, 18)
   assert.ok(zeichnenFrame1 > 0.25, `Erwartet sofort sichtbaren Startwert > 0.25 an Frame 1, erhalten: ${zeichnenFrame1}`)
+})
+
+test('Bugfix Kap.5: Sequenzielles Single-Holder Donut-Popout & Insider-Sublabel', () => {
+  const liste = [
+    { id: 'own.inst1', label: 'BlackRock Inc.', text: '6.6%', gruppe: 'halter' as const },
+    { id: 'own.inst2', label: 'Vanguard Capital Management LLC', text: '5.5%', gruppe: 'halter' as const },
+    { id: 'own.inst3', label: 'State Street Corporation', text: '3.5%', gruppe: 'halter' as const },
+    { id: 'own.institutionen.andere', label: 'Other institutions', text: '46%', gruppe: 'institutionen' as const },
+    { id: 'own.insider', label: 'Insiders', text: '0.5%', gruppe: 'insider' as const },
+  ]
+  const saetze = [
+    {
+      text: 'Institutional investors own 61.6%, led by BlackRock Inc. at 6.6%, Vanguard Capital Management LLC at 5.5%, and State Street Corporation at 3.5%.',
+      faktIds: ['own.institutionen', 'own.inst1', 'own.inst2', 'own.inst3'],
+      visual: { fokus: 'own.institutionen' },
+    },
+    {
+      text: 'Insiders hold 0.5%, and insiders sold $23.6 million over 90 days.',
+      faktIds: ['own.insider', 'own.insider_netto'],
+      visual: { fokus: 'own.insider' },
+    },
+  ]
+  const satzZeiten = [
+    {
+      from: 100,
+      dauer: 180,
+      woerter: [
+        { text: 'Institutional', from: 100, bis: 112 },
+        { text: 'investors', from: 112, bis: 122 },
+        { text: 'own', from: 122, bis: 128 },
+        { text: '61.6%,', from: 128, bis: 138 },
+        { text: 'BlackRock', from: 150, bis: 162 },
+        { text: 'at', from: 162, bis: 168 },
+        { text: 'Vanguard', from: 185, bis: 198 },
+        { text: 'at', from: 198, bis: 205 },
+        { text: 'State', from: 220, bis: 228 },
+        { text: 'Street', from: 228, bis: 240 },
+      ],
+    },
+    {
+      from: 290,
+      dauer: 110,
+      woerter: [
+        { text: 'Insiders', from: 290, bis: 302 },
+        { text: 'hold', from: 302, bis: 310 },
+        { text: '0.5%,', from: 310, bis: 325 },
+        { text: 'sold', from: 345, bis: 356 },
+        { text: '$23.6', from: 356, bis: 370 },
+        { text: 'million', from: 370, bis: 385 },
+      ],
+    },
+  ]
+
+  // 1) Start: Gesamt-Institutions aktiv, noch kein einzelner Halter hervorgerückt
+  const tInst = ermittleBesitzFokus(saetze, satzZeiten, 0, 110, 0, liste)
+  assert.equal(tInst.modus, 'institutionen')
+  assert.equal(tInst.eineId, null)
+  assert.ok(tInst.aktivIds.has('own.inst1') && tInst.aktivIds.has('own.inst2'))
+
+  // 2) BlackRock alleine
+  const tBr = ermittleBesitzFokus(saetze, satzZeiten, 0, 155, 0, liste)
+  assert.equal(tBr.modus, 'einzeln')
+  assert.equal(tBr.eineId, 'own.inst1')
+  assert.deepEqual([...tBr.aktivIds], ['own.inst1'])
+
+  // 3) Vanguard alleine
+  const tVan = ermittleBesitzFokus(saetze, satzZeiten, 0, 190, 0, liste)
+  assert.equal(tVan.modus, 'einzeln')
+  assert.equal(tVan.eineId, 'own.inst2')
+  assert.deepEqual([...tVan.aktivIds], ['own.inst2'])
+
+  // 4) State Street alleine
+  const tSs = ermittleBesitzFokus(saetze, satzZeiten, 0, 230, 0, liste)
+  assert.equal(tSs.modus, 'einzeln')
+  assert.equal(tSs.eineId, 'own.inst3')
+  assert.deepEqual([...tSs.aktivIds], ['own.inst3'])
+
+  // 5) Insiders zuerst ohne Netto-Sublabel, dann inkl. Insider-Netto-Sublabel
+  const tInsFrueh = ermittleBesitzFokus(saetze, satzZeiten, 0, 300, 1, liste, 'sold $23.6 million over 90 days')
+  assert.equal(tInsFrueh.modus, 'insider')
+  assert.equal(tInsFrueh.eineId, 'own.insider')
+  assert.equal(tInsFrueh.zeigeInsiderNetto, false)
+
+  const tInsNetto = ermittleBesitzFokus(saetze, satzZeiten, 0, 350, 1, liste, 'sold $23.6 million over 90 days')
+  assert.equal(tInsNetto.modus, 'insider')
+  assert.equal(tInsNetto.eineId, 'own.insider')
+  assert.equal(tInsNetto.zeigeInsiderNetto, true)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

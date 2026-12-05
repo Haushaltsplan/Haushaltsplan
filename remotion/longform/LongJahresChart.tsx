@@ -5,7 +5,7 @@ import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
 import { geldKurz, pct } from '../../lib/youtube/longform/longform-format'
 import { berechneJahresAchse } from '../../lib/youtube/longform/longform-sync'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
-import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
+import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
 import { aktiveMarke, mitJahre, satzZahlen, type ZahlenMarke } from './long-zahlen-satz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_LINIE, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
 
@@ -119,12 +119,6 @@ function heroPx(text: string): number {
   if (n > 16) return 56
   if (n > 12) return 64
   return 80
-}
-
-/** Ein nacktes Jahr zählt nicht von null hoch. Das wirkt wie ein Zähler, nicht wie eine Jahreszahl. */
-function zaehlHero(m: ZahlenMarke, fort: number): string {
-  if (/^\d{4}$/.test(m.text) || !/\d/.test(m.text)) return m.text
-  return zaehleText(m.text, fort)
 }
 
 type Etikett = { key: string; cx: number; baselineY: number; w: number; h: number; text: string; aktiv: boolean; schaetzung: boolean; farbe: string }
@@ -285,8 +279,17 @@ export function LongJahresChart(sp: SzeneProps) {
   const zahlen = satzZahlen(satz.faktIds, sp.p.fakten, reihe)
   const aktiv = aktiveMarke(zahlen.marken, zeit.woerter, zeit.from, zeit.from + zeit.dauer, frame + sp.block.from)
   const hero = aktiv?.marke ?? null
-  // Direkter kubischer Ease-Out (kein Feder-Schwanz, kein Hängenbleiben bei +17% / +11.7%)
-  const heroEin = hero && aktiv ? ein(frame, aktiv.seit - sp.block.from, 10) : 0
+  // Sanfter 8-Frame Slide-Fade ohne Zahlen-Zähl-Zwischensprünge (kein fell by 670M / $56.4B / 208% Glitch)
+  const vorherGleicherHero = (() => {
+    if (!hero || i <= (sp.block.saetze[0] ?? 0)) return false
+    const prevSatz = sp.p.saetze[i - 1]
+    const prevZeit = sp.t.saetze[i - 1]
+    if (!prevSatz || !prevZeit || reiheVon(sp, i - 1)?.id !== reihe.id) return false
+    const prevZahlen = satzZahlen(prevSatz.faktIds, sp.p.fakten, reihe)
+    const prevAktiv = aktiveMarke(prevZahlen.marken, prevZeit.woerter, prevZeit.from, prevZeit.from + prevZeit.dauer, prevZeit.from + prevZeit.dauer)
+    return prevAktiv?.marke.id === hero.id
+  })()
+  const heroEin = hero && aktiv ? (vorherGleicherHero ? 1 : ein(frame, aktiv.seit - sp.block.from, 8)) : 0
   const fokusJahre = hero?.jahre ?? []
   const mit = hero ? mitJahre(zahlen.marken, hero, zahlen.nebenjahre) : []
   const dimmen = Boolean(hero && fokusJahre.length)
@@ -330,13 +333,21 @@ export function LongJahresChart(sp: SzeneProps) {
   const lastRoic = roicIst[roicIst.length - 1]
   const valueSpreadPp = lastRoic && reihe.wacc != null ? Math.round((lastRoic.wert - reihe.wacc) * 10) / 10 : null
 
-  // 3) Share Count CAGR / Buyback vs. Dilution Badge
+  // 3) Share Count CAGR / Buyback vs. Dilution Badge (synchron mit km.aktien_verwaesserung & Voiceover)
   let shareCagrPct: number | null = null
+  let shareSpan = `${von}–${bis}`
   if (reihe.id === 'aktien' && reihe.linien[0]) {
     const shIst = reihe.linien[0].punkte.filter((p) => !p.schaetzung && p.wert > 0)
-    if (shIst.length >= 2) {
-      const f = shIst[0]!
-      const l = shIst[shIst.length - 1]!
+    const shFenster = shIst.length >= 6 ? shIst.slice(-6) : shIst
+    if (shFenster.length >= 2) {
+      shareSpan = `${shFenster[0]!.jahr}–${shFenster[shFenster.length - 1]!.jahr}`
+    }
+    const verwFakt = sp.p.fakten['km.aktien_verwaesserung']
+    if (verwFakt?.wert != null && Number.isFinite(verwFakt.wert)) {
+      shareCagrPct = Math.round(verwFakt.wert * 10) / 10
+    } else if (shFenster.length >= 2) {
+      const f = shFenster[0]!
+      const l = shFenster[shFenster.length - 1]!
       const yrs = Math.max(1, l.jahr - f.jahr)
       shareCagrPct = Math.round((Math.pow(l.wert / f.wert, 1 / yrs) - 1) * 1000) / 10
     }
@@ -344,12 +355,16 @@ export function LongJahresChart(sp: SzeneProps) {
 
   // 4) Balance-Sheet Ampel Pill (Debt vs. Cash & Net Debt / EBITDA)
   let balancePill: { text: string; color: string } | null = null
+  let schuldenNetMio: number | null = null
   if (reihe.id === 'schulden' && reihe.linien.length >= 2) {
     const dIst = reihe.linien[0]!.punkte.filter((p) => !p.schaetzung)
     const cIst = reihe.linien[1]!.punkte.filter((p) => !p.schaetzung)
     const dLast = dIst[dIst.length - 1]?.wert ?? null
     const cLast = cIst[cIst.length - 1]?.wert ?? null
     const ndFakt = sp.p.fakten['km.net_debt_ebitda']
+    if (cLast != null && dLast != null) {
+      schuldenNetMio = cLast - dLast
+    }
     if (cLast != null && dLast != null && cLast >= dLast) {
       balancePill = { text: 'NET CASH POSITION', color: LONG_GRUEN }
     } else if (ndFakt?.wert != null && Number.isFinite(ndFakt.wert)) {
@@ -390,7 +405,7 @@ export function LongJahresChart(sp: SzeneProps) {
       const isBuyback = shareCagrPct <= -0.3
       const isDilute = shareCagrPct >= 0.3
       return {
-        text: `${shareCagrPct > 0 ? '+' : ''}${shareCagrPct.toFixed(1)}% / yr · ${isBuyback ? 'BUYBACKS' : isDilute ? 'DILUTION' : 'STABLE'}`,
+        text: `${shareCagrPct > 0 ? '+' : ''}${shareCagrPct.toFixed(1)}% / yr (${shareSpan}) · ${isBuyback ? 'BUYBACKS' : isDilute ? 'DILUTION' : 'STABLE'}`,
         color: isBuyback ? LONG_GRUEN : isDilute ? LONG_ROT : GOLD,
       }
     }
@@ -404,9 +419,39 @@ export function LongJahresChart(sp: SzeneProps) {
     return null
   })()
 
+  // Headline-KPI für qualitative Einleitungs-Sätze (verhindert 7s Leerlauf oben rechts bei Shares/Balance Sheet)
+  const introHero: { caption: string; text: string; color: string } | null = (() => {
+    if (hero) return null
+    if (reihe.id === 'aktien' && shareCagrPct != null) {
+      const isBuyback = shareCagrPct <= -0.3
+      const isDilute = shareCagrPct >= 0.3
+      return {
+        caption: `${isBuyback ? 'NET BUYBACK RATE' : isDilute ? 'NET DILUTION RATE' : 'SHARE COUNT'} · ${shareSpan}`,
+        text: `${shareCagrPct > 0 ? '+' : ''}${shareCagrPct.toFixed(1)}% / yr`,
+        color: isBuyback ? CASH : isDilute ? LONG_ROT : GOLD,
+      }
+    }
+    if (reihe.id === 'schulden' && schuldenNetMio != null) {
+      const netCash = schuldenNetMio >= 0
+      return {
+        caption: netCash ? 'NET CASH POSITION' : 'NET DEBT POSITION',
+        text: `${netCash ? '+' : '-'}${geldKurz(Math.abs(schuldenNetMio) * 1_000_000, waehrung)}`,
+        color: netCash ? CASH : (balancePill?.color ?? GOLD),
+      }
+    }
+    if (reihe.gross?.text && reihe.id !== 'kgv' && reihe.id !== 'ev_ebitda' && reihe.id !== 'ev_rev' && reihe.id !== 'fcf_rendite') {
+      return {
+        caption: reihe.label.toUpperCase(),
+        text: reihe.gross.text,
+        color: grossFarbe(reihe.gross),
+      }
+    }
+    return null
+  })()
+
   return (
     <AbsoluteFill style={{ opacity: einblend }}>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 78, maxWidth: hero || reihe.linien.length > 1 ? 860 : 1200 }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 78, maxWidth: hero || introHero || reihe.linien.length > 1 ? 860 : 1200 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT }}>
             {fcfComboLinie ? 'Revenue & Free Cash Flow' : reihe.label}
@@ -435,7 +480,18 @@ export function LongJahresChart(sp: SzeneProps) {
         </div>
       </div>
       {hero ? (
-        <div style={{ position: 'absolute', right: LONG_RAND_X, top: 78, width: 640, textAlign: 'right', opacity: heroEin, pointerEvents: 'none' }}>
+        <div
+          style={{
+            position: 'absolute',
+            right: LONG_RAND_X,
+            top: 78,
+            width: 640,
+            textAlign: 'right',
+            opacity: heroEin,
+            transform: `translateY(${(1 - heroEin) * 12}px)`,
+            pointerEvents: 'none',
+          }}
+        >
           <div
             style={{
               fontFamily: LONG_MONO,
@@ -460,7 +516,47 @@ export function LongJahresChart(sp: SzeneProps) {
               whiteSpace: 'nowrap',
             }}
           >
-            {zaehlHero(hero, heroEin)}
+            {hero.text}
+          </div>
+        </div>
+      ) : introHero ? (
+        <div
+          style={{
+            position: 'absolute',
+            right: LONG_RAND_X,
+            top: 78,
+            width: 640,
+            textAlign: 'right',
+            opacity: einblend,
+            transform: `translateY(${(1 - einblend) * 10}px)`,
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            style={{
+              fontFamily: LONG_MONO,
+              fontSize: 16,
+              letterSpacing: 2.6,
+              textTransform: 'uppercase',
+              color: LONG_MUTED,
+            }}
+          >
+            {introHero.caption}
+          </div>
+          <div
+            style={{
+              marginTop: 8,
+              fontFamily: LONG_DISPLAY,
+              fontWeight: 900,
+              fontSize: heroPx(introHero.text),
+              letterSpacing: -1.5,
+              lineHeight: 0.96,
+              color: introHero.color,
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {introHero.text}
           </div>
         </div>
       ) : reihe.linien.length > 1 ? (
@@ -725,15 +821,15 @@ export function LongJahresChart(sp: SzeneProps) {
           </text>
         ))}
       </svg>
-      {hero && (reihe.linien.length > 1 || fcfComboLinie) ? (
+      {(hero || introHero) && (reihe.linien.length > 1 || fcfComboLinie) ? (
         <Legende
           linien={fcfComboLinie ? [...reihe.linien, fcfComboLinie] : reihe.linien}
           fort={1}
           unten
-          aktivId={hero.linieId}
+          aktivId={hero?.linieId ?? null}
           farben={reihe.id === 'schulden' || fcfComboLinie ? [GOLD, CASH] : undefined}
         />
-      ) : fcfComboLinie && !hero ? (
+      ) : fcfComboLinie && !hero && !introHero ? (
         <Legende linien={[...reihe.linien, fcfComboLinie]} fort={fort} farben={[GOLD, CASH]} />
       ) : null}
       <div style={{ position: 'absolute', left: LONG_RAND_X, bottom: 36, fontFamily: LONG_MONO, fontSize: 16, color: mitAlpha(LONG_TEXT, 0.45) }}>

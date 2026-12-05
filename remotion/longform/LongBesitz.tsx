@@ -1,8 +1,9 @@
 /** Who owns it: eine Torte, der gerade gesprochene Anteil rückt heraus. */
 import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import { pct } from '../../lib/youtube/longform/longform-format'
+import { ermittleBesitzFokus } from '../../lib/youtube/longform/longform-sync'
 import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
-import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SANS, LONG_SERIF, LONG_TEXT } from './long-look'
+import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SANS, LONG_TEXT } from './long-look'
 
 type Scheibe = {
   id: string
@@ -84,31 +85,7 @@ function scheibenAus(sp: SzeneProps): Scheibe[] {
   return out
 }
 
-function nameTrifft(label: string, text: string): boolean {
-  const wort = label
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .split(/\s+/)
-    .find((w) => w.length > 3 && !['group', 'inc', 'corp', 'company', 'holdings', 'llc', 'the', 'trust'].includes(w))
-  return wort ? text.toLowerCase().includes(wort) : false
-}
-
-function hervorgehoben(sp: SzeneProps, index: number, liste: Scheibe[]): Set<string> {
-  const satz = sp.p.saetze[index]
-  const ids = new Set<string>()
-  if (!satz) return ids
-  for (const id of satz.faktIds) ids.add(id)
-  if (satz.visual.fokus) ids.add(satz.visual.fokus)
-  const text = satz.text
-  if (ids.has('own.institutionen')) {
-    for (const s of liste) if (s.gruppe === 'halter' || s.gruppe === 'institutionen') ids.add(s.id)
-  }
-  if (ids.has('own.insider') || ids.has('own.insider_netto')) {
-    ids.add('own.insider')
-  }
-  for (const s of liste) if (s.gruppe === 'halter' && nameTrifft(s.label, text)) ids.add(s.id)
-  return ids
-}
+// Sequenzielle Besitz-Fokus-Logik lebt zentral in ermittleBesitzFokus (lib/youtube/longform/longform-sync.ts)
 
 function punkt(cx: number, cy: number, r: number, winkel: number) {
   return { x: cx + Math.cos(winkel) * r, y: cy + Math.sin(winkel) * r }
@@ -163,18 +140,26 @@ export function LongBesitz(sp: SzeneProps) {
   const frame = useCurrentFrame()
   const liste = scheibenAus(sp)
   const index = aktiverSatz(sp, frame)
-  const satz = sp.p.saetze[index]
-  const aktiv = hervorgehoben(sp, index, liste)
-  const lokal = frame - (sp.t.saetze[index]!.from - sp.block.from)
+  const fokus = ermittleBesitzFokus(
+    sp.p.saetze,
+    sp.t.saetze,
+    sp.block.from,
+    frame,
+    index,
+    liste,
+    sp.p.fakten['own.insider_netto']?.text,
+  )
+  const aktiv = fokus.aktivIds
+  const lokal = Math.max(0, frame - fokus.lokalStartFrame)
   const heraus = ein(lokal, 0, 12)
   const rein = ein(frame, 0, 16)
-  const einzeln = liste.filter((s) => aktiv.has(s.id))
-  const eine = einzeln.length === 1 ? einzeln[0]! : null
-  const institutionen = !eine && (satz?.faktIds.includes('own.institutionen') || satz?.visual.fokus === 'own.institutionen')
-  const netto = satz?.faktIds.includes('own.insider_netto') || satz?.visual.fokus === 'own.insider_netto'
-  const mitteLabel = eine?.label ?? (institutionen ? (sp.p.fakten['own.institutionen']?.label ?? 'Institutions') : 'Who owns it')
-  const mitteZahl = eine?.text ?? (institutionen ? (sp.p.fakten['own.institutionen']?.text ?? '') : '')
-  const mitteLogo = eine?.logoUrl ?? null
+  const eine = fokus.eineId ? (liste.find((s) => s.id === fokus.eineId) ?? null) : null
+  const institutionen = fokus.modus === 'institutionen'
+  const netto = fokus.zeigeInsiderNetto
+  const instFakt = sp.p.fakten['own.institutionen']
+  const mitteLabel = eine?.label ?? (institutionen ? (instFakt?.label ?? 'Institutions') : 'Who owns it')
+  const mitteZahl = eine?.text ?? (institutionen ? (instFakt?.text ?? '') : '')
+  const mitteLogo = eine ? eine.logoUrl ?? 'badge' : null
 
   if (liste.length < 2) return null
 
@@ -197,7 +182,7 @@ export function LongBesitz(sp: SzeneProps) {
             winkel += breite
             const an = aktiv.has(s.id)
             const mitte = (a0 + a1) / 2
-            const schub = an && eine ? 28 * heraus : 0
+            const schub = eine && s.id === eine.id ? 28 * heraus : institutionen && an ? 10 * heraus : 0
             const ox = Math.cos(mitte) * schub
             const oy = Math.sin(mitte) * schub
             const gedimmt = aktiv.size > 0 && !an
@@ -207,8 +192,8 @@ export function LongBesitz(sp: SzeneProps) {
                 d={ring(cx + ox, cy + oy, aussen, innen, a0, Math.max(a0 + 0.001, a1))}
                 fill={s.farbe}
                 opacity={gedimmt ? 0.28 : 1}
-                stroke={an ? 'rgba(243,241,236,0.9)' : 'transparent'}
-                strokeWidth={an ? 3 : 0}
+                stroke={eine && s.id === eine.id ? 'rgba(243,241,236,0.9)' : an ? 'rgba(243,241,236,0.45)' : 'transparent'}
+                strokeWidth={eine && s.id === eine.id ? 3 : an ? 1.5 : 0}
               />
             )
           })}
@@ -237,10 +222,31 @@ export function LongBesitz(sp: SzeneProps) {
       </div>
       <div style={{ flex: 1, paddingLeft: 36 }}>
         <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED, opacity: ein(frame, 0, 8) }}>WHO OWNS IT</div>
-        <div style={{ marginTop: 8, fontFamily: LONG_SERIF, fontSize: 42, color: LONG_TEXT }}>{sp.p.firmenname}</div>
+        <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 42, color: LONG_TEXT }}>{sp.p.firmenname}</div>
+          {instFakt ? (
+            <div
+              style={{
+                padding: '6px 14px',
+                borderRadius: 999,
+                border: `1.5px solid ${institutionen ? 'rgba(232,195,106,0.8)' : 'rgba(243,241,236,0.14)'}`,
+                background: institutionen ? 'rgba(232,195,106,0.12)' : 'rgba(243,241,236,0.03)',
+                fontFamily: LONG_MONO,
+                fontSize: 15,
+                letterSpacing: 1.5,
+                color: institutionen ? '#E8C36A' : LONG_MUTED,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              INSTITUTIONS · {instFakt.text}
+            </div>
+          ) : null}
+        </div>
         <div style={{ marginTop: 28, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {liste.map((s, i) => {
-            const an = aktiv.has(s.id)
+            const einzelAktiv = eine?.id === s.id
+            const gruppeAktiv = institutionen && aktiv.has(s.id)
+            const gedimmt = aktiv.size > 0 && !einzelAktiv && !gruppeAktiv
             return (
               <div
                 key={s.id}
@@ -250,24 +256,26 @@ export function LongBesitz(sp: SzeneProps) {
                   gap: 16,
                   padding: '10px 16px',
                   borderRadius: 18,
-                  background: an ? 'rgba(243,241,236,0.06)' : 'transparent',
-                  outline: an ? `2px solid ${s.farbe}` : '2px solid transparent',
-                  opacity: ein(frame, 4 + i * 2, 12) * (aktiv.size > 0 && !an ? 0.4 : 1),
-                  transform: `translateX(${an ? 10 * heraus : 0}px)`,
+                  background: einzelAktiv ? 'rgba(243,241,236,0.08)' : gruppeAktiv ? 'rgba(243,241,236,0.04)' : 'transparent',
+                  outline: einzelAktiv ? `2px solid ${s.farbe}` : '2px solid transparent',
+                  opacity: ein(frame, 4 + i * 2, 12) * (gedimmt ? 0.35 : 1),
+                  transform: `translateX(${einzelAktiv ? 10 * heraus : 0}px)`,
                 }}
               >
                 <Marke url={s.logoUrl} farbe={s.farbe} name={s.label} groesse={48} />
-                <div style={{ flex: 1, fontFamily: LONG_SANS, fontWeight: 600, fontSize: 26, color: LONG_TEXT }}>{s.label}</div>
-                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: an ? 36 : 28, color: an ? s.farbe : LONG_TEXT }}>{s.text}</div>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 26, color: LONG_TEXT }}>{s.label}</div>
+                  {s.id === 'own.insider' && netto && sp.p.fakten['own.insider_netto'] ? (
+                    <div style={{ marginTop: 2, fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 0.4, color: s.farbe, opacity: ein(lokal, 0, 10) }}>
+                      {sp.p.fakten['own.insider_netto'].text}
+                    </div>
+                  ) : null}
+                </div>
+                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: einzelAktiv ? 36 : 28, color: einzelAktiv ? s.farbe : LONG_TEXT }}>{s.text}</div>
               </div>
             )
           })}
         </div>
-        {netto && sp.p.fakten['own.insider_netto'] ? (
-          <div style={{ marginTop: 22, fontFamily: LONG_SERIF, fontSize: 28, lineHeight: 1.3, color: LONG_TEXT, opacity: ein(lokal, 2, 12) }}>
-            {sp.p.fakten['own.insider_netto'].text}
-          </div>
-        ) : null}
       </div>
     </AbsoluteFill>
   )
