@@ -69,7 +69,8 @@ function satzFenster(t: LongTimeline, i: number) {
 }
 
 function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
-  const basis = Math.max(0, p.musik.pegel) / 50
+  const pegelNorm = p.musik.pegel > 0 && p.musik.pegel <= 2 ? p.musik.pegel * 100 : p.musik.pegel
+  const basis = Math.max(0, pegelNorm) / 50
   const tempo = p.wiedergabeTempo === 1.1 ? 1.1 : 1
   const musikTeile = useMemo(() => {
     if (!p.musik.aktiv) return []

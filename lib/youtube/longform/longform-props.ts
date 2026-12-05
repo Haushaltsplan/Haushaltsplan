@@ -2,7 +2,7 @@
 import type { AktienAnalyseProps, LongSatzProps } from '@/remotion/longform/long-types'
 import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform/longform-kanal'
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
-import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
+import { LONGFORM_MUSIK_FALLBACK, waehleMusik, type LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
 import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
@@ -64,7 +64,7 @@ function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs:
   }))
 }
 
-export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMusikTrack[], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
+export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMusikTrack[], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
   const fb = z.faktenblatt
   const skript = z.skript
   if (!skript) return null
@@ -134,16 +134,27 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
     reihen: fb.reihen ?? [],
     fakten,
     saetze,
-    musik: {
-      aktiv: z.musik.aktiv,
-      pegel: z.musik.pegel,
-      tracks: z.musik.aktiv
-        ? skript.abschnitte.flatMap((a) => {
-            const stueck = z.musikStuecke?.[a.id]
-            return stueck?.url ? [{ abschnittId: a.id, src: stueck.url }] : []
-          })
-        : [],
-    },
+    musik: (() => {
+      const pegelNorm = z.musik.pegel > 0 && z.musik.pegel <= 2 ? Math.round(z.musik.pegel * 100) : z.musik.pegel
+      const fallbackPool = katalog.length ? katalog : LONGFORM_MUSIK_FALLBACK
+      const fallbackListe = waehleMusik(
+        fallbackPool,
+        skript.abschnitte.map((a) => a.id),
+        z.varianten.kameraSeed,
+      )
+      const fallbackMap = new Map(fallbackListe.map((t) => [t.abschnittId, t.src]))
+      return {
+        aktiv: z.musik.aktiv,
+        pegel: pegelNorm,
+        tracks: z.musik.aktiv
+          ? skript.abschnitte.flatMap((a) => {
+              const stueck = z.musikStuecke?.[a.id]
+              const src = stueck?.url || fallbackMap.get(a.id) || `/${LONGFORM_MUSIK_FALLBACK[0]!.datei}`
+              return [{ abschnittId: a.id, src }]
+            })
+          : [],
+      }
+    })(),
     sfx: opts?.sfx === true,
     abschnittTitel: LONGFORM_ABSCHNITT_TITEL,
     kanalName: LONGFORM_KANAL_NAME,

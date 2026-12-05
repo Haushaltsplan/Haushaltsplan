@@ -219,7 +219,7 @@ export function LongformStudio() {
 
   useEffect(() => {
     const id = projekt?.id
-    if (!id || !musikText) return
+    if (!id || !musikText || !z?.musik.aktiv) return
     let stop = false
     void (async () => {
       try {
@@ -240,7 +240,7 @@ export function LongformStudio() {
     return () => {
       stop = true
     }
-  }, [projekt?.id, musikText])
+  }, [projekt?.id, musikText, z?.musik.aktiv])
 
   async function aktion<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     setLaeuft(name)
@@ -1086,13 +1086,19 @@ export function LongformStudio() {
                 type="range"
                 min={0}
                 max={100}
-                value={Math.round(z.musik.pegel * 100)}
+                value={z.musik.pegel > 0 && z.musik.pegel <= 2 ? Math.round(z.musik.pegel * 100) : Math.round(z.musik.pegel)}
                 onChange={(e) => {
-                  setProjekt({ ...projekt, zustand: { ...z, musik: { ...z.musik, pegel: Number(e.target.value) / 100 } } })
+                  setProjekt({ ...projekt, zustand: { ...z, musik: { ...z.musik, pegel: Number(e.target.value) } } })
                   setDirty(true)
                 }}
               />
             </label>
+            {z.musik.aktiv && z.skript?.abschnitte.length ? (
+              <span className="text-xs text-[var(--app-text-muted)]">
+                Musik: {Object.keys(z.musikStuecke ?? {}).length}/{z.skript.abschnitte.length} Eleven-Betten
+                {Object.keys(z.musikStuecke ?? {}).length < z.skript.abschnitte.length ? ' (Rest: Ambient-Fallback)' : ''}
+              </span>
+            ) : null}
             <button
               type="button"
               className={LF_KNOPF_PRIMAER}

@@ -347,9 +347,14 @@ async function main() {
       loeseFirmenLogoAuf(opts.ticker, fundamentals.website, projectDir),
     ])
 
-    // Optionales dezentes Long-Form-Musikbett, falls bereits generiert
+    // Dezentes Ambient-Bett: bevorzugtes Long-Form-Bett oder gebündelter Ambient-Track (Brain Trust / Know Myself Rotation)
     const defaultMusic = 'youtube-music/long/long-nachdenklich-1.mp3'
-    const bgMusic = existsSync(path.join(ROOT, 'public', ...defaultMusic.split('/'))) ? defaultMusic : null
+    const fallbackAmbient = 'youtube-music/brain-trust.mp3'
+    const bgMusic = existsSync(path.join(ROOT, 'public', ...defaultMusic.split('/')))
+      ? defaultMusic
+      : existsSync(path.join(ROOT, 'public', ...fallbackAmbient.split('/')))
+        ? fallbackAmbient
+        : null
 
     // 2. 7-Kapitel-Skript-Schleife (Gemini Billing Key)
     process.stdout.write(`\n[2/5] Generiere 7-Kapitel-Skript (Ziel 2.100–2.300 Wörter) für ${fundamentals.companyName}...\n`)

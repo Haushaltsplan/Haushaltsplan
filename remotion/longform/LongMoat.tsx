@@ -8,6 +8,7 @@ import {
   bereinigeAktienklassenImText,
   bereinigeFirmenname,
   findeGeoStartFrame,
+  findeSegmentStartFrame,
   type SyncSatzEingabe,
 } from '../../lib/youtube/longform/longform-sync'
 import { aktiverSatz, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
@@ -1000,6 +1001,7 @@ function GeografieAnsicht({
 function istSegmentBeispielSatz(sp: SzeneProps, satzIndex: number): boolean {
   const s = sp.p.saetze[satzIndex]!
   if (s.visual.szene !== 'moat_segmente') return false
+  if (s.faktIds.some((id) => id.startsWith('geo.')) || (s.visual.fokus ?? '').startsWith('geo')) return false
   return !s.faktIds.some((id) => id === 'seg.other' || /^seg\.\d+/.test(id))
 }
 
@@ -1106,9 +1108,16 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     fallbackFuerSatz: (si) => segmentIndexMitBeispiel(sp, si, namen),
   })
   const aktiv = idx != null ? seg.eintraege[idx] : null
-  const beispielSatz = istSegmentBeispielSatz(sp, i)
-  const beispiel = segmentBeispielText(sp, i)
-  const beton = (z.betonungFrame ?? z.from + 8) - sp.block.from
+  const segAktivSeitAbs =
+    idx != null
+      ? findeSegmentStartFrame({
+          saetze: laufSaetze,
+          targetIdx: idx,
+          segmente: seg.eintraege,
+          fallbackFuerSatz: (si) => segmentIndexMitBeispiel(sp, si, namen),
+        })
+      : null
+  const segAktivSeit = segAktivSeitAbs != null ? segAktivSeitAbs - sp.block.from : satzStart
   const fokusId = aktuellerSatz.visual.fokus ?? ''
   const gesprochen = aktuellerSatz.faktIds.find((id) => id.startsWith('seg.')) ?? (fokusId.startsWith('seg.') ? fokusId : '')
   const modus: 'share' | 'marge' | 'wachstum' | null = gesprochen.endsWith('.marge')
@@ -1118,8 +1127,8 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       : aktiv
         ? 'share'
         : null
-  const fort = !beispielSatz && frame >= beton ? feder(frame, fps, beton) : 0
-  const flug = ein(frame - satzStart, 0, 14)
+  const fort = idx != null ? feder(frame, fps, segAktivSeit + 4) : 0
+  const flug = ein(frame - segAktivSeit, 0, 14)
   const vorgaenger = (() => {
     const pos = sp.block.saetze.indexOf(i)
     if (pos <= 0) return null
@@ -1226,12 +1235,12 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             <SegmentKarte
               eintrag={karte}
               gloss={glossAusSkript(sp, karte.name)}
-              beispiel={aktiv ? beispiel : null}
+              beispiel={null}
               menge={karteMenge}
               modus={aktiv && modus ? modus : 'share'}
               fort={aktiv ? fort : 1}
               akzent={akzent}
-              nurBeispiel={aktiv ? beispielSatz : false}
+              nurBeispiel={false}
             />
           </div>
         ) : null}

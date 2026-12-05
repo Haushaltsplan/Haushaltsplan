@@ -12,6 +12,8 @@ import {
   waehleVerifizierteSegmente,
 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { LONGFORM_MUSIK_FALLBACK } from '@/lib/youtube/longform/longform-musik'
+import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
   aktiverGeoIndexAusWoertern,
@@ -23,8 +25,10 @@ import {
   bereinigeDoppelteArtikel,
   bereinigeFirmenname,
   findeGeoStartFrame,
+  findeSegmentStartFrame,
   planeMusikSegmente,
 } from '@/lib/youtube/longform/longform-sync'
+import { LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
@@ -517,6 +521,223 @@ test('Hintergrundmusik Auto-Ducking (0.07 -> 0.14 über 15 Frames) und 15-Minute
   assert.equal(plan[2]!.src, 'youtube-music/brain-trust.mp3')
   // 15-Frame Crossfade-Überlapp an jeder Übergangsstelle
   assert.equal(plan[1]!.von, plan[0]!.bis - 15)
+})
+
+test('Bugfix Kap.2: Google Cloud wird nie durch "platforms" übersprungen, kein 0.0%-Reset, sofortiger Geo-Wechsel', () => {
+  const segmente = [
+    { name: 'Google Search & other' },
+    { name: 'Google Cloud' },
+    { name: 'Google subscriptions, platforms & devices' },
+    { name: 'YouTube ads' },
+    { name: 'Google Network' },
+    { name: 'Other Bets' },
+  ]
+  const geos = [
+    { name: 'United States' },
+    { name: 'EMEA' },
+    { name: 'APAC' },
+    { name: 'Other Americas' },
+  ]
+  const saetze = [
+    {
+      index: 0,
+      text: 'Google Search & other accounts for 55.7 percent across web platforms and mobile devices.',
+      faktIds: ['seg.0'],
+      fokus: 'seg.0',
+      from: 0,
+      bis: 240,
+      woerter: [
+        { text: 'Google', from: 0, bis: 15 },
+        { text: 'Search', from: 15, bis: 30 },
+        { text: 'platforms', from: 160, bis: 185 },
+        { text: 'devices.', from: 200, bis: 230 },
+      ],
+    },
+    {
+      index: 1,
+      text: 'Google Cloud adds 14.6 percent with rising enterprise AI demand.',
+      faktIds: ['seg.1'],
+      fokus: 'seg.1',
+      from: 240,
+      bis: 480,
+      woerter: [
+        { text: 'Google', from: 240, bis: 255 },
+        { text: 'Cloud', from: 255, bis: 270 },
+        { text: 'adds', from: 270, bis: 285 },
+      ],
+    },
+    {
+      index: 2,
+      text: 'Cloud backlog continues to expand strongly.',
+      faktIds: ['seg.1'],
+      fokus: 'seg.1',
+      from: 480,
+      bis: 660,
+      woerter: [
+        { text: 'Cloud', from: 480, bis: 495 },
+        { text: 'backlog', from: 495, bis: 515 },
+      ],
+    },
+    {
+      index: 3,
+      text: 'Google subscriptions, platforms & devices accounts for 11.9 percent.',
+      faktIds: ['seg.2'],
+      fokus: 'seg.2',
+      from: 660,
+      bis: 840,
+      woerter: [
+        { text: 'Google', from: 660, bis: 675 },
+        { text: 'subscriptions,', from: 675, bis: 695 },
+      ],
+    },
+    {
+      index: 4,
+      text: 'YouTube ads, Google Network and Other Bets round out the mix.',
+      faktIds: ['seg.3', 'seg.4', 'seg.5'],
+      fokus: null,
+      from: 840,
+      bis: 1080,
+      woerter: [
+        { text: 'YouTube', from: 840, bis: 860 },
+        { text: 'ads,', from: 860, bis: 875 },
+        { text: 'Google', from: 910, bis: 925 },
+        { text: 'Network', from: 925, bis: 945 },
+        { text: 'Other', from: 990, bis: 1005 },
+        { text: 'Bets', from: 1005, bis: 1020 },
+      ],
+    },
+    {
+      index: 5,
+      text: 'Despite running a borderless digital empire, Alphabet tilts heavily toward its home market.',
+      faktIds: [],
+      fokus: null,
+      from: 1080,
+      bis: 1260,
+      woerter: [
+        { text: 'Despite', from: 1080, bis: 1095 },
+        { text: 'borderless', from: 1110, bis: 1135 },
+      ],
+    },
+    {
+      index: 6,
+      text: 'The United States generates 48.2 percent while EMEA adds 29.1 percent.',
+      faktIds: ['geo.0', 'geo.1'],
+      fokus: 'geo.0',
+      from: 1260,
+      bis: 1500,
+      woerter: [
+        { text: 'The', from: 1260, bis: 1270 },
+        { text: 'United', from: 1270, bis: 1285 },
+        { text: 'States', from: 1285, bis: 1300 },
+      ],
+    },
+  ]
+
+  // 1. Während Satz 0 ("platforms") darf NICHT auf Index 2 gesprungen werden!
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 190, segmente }), 0)
+  // Ab Satz 1 leuchtet strikt Index 1 ("Google Cloud") — niemals übersprungen!
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 250, segmente }), 1)
+  // Satz 2 gehört weiterhin zu Segment 1 ("Google Cloud") -> Start-Frame bleibt 240 (kein 0.0%-Reset!)
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 540, segmente }), 1)
+  assert.equal(findeSegmentStartFrame({ saetze, targetIdx: 1, segmente }), 240)
+  // Satz 3 aktiviert Index 2, Satz 4 durchläuft 3 -> 4 -> 5
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 700, segmente }), 2)
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 865, segmente }), 3)
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 935, segmente }), 4)
+  assert.equal(aktiverMonotonerSegmentIndex({ saetze, frameAbs: 1015, segmente }), 5)
+
+  // 3. Szenenwechsel zu Geografie startet EXAKT beim ersten Wort von Satz 5 ("Despite running a borderless...")
+  assert.equal(findeGeoStartFrame({ saetze, segmente, geos }), 1080)
+})
+
+test('Bugfix Musik: baueAnalyseProps liefert Ambient-Fallback und normalisiert 0..1 Pegel auf 0..100', () => {
+  const zustand: LongformProjektZustand = {
+    version: 1,
+    thema: '',
+    hookHinweis: '',
+    investiert: false,
+    denkstufe: 'medium',
+    quellen: [],
+    hooks: null,
+    gewaehlterHook: null,
+    faktenblatt: {
+      ticker: 'GOOG',
+      firmenname: "Alphabet 'C'",
+      isin: 'US02079K1079',
+      symbolYahoo: 'GOOG',
+      sektor: 'Communication Services',
+      branche: 'Internet Content & Information',
+      beschreibung: null,
+      website: null,
+      exportDatum: '2026-12-01',
+      kursDatum: '2026-12-01',
+      fakten: [],
+      chart: null,
+      moat: null,
+      burggraben: null,
+      scorecard: [],
+      segmente: null,
+      geografien: null,
+      reihen: [],
+      logoUrl: null,
+      waehrung: 'USD',
+      imDepot: false,
+      hinweise: [],
+    },
+    skript: {
+      leitfrage: 'Is Alphabet undervalued?',
+      hookTyp: 'zahl_schock',
+      kernphrasen: [],
+      abschnitte: [
+        {
+          id: 'chart10k',
+          titel: '10-Year Return',
+          saetze: [
+            {
+              id: 's1',
+              text: 'Imagine investing $10,000 in Alphabet ten years ago.',
+              faktIds: [],
+              visual: { szene: 'chart_endwert', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+        {
+          id: 'geschaeft',
+          titel: 'Business Model',
+          saetze: [
+            {
+              id: 's2',
+              text: 'Alphabet runs core search and cloud platforms.',
+              faktIds: [],
+              visual: { szene: 'moat_geschaeft', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+      ],
+    },
+    stimme: { global: { ...LONGFORM_STIMME_STANDARD }, saetze: {} },
+    bilder: {},
+    konkurrentLogos: {},
+    musik: { aktiv: true, pegel: 0.5 },
+    musikStuecke: {},
+    wiedergabeTempo: 1,
+    varianten: {
+      hookSzene: 'hook_zahl',
+      chartStil: 'linie_flaeche',
+      moatLayout: 'karten',
+      aboPosition: 0.5,
+      aboText: 'Subscribe',
+      akzent: '#E9B44C',
+      kameraSeed: 1,
+    },
+    kapitelDateien: {},
+  }
+  const props = baueAnalyseProps(zustand, LONGFORM_MUSIK_FALLBACK)
+  assert.ok(props != null)
+  assert.equal(props.musik.aktiv, true)
+  assert.equal(props.musik.pegel, 50)
+  assert.equal(props.musik.tracks.length, 2)
+  assert.ok(props.musik.tracks[0]!.src.includes('youtube-music/'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

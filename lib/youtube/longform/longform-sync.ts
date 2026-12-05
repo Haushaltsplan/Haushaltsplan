@@ -165,6 +165,79 @@ const GEO_CUE_WORDS = new Set([
   'region',
   'regions',
   'regional',
+  'borderless',
+  'worldwide',
+])
+
+/**
+ * Generische Geschäfts-/Branchenbegriffe, die in Texten über ANDERE Segmente vorkommen können
+ * und deshalb bei Mehrwort-Segmentnamen (z. B. "Google subscriptions, platforms & devices")
+ * niemals als isolierter 1-Wort-Trigger dienen dürfen.
+ */
+const SEGMENT_GENERIC_TOKENS = new Set([
+  'platform',
+  'platforms',
+  'device',
+  'devices',
+  'subscription',
+  'subscriptions',
+  'network',
+  'networks',
+  'ad',
+  'ads',
+  'advertising',
+  'bet',
+  'bets',
+  'system',
+  'systems',
+  'technology',
+  'technologies',
+  'digital',
+  'online',
+  'mobile',
+  'media',
+  'content',
+  'data',
+  'consumer',
+  'consumers',
+  'commercial',
+  'enterprise',
+  'retail',
+  'direct',
+  'financial',
+  'health',
+  'care',
+  'life',
+  'energy',
+  'industrial',
+  'client',
+  'clients',
+  'partner',
+  'partners',
+  'experience',
+  'experiences',
+  'commerce',
+  'store',
+  'stores',
+  'hardware',
+  'software',
+  'infrastructure',
+  'licensing',
+  'license',
+  'support',
+  'field',
+  'option',
+  'options',
+  'tools',
+  'tool',
+  'app',
+  'apps',
+  'web',
+  'brand',
+  'brands',
+  'channel',
+  'channels',
+  'ecosystem',
 ])
 
 /**
@@ -238,7 +311,7 @@ function scanLastMatchedIndex(
   patterns: MatchPattern[],
   onCueFrame?: (frame: number) => void,
   opts?: { minIndex?: number | null; monotonVorwaerts?: boolean },
-): { lastIdx: number | null; anyMatchedInAll: boolean; firstMatchFrame: number | null } {
+): { lastIdx: number | null; anyMatchedInAll: boolean; firstMatchFrame: number | null; firstFrameByIdx: Map<number, number> } {
   const tokens = woerter.flatMap((w) =>
     w.text
       .split(/[-–—/]+/)
@@ -254,6 +327,7 @@ function scanLastMatchedIndex(
 
   let lastIdx: number | null = null
   let firstMatchFrame: number | null = null
+  const firstFrameByIdx = new Map<number, number>()
   let anyMatchedInAll = false
 
   for (let i = 0; i < tokens.length; i++) {
@@ -284,6 +358,7 @@ function scanLastMatchedIndex(
     if (matched) {
       anyMatchedInAll = true
       if (firstMatchFrame == null) firstMatchFrame = t0.from
+      if (!firstFrameByIdx.has(matched.idx)) firstFrameByIdx.set(matched.idx, t0.from)
       if (frameLimit == null || t0.from <= frameLimit) {
         if (!monoton || matched.idx >= floor) {
           lastIdx = matched.idx
@@ -294,7 +369,7 @@ function scanLastMatchedIndex(
     }
   }
 
-  return { lastIdx, anyMatchedInAll, firstMatchFrame }
+  return { lastIdx, anyMatchedInAll, firstMatchFrame, firstFrameByIdx }
 }
 
 /**
@@ -458,7 +533,10 @@ export function aktiverGeoIndexAusWoertern(opts: {
  * Häufige Wörter, die in mehreren Segmenten vorkommen (z. B. "google"), gelten NICHT einzeln,
  * sondern nur als komplette Mehrwort-Phrase ("google cloud", "google search").
  */
-export function baueSegmentMatcher(segmente: { name: string }[]): MatchPattern[] {
+export function baueSegmentMatcher(
+  segmente: { name: string }[],
+  opts?: { erlaubteIndizes?: number[] },
+): MatchPattern[] {
   const tokenFreq = new Map<string, number>()
   const parsed = segmente.map((s) =>
     s.name
@@ -475,6 +553,7 @@ export function baueSegmentMatcher(segmente: { name: string }[]): MatchPattern[]
     }
   }
 
+  const erlaubte = opts?.erlaubteIndizes ? new Set(opts.erlaubteIndizes) : null
   const patterns: MatchPattern[] = []
   const seen = new Set<string>()
   const add = (idx: number, phraseTokens: string[]) => {
@@ -486,6 +565,7 @@ export function baueSegmentMatcher(segmente: { name: string }[]): MatchPattern[]
   }
 
   parsed.forEach((toks, idx) => {
+    if (erlaubte && !erlaubte.has(idx)) return
     if (toks.length >= 2) {
       add(idx, toks)
       // Bei langen Namen (z. B. "Google subscriptions platforms devices") auch 2er-Subphrasen mit diskriminierenden Wörtern
@@ -499,6 +579,8 @@ export function baueSegmentMatcher(segmente: { name: string }[]): MatchPattern[]
     }
     for (const t of toks) {
       if (t.length < 3 || STOPWORDS.has(t)) continue
+      // Generische Einzel-Tokens (z. B. "platforms", "devices", "ads", "network") bei Mehrwort-Segmenten nicht allein triggern
+      if (toks.length >= 2 && SEGMENT_GENERIC_TOKENS.has(t)) continue
       // Nur eindeutig diskriminierende Einzel-Tokens zulassen (z. B. "youtube", "cloud", "search", "aws")
       if ((tokenFreq.get(t) ?? 0) === 1) {
         add(idx, [t])
@@ -516,12 +598,13 @@ export function aktiverSegmentIndexAusWoertern(opts: {
   fallbackSegIdx?: number | null
   minIndex?: number | null
   monotonVorwaerts?: boolean
+  erlaubteIndizes?: number[]
 }): number | null {
-  const { woerter, frameAbs, segmente, fallbackSegIdx = null, minIndex = null, monotonVorwaerts = true } = opts
+  const { woerter, frameAbs, segmente, fallbackSegIdx = null, minIndex = null, monotonVorwaerts = true, erlaubteIndizes } = opts
   if (!segmente.length) return null
 
   if (woerter.length > 0) {
-    const patterns = baueSegmentMatcher(segmente)
+    const patterns = baueSegmentMatcher(segmente, { erlaubteIndizes })
     const res = scanLastMatchedIndex(woerter, frameAbs + 3, patterns, undefined, {
       minIndex,
       monotonVorwaerts,
@@ -536,6 +619,136 @@ export function aktiverSegmentIndexAusWoertern(opts: {
   return minIndex != null && minIndex >= 0 ? minIndex : null
 }
 
+function expliziteSegIndizes(s: SyncSatzEingabe, segmente: { name: string }[]): number[] {
+  const out: number[] = []
+  const push = (idx: number) => {
+    if (idx >= 0 && idx < segmente.length && !out.includes(idx)) out.push(idx)
+  }
+  for (const id of s.faktIds) {
+    if (id === 'seg.other' || id.startsWith('seg.other.')) {
+      push(segmente.findIndex((n) => n.name.trim().toLowerCase() === 'other'))
+      continue
+    }
+    const m = /^seg\.(\d+)/.exec(id)
+    if (m) push(Number(m[1]))
+  }
+  if (out.length) return out
+
+  const fokus = s.fokus?.trim().toLowerCase()
+  if (!fokus) return out
+  if (fokus === 'seg.other' || fokus === 'other') {
+    push(segmente.findIndex((n) => n.name.trim().toLowerCase() === 'other'))
+    return out
+  }
+  const mf = /^seg\.(\d+)/.exec(fokus)
+  if (mf) {
+    push(Number(mf[1]))
+    return out
+  }
+  if (/^\d+$/.test(fokus)) {
+    push(Number(fokus))
+    return out
+  }
+  push(segmente.findIndex((n) => n.name.trim().toLowerCase() === fokus))
+  return out
+}
+
+function schrittMonotonerSegmentIndex(opts: {
+  saetze: SyncSatzEingabe[]
+  frameAbs: number
+  segmente: { name: string }[]
+  fallbackFuerSatz?: (satzIndex: number) => number | null
+  zielIdx?: number
+}): { activeIdx: number | null; firstReachFrame: number | null } {
+  const { saetze, frameAbs, segmente, fallbackFuerSatz, zielIdx } = opts
+  if (!segmente.length || !saetze.length) return { activeIdx: null, firstReachFrame: null }
+
+  let bestIdx: number | null = null
+  let firstReachFrame: number | null = null
+
+  const vermerke = (neuerIdx: number | null, frame: number) => {
+    if (neuerIdx == null) return
+    if (bestIdx == null || neuerIdx >= bestIdx) {
+      const vorher = bestIdx
+      bestIdx = neuerIdx
+      if (zielIdx != null && firstReachFrame == null && neuerIdx === zielIdx && (vorher == null || vorher < zielIdx)) {
+        firstReachFrame = frame
+      }
+    }
+  }
+
+  for (const s of saetze) {
+    if (s.from > frameAbs) break
+    const hatSeg = s.faktIds.some((id) => id.startsWith('seg.')) || (s.fokus ?? '').startsWith('seg')
+    const hatGeo = s.faktIds.some((id) => id.startsWith('geo.')) || (s.fokus ?? '').startsWith('geo')
+    if (hatGeo && !hatSeg) continue
+
+    const expl = expliziteSegIndizes(s, segmente)
+    const limit = Math.min(frameAbs, s.bis)
+
+    if (expl.length === 1) {
+      // Satz gehört eindeutig zu einem einzigen Segment -> exakt ab Satzbeginn aktivieren (kein vorzeitiger Sprung durch Nebenerwähnungen)
+      const k = expl[0]!
+      vermerke(bestIdx == null ? k : Math.max(bestIdx, k), s.from)
+      continue
+    }
+
+    if (expl.length >= 2) {
+      const patterns = baueSegmentMatcher(segmente, { erlaubteIndizes: expl })
+      const res =
+        s.woerter.length > 0
+          ? scanLastMatchedIndex(s.woerter, limit + 3, patterns, undefined, {
+              minIndex: bestIdx,
+              monotonVorwaerts: true,
+            })
+          : { lastIdx: null, anyMatchedInAll: false, firstMatchFrame: null, firstFrameByIdx: new Map<number, number>() }
+
+      if (zielIdx != null && firstReachFrame == null) {
+        const wf = res.firstFrameByIdx.get(zielIdx)
+        if (wf != null && wf <= limit + 3 && (bestIdx == null || bestIdx < zielIdx)) {
+          firstReachFrame = wf
+        }
+      }
+
+      if (res.lastIdx != null) {
+        vermerke(res.lastIdx, res.firstFrameByIdx.get(res.lastIdx) ?? s.from)
+      } else if (!res.anyMatchedInAll) {
+        const naechster = expl.find((k) => bestIdx == null || k >= bestIdx) ?? null
+        vermerke(naechster, s.from)
+      }
+      continue
+    }
+
+    // Satz ohne explizite seg.*-Angabe: vorsichtig per diskriminierenden Wort-Timestamps scannen
+    const patterns = baueSegmentMatcher(segmente)
+    const res =
+      s.woerter.length > 0
+        ? scanLastMatchedIndex(s.woerter, limit + 3, patterns, undefined, {
+            minIndex: bestIdx,
+            monotonVorwaerts: true,
+          })
+        : { lastIdx: null, anyMatchedInAll: false, firstMatchFrame: null, firstFrameByIdx: new Map<number, number>() }
+
+    if (zielIdx != null && firstReachFrame == null) {
+      const wf = res.firstFrameByIdx.get(zielIdx)
+      if (wf != null && wf <= limit + 3 && (bestIdx == null || bestIdx < zielIdx)) {
+        firstReachFrame = wf
+      }
+    }
+
+    if (res.lastIdx != null) {
+      vermerke(res.lastIdx, res.firstFrameByIdx.get(res.lastIdx) ?? s.from)
+    } else if (!res.anyMatchedInAll) {
+      const fb = fallbackFuerSatz?.(s.index) ?? null
+      if (fb != null && (bestIdx == null || fb >= bestIdx)) {
+        vermerke(fb, s.from)
+      }
+    }
+  }
+
+  return { activeIdx: bestIdx, firstReachFrame }
+}
+
 /**
  * Berechnet über einen gesamten Satz-Block hinweg strikt vorwärtslaufend (`current >= previous`) das aktive Produktsegment.
  */
@@ -545,26 +758,21 @@ export function aktiverMonotonerSegmentIndex(opts: {
   segmente: { name: string }[]
   fallbackFuerSatz?: (satzIndex: number) => number | null
 }): number | null {
-  const { saetze, frameAbs, segmente, fallbackFuerSatz } = opts
-  if (!segmente.length || !saetze.length) return null
+  return schrittMonotonerSegmentIndex(opts).activeIdx
+}
 
-  let bestIdx: number | null = null
-  for (const s of saetze) {
-    if (s.from > frameAbs) break
-    const limit = Math.min(frameAbs, s.bis)
-    const hit = aktiverSegmentIndexAusWoertern({
-      woerter: s.woerter,
-      frameAbs: limit,
-      segmente,
-      fallbackSegIdx: fallbackFuerSatz?.(s.index) ?? null,
-      minIndex: bestIdx,
-      monotonVorwaerts: true,
-    })
-    if (hit != null && (bestIdx == null || hit >= bestIdx)) {
-      bestIdx = hit
-    }
-  }
-  return bestIdx
+/**
+ * Liefert den absoluten Frame, ab dem `targetIdx` erstmals aktiv wurde (für einmalige Count-Up-Animation ohne 0.0%-Reset).
+ */
+export function findeSegmentStartFrame(opts: {
+  saetze: SyncSatzEingabe[]
+  targetIdx: number
+  segmente: { name: string }[]
+  fallbackFuerSatz?: (satzIndex: number) => number | null
+}): number | null {
+  if (!opts.saetze.length) return null
+  const maxBis = opts.saetze.reduce((m, s) => Math.max(m, s.bis), 0)
+  return schrittMonotonerSegmentIndex({ ...opts, frameAbs: maxBis + 1, zielIdx: opts.targetIdx }).firstReachFrame
 }
 
 /**
@@ -665,41 +873,33 @@ export function findeGeoStartFrame(opts: {
     }
   }
 
-  // 2) Normalfall: Erster reiner geo.* Satz (nie vor lastSegPos, außer er hat kein seg.*)
-  const hatExpliziteGeoFakten = saetze.some((s) => hatGeoFakt(s))
-  if (hatExpliziteGeoFakten) {
-    for (let p = 0; p < saetze.length; p++) {
-      const s = saetze[p]!
-      if (hatGeoFakt(s) && !hatSegFakt(s)) {
-        if (s.woerter.length > 0) {
-          let firstCueFrame: number | null = null
-          const geoScan = scanLastMatchedIndex(s.woerter, null, geoPatterns, (f) => {
-            if (firstCueFrame == null) firstCueFrame = f
-          })
-          const firstTrigger = minNullable(geoScan.firstMatchFrame, firstCueFrame)
-          // Wenn das Geo-Signal erst spät im Übergangssatz fällt (ab Wort 5+), exakt auf Wort schneiden; sonst sauber zu Satzbeginn
-          if (firstTrigger != null && s.woerter[4] && firstTrigger > s.woerter[4]!.from) {
-            return firstTrigger
-          }
-        }
-        return s.from
-      }
+  // 2) Normalfall: Erster reiner geo.* Satz (sofort ab Satzbeginn, inklusive evtl. Geo-Lead-In-Satz direkt nach dem letzten Segment)
+  const firstGeoPos = saetze.findIndex((s) => hatGeoFakt(s) && !hatSegFakt(s))
+  if (firstGeoPos >= 0) {
+    if (lastSegPos >= 0 && firstGeoPos > lastSegPos + 1) {
+      return saetze[lastSegPos + 1]!.from
     }
+    return saetze[firstGeoPos]!.from
   }
 
-  // 3) Legacy-Fallback ohne geo.*-Fakten: nur NACH dem letzten Segment-Satz und nur bei echtem Geo-Signal
+  // 3) Legacy-Fallback ohne geo.*-Fakten: nur NACH dem letzten Segment-Satz und direkt zu Beginn des Geo-Abschnitts
   for (let p = lastSegPos + 1; p < saetze.length; p++) {
     const s = saetze[p]!
+    let hasGeoTrigger = false
     if (s.woerter.length > 0) {
       let firstCueFrame: number | null = null
       const geoScan = scanLastMatchedIndex(s.woerter, null, geoPatterns, (f) => {
         if (firstCueFrame == null) firstCueFrame = f
       })
-      const switchFrame = minNullable(geoScan.firstMatchFrame, firstCueFrame)
-      if (switchFrame != null) {
-        return firstCueFrame != null && s.woerter[4] && firstCueFrame <= s.woerter[4]!.from ? s.from : switchFrame
+      if (minNullable(geoScan.firstMatchFrame, firstCueFrame) != null) hasGeoTrigger = true
+    }
+    if (!hasGeoTrigger && EXPLICIT_GEO_TEXT_RE.test(s.text)) {
+      hasGeoTrigger = true
+    }
+    if (hasGeoTrigger) {
+      if (lastSegPos >= 0 && p > lastSegPos + 1) {
+        return saetze[lastSegPos + 1]!.from
       }
-    } else if (EXPLICIT_GEO_TEXT_RE.test(s.text)) {
       return s.from
     }
   }
