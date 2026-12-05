@@ -2,7 +2,15 @@
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotion'
 import { englischOderLeer } from '../../lib/youtube/longform/longform-en'
 import { dollarImText, pct } from '../../lib/youtube/longform/longform-format'
-import { Logo, aktiverSatz, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
+import {
+  aktiverGeoIndexAusWoertern,
+  aktiverSegmentIndexAusWoertern,
+  bereinigeAktienklassenImText,
+  bereinigeFirmenname,
+  findeGeoStartFrame,
+  type SyncSatzEingabe,
+} from '../../lib/youtube/longform/longform-sync'
+import { aktiverSatz, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
 import { feder } from './long-motion'
 import {
   LONG_DISPLAY,
@@ -83,26 +91,22 @@ function Ueberschrift({ titel, unter, frame }: { titel: string; unter?: string |
   )
 }
 
-/** 2–3 Rollen-Chips aus dem Cold-Open-Satz — volle Wörter, kein Ellipsis mitten in der Phrase. */
-function kundenRollen(sp: SzeneProps, satzIndex: number): string[] {
-  const text = (sp.p.saetze[satzIndex]?.text ?? '').replace(/\s+/g, ' ').trim()
-  if (!text) {
-    const b = sp.p.branche?.split('·')[0]?.trim()
-    return b ? [b] : ['Who pays']
-  }
-  const kern = text
-    .replace(/^[^.]*?\b(when|as|if|once)\b/i, '')
-    .replace(/\b(pay|pays|paying|buy|buys|license|licenses|use|uses|hire|hires)\b.*$/i, '')
-    .replace(/^[^a-zA-Z]+/, '')
-    .trim()
-  const teile = (kern || text)
-    .split(/\s*(?:,|;|\band\b|\bor\b)\s*/i)
-    .map((t) => t.replace(/[.,;:]+$/g, '').trim())
-    .filter((t) => t.length >= 3 && t.length <= 48 && !/^\d/.test(t))
-  const chips = teile.slice(0, 3)
-  if (chips.length) return chips
-  const satz = ganzeSaetze(text)[0] ?? text
-  return [satz.length > 56 ? `${satz.slice(0, 53).trim()}` : satz]
+function kundenUeberschrift(triggerText: string, branche: string | null | undefined): string {
+  const low = `${triggerText} ${branche ?? ''}`.toLowerCase()
+  if (/\badvertis/i.test(low)) return 'Advertiser & User Demand'
+  if (/\b(merchant|cardholder|payment|transaction)\b/i.test(low)) return 'Merchant & Cardholder Flows'
+  if (/\b(patient|hospital|clinic|physician|diagnos|health)\b/i.test(low)) return 'Healthcare Provider Demand'
+  if (/\b(developer|enterprise|cloud|software|saas|license)\b/i.test(low)) return 'Enterprise & Client Demand'
+  if (/\b(shopper|retail|store|subscriber|consumer|member)\b/i.test(low)) return 'Consumer & Member Demand'
+  return 'Customer Demand'
+}
+
+function kuerzeSauber(text: string, max = 128): string {
+  const sauber = bereinigeAktienklassenImText(text).replace(/\s+/g, ' ').trim()
+  if (sauber.length <= max) return sauber
+  const cut = sauber.slice(0, max - 1)
+  const sp = cut.lastIndexOf(' ')
+  return `${(sp > 40 ? cut.slice(0, sp) : cut).trim()}…`
 }
 
 /** Produktchips = Top-Segmente aus JSON. */
@@ -121,11 +125,13 @@ function produktChips(sp: SzeneProps): string[] {
  * Zusammenhängendes 3-Stufen-Wertschöpfungs-Flussdiagramm:
  * Alle 3 Knoten bleiben gleichzeitig sichtbar; der jeweils aktive Knoten leuchtet auf,
  * dazwischen animierte Pfeile mit kontinuierlichem Umsatz-/Margenfluss.
+ * Rein typografisch (ohne Logos), ohne doppelten Text in Box 1.
  */
 function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
   const frame = local + lauf.from
   const { p } = sp
+  const firma = bereinigeFirmenname(p.firmenname)
   const i = aktiverSatz(sp, frame)
   const z = sp.t.saetze[i]
   const satzStart = z ? z.from - sp.block.from : 0
@@ -154,38 +160,51 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             : 2
 
   const akzent = p.varianten.akzent
-  const rollen = kundenRollen(sp, geschaeftSaetze[0] ?? i)
+  const ersteSatzText = p.saetze[geschaeftSaetze[0] ?? i]?.text ?? ''
+  const triggerText = ersteSatzText ? kuerzeSauber(ersteSatzText, 128) : `Customers pay ${firma} for core products and services.`
+  const headline = kundenUeberschrift(ersteSatzText, p.branche)
   const chips = produktChips(sp)
   const opMargeFakt = p.fakten['km.ebit_marge'] ?? p.fakten['reihe.marge.ebit'] ?? p.fakten['km.netto_marge']
+  const bruttoMargeFakt = p.fakten['km.brutto_marge'] ?? p.fakten['reihe.marge.brutto']
+  const nettoMargeFakt = p.fakten['km.netto_marge'] ?? p.fakten['reihe.marge.netto']
   const revFakt = p.fakten['reihe.umsatz'] ?? p.fakten['km.umsatz']
+
+  const outputPills = [
+    bruttoMargeFakt ? `${bruttoMargeFakt.text} Gross` : null,
+    nettoMargeFakt ? `${nettoMargeFakt.text} Net` : null,
+  ].filter((x): x is string => Boolean(x))
+  if (!outputPills.length) outputPills.push('High-margin scale', 'Free cash flow')
 
   const nodes = [
     {
       num: '01',
       kicker: 'WHO PAYS',
       color: '#7FB3FF',
-      title: rollen[0] ?? 'Core Customers',
-      items: rollen,
+      title: headline,
+      subtitle: triggerText,
+      items: [] as string[],
       metric: null as string | null,
-      showLogo: false,
+      tickerBadge: null as string | null,
     },
     {
       num: '02',
       kicker: 'CORE PLATFORM',
       color: akzent,
-      title: p.firmenname,
+      title: firma,
+      subtitle: null as string | null,
       items: chips.slice(0, 3),
       metric: revFakt ? `${dollarImText(revFakt.text, revFakt.wert)} rev` : p.branche ? p.branche.split('·')[0]?.trim() || null : null,
-      showLogo: true,
+      tickerBadge: p.ticker,
     },
     {
       num: '03',
       kicker: 'VALUE OUTPUT',
       color: LONG_GRUEN,
       title: 'Operating Result',
-      items: chips.slice(0, 2).map((c) => c),
-      metric: opMargeFakt ? `${opMargeFakt.text} margin` : 'Recurring cash engine',
-      showLogo: false,
+      subtitle: 'Scalable earnings and durable cash conversion.',
+      items: outputPills,
+      metric: opMargeFakt ? `${opMargeFakt.text} op. margin` : 'Recurring cash engine',
+      tickerBadge: null as string | null,
     },
   ]
 
@@ -198,7 +217,7 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       <div style={{ opacity: ein(local, 0, 14) }}>
         <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>VALUE CREATION FLOW</div>
         <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 8 }}>
-          How {p.firmenname} Turns Activity Into Profit
+          How {firma} Turns Activity Into Profit
         </div>
       </div>
 
@@ -229,38 +248,60 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
               }}
             >
               <div>
-                <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: node.color }}>
-                  {node.num} · {node.kicker}
-                </div>
-
-                {node.showLogo ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 18 }}>
-                    <Logo url={p.logoUrl} groesse={62} ticker={p.ticker} />
-                    <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.1, color: LONG_TEXT }}>{node.title}</div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: node.color }}>
+                    {node.num} · {node.kicker}
                   </div>
-                ) : (
-                  <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.15, color: LONG_TEXT, marginTop: 16 }}>{node.title}</div>
-                )}
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 22 }}>
-                  {node.items.slice(0, 3).map((item, k) => (
+                  {node.tickerBadge ? (
                     <span
-                      key={`${item}-${k}`}
                       style={{
-                        padding: '8px 14px',
-                        borderRadius: 12,
-                        background: 'rgba(243,241,236,0.06)',
-                        border: `1px solid ${isActive ? mitAlpha(node.color, 0.45) : 'rgba(243,241,236,0.10)'}`,
-                        fontFamily: LONG_SANS,
-                        fontWeight: 600,
-                        fontSize: 19,
-                        color: LONG_TEXT,
+                        fontFamily: LONG_MONO,
+                        fontWeight: 800,
+                        fontSize: 14,
+                        letterSpacing: 1.5,
+                        padding: '4px 10px',
+                        borderRadius: 8,
+                        background: mitAlpha(node.color, 0.16),
+                        border: `1px solid ${mitAlpha(node.color, 0.45)}`,
+                        color: node.color,
                       }}
                     >
-                      {item}
+                      {node.tickerBadge}
                     </span>
-                  ))}
+                  ) : null}
                 </div>
+
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.14, color: LONG_TEXT, marginTop: 16 }}>
+                  {node.title}
+                </div>
+
+                {node.subtitle ? (
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 21, lineHeight: 1.42, color: LONG_MUTED, marginTop: 16 }}>
+                    {node.subtitle}
+                  </div>
+                ) : null}
+
+                {node.items.length ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 22 }}>
+                    {node.items.slice(0, 3).map((item, k) => (
+                      <span
+                        key={`${item}-${k}`}
+                        style={{
+                          padding: '8px 14px',
+                          borderRadius: 12,
+                          background: 'rgba(243,241,236,0.06)',
+                          border: `1px solid ${isActive ? mitAlpha(node.color, 0.45) : 'rgba(243,241,236,0.10)'}`,
+                          fontFamily: LONG_SANS,
+                          fontWeight: 600,
+                          fontSize: 19,
+                          color: LONG_TEXT,
+                        }}
+                      >
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
               {node.metric ? (
@@ -640,7 +681,6 @@ function SegmentKarte({
 }
 
 const SEG_PALETTE = ['#E9B44C', '#6FD39A', '#7FB3FF', '#C49BFF', '#F48C72', '#64D2FF', '#9EA3B0']
-const GEO_SPEECH_RE = /\b(united states|u\.s\.|emea|apac|europe|asia|pacific|americas|latin america|international|geograph|region|regions|abroad|overseas|north america)\b/i
 
 function holeGeografien(sp: SzeneProps): { name: string; anteilPct: number }[] {
   if (sp.p.geografien?.eintraege?.length) {
@@ -659,45 +699,17 @@ function holeGeografien(sp: SzeneProps): { name: string; anteilPct: number }[] {
   return ausFakten.sort((a, b) => a.idx - b.idx).map(({ name, anteilPct }) => ({ name, anteilPct }))
 }
 
-function aktiveGeoIndex(
-  sp: SzeneProps,
-  satzIndex: number,
-  geos: { name: string; anteilPct: number }[],
-  frameAbs: number,
-): number | null {
+function expliziterGeoFallbackIdx(sp: SzeneProps, satzIndex: number, geos: { name: string; anteilPct: number }[]): number | null {
   const s = sp.p.saetze[satzIndex]
-  const z = sp.t.saetze[satzIndex]
   if (!s || !geos.length) return null
-
-  if (z?.woerter?.length) {
-    let letzterTreffer: number | null = null
-    for (const w of z.woerter) {
-      if (w.from > frameAbs + 4) break
-      const wt = w.text.toLowerCase().replace(/[^a-z0-9]/g, '')
-      if (!wt || wt.length < 2) continue
-      const hit = geos.findIndex((g) => {
-        const gn = g.name.toLowerCase()
-        if (gn.includes(wt) && wt.length >= 3) return true
-        if ((wt === 'us' || wt === 'united' || wt === 'america') && /united states|^us\b/i.test(gn)) return true
-        if ((wt === 'europe' || wt === 'emea' || wt === 'middle') && /emea|europe/i.test(gn)) return true
-        if ((wt === 'asia' || wt === 'pacific' || wt === 'apac') && /apac|asia/i.test(gn)) return true
-        if ((wt === 'americas' || wt === 'latin' || wt === 'canada') && /other americas|americas/i.test(gn)) return true
-        return false
-      })
-      if (hit >= 0) letzterTreffer = hit
-    }
-    if (letzterTreffer != null) return letzterTreffer
-  }
-
-  for (const id of s.faktIds) {
-    const m = /^geo\.(\d+)/.exec(id)
-    if (m) return Number(m[1])
-  }
+  const geoFakten = s.faktIds.map((id) => /^geo\.(\d+)/.exec(id)?.[1]).filter((x): x is string => Boolean(x))
+  // Nur eindeutigen Einzel-Fakt als Fallback verwenden, niemals bei Multi-Regionen-Aufzählung
+  if (geoFakten.length === 1) return Number(geoFakten[0])
   const fokus = s.visual.fokus?.trim().toLowerCase() ?? ''
   const mf = /^geo\.(\d+)/.exec(fokus)
   if (mf) return Number(mf[1])
-  const byName = geos.findIndex((g) => g.name.toLowerCase() === fokus || s.text.toLowerCase().includes(g.name.toLowerCase()))
-  return byName >= 0 ? byName : null
+  const exact = geos.findIndex((g) => g.name.toLowerCase() === fokus)
+  return exact >= 0 ? exact : null
 }
 
 function GeografieAnsicht({
@@ -867,46 +879,59 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
   const { fps } = useVideoConfig()
   const frame = local + lauf.from
+  const frameAbs = sp.block.from + frame
   const seg = sp.p.segmente
   const geos = holeGeografien(sp)
   const akzent = sp.p.varianten.akzent
+  const firma = bereinigeFirmenname(sp.p.firmenname)
   const i = aktiverSatz(sp, frame)
   const z = sp.t.saetze[i]!
   const aktuellerSatz = sp.p.saetze[i]!
   const satzStart = z.from - sp.block.from
 
-  // Nahtloser Szenenwechsel zu Geografie, sobald Skript/Fakten/Text zu Regionen wechseln (verhindert Stillstand ab ~00:45)
-  const hatSegFakt = aktuellerSatz.faktIds.some((id) => id.startsWith('seg.')) || (aktuellerSatz.visual.fokus ?? '').startsWith('seg')
-  const hatGeoFakt = aktuellerSatz.faktIds.some((id) => id.startsWith('geo.')) || (aktuellerSatz.visual.fokus ?? '').startsWith('geo')
-  const letzterSegSatz = Math.max(
-    -1,
-    ...lauf.saetze.filter((si) => {
-      const st = sp.p.saetze[si]
-      return st?.faktIds.some((id) => id.startsWith('seg.')) || (st?.visual.fokus ?? '').startsWith('seg')
-    }),
-  )
-  const sprichtGeo =
-    hatGeoFakt ||
-    (!hatSegFakt &&
-      geos.length >= 2 &&
-      (GEO_SPEECH_RE.test(aktuellerSatz.text) ||
-        geos.some((g) => aktuellerSatz.text.toLowerCase().includes(g.name.toLowerCase())) ||
-        (letzterSegSatz >= 0 && i > letzterSegSatz)))
+  // Exakter Audio-zu-Visuell-Switch per ElevenLabs Word-Timestamps (nie vor Ende des letzten Segment-Satzes!)
+  const laufSaetze: SyncSatzEingabe[] = lauf.saetze.map((si) => {
+    const st = sp.p.saetze[si]!
+    const tz = sp.t.saetze[si]!
+    return {
+      index: si,
+      text: st.text,
+      faktIds: st.faktIds,
+      fokus: st.visual.fokus ?? null,
+      from: tz.from,
+      bis: tz.from + tz.dauer,
+      woerter: tz.woerter,
+    }
+  })
+  const geoStartFrame = findeGeoStartFrame({
+    saetze: laufSaetze,
+    segmente: seg?.eintraege ?? [],
+    geos,
+  })
+  const zeigeGeo =
+    geos.length >= 2 &&
+    ((geoStartFrame != null && frameAbs >= geoStartFrame) || seg?.art === 'geo' || (!seg && geos.length >= 2))
 
-  if (geos.length >= 2 && (sprichtGeo || seg?.art === 'geo')) {
-    const geoStartSatz = lauf.saetze.find((si) => {
-      const st = sp.p.saetze[si]
-      return st && (st.faktIds.some((id) => id.startsWith('geo.')) || GEO_SPEECH_RE.test(st.text) || (letzterSegSatz >= 0 && si > letzterSegSatz))
+  if (zeigeGeo) {
+    const geoLocal = geoStartFrame != null ? Math.max(0, frameAbs - geoStartFrame) : local
+    const aktivGeo = aktiverGeoIndexAusWoertern({
+      woerter: z.woerter,
+      frameAbs,
+      geos,
+      fallbackGeoIdx: expliziterGeoFallbackIdx(sp, i, geos),
     })
-    const geoBegin = geoStartSatz != null ? (sp.t.saetze[geoStartSatz]!.from - sp.block.from) : lauf.from
-    const geoLocal = Math.max(0, frame - geoBegin)
-    const aktivGeo = aktiveGeoIndex(sp, i, geos, sp.block.from + frame)
     return <GeografieAnsicht sp={sp} geos={geos} aktivIdx={aktivGeo} local={geoLocal} frame={frame} akzent={akzent} />
   }
 
   if (!seg) return null
   const namen = seg.eintraege.map((e) => e.name)
-  const idx = segmentIndexMitBeispiel(sp, i, namen)
+  const fallbackIdx = segmentIndexMitBeispiel(sp, i, namen)
+  const idx = aktiverSegmentIndexAusWoertern({
+    woerter: z.woerter,
+    frameAbs,
+    segmente: seg.eintraege,
+    fallbackSegIdx: fallbackIdx,
+  })
   const aktiv = idx != null ? seg.eintraege[idx] : null
   const beispielSatz = istSegmentBeispielSatz(sp, i)
   const beispiel = segmentBeispielText(sp, i)
@@ -942,7 +967,7 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           REVENUE MIX{seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}
         </div>
         <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 6 }}>
-          What {sp.p.firmenname} Actually Sells
+          What {firma} Actually Sells
         </div>
       </div>
 

@@ -8,6 +8,7 @@
  *   (Value-Flow in Kap. 2, Moat-Begründungen in Kap. 3, Bull/Bear-Punkte in Kap. 7) und den TTS-bereinigten Text.
  */
 import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { bereinigeAktienklassenImText, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   KAPITEL_SPECS,
   type BullBearItem,
@@ -137,7 +138,8 @@ function buildChapterPrompt(
   owned: boolean | null,
 ): { prompt: string; schema: Record<string, unknown>; allowedVisuals: VisualType[] } {
   const sym = currencySymbol(data.currency)
-  const header = `COMPANY: ${data.companyName} (${data.ticker}) | Currency: ${data.currency || 'USD'} | Sector: ${data.sector || 'N/A'} | Industry: ${data.industry || 'N/A'}
+  const cleanName = bereinigeFirmenname(data.companyName)
+  const header = `COMPANY: ${cleanName} (${data.ticker}) | Currency: ${data.currency || 'USD'} | Sector: ${data.sector || 'N/A'} | Industry: ${data.industry || 'N/A'}
 CHAPTER ${spec.nummer} OF 7: ${spec.titel} (${spec.zielZeit})
 TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken words.`
 
@@ -207,16 +209,17 @@ ${factBlock(data, 'ch4.op_margin_ttm')}
 ${factBlock(data, 'ch4.net_margin_ttm')}
 
 INSTRUCTIONS:
-- Explain vividly, in plain everyday English (zero corporate buzzwords), how ${data.companyName} actually creates value and gets paid.
-- Clearly separate the core business engine from the highest-margin growth drivers/segments.
+- Explain vividly, in plain everyday English (zero corporate buzzwords), how ${cleanName} actually creates value and gets paid. Never attach share-class suffixes like 'C' or 'B' to ${cleanName}.
+- SINGLE-PASS ANTI-REDUNDANCY RULE: Walk through the main product segments ONCE in descending share order, merging segment name + exact share percentage + crisp explanation into ONE fluid sentence per segment. Never list all percentages first and then explain the segments a second time!
+- Keep product segments and geographic context cleanly separated (never mix product segment shares and geographic region shares in the same sentence).
 - Provide concise geographic revenue context (only cite percentages if present in GEOGRAPHIES DATA; otherwise keep geographic scope qualitative).
 - Also return valueFlow: exactly 3 crisp nodes for an animated value-creation flow diagram:
-  - stage "customer" (who pays / what triggers the transaction)
-  - stage "engine" (what ${data.companyName} does in the middle)
+  - stage "customer" (short 2–4 word title e.g. "Customer Demand" + concise trigger subtitle, zero repeated phrase)
+  - stage "engine" (title: "${cleanName}", subtitle: core value engine)
   - stage "profit" (the margin/cash output, e.g. operating/net margin from facts)
 - Visual beats (8 to 10 beats, chronological, alternating focus):
   - Start with "value_flow_diagram" focusing sequentially on "customer", "engine", "profit".
-  - Transition to "stacked_segments_geo" focusing on "segments_core", "segments_growth", and "geo_split" (with dimOthers: true when highlighting a specific slice).`,
+  - Transition to "stacked_segments_geo" focusing on "segments_core", "segments_growth", and finally "geo_split" once you move to geographic regions (with dimOthers: true when highlighting a specific slice).`,
         schema: {
           type: 'object',
           properties: {
@@ -569,6 +572,7 @@ export async function generiereVideoPlan(opts: {
   backgroundMusicSrc?: string | null
 }): Promise<VideoPlan> {
   const data: FundamentalsPayload = structuredClone(opts.data)
+  data.companyName = bereinigeFirmenname(data.companyName)
   const chapters: KapitelPlan[] = []
   let openLoopQuestion = `Is ${data.companyName} still priced for strong returns from here, or is the market already paying for perfection?`
 
@@ -601,12 +605,16 @@ export async function generiereVideoPlan(opts: {
       })
     }
 
+    resp.scriptText = bereinigeAktienklassenImText(resp.scriptText)
+
     // Kapitel-spezifische Grafik-Strukturen zurück in data schreiben
     if (spec.id === 'ch01_reality_check' && resp.openLoopQuestion?.trim()) {
-      openLoopQuestion = resp.openLoopQuestion.trim()
+      openLoopQuestion = bereinigeAktienklassenImText(resp.openLoopQuestion.trim())
     }
     if (spec.id === 'ch02_business_model' && resp.valueFlow?.length) {
-      data.chapter2.valueFlow = resp.valueFlow.slice(0, 3)
+      data.chapter2.valueFlow = resp.valueFlow.slice(0, 3).map((step) =>
+        step.stage === 'engine' ? { ...step, title: bereinigeFirmenname(step.title) || data.companyName } : step,
+      )
     }
     if (spec.id === 'ch03_economic_moat' && resp.pillarDetails?.length) {
       for (const p of data.chapter3.pillars) {

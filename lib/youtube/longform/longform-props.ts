@@ -3,6 +3,7 @@ import type { AktienAnalyseProps, LongSatzProps } from '@/remotion/longform/long
 import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform/longform-kanal'
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
 import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
+import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
   type LongformChart10k,
@@ -79,7 +80,7 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
         id: s.id,
         abschnittId: a.id,
         text: s.text,
-        visual: { ...s.visual, konkurrentLogos: logosMitNachreichung(s.visual, z.konkurrentLogos) },
+        visual: { ...s.visual, konkurrentLogos: [] },
         faktIds: s.faktIds,
         audioUrl: take?.url ?? null,
         dauerMs: take?.dauerMs ?? 0,
@@ -95,14 +96,13 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
   const fakten: AktienAnalyseProps['fakten'] = {}
   for (const f of fb.fakten) {
     if (f.id.startsWith('hook.')) continue
-    const logo = f.id.startsWith('own.inst') ? z.konkurrentLogos?.[f.label.toLowerCase()]?.url : null
-    fakten[f.id] = { text: f.text, label: f.label, wert: f.wert, logoUrl: logo || null }
+    fakten[f.id] = { text: f.text, label: f.label, wert: f.wert, logoUrl: null }
   }
 
   return {
     ticker: fb.ticker,
-    firmenname: fb.firmenname,
-    logoUrl: fb.logoUrl,
+    firmenname: bereinigeFirmenname(fb.firmenname),
+    logoUrl: null,
     branche: industrieZeileEnglisch(fb.sektor, fb.branche),
     leitfrage: skript.leitfrage,
     varianten: z.varianten,

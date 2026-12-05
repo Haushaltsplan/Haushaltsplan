@@ -6,6 +6,7 @@ import 'server-only'
 
 import { createHash, randomUUID } from 'node:crypto'
 import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
+import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 import { ladeHoch, projektPfad } from '@/lib/youtube/longform/longform-db-server'
 import type { LongformStimmeEinstellungen, LongformTake } from '@/lib/youtube/longform/longform-types'
@@ -54,8 +55,11 @@ export function normiereEinstellungen(e: Partial<LongformStimmeEinstellungen> | 
 }
 
 export function stimmeFingerprint(text: string, e: LongformStimmeEinstellungen, kontext: { vorher: string; nachher: string }): string {
+  const tts = formatiereFuerElevenLabs(text)
+  const prev = kontext.vorher.trim() ? formatiereFuerElevenLabs(kontext.vorher.trim()).slice(-200) : ''
+  const next = kontext.nachher.trim() ? formatiereFuerElevenLabs(kontext.nachher.trim()).slice(0, 200) : ''
   return createHash('sha1')
-    .update(JSON.stringify([text.trim(), e, kontext.vorher.slice(-200), kontext.nachher.slice(0, 200), elevenLabsModell(), process.env.ELEVENLABS_VOICE_ID ?? '']))
+    .update(JSON.stringify(['tts-v2', tts, e, prev, next, elevenLabsModell(), process.env.ELEVENLABS_VOICE_ID ?? '']))
     .digest('hex')
     .slice(0, 16)
 }
@@ -71,11 +75,14 @@ export async function sprichSatz(opts: {
   const key = process.env.ELEVENLABS_API_KEY?.trim()
   const voice = process.env.ELEVENLABS_VOICE_ID?.trim()
   if (!key || !voice) throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt.')
-  const text = opts.text.trim()
-  if (text.length < 2) throw new Error('Leerer Satz.')
+  const rawText = opts.text.trim()
+  if (rawText.length < 2) throw new Error('Leerer Satz.')
+  const ttsText = formatiereFuerElevenLabs(rawText) || rawText
+  const prevTts = opts.vorher.trim() ? formatiereFuerElevenLabs(opts.vorher.trim()).slice(-600) : ''
+  const nextTts = opts.nachher.trim() ? formatiereFuerElevenLabs(opts.nachher.trim()).slice(0, 600) : ''
 
   const body: Record<string, unknown> = {
-    text,
+    text: ttsText,
     model_id: elevenLabsModell(),
     voice_settings: elevenLabsVoiceSettings({
       stability: opts.einstellungen.stability,
@@ -85,8 +92,8 @@ export async function sprichSatz(opts: {
     }),
     language_code: 'en',
   }
-  if (opts.vorher.trim()) body.previous_text = opts.vorher.trim().slice(-600)
-  if (opts.nachher.trim()) body.next_text = opts.nachher.trim().slice(0, 600)
+  if (prevTts) body.previous_text = prevTts
+  if (nextTts) body.next_text = nextTts
 
   const url = `${TTS_URL}/${encodeURIComponent(voice)}/with-timestamps?output_format=mp3_44100_192`
   const kopf = { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'application/json' }
@@ -119,7 +126,7 @@ export async function sprichSatz(opts: {
     pfad,
     dauerMs,
     woerter,
-    fp: stimmeFingerprint(text, opts.einstellungen, { vorher: opts.vorher, nachher: opts.nachher }),
+    fp: stimmeFingerprint(rawText, opts.einstellungen, { vorher: opts.vorher, nachher: opts.nachher }),
     erstellt: new Date().toISOString(),
   }
 }

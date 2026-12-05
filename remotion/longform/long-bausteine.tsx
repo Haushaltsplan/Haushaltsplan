@@ -1,6 +1,5 @@
 /** Gemeinsame Bausteine: Hintergrund mit Korn, Medienquellen, Zähl-Animation, Satz-Läufe. */
-import { AbsoluteFill, Img, staticFile, useCurrentFrame } from 'remotion'
-import { logoPlaySrc } from '../../lib/youtube/moat-short-media-src'
+import { AbsoluteFill, staticFile, useCurrentFrame } from 'remotion'
 import type { LongformSzenenTyp } from '../../lib/youtube/longform/longform-types'
 import { LONG_BG, LONG_DISPLAY, LONG_TEXT, mitAlpha } from './long-look'
 import type { LongBlock, LongTimeline } from './long-timeline'
@@ -49,52 +48,27 @@ export function oeffentlichSrc(rel: string): string {
   return staticFile(rel.replace(/^\/+/, ''))
 }
 
-export function logoSrc(url: string): string {
-  if (/^(data:|blob:)/i.test(url)) return url
-  const play = logoPlaySrc(url)
-  if (play && (/^(data:|blob:|https?:)/i.test(play) || play.startsWith('/api/'))) return play
-  return oeffentlichSrc(play ?? url)
-}
-
-export function Logo({ url, groesse, ticker }: { url: string | null; groesse: number; ticker: string }) {
+/** Rein typografischer Ticker-Badge ohne externe Unternehmenslogos. */
+export function Logo({ groesse, ticker }: { url?: string | null; groesse: number; ticker: string }) {
   const breite = Math.round(groesse * 1.72)
-  if (!url) {
-    return (
-      <div
-        style={{
-          width: breite,
-          height: groesse,
-          borderRadius: groesse * 0.22,
-          background: 'rgba(243,241,236,0.08)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontFamily: LONG_DISPLAY,
-          fontWeight: 800,
-          fontSize: groesse * 0.34,
-          color: LONG_TEXT,
-        }}
-      >
-        {ticker.slice(0, 4)}
-      </div>
-    )
-  }
   return (
     <div
       style={{
         width: breite,
         height: groesse,
         borderRadius: groesse * 0.22,
-        background: '#F3F1EC',
+        background: 'rgba(243,241,236,0.08)',
+        border: '1px solid rgba(243,241,236,0.16)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        overflow: 'hidden',
-        padding: groesse * 0.14,
-        boxSizing: 'border-box',
+        fontFamily: LONG_DISPLAY,
+        fontWeight: 800,
+        fontSize: groesse * 0.34,
+        color: LONG_TEXT,
       }}
     >
-      <Img src={logoSrc(url)} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+      {ticker.slice(0, 5)}
     </div>
   )
 }

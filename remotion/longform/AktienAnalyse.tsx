@@ -9,6 +9,7 @@ import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
 import type { VideoPlan } from '../../lib/youtube/longform-v2/types'
+import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
 import { Hintergrund, oeffentlichSrc } from './long-bausteine'
 import { LONG_MONO, LONG_MUSIK_UNTER_STIMME, LONG_MUTED, LONG_SANS, LONG_TEXT, mitAlpha } from './long-look'
 import { Ch01RealityCheck } from './v2/scenes/Ch01RealityCheck'
@@ -94,7 +95,7 @@ function TopStatusBar({
             {plan.ticker}
           </span>
           <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 15, color: LONG_TEXT }}>
-            {plan.companyName}
+            {bereinigeFirmenname(plan.companyName)}
           </span>
         </div>
 

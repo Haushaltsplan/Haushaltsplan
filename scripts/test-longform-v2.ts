@@ -12,6 +12,13 @@ import {
   waehleVerifizierteSegmente,
 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import {
+  aktiverGeoIndexAusWoertern,
+  aktiverSegmentIndexAusWoertern,
+  bereinigeAktienklassenImText,
+  bereinigeFirmenname,
+  findeGeoStartFrame,
+} from '@/lib/youtube/longform/longform-sync'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
@@ -27,11 +34,14 @@ function test(name: string, fn: () => void) {
 process.stdout.write('Starte Longform-V2 Unit-Tests...\n')
 
 test('TTS Sanitizer formatiert Währungen, Suffixe, Vorzeichen und Prozent sauber', () => {
-  const input = 'Revenue hit $906M while share count changed -2.1% and margins grew +3.4% in FY2025.'
+  const input = "Alphabet 'C' grew 7.4% while share count changed -2.1%, revenue hit $906M, margins grew +3.4% and 10% YoY in FY2025."
   const out = formatiereFuerElevenLabs(input)
+  assert.ok(!out.includes("'C'"), `Aktienklasse nicht entfernt: ${out}`)
+  assert.ok(out.includes('Alphabet grew 7 point 4 percent'), `Erwartet "7 point 4 percent", erhalten: ${out}`)
   assert.ok(out.includes('906 million dollars'), `Erwartet "906 million dollars", erhalten: ${out}`)
-  assert.ok(out.includes('minus 2.1 percent'), `Erwartet "minus 2.1 percent", erhalten: ${out}`)
-  assert.ok(out.includes('plus 3.4 percent'), `Erwartet "plus 3.4 percent", erhalten: ${out}`)
+  assert.ok(out.includes('minus 2 point 1 percent'), `Erwartet "minus 2 point 1 percent", erhalten: ${out}`)
+  assert.ok(out.includes('plus 3 point 4 percent'), `Erwartet "plus 3 point 4 percent", erhalten: ${out}`)
+  assert.ok(out.includes('10 percent'), `Erwartet "10 percent", erhalten: ${out}`)
   assert.ok(out.includes('fiscal year 2025'), `Erwartet "fiscal year 2025", erhalten: ${out}`)
   assert.equal(pruefeTtsSanity(out).length, 0, `Unerwartete Sanity-Issues: ${JSON.stringify(pruefeTtsSanity(out))}`)
 })
@@ -208,6 +218,114 @@ test('Datenqualitäts-Gate erkennt inkonsistente Fair-Value-Spannen und besteht 
   const badDq = pruefeDatenQualitaetV2(broken)
   assert.equal(badDq.status, 'block')
   assert.ok(badDq.checks.some((c) => !c.ok && c.severity === 'error'))
+})
+
+test('Unternehmensnamen werden universell von Aktienklassen-Suffixen bereinigt', () => {
+  assert.equal(bereinigeFirmenname("Alphabet 'C'"), 'Alphabet')
+  assert.equal(bereinigeFirmenname("Berkshire Hathaway 'B'"), 'Berkshire Hathaway')
+  assert.equal(bereinigeFirmenname('Alphabet Inc. Class C'), 'Alphabet')
+  assert.equal(bereinigeFirmenname('Mastercard Incorporated'), 'Mastercard')
+  assert.equal(bereinigeFirmenname('ASML Holding N.V.'), 'ASML')
+  assert.equal(bereinigeAktienklassenImText("Alphabet 'C' scales while Berkshire Hathaway 'B' compounds."), 'Alphabet scales while Berkshire Hathaway compounds.')
+})
+
+test('Geo-Word-Sync springt nie durch Stopwords ("the"/"other") auf Other Americas und wartet auf echtes Regionswort', () => {
+  const geos = [
+    { name: 'United States' },
+    { name: 'EMEA' },
+    { name: 'APAC' },
+    { name: 'Other Americas' },
+  ]
+  const woerter = [
+    { text: 'In', from: 100, bis: 105 },
+    { text: 'the', from: 105, bis: 110 },
+    { text: 'Asia', from: 112, bis: 120 },
+    { text: 'Pacific', from: 120, bis: 130 },
+    { text: 'region', from: 130, bis: 140 },
+    { text: 'revenue', from: 142, bis: 150 },
+    { text: 'is', from: 150, bis: 155 },
+    { text: '16', from: 156, bis: 162 },
+    { text: 'percent.', from: 162, bis: 175 },
+  ]
+  // Vor "Asia" (z. B. bei "the") darf KEIN Highlight gesetzt werden (nie Index 3 "Other Americas"!)
+  assert.equal(aktiverGeoIndexAusWoertern({ woerter, frameAbs: 108, geos }), null)
+  // Ab "Asia Pacific" leuchtet exakt APAC (Index 2) und springt nie zurück auf Index 3
+  assert.equal(aktiverGeoIndexAusWoertern({ woerter, frameAbs: 125, geos }), 2)
+  assert.equal(aktiverGeoIndexAusWoertern({ woerter, frameAbs: 170, geos }), 2)
+
+  // Gegentest: explizit "Other Americas" trifft exakt Index 3
+  const wAmericas = [
+    { text: 'While', from: 200, bis: 206 },
+    { text: 'Other', from: 208, bis: 214 },
+    { text: 'Americas', from: 214, bis: 224 },
+    { text: 'contributes', from: 225, bis: 235 },
+  ]
+  assert.equal(aktiverGeoIndexAusWoertern({ woerter: wAmericas, frameAbs: 220, geos }), 3)
+})
+
+test('Segment-zu-Geo-Wechsel koppelt exakt an das Ende aller Segment-Sätze und Wort-Timestamps', () => {
+  const segmente = [
+    { name: 'Google Search & other' },
+    { name: 'Google Cloud' },
+    { name: 'YouTube ads' },
+  ]
+  const geos = [
+    { name: 'United States' },
+    { name: 'EMEA' },
+    { name: 'APAC' },
+    { name: 'Other Americas' },
+  ]
+  const saetze = [
+    {
+      index: 0,
+      text: 'Google Search generates 55.7 percent of revenue globally.',
+      faktIds: ['seg.0'],
+      fokus: 'seg.0',
+      from: 0,
+      bis: 180,
+      woerter: [
+        { text: 'Google', from: 0, bis: 10 },
+        { text: 'Search', from: 10, bis: 22 },
+      ],
+    },
+    {
+      index: 1,
+      text: 'YouTube ads add international reach without stopping segment explanation.',
+      faktIds: [],
+      fokus: null,
+      from: 180,
+      bis: 360,
+      woerter: [
+        { text: 'YouTube', from: 180, bis: 192 },
+        { text: 'ads', from: 192, bis: 200 },
+        { text: 'add', from: 200, bis: 206 },
+        { text: 'international', from: 206, bis: 220 },
+      ],
+    },
+    {
+      index: 2,
+      text: 'Geographically, the United States leads with 48.2 percent while EMEA adds 29.1 percent.',
+      faktIds: ['geo.0', 'geo.1'],
+      fokus: 'geo.0',
+      from: 360,
+      bis: 600,
+      woerter: [
+        { text: 'Geographically,', from: 360, bis: 378 },
+        { text: 'the', from: 378, bis: 382 },
+        { text: 'United', from: 382, bis: 392 },
+        { text: 'States', from: 392, bis: 404 },
+      ],
+    },
+  ]
+
+  // Trotz "international" und fehlendem seg.* bei Satz 1 wechselt das Bild ERST exakt bei Frame 360 (Satz 2)
+  assert.equal(findeGeoStartFrame({ saetze, segmente, geos }), 360)
+
+  // Segment-Highlight in Satz 1 trifft exakt "YouTube ads" (Index 2)
+  assert.equal(
+    aktiverSegmentIndexAusWoertern({ woerter: saetze[1]!.woerter, frameAbs: 210, segmente }),
+    2,
+  )
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

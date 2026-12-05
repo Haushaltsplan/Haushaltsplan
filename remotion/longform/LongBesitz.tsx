@@ -1,7 +1,7 @@
 /** Who owns it: eine Torte, der gerade gesprochene Anteil rückt heraus. */
-import { AbsoluteFill, Img, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import { pct } from '../../lib/youtube/longform/longform-format'
-import { aktiverSatz, ein, oeffentlichSrc, type SzeneProps } from './long-bausteine'
+import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
 import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SANS, LONG_SERIF, LONG_TEXT } from './long-look'
 
 type Scheibe = {
@@ -132,26 +132,7 @@ function kuerzel(name: string): string {
   return buchstaben.join('') || name.slice(0, 2).toUpperCase()
 }
 
-function Marke({ url, farbe, name, groesse }: { url: string | null; farbe: string; name: string; groesse: number }) {
-  if (url) {
-    return (
-      <div
-        style={{
-          width: groesse,
-          height: groesse,
-          borderRadius: groesse * 0.24,
-          background: '#F3F1EC',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          overflow: 'hidden',
-          flexShrink: 0,
-        }}
-      >
-        <Img src={oeffentlichSrc(url)} style={{ width: '76%', height: '76%', objectFit: 'contain' }} />
-      </div>
-    )
-  }
+function Marke({ farbe, name, groesse }: { url?: string | null; farbe: string; name: string; groesse: number }) {
   return (
     <div
       style={{

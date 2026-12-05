@@ -6,6 +6,7 @@ import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecar
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { gesamtScoreAusPfeilern, type MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { istMuellSegmentName, sektorBrancheEnglisch } from '@/lib/youtube/longform/longform-en'
+import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import { pruefeDatenQualitaetFaktenblatt, waehleVerifizierteSegmente } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { monatJahr, moatTextEnglisch, multiple, pct, scorecardTextEnglisch, usd } from '@/lib/youtube/longform/longform-format'
 import { metrikenAusPaket } from '@/lib/youtube/moat-short-zahlen'
@@ -263,7 +264,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
 
   const blatt: LongformFaktenblatt = {
     ticker: (paket.symbolYahoo?.split('.')[0] || paket.ticker).toUpperCase(),
-    firmenname: paket.firmenname,
+    firmenname: bereinigeFirmenname(paket.firmenname),
     isin: e.isin,
     symbolYahoo: paket.symbolYahoo,
     sektor: sektorBrancheEnglisch(paket.sektor),

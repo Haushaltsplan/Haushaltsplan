@@ -1545,16 +1545,23 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
     yt = yf.Ticker(ticker)
     info = yt.info or {}
     company_name = info.get("shortName") or info.get("longName") or ticker
-    # Clean ADR descriptors & US/European legal suffixes for smoother speech
+    # Clean ADR descriptors, share classes & US/European legal suffixes for smoother speech & display
     clean_name = re.sub(r"\s*-\s*(New York\s*Re.*|American\s+Dep.*|ADR|ADS|Sponsored.*|Class\s+[A-Z].*)$", "", str(company_name), flags=re.I).strip()
-    clean_name = re.sub(
-        r",?\s*(Incorporated|Inc\.?|Corporation|Corp\.?|Company|Co\.?|PLC|P\.L\.C\.|N\.V\.|NV|B\.V\.|Ltd\.?|Limited|SE|AG|S\.A\.|SA|S\.p\.A\.|A/S|AB|ASA|KGaA|SCA|International|Holding|Holdings)\b\.?$",
-        "",
-        clean_name,
-        flags=re.I,
-    ).strip().rstrip(",")
-    # Run once more in case of double suffix like "ASML Holding N.V."
-    clean_name = re.sub(r",?\s*(Holding|Holdings|N\.V\.|NV|Inc\.?|Corp\.?|PLC|SE|AG|S\.A\.|SA)\b\.?$", "", clean_name, flags=re.I).strip().rstrip(",")
+    clean_name = re.sub(r"\s*\(?\s*(?:Class|Cl\.?|Series|Ser\.?|Shares?)\s+[A-Z](?:\s+(?:Common|Ordinary|Shares?|Stock))?\s*\)?$", "", clean_name, flags=re.I).strip()
+    clean_name = re.sub(r"\s*['\"‘’“”][A-Z]['\"‘’“”]\s*$", "", clean_name).strip()
+    clean_name = re.sub(r"\s+(?:Common\s+Stock|Ordinary\s+Shares|Registered\s+Shares)\s*$", "", clean_name, flags=re.I).strip()
+    for _ in range(3):
+        prev = clean_name
+        clean_name = re.sub(r"\s*['\"‘’“”][A-Z]['\"‘’“”]\s*$", "", clean_name).strip()
+        clean_name = re.sub(
+            r",?\s*(Incorporated|Inc\.?|Corporation|Corp\.?|Company|Co\.?|PLC|P\.L\.C\.|N\.V\.|NV|B\.V\.|BV|Ltd\.?|Limited|SE|AG|S\.A\.|SA|S\.C\.A\.|SCA|S\.p\.A\.|A/S|AB|ASA|KGaA|International|Holdings?)\.?\s*$",
+            "",
+            clean_name,
+            flags=re.I,
+        ).strip().rstrip(",").strip()
+        if not clean_name or clean_name == prev:
+            break
+    clean_name = clean_name or str(company_name).strip()
 
     raw_price_ccy = info.get("currency") or "USD"
     price_ccy, price_unit_mult = normalize_currency(raw_price_ccy)

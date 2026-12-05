@@ -84,9 +84,26 @@ const norm = (w: string) => w.toLowerCase().replace(/[^a-z0-9$%.]/g, '')
 function betonungInFrames(s: LongSatzProps, dauer: number): number | null {
   const b = s.visual.betonung?.trim()
   if (!b) return null
-  const ziel = norm(b.split(/\s+/)[0] ?? '')
+  const erster = b.split(/\s+/)[0] ?? ''
+  const ziel = norm(erster)
   if (!ziel) return null
   if (s.woerter.length) {
+    // Wenn Betonung z. B. "7.4%" oder "55.7%" ist, spricht ElevenLabs ["7", "point", "4", "percent"]
+    const decMatch = /^(\d+)\.(\d+)/.exec(erster.replace(/[$€£,+-]/g, ''))
+    if (decMatch) {
+      const whole = decMatch[1]!
+      const dec = decMatch[2]!
+      for (let k = 0; k < s.woerter.length; k++) {
+        const w0 = norm(s.woerter[k]!.text)
+        const w1 = norm(s.woerter[k + 1]?.text ?? '')
+        const w2 = norm(s.woerter[k + 2]?.text ?? '')
+        if (w0 === whole && w1 === 'point' && w2.startsWith(dec)) {
+          return Math.round((s.woerter[k]!.startMs / 1000) * LONG_FPS)
+        }
+      }
+      const wWhole = s.woerter.find((x) => norm(x.text) === whole)
+      if (wWhole) return Math.round((wWhole.startMs / 1000) * LONG_FPS)
+    }
     const w = s.woerter.find((x) => norm(x.text).startsWith(ziel))
     return w ? Math.round((w.startMs / 1000) * LONG_FPS) : null
   }

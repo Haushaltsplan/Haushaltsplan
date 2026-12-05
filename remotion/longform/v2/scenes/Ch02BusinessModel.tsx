@@ -6,7 +6,13 @@
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
-import type { SegmentItem, ValueFlowStep, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
+import {
+  aktiverGeoIndexAusWoertern,
+  aktiverSegmentIndexAusWoertern,
+  bereinigeFirmenname,
+  type WortZeit,
+} from '../../../../lib/youtube/longform/longform-sync'
+import { HIGHEND_FPS, type SegmentItem, type ValueFlowStep, type VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -20,7 +26,7 @@ import {
 } from '../../long-look'
 
 const PALETTE = ['#E9B44C', '#6FD39A', '#7FB3FF', '#C49BFF', '#F48C72']
-const GEO_V2_SPEECH_RE = /\b(united states|u\.s\.|emea|apac|europe|asia|pacific|americas|latin america|international|geograph|region|regions|abroad|overseas|north america)\b/i
+const GEO_V2_CUE_RE = /\b(geograph\w*|by region|by geography|revenue by region|footprint|europe|emea|apac|asia|united states|latin america|other americas)\b/i
 
 function StackedBarRow({
   title,
@@ -138,18 +144,24 @@ export function Ch02BusinessModel({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
   const d = plan.data.chapter2
+  const firma = bereinigeFirmenname(plan.companyName)
   const accent = plan.accentColor || '#E9B44C'
   const { beat } = activeBeatAt(beats, frame)
+  const ch2Woerter: WortZeit[] = (plan.chapters.find((c) => c.id === 'ch02_business_model')?.wordTimings ?? []).map((w) => ({
+    text: w.text,
+    from: Math.round((w.startMs / 1000) * HIGHEND_FPS),
+    bis: Math.max(Math.round((w.startMs / 1000) * HIGHEND_FPS) + 1, Math.round((w.endMs / 1000) * HIGHEND_FPS)),
+  }))
 
   const hasSegments = d.segments.length > 0 || d.geographies.length > 0
   const showStacked = hasSegments && (beat?.visualType === 'stacked_segments_geo' || (!beat && frame > durationInFrames * 0.5))
 
   const flow: ValueFlowStep[] =
     d.valueFlow && d.valueFlow.length >= 3
-      ? d.valueFlow
+      ? d.valueFlow.map((s) => (s.stage === 'engine' ? { ...s, title: bereinigeFirmenname(s.title) || firma } : s))
       : [
           { stage: 'customer', title: 'End Customers', subtitle: `Demand across ${plan.data.industry || 'core markets'}`, metric: null },
-          { stage: 'engine', title: plan.companyName, subtitle: 'Core operating platform & value creation', metric: d.grossMarginPct != null ? `${d.grossMarginPct}% Gross Margin` : null },
+          { stage: 'engine', title: firma, subtitle: 'Core operating platform & value creation', metric: d.grossMarginPct != null ? `${d.grossMarginPct}% Gross Margin` : null },
           { stage: 'profit', title: 'Operating Result', subtitle: 'Scalable earnings & free cash flow', metric: d.operatingMarginPct != null ? `${d.operatingMarginPct}% Op. Margin` : null },
         ]
 
@@ -166,7 +178,7 @@ export function Ch02BusinessModel({
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>VALUE CREATION ENGINE</div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
-            How {plan.companyName} Turns Activity Into Profit
+            How {firma} Turns Activity Into Profit
           </div>
         </div>
 
@@ -292,24 +304,32 @@ export function Ch02BusinessModel({
   const segBeatStart = beats.find((b) => b.visualType === 'stacked_segments_geo')?.localFrom ?? 0
   const barProgress = spring({ frame: Math.max(0, frame - segBeatStart), fps, config: { damping: 18, mass: 0.9 } })
   const focusStr = (beat?.focusTarget ?? '').toLowerCase()
-  const isGeoFocus = (focusStr.includes('geo') || GEO_V2_SPEECH_RE.test(beat?.anchorPhrase ?? '')) && d.geographies.length > 0
+  const geoBeat = beats.find(
+    (b) => b.visualType === 'stacked_segments_geo' && ((b.focusTarget ?? '').toLowerCase().includes('geo') || GEO_V2_CUE_RE.test(b.anchorPhrase)),
+  )
+  const isGeoFocus =
+    d.geographies.length > 0 &&
+    (geoBeat != null ? frame >= geoBeat.localFrom : focusStr.includes('geo') || GEO_V2_CUE_RE.test(beat?.anchorPhrase ?? ''))
   const isGrowthFocus = focusStr.includes('growth')
   const isCoreFocus = focusStr.includes('core')
 
   if (isGeoFocus && d.geographies.length > 0) {
-    const geoStart =
-      beats.find((b) => b.visualType === 'stacked_segments_geo' && ((b.focusTarget ?? '').toLowerCase().includes('geo') || GEO_V2_SPEECH_RE.test(b.anchorPhrase)))
-        ?.localFrom ?? segBeatStart
+    const geoStart = geoBeat?.localFrom ?? segBeatStart
     const geoProg = spring({ frame: Math.max(0, frame - geoStart), fps, config: { damping: 18, mass: 0.9 } })
     const cols = d.geographies.length <= 2 ? 2 : d.geographies.length === 3 ? 3 : 2
-    const activeGeoIdx = d.geographies.findIndex((g) => (beat?.anchorPhrase ?? '').toLowerCase().includes(g.name.toLowerCase()))
+    const activeGeoIdx = aktiverGeoIndexAusWoertern({
+      woerter: ch2Woerter.filter((w) => w.from >= geoStart),
+      frameAbs: frame,
+      geos: d.geographies,
+      fallbackGeoIdx: null,
+    })
     return (
       <AbsoluteFill style={{ padding: '100px 100px 72px' }}>
         <div style={{ marginBottom: 34 }}>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>GEOGRAPHIC REVENUE FOOTPRINT</div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 8 }}>Where the Revenue Comes From</div>
         </div>
-        <StackedBarRow title="Geographic Distribution" items={d.geographies} progress={geoProg} dimmed={false} highlightIdx={activeGeoIdx >= 0 ? activeGeoIdx : null} />
+        <StackedBarRow title="Geographic Distribution" items={d.geographies} progress={geoProg} dimmed={false} highlightIdx={activeGeoIdx} />
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 24 }}>
           {d.geographies.map((g, idx) => {
             const col = PALETTE[idx % PALETTE.length]!
@@ -322,7 +342,7 @@ export function Ch02BusinessModel({
                   border: `1.5px solid ${isAct ? col : 'rgba(243,241,236,0.1)'}`,
                   borderRadius: 20,
                   padding: '24px 28px',
-                  opacity: activeGeoIdx >= 0 && !isAct ? 0.35 : 1,
+                  opacity: activeGeoIdx != null && !isAct ? 0.35 : 1,
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -340,6 +360,13 @@ export function Ch02BusinessModel({
     )
   }
 
+  const wordSegIdx = aktiverSegmentIndexAusWoertern({
+    woerter: ch2Woerter.filter((w) => w.from >= segBeatStart),
+    frameAbs: frame,
+    segmente: d.segments,
+    fallbackSegIdx: isCoreFocus ? 0 : isGrowthFocus && d.segments.length > 1 ? 1 : null,
+  })
+
   return (
     <AbsoluteFill style={{ padding: '100px 100px 72px', justifyContent: 'center' }}>
       <div style={{ marginBottom: 42 }}>
@@ -356,7 +383,7 @@ export function Ch02BusinessModel({
         items={d.segments}
         progress={barProgress}
         dimmed={false}
-        highlightIdx={isCoreFocus ? 0 : isGrowthFocus && d.segments.length > 1 ? 1 : null}
+        highlightIdx={wordSegIdx}
       />
     </AbsoluteFill>
   )

@@ -4,6 +4,7 @@
  * sauber ausgeschrieben, damit ElevenLabs beim Vorlesen nichts verschluckt.
  */
 import { createHash } from 'node:crypto'
+import { bereinigeAktienklassenImText } from '@/lib/youtube/longform/longform-sync'
 
 export type TtsSanityIssue = {
   token: string
@@ -33,7 +34,7 @@ const SCALE_WORDS: Record<string, string> = {
  *   "EV/EBITDA"   -> "E V to EBITDA"
  */
 export function formatiereFuerElevenLabs(raw: string): string {
-  let t = raw.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim()
+  let t = bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim()
 
   // 1. Typografische Zeichen & Minuszeichen vereinheitlichen
   t = t
@@ -128,10 +129,16 @@ export function formatiereFuerElevenLabs(raw: string): string {
     return `${prefix}${num} ${word}`
   })
 
-  // 8. Prozentangaben: "-2.1%" -> "minus 2.1 percent", "+14%" -> "plus 14 percent"
-  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+(?:\.\d+)?)\s*%/g, (_, sign, num) => {
+  // 8. Prozentangaben: Dezimalprozent mit "point" ausschreiben, damit ElevenLabs nichts doppelt oder verschluckt
+  // "-2.1%" -> "minus 2 point 1 percent", "7.4%" -> "7 point 4 percent", "10%" -> "10 percent"
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return `${prefix}${num} percent`
+    return dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+  })
+  // Bereits ausgeschriebene Dezimalprozente wie "7.4 percent" ebenfalls mit "point" normalisieren
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, sign, whole, dec, unit) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return `${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
   })
 
   // 9. Vorzeichen vor "percentage points": "+18.4 percentage points"
