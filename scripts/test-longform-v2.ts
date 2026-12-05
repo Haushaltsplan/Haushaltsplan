@@ -13,6 +13,7 @@ import {
 } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { LONGFORM_MUSIK_FALLBACK } from '@/lib/youtube/longform/longform-musik'
+import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
@@ -37,6 +38,7 @@ import {
   findeDrawdownIndizes,
   findeGeoStartFrame,
   findeSegmentStartFrame,
+  korrigiereFazitSzenen,
   moatStatusTitelAusScore,
   moatUrteilAusScore,
   planeMusikSegmente,
@@ -1432,6 +1434,125 @@ test('Bugfix Kap.7 Optimierung: Forward FY26e Bewertung, Dual-Marker Slider, Pul
     laufSaetze: [0, 1],
   })
   assert.equal(pbFrame, 310)
+})
+
+test('Bugfix Kap.7 Finale: Kein Rücksprung auf Bull/Bear, -9% Forward-Fazit konsistent, "earning. earnings"-Fix & Musik-Fallback', () => {
+  // 1) Monotone Kap.7 Szenenfolge verhindert Rücksprung auf risiko_karte nach der Scorecard (01:10-01:42)
+  const fazitSaetze = [
+    { text: 'Risk 1 threatens search.', faktIds: ['risk.1'], visual: { szene: 'risiko_karte', fokus: 'risk.1' } },
+    { text: 'Dividend yield scores 6.', faktIds: ['sc.dividendenertrag'], visual: { szene: 'scorecard_spalten', fokus: 'dividendenertrag' } },
+    { text: 'Moat scores 7.', faktIds: ['sc.burggraben'], visual: { szene: 'scorecard_spalten', fokus: 'burggraben' } },
+    { text: 'So how do we price a wide moat business?', faktIds: [], visual: { szene: 'risiko_karte', fokus: null } },
+    { text: 'On forward EV/EBITDA it sits below average.', faktIds: ['val.fwd_ev_ebitda_abstand'], visual: { szene: 'risiko_karte', fokus: null } },
+    { text: 'I own shares.', faktIds: [], visual: { szene: 'disclaimer', fokus: null } },
+    { text: 'Cheers.', faktIds: [], visual: { szene: 'schluss', fokus: null } },
+  ]
+  const korrigiert = korrigiereFazitSzenen(fazitSaetze)
+  assert.deepEqual(
+    korrigiert.map((s) => s.visual.szene),
+    ['risiko_karte', 'scorecard_spalten', 'scorecard_spalten', 'fazit_antwort', 'fazit_antwort', 'disclaimer', 'schluss'],
+  )
+
+  // 2) -9% Forward-Discount erzeugt differenziertes Fazit konsistent zu FAIRLY VALUED · ACCUMULATE ON DIPS
+  const fwd9 = bewertungsFazitAusForward(7, -9)
+  assert.equal(fwd9.badge, 'FAIRLY VALUED · ACCUMULATE ON DIPS')
+  assert.equal(fwd9.text, 'The business yes — and at a forward discount, the price is starting to make sense.')
+
+  // 3) haengeRisikoUndFazit rüstet FY26e Forward-Daten nach und aktualisiert veraltetes "price no"-Fazit
+  const blatt = {
+    ticker: 'GOOG',
+    firmenname: 'Alphabet',
+    isin: null,
+    symbolYahoo: 'GOOG',
+    sektor: 'Technology',
+    branche: 'Internet',
+    beschreibung: '',
+    website: null,
+    exportDatum: '2026-12-05',
+    kursDatum: '2026-12-05',
+    fakten: [
+      { id: 'moat.score', label: 'Moat', wert: 7, text: '7 out of 10', einheit: 'score' as const, stichtag: '2026-12-05', quelle: 'Moat' },
+      { id: 'fazit.urteil', label: 'Verdict', wert: null, text: 'The business yes, the price no.', einheit: 'text' as const, stichtag: '2026-12-05', quelle: 'alt' },
+    ],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    scorecard: [],
+    segmente: null,
+    geografien: null,
+    reihen: [
+      {
+        id: 'ev_ebitda' as const,
+        label: 'EV/EBITDA',
+        einheit: 'x' as const,
+        art: 'linien' as const,
+        linien: [
+          {
+            id: 'ev_ebitda',
+            label: 'EV/EBITDA',
+            punkte: [
+              { jahr: 2025, wert: 27, schaetzung: false },
+              { jahr: 2026, wert: 20, schaetzung: true },
+            ],
+          },
+        ],
+        wacc: null,
+        schnitt: { wert: 22, jahre: 10, fenster: 10, nurPositiv: true },
+        quelle: 'Filings',
+        gross: null,
+      },
+    ],
+    logoUrl: null,
+    waehrung: 'USD',
+    hinweise: [],
+  }
+  haengeRisikoUndFazit(blatt)
+  assert.equal(blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda')?.text, '20x')
+  assert.equal(blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert, -9.1)
+  assert.equal(
+    blatt.fakten.find((f) => f.id === 'fazit.urteil')?.text,
+    'The business yes — and at a forward discount, the price is starting to make sense.',
+  )
+
+  // 4) Wortstamm-Doppelung "earning. earnings growth" wird sauber entfernt
+  assert.equal(
+    bereinigeDoppelteArtikel('Dividend growth is 7. earning. earnings growth scores 9.'),
+    'Dividend growth is 7. earnings growth scores 9.',
+  )
+
+  // 5) Einzelkapitel-Rendern von Kapitel 7 liefert immer einen Musik-Track mit non-zero Pegel
+  const fazitProjekt: LongformProjektZustand = {
+    version: 1,
+    ticker: 'GOOG',
+    thema: 'Test',
+    denkstufe: 'medium',
+    faktenblatt: blatt,
+    gewaehlterHook: null,
+    skript: {
+      leitfrage: 'Can GOOG compound?',
+      hookTyp: 'frage',
+      abschnitte: [
+        {
+          id: 'fazit',
+          titel: 'Risks & verdict',
+          saetze: [
+            { id: 'fz1', text: 'Cheers.', faktIds: [], visual: { szene: 'schluss', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] } },
+          ],
+        },
+      ],
+      kernphrasen: [],
+    },
+    stimme: { stimmeId: LONGFORM_STIMME_STANDARD, saetze: {} },
+    bilder: {},
+    musik: { aktiv: true, pegel: 0, tracks: [] },
+    varianten: { akzent: '#E9B44C', kameraSeed: 1, font: 'serif' } as LongformProjektZustand['varianten'],
+    investiert: true,
+    wiedergabeTempo: 1,
+  }
+  const fazitProps = baueAnalyseProps(fazitProjekt, [])
+  assert.equal(fazitProps?.musik.aktiv, true)
+  assert.equal(fazitProps?.musik.pegel, 50)
+  assert.ok((fazitProps?.musik.tracks.length ?? 0) >= 1)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

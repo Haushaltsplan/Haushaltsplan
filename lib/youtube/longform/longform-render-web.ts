@@ -116,6 +116,29 @@ async function alsWavUrl(src: string | null, ctx: AudioContext): Promise<{ url: 
   }
 }
 
+/** Musik-MP3 sicher in 16-bit PCM WAV dekodieren (mit lokalem Ambient-Fallback), damit Mediabunny im Chapter-Render nie stumm bleibt. */
+async function alsMusikWavUrl(src: string | null, ctx: AudioContext): Promise<string | null> {
+  const kandidaten = [src, '/youtube-music/know-myself.mp3', '/youtube-music/brain-trust.mp3'].filter(
+    (c, idx, arr): c is string => Boolean(c) && arr.indexOf(c) === idx,
+  )
+  for (const k of kandidaten) {
+    const url = /^(blob:|data:)/i.test(k) ? k : absolut(k)
+    if (!url) continue
+    try {
+      const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
+      if (!res.ok) continue
+      const buf = await res.arrayBuffer()
+      if (buf.byteLength < 64) continue
+      const audio = await ctx.decodeAudioData(buf.slice(0))
+      if (audio.duration < 0.25) continue
+      return URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
+    } catch {
+      // Nächsten Fallback-Track probieren
+    }
+  }
+  return src ? ((await alsBlobUrl(src)) ?? src) : null
+}
+
 /**
  * Signierte Supabase-URLs scheitern oft an Mediabunny im Web-Renderer.
  * Deshalb vor dem Export alles in blob:-URLs umwandeln (wie lokale Bytes).
@@ -214,7 +237,7 @@ export async function propsMitBlobMedien(props: AktienAnalyseProps): Promise<Akt
       ? await Promise.all(
           basis.musik.tracks.map(async (t) => ({
             ...t,
-            src: (await alsBlobUrl(t.src)) ?? t.src,
+            src: (await alsMusikWavUrl(t.src, ctx)) ?? t.src,
           })),
         )
       : []

@@ -69,14 +69,16 @@ function satzFenster(t: LongTimeline, i: number) {
 }
 
 function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
-  const pegelNorm = p.musik.pegel > 0 && p.musik.pegel <= 2 ? p.musik.pegel * 100 : p.musik.pegel
+  const pegelNorm = p.musik.pegel > 0 ? (p.musik.pegel <= 2 ? p.musik.pegel * 100 : p.musik.pegel) : 50
   const basis = Math.max(0, pegelNorm) / 50
   const tempo = p.wiedergabeTempo === 1.1 ? 1.1 : 1
   const musikTeile = useMemo(() => {
     if (!p.musik.aktiv) return []
+    const fallbackSrc = p.musik.tracks[0]?.src ?? '/youtube-music/know-myself.mp3'
     const abschnitteMitTrack = t.abschnitte.flatMap((a) => {
-      const track = p.musik.tracks.find((x) => x.abschnittId === a.id)
-      return track ? [{ from: a.from, bis: a.bis, src: track.src, startSek: track.startSek ?? 0 }] : []
+      const track = p.musik.tracks.find((x) => x.abschnittId === a.id) ?? p.musik.tracks[0]
+      const src = track?.src || fallbackSrc
+      return src ? [{ from: a.from, bis: a.bis, src, startSek: track?.startSek ?? 0 }] : []
     })
     return planeMusikSegmente({
       abschnitte: abschnitteMitTrack,

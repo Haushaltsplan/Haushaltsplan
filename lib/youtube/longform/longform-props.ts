@@ -3,7 +3,7 @@ import type { AktienAnalyseProps, LongSatzProps } from '@/remotion/longform/long
 import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform/longform-kanal'
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
 import { LONGFORM_MUSIK_FALLBACK, waehleMusik, type LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
-import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
   type LongformChart10k,
@@ -70,8 +70,9 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
   if (!skript) return null
   const tempo: 1 | 1.1 = z.wiedergabeTempo === 1.1 ? 1.1 : 1
 
-  const saetzeRoh: LongSatzProps[] = skript.abschnitte.flatMap((a) =>
-    a.saetze.map((s) => {
+  const saetzeRoh: LongSatzProps[] = skript.abschnitte.flatMap((a) => {
+    const abschnittSaetze = a.id === 'fazit' ? korrigiereFazitSzenen(a.saetze) : a.saetze
+    return abschnittSaetze.map((s) => {
       const st = z.stimme.saetze[s.id]
       const takes = st?.takes ?? []
       const take = takes.find((t) => t.id === st?.aktiv) ?? takes[takes.length - 1] ?? null
@@ -89,8 +90,8 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
         bildArt: bild?.art ?? null,
         bildCredit: bild?.credit ?? null,
       }
-    }),
-  )
+    })
+  })
   const saetze = mitTempo(saetzeRoh, tempo)
 
   const fakten: AktienAnalyseProps['fakten'] = {}
@@ -135,7 +136,8 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
     fakten,
     saetze,
     musik: (() => {
-      const pegelNorm = z.musik.pegel > 0 && z.musik.pegel <= 2 ? Math.round(z.musik.pegel * 100) : z.musik.pegel
+      const rohPegel = z.musik.pegel
+      const pegelNorm = rohPegel > 0 ? (rohPegel <= 2 ? Math.round(rohPegel * 100) : rohPegel) : 50
       const fallbackPool = katalog.length ? katalog : LONGFORM_MUSIK_FALLBACK
       const fallbackListe = waehleMusik(
         fallbackPool,

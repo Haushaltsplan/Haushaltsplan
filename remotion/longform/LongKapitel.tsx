@@ -455,9 +455,13 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     : urteil
       ? urteilTon(urteil.text, akzent)
       : null
+  const anzeigeUrteilText =
+    urteil && forwardFazit && bewertung != null && bewertung.wert <= 0 && /price[\s,]+no/i.test(urteil.text)
+      ? forwardFazit.text
+      : (urteil?.text ?? '')
   const urteilEin = urteil ? ein(frame, urteil.ab, 18) : 0
   const rein = ein(frame, 0, 14)
-  const urteilSchrift = urteil && urteil.text.length > 28 ? 54 : 74
+  const urteilSchrift = anzeigeUrteilText.length > 48 ? 44 : anzeigeUrteilText.length > 28 ? 54 : 74
 
   const pullbackAbs = ermittlePullbackHighlightFrame({
     saetze: sp.p.saetze,
@@ -757,7 +761,7 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             >
               {ton.badge}
             </div>
-            <div style={{ marginTop: 14, fontFamily: LONG_SERIF_KURSIV, fontSize: urteilSchrift, lineHeight: 1.05, color: LONG_TEXT }}>{urteil.text}</div>
+            <div style={{ marginTop: 14, fontFamily: LONG_SERIF_KURSIV, fontSize: urteilSchrift, lineHeight: 1.05, color: LONG_TEXT }}>{anzeigeUrteilText}</div>
           </div>
         ) : null}
       </div>

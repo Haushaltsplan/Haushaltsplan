@@ -421,6 +421,11 @@ function ergaenzeBewertungUndEigentum(
 
 export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFaktenblatt {
   const hat = (id: string) => blatt.fakten.some((f) => f.id === id)
+  const upsert = (fakt: LongformFakt) => {
+    const idx = blatt.fakten.findIndex((f) => f.id === fakt.id)
+    if (idx >= 0) blatt.fakten[idx] = fakt
+    else blatt.fakten.push(fakt)
+  }
   const basis = { stichtag: blatt.exportDatum, quelle: 'Moat-Check' }
   ;(blatt.moat?.zerstoerung ?? []).slice(0, 3).forEach((text, i) => {
     const id = `risk.${i + 1}`
@@ -428,24 +433,55 @@ export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFakten
     if (hat(id) || !sauber) return
     blatt.fakten.push({ id, label: 'What could break it', wert: null, text: sauber, einheit: 'text', ...basis })
   })
-  if (!hat('fazit.urteil')) {
-    const moat = blatt.fakten.find((f) => f.id === 'moat.score')?.wert ?? blatt.fakten.find((f) => f.id === 'sc.burggraben')?.wert ?? null
-    const abstand =
-      blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert ??
-      blatt.fakten.find((f) => f.id === 'val.ev_ebitda_abstand')?.wert ??
-      null
-    const text = moat != null && Number.isFinite(moat) ? bewertungsFazitAusForward(moat, abstand).text : null
-    if (text) {
+
+  // Forward FY26e Bewertung für bestehende Projekte aus blatt.reihen nachrüsten, falls noch nicht vorhanden
+  const evReihe = blatt.reihen.find((r) => r.id === 'ev_ebitda') ?? blatt.reihen.find((r) => r.id === 'kgv')
+  const fwdPunkt = evReihe?.linien[0]?.punkte
+    .filter((p) => p.schaetzung && Number.isFinite(p.wert) && p.wert > 0)
+    .sort((a, b) => a.jahr - b.jahr)[0]
+  if (evReihe && fwdPunkt) {
+    if (!hat('val.fwd_ev_ebitda')) {
       blatt.fakten.push({
-        id: 'fazit.urteil',
-        label: 'Verdict',
-        wert: null,
-        text,
-        einheit: 'text',
+        id: 'val.fwd_ev_ebitda',
+        label: `${evReihe.label}, FY ${fwdPunkt.jahr}e forward estimate`,
+        wert: fwdPunkt.wert,
+        text: multiple(fwdPunkt.wert),
+        einheit: 'x',
         stichtag: blatt.exportDatum,
-        quelle: 'Regel aus Burggraben und Forward-Bewertung',
+        quelle: `${evReihe.quelle}, Forward Estimate`,
       })
     }
+    const avgWert = evReihe.schnitt?.wert ?? blatt.fakten.find((f) => f.id === 'val.ev_ebitda_mitte')?.wert ?? null
+    const avgYears = evReihe.schnitt?.jahre ?? 10
+    if (avgWert != null && avgWert > 0 && !hat('val.fwd_ev_ebitda_abstand')) {
+      const fwdAbstand = Math.round(((fwdPunkt.wert - avgWert) / avgWert) * 1000) / 10
+      blatt.fakten.push({
+        id: 'val.fwd_ev_ebitda_abstand',
+        label: `FY ${fwdPunkt.jahr}e forward ${evReihe.label} vs own ${avgYears}-year average`,
+        wert: fwdAbstand,
+        text: pct(fwdAbstand, { vorzeichen: true }),
+        einheit: 'pct',
+        stichtag: blatt.exportDatum,
+        quelle: `${evReihe.quelle}, Forward Estimate`,
+      })
+    }
+  }
+
+  const moat = blatt.fakten.find((f) => f.id === 'moat.score')?.wert ?? blatt.fakten.find((f) => f.id === 'sc.burggraben')?.wert ?? null
+  const fwdAbstand = blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert ?? null
+  const fallbackAbstand = blatt.fakten.find((f) => f.id === 'val.ev_ebitda_abstand')?.wert ?? null
+  const abstand = fwdAbstand ?? fallbackAbstand
+  const text = moat != null && Number.isFinite(moat) ? bewertungsFazitAusForward(moat, abstand).text : null
+  if (text && (!hat('fazit.urteil') || fwdAbstand != null)) {
+    upsert({
+      id: 'fazit.urteil',
+      label: 'Verdict',
+      wert: null,
+      text,
+      einheit: 'text',
+      stichtag: blatt.exportDatum,
+      quelle: 'Regel aus Burggraben und Forward-Bewertung',
+    })
   }
   return blatt
 }

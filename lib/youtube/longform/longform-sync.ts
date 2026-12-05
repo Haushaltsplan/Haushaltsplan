@@ -53,6 +53,12 @@ export function bereinigeDoppelteArtikel(text: string): string {
       (_, first: string) => first,
     )
   }
+  // Abgehackte Wortstamm-Doppelung über Punkt entfernen (z. B. "earning. earnings growth" -> "earnings growth")
+  t = t.replace(/(^|[.!?]\s+)([a-z]{4,})s?\.\s+(\2(?:s|es|ing)?\b)/gi, (_, prefix: string, first: string, second: string) => {
+    const startsUpper = first[0] === first[0]?.toUpperCase() && first[0] !== first[0]?.toLowerCase()
+    const normSecond = startsUpper ? `${second[0]!.toUpperCase()}${second.slice(1)}` : second
+    return `${prefix}${normSecond}`
+  })
   // Abgehacktes Einzelwort-Fragment "valuation." nach Satzende entfernen (z. B. "...depreciation. valuation.")
   t = t.replace(/([.!?])\s+valuation[.!?]?(?=\s|$)/gi, '$1')
   // Konsistenz zu Kapitel 3: Score >= 7.0 ist immer "wide moat", niemals "narrow moat"
@@ -2120,12 +2126,23 @@ export function bewertungsFazitAusForward(
   }
   if (forwardAbstandPct != null && Number.isFinite(forwardAbstandPct)) {
     if (forwardAbstandPct <= -10) {
-      return { badge: 'ATTRACTIVE · ACCUMULATE', text: 'Strong business, attractive forward price.', ton: 'gruen' }
+      return {
+        badge: 'ATTRACTIVE · ACCUMULATE',
+        text: 'The business yes — and at a clear forward discount, the price is attractive.',
+        ton: 'gruen',
+      }
+    }
+    if (forwardAbstandPct <= 0) {
+      return {
+        badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS',
+        text: 'The business yes — and at a forward discount, the price is starting to make sense.',
+        ton: 'akzent',
+      }
     }
     if (forwardAbstandPct <= 15) {
       return {
         badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS',
-        text: 'Strong business, fairly valued on forward earnings — accumulate on dips.',
+        text: 'The business yes — fairly valued on forward earnings, accumulate on dips.',
         ton: 'akzent',
       }
     }
@@ -2341,4 +2358,57 @@ export function ermittlePullbackHighlightFrame(opts: {
   const spanFrom = gueltig[0]!.z.from
   const spanEnde = Math.max(...gueltig.map((x) => x.z.from + x.z.dauer))
   return spanFrom + Math.round((spanEnde - spanFrom) * 0.42)
+}
+
+const VALUATION_TRANSITION_RE =
+  /\b(how\s+do\s+we\s+price|price\s+a\s+(?:wide|narrow|no)?\s*moat|valuation|multiple|ev\/ebitda|p\/e\s+(?:ratio|multiple)|forward|pullback|accumulate|accumulation|buy\s+zone|below\s+its\s+historical|above\s+its\s+historical|historical\s+(?:average|middle)|entry\s+point|target\s+price)\b/i
+
+/**
+ * Sichert die streng monotone Szenen-Reihenfolge in Kapitel 7
+ * (risiko_karte -> scorecard_spalten -> fazit_antwort -> disclaimer -> schluss),
+ * damit nach der Scorecard niemals auf „Bull Case vs. Key Risks“ zurückgesprungen wird.
+ */
+export function korrigiereFazitSzenen<
+  T extends { text: string; faktIds: string[]; visual: { szene: string; fokus?: string | null } },
+>(saetze: T[]): T[] {
+  let stage = 0
+  return saetze.map((s) => {
+    const sz = s.visual.szene
+    if (sz === 'disclaimer' || sz === 'schluss') {
+      stage = 3
+      return s
+    }
+    const hatRisk = s.faktIds.some((id) => id.startsWith('risk.'))
+    const hatSc = s.faktIds.some((id) => id.startsWith('sc.'))
+    const hatVal = s.faktIds.some((id) => id.startsWith('val.') || id.startsWith('reihe.') || id === 'fazit.urteil')
+    const willVal = hatVal || VALUATION_TRANSITION_RE.test(s.text)
+
+    if (stage === 0) {
+      if (sz === 'scorecard_spalten' || (hatSc && !hatRisk)) {
+        if (willVal && !hatSc) {
+          stage = 2
+          return { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
+        }
+        stage = 1
+        return { ...s, visual: { ...s.visual, szene: 'scorecard_spalten' } }
+      }
+      if (sz === 'fazit_antwort' || (willVal && !hatRisk)) {
+        stage = 2
+        return { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
+      }
+      return s
+    }
+
+    if (stage === 1) {
+      if (sz === 'scorecard_spalten' && !willVal) return s
+      if (sz === 'risiko_karte' && hatSc && !willVal) {
+        return { ...s, visual: { ...s.visual, szene: 'scorecard_spalten' } }
+      }
+      stage = 2
+      return sz === 'fazit_antwort' ? s : { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
+    }
+
+    // stage >= 2 (fazit_antwort läuft): kein Rücksprung mehr auf Risiko oder Scorecard
+    return sz === 'fazit_antwort' ? s : { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
+  })
 }

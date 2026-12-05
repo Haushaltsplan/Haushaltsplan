@@ -8,8 +8,8 @@ import 'server-only'
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } from '@/lib/ki-coach-backend'
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
-import { faktenFuerPrompt } from '@/lib/youtube/longform/longform-fakten'
-import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { faktenFuerPrompt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_ABSCHNITT_TITEL,
   LONGFORM_HOOK_TYPEN,
@@ -104,7 +104,7 @@ function reiheBasis(id: string): string | null {
   return rest.split('.')[0] ?? null
 }
 
-function faktPasst(id: string, abschnitt: LongformAbschnittId): boolean {
+function faktPasst(id: string, abschnitt: LongformAbschnittId, hatForwardFazit = false): boolean {
   const reihe = reiheBasis(id)
   switch (abschnitt) {
     case 'hook':
@@ -137,8 +137,7 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId): boolean {
         id.startsWith('risk.') ||
         id === 'val.fwd_ev_ebitda' ||
         id === 'val.fwd_ev_ebitda_abstand' ||
-        id === 'val.ev_ebitda_abstand' ||
-        id === 'val.ev_ebitda_mitte' ||
+        (!hatForwardFazit && (id === 'val.ev_ebitda_abstand' || id === 'val.ev_ebitda_mitte')) ||
         id === 'reihe.ev_ebitda.schnitt' ||
         /^reihe\.ev_ebitda\.e\.\d{4}$/.test(id) ||
         id === 'moat.score' ||
@@ -167,7 +166,8 @@ function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: Lon
   const nurMoat = abschnitt === 'burggraben'
   const mitBeschreibung = abschnitt == null || abschnitt === 'hook' || abschnitt === 'geschaeft'
   const mitMix = abschnitt == null || abschnitt === 'hook' || abschnitt === 'geschaeft'
-  const blatt = abschnitt ? { ...fb, fakten: fb.fakten.filter((f) => faktPasst(f.id, abschnitt)) } : fb
+  const hatForwardFazit = fb.fakten.some((f) => f.id === 'val.fwd_ev_ebitda_abstand')
+  const blatt = abschnitt ? { ...fb, fakten: fb.fakten.filter((f) => faktPasst(f.id, abschnitt, hatForwardFazit)) } : fb
   return [
     `COMPANY: ${firmaName(fb)} (${fb.ticker})${fb.sektor ? `, sector ${fb.sektor}` : ''}${fb.branche ? `, industry ${fb.branche}` : ''}`,
     `VIDEO TOPIC FROM THE CREATOR: ${thema || '(none given, choose the most interesting angle the data supports)'}`,
@@ -569,7 +569,7 @@ Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_p
       return `fazit (TARGET: ~290 to 330 spoken words, ~2 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, and Accumulation Zone Logic, NO scene bild and NO spoken like/subscribe):
 1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present).
 2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts). Use exact moat verdict thresholds consistent with Chapter 3: Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0 (never call a 7/10 moat "narrow moat").
-3. Explain the valuation / accumulation-zone logic anchored in the forward fiscal-year estimate multiple (val.fwd_ev_ebitda / reihe.ev_ebitda.e.<year> and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt / val.ev_ebitda_mitte, consistent with Chapter 6 forward estimates — never judge strictly on backward-looking trailing multiples) and explain what dip/pullback pushes the multiple below its historical middle into the target accumulation zone, citing moat.score and fazit.urteil. End cleanly without a duplicate conclusion or like-and-subscribe pitch.`
+3. Valuation & Accumulation Zone (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda (e.g. FY26e forward EV/EBITDA) and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative (a forward discount vs. 10Y average), explicitly state that on a forward basis the stock ALREADY trades at a discount below its historical average — do NOT argue against a 5Y middle or claim it is overpriced. Cite moat.score and end with fazit.urteil cleanly without a duplicate conclusion or like-and-subscribe pitch.`
     default:
       return `${id}: ${LONGFORM_ABSCHNITT_TITEL[id]}`
   }
@@ -640,6 +640,9 @@ kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks
   stelleBewertungFokusSicher(abschnitte)
   bereinigeBurggraben(abschnitte)
   if (nur === 'fazit') {
+    haengeRisikoUndFazit(fb)
+    const fazitAbs = abschnitte.find((a) => a.id === 'fazit')
+    if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
     setzeFazit(abschnitte, fb)
     haengeSchlussAn(abschnitte, fb, z.investiert)
   }
@@ -968,7 +971,7 @@ export async function ueberarbeite(opts: {
     maxTokens: ziel ? 4_096 : 12_000,
   })
   const neu = (daten.saetze ?? []).filter((s) => s.text?.trim()).map((s) => satzAusRoh(s, opts.abschnittId, fb))
-  const fertig = opts.abschnittId === 'burggraben' ? ohneGeschaeftImMoat(neu) : neu
+  const fertig = opts.abschnittId === 'burggraben' ? ohneGeschaeftImMoat(neu) : opts.abschnittId === 'fazit' ? korrigiereFazitSzenen(neu) : neu
   if (opts.abschnittId === 'zahlen' || opts.abschnittId === 'bewertung') {
     const huelle: LongformAbschnitt[] = [{ id: opts.abschnittId, titel: LONGFORM_ABSCHNITT_TITEL[opts.abschnittId], saetze: fertig }]
     if (opts.abschnittId === 'zahlen') {
