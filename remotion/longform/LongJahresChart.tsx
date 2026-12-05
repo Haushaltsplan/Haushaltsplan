@@ -1,11 +1,11 @@
 /** Jahreschart des Zahlen-Kapitels. Balken, Linien oder zwei Reihen, Schätzjahre blasser. */
 import { useMemo } from 'react'
-import { AbsoluteFill, interpolateColors, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AbsoluteFill, interpolateColors, useCurrentFrame } from 'remotion'
 import { evolvePath, getLength, getPointAtLength } from '@remotion/paths'
 import { geldKurz, pct } from '../../lib/youtube/longform/longform-format'
+import { berechneJahresAchse } from '../../lib/youtube/longform/longform-sync'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
-import { feder } from './long-motion'
 import { aktiveMarke, mitJahre, satzZahlen, type ZahlenMarke } from './long-zahlen-satz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_LINIE, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
 
@@ -71,30 +71,6 @@ function jahreAus(linien: LongformJahreslinie[]): JahrSlot[] {
   return out
 }
 
-function schoenerSchritt(rough: number): number {
-  if (!(rough > 0) || !Number.isFinite(rough)) return 1
-  const mag = Math.pow(10, Math.floor(Math.log10(rough)))
-  const n = rough / mag
-  const nice = n >= 5 ? 5 : n >= 2 ? 2 : 1
-  return nice * mag
-}
-
-function achsenTicks(min: number, max: number): { ticks: number[]; oben: number } {
-  if (!(max > min)) return { ticks: [min], oben: min + 1 }
-  const schritt = schoenerSchritt((max - min) / 4)
-  const start = Math.ceil(min / schritt - 1e-9) * schritt
-  const out: number[] = []
-  for (let v = start; v <= max + schritt * 1.01; v += schritt) {
-    const rund = Math.round(v / schritt) * schritt
-    if (rund < min - schritt * 0.01) continue
-    out.push(Number(rund.toPrecision(12)))
-    if (out[out.length - 1]! >= max - schritt * 0.05 || out.length > 6) break
-  }
-  if (!out.length) return { ticks: [min, max], oben: max }
-  const oben = Math.max(max, out[out.length - 1]!)
-  return { ticks: out, oben }
-}
-
 function achseText(wert: number, einheit: LongformJahresreihe['einheit'], waehrung = 'USD'): string {
   if (Object.is(wert, -0)) wert = 0
   if (einheit === 'pct') {
@@ -151,11 +127,11 @@ function zaehlHero(m: ZahlenMarke, fort: number): string {
   return zaehleText(m.text, fort)
 }
 
-type Etikett = { key: string; x: number; y: number; w: number; h: number; text: string; aktiv: boolean; schaetzung: boolean; farbe: string }
+type Etikett = { key: string; cx: number; baselineY: number; w: number; h: number; text: string; aktiv: boolean; schaetzung: boolean; farbe: string }
 
 function etikettBoxen(
   reihe: LongformJahresreihe,
-  geo: { x: (jahr: number) => number; y: (wert: number) => number; band: number },
+  geo: { x: (jahr: number) => number; y: (wert: number) => number; band: number; ticks: number[] },
   balkenBreite: number,
   marken: ZahlenMarke[],
   aktivId: string | null,
@@ -172,17 +148,30 @@ function etikettBoxen(
     if (!linie || !punkt) continue
     const li = reihe.linien.findIndex((l) => l.id === linie.id)
     const versatz = reihe.art === 'doppel' ? (li === 0 ? -balkenBreite - 2 : 2) : reihe.art === 'balken' ? -balkenBreite / 2 : 0
-    const cx = geo.x(jahr) + (reihe.art === 'balken' || reihe.art === 'doppel' ? versatz + balkenBreite / 2 : 0)
+    const cxRaw = geo.x(jahr) + (reihe.art === 'balken' || reihe.art === 'doppel' ? versatz + balkenBreite / 2 : 0)
     const yWert = geo.y(punkt.wert)
     const w = Math.max(72, m.kurz.length * 11 + 26)
-    const h = 34
-    const y = punkt.wert >= 0 ? Math.max(Y0 + 6, yWert - h - 12) : Math.min(Y1 - h - 10, yWert + 12)
-    const x = Math.max(X0, Math.min(X1 - w, cx - w / 2))
+    const h = 24
+    const cx = Math.max(X0 + w / 2, Math.min(X1 - w / 2, cxRaw))
+
+    // Sauber oberhalb von Balken bzw. Datenpunkt/Schätzlinie platzieren (offsetY = -14)
+    let baselineY = punkt.wert >= 0 ? Math.max(Y0 + 18, yWert - 14) : Math.min(Y1 - 8, yWert + 26)
+
+    // Kollision mit horizontalen Gitterlinien vermeiden (z. B. $132.2B auf $120B-Linie oder 59.7% auf 60%-Linie)
+    for (const t of geo.ticks) {
+      if (t === 0) continue
+      const gy = geo.y(t)
+      if (gy >= baselineY - 18 && gy <= baselineY + 5) {
+        const drueber = gy - 10
+        baselineY = drueber >= Y0 + 18 ? drueber : Math.min(Y1 - 8, gy + 22)
+      }
+    }
+
     gesehen.add(key)
     roh.push({
       key,
-      x,
-      y,
+      cx,
+      baselineY,
       w,
       h,
       text: m.kurz,
@@ -195,8 +184,9 @@ function etikettBoxen(
     const a = roh[n]!
     for (let k = 0; k < n; k++) {
       const b = roh[k]!
-      const ueber = a.x < b.x + b.w + 8 && a.x + a.w + 8 > b.x && a.y < b.y + b.h + 6 && a.y + a.h + 6 > b.y
-      if (ueber) a.y = Math.max(Y0 + 6, b.y - a.h - 8)
+      const ueberX = a.cx - a.w / 2 < b.cx + b.w / 2 + 8 && a.cx + a.w / 2 + 8 > b.cx - b.w / 2
+      const ueberY = Math.abs(a.baselineY - b.baselineY) < a.h + 8
+      if (ueberX && ueberY) a.baselineY = Math.max(Y0 + 18, b.baselineY - a.h - 10)
     }
   }
   return roh
@@ -231,7 +221,6 @@ function linienStuecke(punkte: LongformJahrespunkt[]): { schaetzung: boolean; pu
 
 export function LongJahresChart(sp: SzeneProps) {
   const frame = useCurrentFrame()
-  const { fps } = useVideoConfig()
   const waehrung = sp.p.waehrung || 'USD'
   const i = aktiverSatz(sp, frame)
   const reihe = reiheVon(sp, i)
@@ -252,7 +241,7 @@ export function LongJahresChart(sp: SzeneProps) {
     if (reihe.schnitt) werte.push(reihe.schnitt.wert)
     const min = Math.min(0, ...werte)
     const maxRoh = Math.max(0, ...werte)
-    const { ticks, oben } = achsenTicks(min, maxRoh)
+    const { ticks, oben } = berechneJahresAchse(min, maxRoh)
     const n = jahre.length
     const band = (X1 - X0) / n
     const x = (jahr: number) => {
@@ -272,7 +261,8 @@ export function LongJahresChart(sp: SzeneProps) {
       break
     }
   }
-  const fort = ein(frame, startRel, 22)
+  const relInChart = Math.max(0, frame - Math.min(frame, startRel))
+  const fort = ein(relInChart + 2, 0, 18)
   const erste = sp.block.saetze[0] ?? 0
   const schon = (() => {
     for (let n = 0; n < erste; n++) {
@@ -281,8 +271,9 @@ export function LongJahresChart(sp: SzeneProps) {
     }
     return false
   })()
-  const zeichnen = schon ? 1 : ein(frame, startRel, 32)
-  const einblend = ein(frame, Math.max(0, startRel - 8), 12)
+  // Balken-/Linienanimation startet unmittelbar ab Frame 1 des Szenenwechsels (kein 1s leeres Koordinatensystem)
+  const zeichnen = schon ? 1 : ein(relInChart + 2, 0, 18)
+  const einblend = ein(relInChart + 4, 0, 10)
   const istJahre = reihe.linien.flatMap((l) => l.punkte.filter((p) => !p.schaetzung).map((p) => p.jahr))
   const von = istJahre.length ? Math.min(...istJahre) : geo.jahre[0]!.jahr
   const bis = istJahre.length ? Math.max(...istJahre) : geo.jahre[geo.jahre.length - 1]!.jahr
@@ -294,7 +285,8 @@ export function LongJahresChart(sp: SzeneProps) {
   const zahlen = satzZahlen(satz.faktIds, sp.p.fakten, reihe)
   const aktiv = aktiveMarke(zahlen.marken, zeit.woerter, zeit.from, zeit.from + zeit.dauer, frame + sp.block.from)
   const hero = aktiv?.marke ?? null
-  const heroEin = hero && aktiv ? feder(frame, fps, aktiv.seit - sp.block.from) : 0
+  // Direkter kubischer Ease-Out (kein Feder-Schwanz, kein Hängenbleiben bei +17% / +11.7%)
+  const heroEin = hero && aktiv ? ein(frame, aktiv.seit - sp.block.from, 10) : 0
   const fokusJahre = hero?.jahre ?? []
   const mit = hero ? mitJahre(zahlen.marken, hero, zahlen.nebenjahre) : []
   const dimmen = Boolean(hero && fokusJahre.length)
@@ -319,7 +311,7 @@ export function LongJahresChart(sp: SzeneProps) {
   }
   const waccBetont = Boolean(hero && (hero.ton === 'blau' || hero.id.includes('.spread')))
   const etiketten = etikettBoxen(reihe, geo, balkenBreite, zahlen.marken, hero?.id ?? null)
-  const labelEin = ein(frame, startRel + 24, 10)
+  const labelEin = ein(relInChart, 8, 10)
 
   // --- HIGH-END SPEZIAL-BADGES JE CHART-TYP (GEMINI.md) ---
   // 1) FCF-Conversion für Umsatz+FCF Kombi
@@ -718,8 +710,8 @@ export function LongJahresChart(sp: SzeneProps) {
         {etiketten.map((e) => (
           <text
             key={e.key}
-            x={e.x + e.w / 2}
-            y={e.y + 22}
+            x={e.cx}
+            y={e.baselineY}
             textAnchor="middle"
             fill={e.farbe}
             fontFamily={LONG_MONO}

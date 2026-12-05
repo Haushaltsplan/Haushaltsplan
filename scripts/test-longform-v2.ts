@@ -20,6 +20,7 @@ import {
   aktiverMonotonerGeoIndex,
   aktiverMonotonerSegmentIndex,
   aktiverSegmentIndexAusWoertern,
+  berechneJahresAchse,
   berechneMusikDuckingVolumen,
   berechnePfeilerBulletTimings,
   bereinigeAktienklassenImText,
@@ -33,7 +34,9 @@ import {
   moatUrteilAusScore,
   planeMusikSegmente,
 } from '@/lib/youtube/longform/longform-sync'
+import { ein, zaehleText } from '@/remotion/longform/long-bausteine'
 import { feder } from '@/remotion/longform/long-motion'
+import { markenStart, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
 import { LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
@@ -919,6 +922,58 @@ test('Bugfix Kap.3: 3-Karten Financial Moat Evidence, flackerfreie Bullets, Moat
   const trimmedTl = berechneLongTimeline(trimmedProps)
   const satzEndFrame = trimmedTl.saetze[0]!.woerter[0]!.bis
   assert.equal(trimmedTl.durationInFrames, satzEndFrame + 15)
+})
+
+test('Bugfix Kap.4: 15% Y-Achsen-Headroom, Dezimal-Word-Sync ohne Zwischenhänger & Frame-1 FCF-Start', () => {
+  // 1) Net Income $132.2B (= 132_200 M) bekommt mind. 15% Luft obenauf, damit das Label nie mit einer Gitterlinie kollidiert
+  const netAxis = berechneJahresAchse(0, 132_200)
+  assert.ok(netAxis.oben >= 132_200 * 1.15, `Erwartet >= 152030, erhalten: ${netAxis.oben}`)
+  assert.ok(netAxis.ticks[netAxis.ticks.length - 1]! >= 150_000, `Top-Tick zu niedrig: ${JSON.stringify(netAxis.ticks)}`)
+
+  // Margins 59.7% bekommt Headroom bis 80%
+  const marginAxis = berechneJahresAchse(0, 59.7)
+  assert.ok(marginAxis.oben >= 59.7 * 1.15, `Erwartet >= 68.6, erhalten: ${marginAxis.oben}`)
+  assert.equal(marginAxis.ticks[marginAxis.ticks.length - 1], 80)
+
+  // 2) ElevenLabs Dezimal-Sequenz ["16", "point", "9"] trifft direkt auf den exakten Wort-Timestamp
+  const baseMarke: Omit<ZahlenMarke, 'id' | 'text' | 'kern'> = {
+    wert: 18,
+    farbig: 'vorzeichen',
+    ton: 'zahl',
+    schaetzung: false,
+    jahre: [2015, 2025],
+    spanne: true,
+    linieId: null,
+    caption: 'CAGR',
+    kurz: '',
+  }
+  const mStarts = markenStart(
+    [
+      { ...baseMarke, id: 'm1', text: '+18%', kern: '18' },
+      { ...baseMarke, id: 'm2', text: '+16.9%', wert: 16.9, kern: '16.9' },
+    ],
+    [
+      { text: 'Growing', from: 100 },
+      { text: '18', from: 112 },
+      { text: 'percent', from: 118 },
+      { text: 'and', from: 140 },
+      { text: '16', from: 150 },
+      { text: 'point', from: 156 },
+      { text: '9', from: 162 },
+      { text: 'percent.', from: 170 },
+    ],
+    100,
+    220,
+  )
+  assert.deepEqual(mStarts, [100, 150])
+
+  // Fließender Counter ohne Zwischenhänger bei +17%
+  assert.equal(zaehleText('+18%', ein(10, 0, 10)), '+18%')
+  assert.equal(zaehleText('+18%', ein(8, 0, 10)), '+18%')
+
+  // 3) Free Cash Flow Balken starten sofort ab Frame 1 (relInChart = 0 -> > 0.25 Höhe, kein leeres Koordinatensystem)
+  const zeichnenFrame1 = ein(0 + 2, 0, 18)
+  assert.ok(zeichnenFrame1 > 0.25, `Erwartet sofort sichtbaren Startwert > 0.25 an Frame 1, erhalten: ${zeichnenFrame1}`)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

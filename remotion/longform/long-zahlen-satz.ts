@@ -424,6 +424,29 @@ function wortTrifft(wort: string, kern: string): boolean {
   return nums.some((n) => n.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') === ziel)
 }
 
+function wortIndexFuerMarke(
+  woerter: { text: string; from: number }[],
+  nach: number,
+  m: ZahlenMarke,
+): { from: number } | null {
+  const dec = /^(\d+)\.(\d+)$/.exec(m.kern)
+  for (let i = 0; i < woerter.length; i++) {
+    const w = woerter[i]!
+    if (w.from < nach) continue
+    if (wortTrifft(w.text, m.kern) || m.jahre.some((j) => wortTrifft(w.text, String(j)))) {
+      return w
+    }
+    if (dec) {
+      const w1 = (woerter[i + 1]?.text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      const w2 = (woerter[i + 2]?.text ?? '').toLowerCase().replace(/[^0-9]/g, '')
+      if (wortTrifft(w.text, dec[1]!) && w1 === 'point' && w2.startsWith(dec[2]!)) {
+        return w
+      }
+    }
+  }
+  return null
+}
+
 /** Absoluter Frame, ab dem jede Zahl dieses Satzes gilt. Die erste liegt am Satzanfang. */
 export function markenStart(marken: ZahlenMarke[], woerter: { text: string; from: number }[], satzFrom: number, satzBis: number): number[] {
   if (!marken.length) return []
@@ -431,7 +454,7 @@ export function markenStart(marken: ZahlenMarke[], woerter: { text: string; from
   const treffer: number[] = []
   let nach = satzFrom
   for (const m of marken) {
-    const w = woerter.find((wort) => wort.from >= nach && (wortTrifft(wort.text, m.kern) || m.jahre.some((j) => wortTrifft(wort.text, String(j)))))
+    const w = wortIndexFuerMarke(woerter, nach, m)
     if (!w) break
     treffer.push(w.from)
     nach = w.from + 1

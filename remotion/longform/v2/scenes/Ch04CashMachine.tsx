@@ -48,7 +48,7 @@ export function Ch04CashMachine({
 
   const typeStart = beats.find((b) => b.visualType === activeType)?.localFrom ?? 0
   const localF = Math.max(0, frame - typeStart)
-  const grow = spring({ frame: localF, fps, config: { damping: 18, mass: 0.85 } })
+  const grow = spring({ frame: localF + 2, fps, config: { damping: 18, mass: 0.85 } })
   const focus = beat?.focusTarget ?? ''
 
   // =========================================================================

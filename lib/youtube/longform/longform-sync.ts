@@ -1526,3 +1526,32 @@ export function ermittleChart10kHud(opts: {
   }
   return aktiv
 }
+
+function rundeAchsenSchritt(rough: number): number {
+  if (!(rough > 0) || !Number.isFinite(rough)) return 1
+  const mag = Math.pow(10, Math.floor(Math.log10(rough)))
+  const n = rough / mag
+  const nice = n > 5 ? 10 : n > 2.5 ? 5 : n > 1.2 ? 2 : 1
+  return nice * mag
+}
+
+/**
+ * Berechnet saubere Y-Achsen-Ticks mit mindestens 15 % dynamischem Headroom über dem höchsten Wert,
+ * damit Value-Badges über den höchsten Balken (z. B. $132.2B) niemals mit einer Gitterlinie kollidieren.
+ */
+export function berechneJahresAchse(minWert: number, maxRoh: number): { ticks: number[]; oben: number } {
+  const maxMitLuft = maxRoh > 0 ? maxRoh * 1.15 : maxRoh
+  if (!(maxMitLuft > minWert)) return { ticks: [minWert], oben: minWert + 1 }
+  const schritt = rundeAchsenSchritt((maxMitLuft - minWert) / 4)
+  const start = Math.ceil(minWert / schritt - 1e-9) * schritt
+  const out: number[] = []
+  for (let v = start; v <= maxMitLuft + schritt * 1.01; v += schritt) {
+    const rund = Math.round(v / schritt) * schritt
+    if (rund < minWert - schritt * 0.01) continue
+    out.push(Number(rund.toPrecision(12)))
+    if (out[out.length - 1]! >= maxMitLuft - 1e-6 || out.length >= 6) break
+  }
+  if (!out.length) return { ticks: [minWert, maxMitLuft], oben: maxMitLuft }
+  const oben = Math.max(maxMitLuft, out[out.length - 1]!)
+  return { ticks: out, oben }
+}
