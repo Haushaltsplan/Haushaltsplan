@@ -497,6 +497,9 @@ export type LongformProjektZustand = {
   kapitelDateien?: Partial<Record<LongformAbschnittId, LongformKapitelDatei>>
 }
 
+/** Dauerhafter Standard für Longform-Exporte (Agent & neue Studio-Projekte). Takes bleiben 1.0. */
+export const LONGFORM_STANDARD_TEMPO: 1 | 1.1 = 1.1
+
 export type LongformKapitelDatei = { pfad: string; url?: string; dauerMs: number }
 
 export type LongformMusikStueck = { pfad: string; fp: string; url?: string }

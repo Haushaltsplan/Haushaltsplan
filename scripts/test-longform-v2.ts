@@ -100,7 +100,7 @@ import { ein, satzLaeufe, zaehleText } from '@/remotion/longform/long-bausteine'
 import { feder } from '@/remotion/longform/long-motion'
 import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
 import { markenStart, satzZahlen, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
-import { LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
+import { LONGFORM_STANDARD_TEMPO, LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline, LONG_DISCLAIMER_PAUSE } from '@/remotion/longform/long-timeline'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
@@ -2531,6 +2531,134 @@ test('SPGI Longform QA-Fixes: Bewertungs-Ausreißer, aktiver Block-Satz & Longfo
 `
   const lfFail = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBrokenFf), 'longform')
   assert.equal(lfFail.ok, false)
+})
+
+test('Longform 1,1x Export-Standard skaliert Props, Timeline, Word-Timings und Kapitel-Timestamps', () => {
+  assert.equal(LONGFORM_STANDARD_TEMPO, 1.1)
+
+  const basisZustand: LongformProjektZustand = {
+    version: 1,
+    thema: '1.1x Export Test',
+    faktenblatt: {
+      ticker: 'SPGI',
+      firmenname: 'S&P Global Inc.',
+      sektor: 'Financial Services',
+      branche: 'Financial Data & Stock Exchanges',
+      datum: '2026-12-07',
+      waehrung: 'USD',
+      fakten: [],
+      chart: null,
+      moat: null,
+      burggraben: null,
+      scorecard: [],
+      segmente: null,
+      geografien: null,
+      reihen: [],
+      logoUrl: null,
+      hinweise: [],
+    },
+    quellen: [],
+    hooks: null,
+    gewaehlterHook: null,
+    skript: {
+      leitfrage: 'Can S&P Global keep compounding?',
+      hookTyp: 'frage',
+      abschnitte: [
+        {
+          id: 'chart10k',
+          titel: '10 years, $10,000',
+          saetze: [
+            {
+              id: 's1',
+              text: 'Imagine investing ten thousand dollars into S&P Global.',
+              faktIds: [],
+              visual: { szene: 'chart10k', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+        {
+          id: 'geschaeft',
+          titel: 'How they make money',
+          saetze: [
+            {
+              id: 's2',
+              text: 'Ratings and indices generate recurring fees.',
+              faktIds: [],
+              visual: { szene: 'text_bild', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+            },
+          ],
+        },
+      ],
+      kernphrasen: [],
+    },
+    stimme: {
+      global: { ...LONGFORM_STIMME_STANDARD },
+      saetze: {
+        s1: {
+          aktiv: 't1',
+          takes: [
+            {
+              id: 't1',
+              pfad: 'u/p/s1.mp3',
+              dauerMs: 110_000,
+              woerter: [
+                { text: 'Imagine', startMs: 1100, endMs: 2200 },
+                { text: 'Global.', startMs: 108_000, endMs: 108_900 },
+              ],
+              fp: 'a',
+            },
+          ],
+        },
+        s2: {
+          aktiv: 't2',
+          takes: [
+            {
+              id: 't2',
+              pfad: 'u/p/s2.mp3',
+              dauerMs: 55_000,
+              woerter: [{ text: 'Ratings', startMs: 0, endMs: 55_000 }],
+              fp: 'b',
+            },
+          ],
+        },
+      },
+    },
+    bilder: {},
+    musik: { aktiv: true, pegel: 50 },
+    varianten: {
+      hookSzene: 'hook_zahl',
+      chartStil: 'linie_flaeche',
+      moatLayout: 'karten',
+      aboPosition: 0.5,
+      aboText: 'Subscribe',
+      akzent: '#E9B44C',
+      kameraSeed: 1,
+    },
+    denkstufe: 'medium',
+    investiert: false,
+    wiedergabeTempo: 1,
+  }
+
+  const props1x = baueAnalyseProps(basisZustand, [])
+  const props11x = baueAnalyseProps({ ...basisZustand, wiedergabeTempo: LONGFORM_STANDARD_TEMPO }, [])
+  assert.ok(props1x && props11x)
+  assert.equal(props1x.wiedergabeTempo, 1)
+  assert.equal(props11x.wiedergabeTempo, 1.1)
+  assert.equal(props1x.saetze[0]!.dauerMs, 110_000)
+  assert.equal(props11x.saetze[0]!.dauerMs, 100_000)
+  assert.deepEqual(props11x.saetze[0]!.woerter[0], { text: 'Imagine', startMs: 1000, endMs: 2000 })
+  assert.deepEqual(props11x.saetze[0]!.woerter[1], { text: 'Global.', startMs: 98182, endMs: 99000 })
+
+  const tl1x = berechneLongTimeline(props1x)
+  const tl11x = berechneLongTimeline(props11x)
+  assert.ok(tl11x.durationInFrames < tl1x.durationInFrames)
+
+  const ts1x = baueLongformKapitelTimestamps(basisZustand, [])
+  const ts11x = baueLongformKapitelTimestamps({ ...basisZustand, wiedergabeTempo: LONGFORM_STANDARD_TEMPO }, [])
+  assert.equal(ts1x.length, 2)
+  assert.equal(ts11x.length, 2)
+  assert.equal(ts11x[0]!.sekunden, 0)
+  assert.ok(ts11x[1]!.sekunden < ts1x[1]!.sekunden, `Erwartet kürzeren Kap.-2-Start bei 1.1x (${ts11x[1]!.sekunden} < ${ts1x[1]!.sekunden})`)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

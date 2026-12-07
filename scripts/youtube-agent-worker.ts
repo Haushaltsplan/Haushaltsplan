@@ -69,6 +69,7 @@ import { sprichSatz, stimmeFingerprint } from '@/lib/youtube/longform/longform-s
 import {
   LONGFORM_ABSCHNITTE,
   LONGFORM_AKTIVE_ABSCHNITTE,
+  LONGFORM_STANDARD_TEMPO,
   type LongformProjektZustand,
   type LongformSatzStimme,
   type LongformSkript,
@@ -346,6 +347,10 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
     await speichereProjekt(projektId, z)
   }
 
+  if (z.wiedergabeTempo !== LONGFORM_STANDARD_TEMPO) {
+    z = { ...z, wiedergabeTempo: LONGFORM_STANDARD_TEMPO }
+  }
+
   await schrittUpdate(aid, 'Erzeuge ElevenLabs-Stimme für alle Sätze…', 56)
   z = await bereiteStimmenFuerLongform(projektId, z)
   await speichereProjekt(projektId, z)
@@ -362,7 +367,7 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
   const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
   if (ohneStimme > 0) contentKritisch.push(`${ohneStimme} Sätze haben keine Audio-URL.`)
 
-  await schrittUpdate(aid, 'Rendere Longform-MP4 (AktienAnalyseStudio) headless…', 74)
+  await schrittUpdate(aid, 'Rendere Longform-MP4 (AktienAnalyseStudio, 1,1× Export) headless…', 74)
   const rendered = await rendereAktienAnalyse(props)
 
   await schrittUpdate(aid, 'Führe Audio- & Vision-Gegenchecks durch…', 86)

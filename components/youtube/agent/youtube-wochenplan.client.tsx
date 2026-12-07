@@ -350,7 +350,7 @@ export function YoutubeWochenplan() {
                     : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
                 }`}
               >
-                <div className="text-sm font-semibold">Longform (ca. 14 Min · 16:9)</div>
+                <div className="text-sm font-semibold">Longform (ca. 13–14 Min · 16:9 · 1,1×)</div>
                 <div className="mt-0.5 text-xs opacity-80">Komplette 7-Kapitel-Analyse inkl. Moat, Bewertung & Kaufzone</div>
               </button>
               <button

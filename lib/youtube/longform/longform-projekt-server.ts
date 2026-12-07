@@ -18,6 +18,7 @@ import { ladeChart10k } from '@/lib/youtube/longform/longform-kurse-server'
 import { extrahiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-server'
 import type { LongformDokument } from '@/lib/youtube/longform/longform-skript-server'
 import {
+  LONGFORM_STANDARD_TEMPO,
   LONGFORM_STIMME_STANDARD,
   type LongformProjekt,
   type LongformProjektZustand,
@@ -120,6 +121,7 @@ export async function erstelleProjekt(
     musik: { aktiv: true, pegel: 50 },
     denkstufe: 'medium',
     investiert: depot,
+    wiedergabeTempo: LONGFORM_STANDARD_TEMPO,
   }
   const projekt = await legeProjektAn(zustand)
   await ladeHoch(projektPfad(projekt.id, 'export', 'fundamentaldaten.json'), JSON.stringify(eingabe.vollExport), 'application/json')
