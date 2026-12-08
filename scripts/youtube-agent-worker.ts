@@ -113,6 +113,7 @@ type WorkerOpts = {
   auftragId: string | null
   refreshForensic: boolean
   refreshKapitel: LongformAbschnittId[]
+  scriptOnly: boolean
   privacy: YoutubePrivacy
   skipUpload: boolean
   skipVision: boolean
@@ -129,6 +130,7 @@ function parseArgs(argv: string[]): WorkerOpts {
   let auftragId: string | null = null
   let refreshForensic = false
   let refreshKapitel: LongformAbschnittId[] = []
+  let scriptOnly = false
   let privacy: YoutubePrivacy = 'private'
   let skipUpload = false
   let skipVision = false
@@ -142,6 +144,7 @@ function parseArgs(argv: string[]): WorkerOpts {
     else if (arg === '--skip-vision') skipVision = true
     else if (arg === '--force-upload') forceUpload = true
     else if (arg === '--refresh-forensic') refreshForensic = true
+    else if (arg === '--script-only') scriptOnly = true
     else if (arg.startsWith('--ticker=')) ticker = arg.slice('--ticker='.length).trim().toUpperCase() || null
     else if (arg.startsWith('--typ=')) typ = arg.slice('--typ='.length).trim().toLowerCase() === 'short' ? 'short' : 'longform'
     else if (arg.startsWith('--thema=')) thema = arg.slice('--thema='.length).trim()
@@ -169,6 +172,7 @@ function parseArgs(argv: string[]): WorkerOpts {
     auftragId,
     refreshForensic,
     refreshKapitel,
+    scriptOnly,
     privacy,
     skipUpload,
     skipVision,
@@ -184,6 +188,20 @@ async function schrittUpdate(id: string | null, schritt: string, fortschritt: nu
   log(`${schritt} (${fortschritt}%)`)
   if (!id) return
   await aktualisiereAgentAuftrag(id, { schritt, fortschritt, ...extra })
+}
+
+function offeneStimmenZaehlen(z: LongformProjektZustand): { offenSaetze: number; gesamtSaetze: number; zeichen: number } {
+  const saetze = z.skript?.abschnitte.flatMap((a) => a.saetze) ?? []
+  const offen = saetze.filter((s, i) => {
+    const vorher = saetze[i - 1]?.text ?? ''
+    const nachher = saetze[i + 1]?.text ?? ''
+    const st = z.stimme.saetze[s.id]
+    const aktiv = st?.takes.find((t) => t.id === st.aktiv)
+    const e = st?.einstellungen ?? z.stimme.global
+    return !aktiv || aktiv.fp !== stimmeFingerprint(s.text, e, { vorher, nachher })
+  })
+  const zeichen = offen.reduce((sum, s) => sum + s.text.length, 0)
+  return { offenSaetze: offen.length, gesamtSaetze: saetze.length, zeichen }
 }
 
 async function bereiteStimmenFuerLongform(id: string, zustand: LongformProjektZustand): Promise<LongformProjektZustand> {
@@ -283,6 +301,7 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
   auftragId?: string | null
   refreshForensic?: boolean
   refreshKapitel?: LongformAbschnittId[]
+  scriptOnly?: boolean
   privacy: YoutubePrivacy
   skipUpload: boolean
   skipVision: boolean
@@ -460,6 +479,17 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
 
   if (z.wiedergabeTempo !== LONGFORM_STANDARD_TEMPO || (params.refreshKapitel?.length ?? 0) > 0) {
     z = { ...z, wiedergabeTempo: LONGFORM_STANDARD_TEMPO, kapitelDateien: undefined }
+    await speichereProjekt(projektId, z)
+  }
+
+  if (params.scriptOnly) {
+    const stimmStat = offeneStimmenZaehlen(z)
+    const msg = `Skript/Forensik gespeichert (--script-only, 1,1× hinterlegt): ${stimmStat.offenSaetze}/${stimmStat.gesamtSaetze} Sätze (${stimmStat.zeichen} Zeichen) warten auf ElevenLabs-TTS.`
+    log(msg)
+    if (aid) {
+      await aktualisiereAgentAuftrag(aid, { schritt: msg, fortschritt: 54 }).catch(() => undefined)
+    }
+    return
   }
 
   await schrittUpdate(aid, 'Erzeuge ElevenLabs-Stimme für alle Sätze…', 56)
@@ -920,6 +950,7 @@ async function einmalAusfuehren(opts: WorkerOpts) {
         auftragId: opts.auftragId,
         refreshForensic: opts.refreshForensic,
         refreshKapitel: opts.refreshKapitel,
+        scriptOnly: opts.scriptOnly,
         privacy: opts.privacy,
         skipUpload: opts.skipUpload,
         skipVision: opts.skipVision,

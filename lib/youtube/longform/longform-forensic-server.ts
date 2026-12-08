@@ -72,7 +72,7 @@ async function holeLiveSecFallbackBerichte(ticker: string): Promise<SecExportPak
       url: eintrag.url,
       accession: eintrag.accession,
       zusammenfassung: null,
-      textAuszug: extrahiereStrukturAuszug(voll.text, 7500),
+      textAuszug: extrahiereStrukturAuszug(voll.text, 10_000),
     })
   }
   return out
@@ -145,7 +145,7 @@ function baueQuellenPaket(opts: {
     const header = `[SEC FILING: ${b.formular || 'SEC'} ${b.label || ''}${b.filingDatum ? ` (filed ${b.filingDatum})` : ''}${b.berichtszeitraum ? ` · Period ${b.berichtszeitraum}` : ''}]`
     const body = [
       b.zusammenfassung ? `Summary:\n${bereinigeSecTextFuerForensik(b.zusammenfassung)}` : '',
-      b.textAuszug ? `Filing Excerpt:\n${extrahiereStrukturAuszug(b.textAuszug, 6500)}` : '',
+      b.textAuszug ? `Filing Excerpt:\n${extrahiereStrukturAuszug(b.textAuszug, 10_000)}` : '',
     ]
       .filter(Boolean)
       .join('\n')
@@ -267,7 +267,7 @@ export async function extrahiereForensicInsights(opts: {
 
     const [liveSec, newsArtikel] = await Promise.all([
       !hatSecQuellen || hatStrukturSignal
-        ? mitTimeout(holeLiveSecFallbackBerichte(ticker).catch(() => []), 20_000, [])
+        ? mitTimeout(holeLiveSecFallbackBerichte(ticker).catch(() => []), 35_000, [])
         : Promise.resolve([]),
       mitTimeout(ladeFundamentalNews(ticker, faktenblatt.firmenname).catch(() => []), 8_000, []),
     ])
@@ -363,8 +363,14 @@ CRITICAL ANTI-HALLUCINATION RULES:
         thesisGuardrails: null,
       }
     }
-    const parsed = JSON.parse(r.reply)
+    const parsed = JSON.parse(r.reply) as Record<string, unknown>
     const validated = validiereForensicInsights(parsed, { quellenText, faktenblatt })
+    const abgelehnt = (['segmentInsight', 'accountingInsight', 'bullInsight', 'riskInsight', 'thesisGuardrails'] as const).filter(
+      (k) => parsed?.[k] != null && (!validated || validated[k] == null),
+    )
+    if (abgelehnt.length > 0) {
+      console.log(`[longform-forensic] ${ticker}: Abgelehnte Insights wegen strenger Beleg-/Zahlenprüfung:`, abgelehnt.join(', '))
+    }
     if (!validated) {
       if (!anomalien.deterministicFallback) return null
       return {

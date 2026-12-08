@@ -53,67 +53,85 @@ export function bereinigeSecTextFuerForensik(raw: string): string {
 
 /**
  * Extrahiert gezielt strukturelle & forensische Kernabschnitte aus langen 10-Q/10-K-Volltexten
- * (Spin-offs, Discontinued Operations, Segment-Umgliederungen, Akquisitionen, Abschreibungen, Backlog),
- * statt tief im Dokument vergrabene Notes durch hartes `.slice(0, N)` abzuschneiden.
+ * (Spin-offs, Discontinued Operations, Segment-Umgliederungen, Akquisitionen, Abschreibungen, Backlog).
+ * Gewichtet erzählerische Notes/MD&A deutlich höher als wiederholte Tabellen-Zeilenköpfe.
  */
-export function extrahiereStrukturAuszug(volltext: string, maxZeichen = 7500): string {
+export function extrahiereStrukturAuszug(volltext: string, maxZeichen = 10_000): string {
   const clean = bereinigeSecTextFuerForensik(volltext)
   if (!clean) return ''
   if (clean.length <= maxZeichen) return clean
 
-  const tierPatterns = [
-    /\b(spin[- ]?offs?|spinoffs?|discontinued operations?|separation|separated|divestitures?|divested|distribution of \d+%|reportable segments?|segment realignment)\b/gi,
-    /\b(acquisitions?|mergers?|goodwill|impairments?|restructuring|depreciation|non-operating|stock-based compensation|backlog|remaining performance obligations?)\b/gi,
-  ]
+  const tier1Re =
+    /\b(spin[- ]?offs?|spinoffs?|discontinued operations?|separation|separated|divestitures?|divested|distribution of \d+%|reportable segments?|segment realignment|publicly-traded)\b/gi
+  const tier2Re =
+    /\b(acquisitions?|mergers?|goodwill|impairments?|restructuring|depreciation|non-operating|stock-based compensation|backlog|remaining performance obligations?)\b/gi
+  const prosaVerbenRe =
+    /\b(became effective|was achieved|completed|distributed|announced|reclassified|excluded from|consist of|effective as of|driven by|primarily due to|reflects|entered into|following the)\b/gi
+  const tabellenKopfRe =
+    /\b(See accompanying notes|Condensed Consolidated|Weighted-average number of|Current assets of discontinued|Non-current assets of discontinued|Current liabilities of discontinued|Cash flows from)\b/gi
 
-  type Fenster = { start: number; end: number; tier: number }
-  const fenster: Fenster[] = []
-
-  tierPatterns.forEach((re, tier) => {
+  const roheFenster: { start: number; end: number }[] = []
+  for (const re of [tier1Re, tier2Re]) {
+    let count = 0
     for (const m of clean.matchAll(re)) {
       const idx = m.index ?? 0
-      const start = Math.max(0, idx - 150)
-      const end = Math.min(clean.length, idx + 600)
-      fenster.push({ start, end, tier })
-      if (fenster.length >= 40) break
+      roheFenster.push({
+        start: Math.max(0, idx - 160),
+        end: Math.min(clean.length, idx + 640),
+      })
+      count += 1
+      if (roheFenster.length >= 1600 || count >= 900) break
     }
+  }
+
+  if (roheFenster.length === 0) return clean.slice(0, maxZeichen)
+
+  // Überlappende oder eng benachbarte Fenster (<= 100 Zeichen Abstand) bis max. 1.400 Zeichen je Passage verschmelzen,
+  // damit endlose Tabellen-Abschnitte nicht eine einzelne Riesen-Passage mit den folgenden Notes bilden.
+  const MAX_PASSAGE_LEN = 1400
+  roheFenster.sort((a, b) => a.start - b.start)
+  const passagen: { start: number; end: number }[] = []
+  for (const f of roheFenster) {
+    const prev = passagen[passagen.length - 1]
+    if (prev && f.start <= prev.end + 100 && Math.max(prev.end, f.end) - prev.start <= MAX_PASSAGE_LEN) {
+      prev.end = Math.max(prev.end, f.end)
+    } else {
+      passagen.push({ start: f.start, end: Math.min(f.end, f.start + MAX_PASSAGE_LEN) })
+    }
+  }
+
+  // Jede Passage nach erzählerischer/analytischer Dichte bewerten
+  const bewertet = passagen.map((p) => {
+    const text = clean.slice(p.start, p.end)
+    const t1 = new Set([...text.matchAll(tier1Re)].map((m) => m[0]!.toLowerCase())).size
+    const t2 = new Set([...text.matchAll(tier2Re)].map((m) => m[0]!.toLowerCase())).size
+    const satzgrenzen = [...text.matchAll(/\.\s+[A-Z]/g)].length
+    const hatProsa = prosaVerbenRe.test(text)
+    const istTabellenZeile = tabellenKopfRe.test(text)
+
+    let score = t1 * 30 + t2 * 12
+    if (hatProsa && satzgrenzen >= 2) score += 45
+    if (satzgrenzen < 2 || istTabellenZeile) score -= 40
+    return { ...p, score }
   })
 
-  if (fenster.length === 0) return clean.slice(0, maxZeichen)
+  bewertet.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.start - b.start))
 
-  // Tier 1 zuerst, innerhalb des Tiers chronologisch; überlappende Fenster zusammenführen
   const gewaehlt: { start: number; end: number }[] = []
   let gesamt = 0
-
-  for (const tier of [0, 1]) {
-    const tierListe = fenster.filter((f) => f.tier === tier).sort((a, b) => a.start - b.start)
-    for (const f of tierListe) {
-      if (gesamt >= maxZeichen) break
-      const prev = gewaehlt.find((g) => !(f.end <= g.start || f.start >= g.end))
-      if (prev) {
-        const vorherLen = prev.end - prev.start
-        const neuStart = Math.min(prev.start, f.start)
-        const neuEnd = Math.min(clean.length, Math.max(prev.end, f.end))
-        const delta = neuEnd - neuStart - vorherLen
-        if (delta > 0 && gesamt + delta <= maxZeichen) {
-          prev.start = neuStart
-          prev.end = neuEnd
-          gesamt += delta
-        }
-        continue
+  for (const p of bewertet) {
+    if (gesamt >= maxZeichen) break
+    const laenge = p.end - p.start
+    if (gesamt + laenge > maxZeichen) {
+      const rest = maxZeichen - gesamt
+      if (rest >= 260) {
+        gewaehlt.push({ start: p.start, end: p.start + rest })
+        gesamt += rest
       }
-      const laenge = f.end - f.start
-      if (gesamt + laenge > maxZeichen) {
-        const rest = maxZeichen - gesamt
-        if (rest >= 200) {
-          gewaehlt.push({ start: f.start, end: f.start + rest })
-          gesamt += rest
-        }
-        break
-      }
-      gewaehlt.push({ start: f.start, end: f.end })
-      gesamt += laenge
+      continue
     }
+    gewaehlt.push({ start: p.start, end: p.end })
+    gesamt += laenge
   }
 
   const auszug = gewaehlt

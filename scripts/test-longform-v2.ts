@@ -2663,12 +2663,16 @@ test('Longform 1,1x Export-Standard skaliert Props, Timeline, Word-Timings und K
 })
 
 test('Forensik-Schärfung: Struktur-Auszug (tief im 10-Q + HTML-Entities), Spin-off-Step-Down & Prompt-Hinweise', () => {
-  const padding = 'Standard corporate boilerplate financial table footnote item without structural portfolio event. '.repeat(600)
+  const tabellenZeilen = (
+    'Income from continuing operations (Loss) income from discontinued operations, net of taxes ' +
+    'Current assets of discontinued operations Non-current assets of discontinued operations Cash flows from operating activities. '
+  ).repeat(50)
   const note2Html =
     'On July 1, 2026, the previously announced &#8220;Separation&#8221; of Mobility Global Inc. from S&amp;P Global became effective. ' +
+    'The separation of Mobility Global was achieved through a distribution of 100% of Mobility Global common stock to holders of S&amp;P Global common stock. ' +
     'Accordingly, the historical results of Mobility have been presented as discontinued operations&#160;for all periods presented.'
-  const volltext10Q = `${padding}\n\nNote 2 - Acquisitions, Divestitures and Discontinued Operations\n${note2Html}\n\n${padding.slice(0, 2000)}`
-  assert.ok(volltext10Q.length > 55_000)
+  const volltext10Q = `${tabellenZeilen}\n\nNote 2 - Acquisitions, Divestitures and Discontinued Operations\n${note2Html}\n\n${tabellenZeilen.slice(0, 2000)}`
+  assert.ok(volltext10Q.length > 10_000)
 
   const auszug = extrahiereStrukturAuszug(volltext10Q, 2500)
   assert.ok(auszug.length <= 2500)
