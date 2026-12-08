@@ -126,7 +126,11 @@ function baueQuellenPaket(opts: {
     gesamt += chunk.length
   }
 
-  // Zuerst aktuelle Earnings-Call-Zusammenfassungen & Exzerpte (inkl. Analysten-Q&A)
+  // Earnings Calls und SEC-Berichte gemeinsam chronologisch absteigend (neuestes Datum zuerst!),
+  // damit ein neuerer 10-Q/10-K-Status ("completed July 1, 2026") nicht von einem älteren Call ("planned") überlagert wird.
+  type QuellenBlock = { datum: string; text: string }
+  const sortierteBloecke: QuellenBlock[] = []
+
   const sortedCalls = [...earningsQuartale.values()].sort((a, b) => (b.callDatum || '').localeCompare(a.callDatum || ''))
   for (const q of sortedCalls.slice(0, 6)) {
     const header = `[EARNINGS CALL: ${q.label || `Q${q.quartal} ${q.jahr}`}${q.callDatum ? ` (${q.callDatum})` : ''}${q.titel ? ` — ${q.titel}` : ''}]`
@@ -136,10 +140,12 @@ function baueQuellenPaket(opts: {
     ]
       .filter(Boolean)
       .join('\n')
-    if (body) pushBlock(`${header}\n${body}\n`)
+    if (body) {
+      const quartalMonat = String(Math.min(12, Math.max(1, (q.quartal || 1) * 3))).padStart(2, '0')
+      sortierteBloecke.push({ datum: q.callDatum || `${q.jahr}-${quartalMonat}-01`, text: `${header}\n${body}\n` })
+    }
   }
 
-  // Danach 10-K / 10-Q SEC-Berichte (HTML-Entitäten bereinigt, strukturell fokussiert)
   const sortedSec = [...secBerichte.values()].sort((a, b) => (b.filingDatum || '').localeCompare(a.filingDatum || ''))
   for (const b of sortedSec.slice(0, 6)) {
     const header = `[SEC FILING: ${b.formular || 'SEC'} ${b.label || ''}${b.filingDatum ? ` (filed ${b.filingDatum})` : ''}${b.berichtszeitraum ? ` · Period ${b.berichtszeitraum}` : ''}]`
@@ -149,7 +155,12 @@ function baueQuellenPaket(opts: {
     ]
       .filter(Boolean)
       .join('\n')
-    if (body) pushBlock(`${header}\n${body}\n`)
+    if (body) sortierteBloecke.push({ datum: b.filingDatum || b.berichtszeitraum || '', text: `${header}\n${body}\n` })
+  }
+
+  sortierteBloecke.sort((a, b) => b.datum.localeCompare(a.datum))
+  for (const blk of sortierteBloecke) {
+    pushBlock(blk.text)
   }
 
   if (opts.newsArtikel?.length) {
@@ -167,7 +178,8 @@ function buildSchema(): Record<string, unknown> {
     type: 'object',
     properties: {
       segmentInsight: {
-        type: ['object', 'null'],
+        type: 'object',
+        nullable: true,
         properties: {
           segmentName: { type: 'string' },
           direction: { type: 'string', enum: ['gegenwind', 'rueckenwind'] },
@@ -179,7 +191,8 @@ function buildSchema(): Record<string, unknown> {
         required: ['segmentName', 'direction', 'calloutText', 'voiceoverFact', 'sourceEvidence', 'sourceLabel'],
       },
       accountingInsight: {
-        type: ['object', 'null'],
+        type: 'object',
+        nullable: true,
         properties: {
           kapitel: { type: 'string', enum: ['zahlen', 'bewertung'] },
           targetReihe: { type: 'string' },
@@ -192,7 +205,8 @@ function buildSchema(): Record<string, unknown> {
         required: ['kapitel', 'targetReihe', 'triggerKeywords', 'pillText', 'voiceoverFact', 'sourceEvidence', 'sourceLabel'],
       },
       bullInsight: {
-        type: ['object', 'null'],
+        type: 'object',
+        nullable: true,
         properties: {
           headlineMetric: { type: 'string' },
           detailText: { type: 'string' },
@@ -203,7 +217,8 @@ function buildSchema(): Record<string, unknown> {
         required: ['headlineMetric', 'detailText', 'voiceoverFact', 'sourceEvidence', 'sourceLabel'],
       },
       riskInsight: {
-        type: ['object', 'null'],
+        type: 'object',
+        nullable: true,
         properties: {
           headlineMetric: { type: 'string' },
           detailText: { type: 'string' },
@@ -214,7 +229,8 @@ function buildSchema(): Record<string, unknown> {
         required: ['headlineMetric', 'detailText', 'voiceoverFact', 'sourceEvidence', 'sourceLabel'],
       },
       thesisGuardrails: {
-        type: ['object', 'null'],
+        type: 'object',
+        nullable: true,
         properties: {
           holdsIf: { type: 'array', items: { type: 'string' } },
           exitIf: { type: 'array', items: { type: 'string' } },
@@ -327,8 +343,9 @@ CRITICAL ANTI-HALLUCINATION RULES:
       `VERIFIED FACT SHEET SUMMARY:\n${faktenFuerPrompt(faktenblatt).slice(0, 6000)}`,
       `PRIORITY #1 — CORPORATE ACTIONS & PORTFOLIO RESHAPING CHECK:\n` +
         `First scan SCRAPED SOURCES for any recent or pending spin-off, divestiture, discontinued operation, major M&A separation, or segment realignment.\n` +
+        `CHRONOLOGY RULE: Sources are ordered newest-first, and filing/call dates matter! If an older Earnings Call describes a transaction as "planned" or "ahead", but a NEWER SEC 10-Q/10-K states it "became effective" or "was completed" on a specific date, you MUST use the newer completed status, effective date, and discontinued-operations accounting.\n` +
         `If ANY segment in KNOWN PRODUCT SEGMENTS was spun off, divested, or reclassified into discontinued operations, you MUST prioritize that exact corporate action:\n` +
-        `- Put it in segmentInsight (matching that exact segmentName, direction: "gegenwind" when removed/spun off, noting the separation effective date / spun-off entity if present).\n` +
+        `- Put it in segmentInsight (matching that exact segmentName, direction: "gegenwind" when removed/spun off, noting the separation effective date / spun-off entity & ticker if present).\n` +
         `- Put its impact on historical vs. forward continuing-operations figures (such as why forward consensus revenue or FCF steps down optically) in accountingInsight (kapitel: "zahlen", targetReihe: "umsatz" or "fcf").`,
       `TASK: Extract 4 specific forensic structures as JSON:\n` +
         `1. segmentInsight (Chapter 2): Highest priority goes to any segment spin-off, divestiture, discontinued-operation reclassification, or realignment; otherwise identify the most notable multi-year headwind/deceleration or standout backlog tailwind and management's reason, contrasted against the headline story. Set to null if segments unavailable or unsupported.\n` +
@@ -353,6 +370,7 @@ CRITICAL ANTI-HALLUCINATION RULES:
     })
 
     if (!r.ok || !r.reply) {
+      console.warn('[longform-forensic] Gemini-Aufruf fehlgeschlagen:', r.ok ? 'leere Antwort' : r.hint)
       if (!anomalien.deterministicFallback) return null
       return {
         extractedAt: new Date().toISOString(),
