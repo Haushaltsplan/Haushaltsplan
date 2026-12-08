@@ -102,6 +102,13 @@ import { feder } from '@/remotion/longform/long-motion'
 import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
 import { markenStart, satzZahlen, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
 import { LONGFORM_STANDARD_TEMPO, LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
+import {
+  berechneAgentGesamtFortschritt,
+  formatDauerKurz,
+  formatiereRenderSchritt,
+  parseRemotionProgressChunk,
+  parseRestzeitSekunden,
+} from '@/lib/youtube/render-progress'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline, LONG_DISCLAIMER_PAUSE } from '@/remotion/longform/long-timeline'
 import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
@@ -2801,6 +2808,43 @@ test('Forensik-Schärfung: Struktur-Auszug (tief im 10-Q + HTML-Entities), Spin-
   const promptZahlen = formatiereForensicFuerPrompt(spinOffInsights, 'zahlen')
   assert.ok(promptGeschaeft.includes('CRITICAL SEPARATION CONTEXT'))
   assert.ok(promptZahlen.includes('earliest estimate year'))
+})
+
+test('Live-Render-Progress-Parser erkennt Bundling, Rendering, Encoding, ANSI & Restzeit', () => {
+  assert.equal(parseRestzeitSekunden('25s'), 25)
+  assert.equal(parseRestzeitSekunden('42m 15s'), 42 * 60 + 15)
+  assert.equal(parseRestzeitSekunden('1h 18m 5s'), 3600 + 18 * 60 + 5)
+
+  assert.equal(formatDauerKurz(45), '45 Sek')
+  assert.equal(formatDauerKurz(260), '4 Min 20 Sek')
+  assert.equal(formatDauerKurz(2520), '42 Min')
+  assert.equal(formatDauerKurz(4680), '1 Std 18 Min')
+
+  const start = 1_000_000
+  const b = parseRemotionProgressChunk('Bundling 45%', null, start, start + 12_000)
+  assert.ok(b && b.phase === 'bundling' && b.prozent === 45)
+  assert.equal(berechneAgentGesamtFortschritt(b, 68, 86), 68)
+  assert.ok(formatiereRenderSchritt(b, 'Rendere Longform-MP4 (1,1×)').includes('Bündle Remotion-Projekt (45%)'))
+
+  const r1 = parseRemotionProgressChunk('Rendered 13000/26000, time remaining: 42m 15s\rRendered 13050/26000, time remaining: 41m 50s', b, start, start + 2_400_000)
+  assert.ok(r1)
+  assert.equal(r1.phase, 'rendering')
+  assert.equal(r1.gerendertFrames, 13050)
+  assert.equal(r1.gesamtFrames, 26000)
+  assert.equal(r1.prozent, 50)
+  assert.equal(r1.restSekunden, 41 * 60 + 50)
+  assert.ok(formatiereRenderSchritt(r1, 'Rendere Longform-MP4 (1,1×)').includes('50% · Frame 13050/26000 · noch ca. 42 Min'))
+  assert.equal(berechneAgentGesamtFortschritt(r1, 68, 86), 76)
+
+  // Fallback-ETA über verstrichene Zeit, wenn "time remaining" fehlt
+  const rFallback = parseRemotionProgressChunk('Rendered 1000/2000', r1, start, start + 600_000)
+  assert.ok(rFallback && rFallback.restSekunden === 600)
+
+  // ANSI-farbiges Encoding
+  const e = parseRemotionProgressChunk('\x1b[34mEncoded 25000/26000\x1b[39m', rFallback, start, start + 4_800_000)
+  assert.ok(e && e.phase === 'encoding' && e.prozent === 96 && e.gerendertFrames === 25000 && e.restSekunden === null)
+  assert.equal(berechneAgentGesamtFortschritt(e, 68, 86), 86)
+  assert.ok(formatiereRenderSchritt(e, 'Rendere Longform-MP4 (1,1×)').includes('Encodiere MP4 96%'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

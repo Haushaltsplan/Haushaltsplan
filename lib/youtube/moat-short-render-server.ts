@@ -6,6 +6,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { stelleTracksSicher } from '@/lib/youtube/moat-short-musik-server'
+import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
 import type { MoatShortProps } from '@/remotion/moat-short-types'
 import type { StockRaceProps } from '@/remotion/stock-race-types'
@@ -31,7 +32,17 @@ const RENDER_TIMEOUT_MS = 8 * 60 * 1000
 const LONGFORM_TIMEOUT_MS = 150 * 60 * 1000
 
 export type MoatShortRenderStand =
-  | { ok: true; status: 'laeuft'; dateiname: string; sekunden: number }
+  | {
+      ok: true
+      status: 'laeuft'
+      dateiname: string
+      sekunden: number
+      phase?: RenderFortschritt['phase']
+      prozent?: number
+      gerendertFrames?: number | null
+      gesamtFrames?: number | null
+      restSekunden?: number | null
+    }
   | { ok: true; status: 'fertig'; dateiname: string }
   | { ok: false; status: 'fehler'; fehler: string }
 
@@ -40,6 +51,11 @@ type JobDatei = {
   dateiname: string
   gestartet: number
   fehler?: string
+  phase?: RenderFortschritt['phase']
+  prozent?: number
+  gerendertFrames?: number | null
+  gesamtFrames?: number | null
+  restSekunden?: number | null
 }
 
 export function istMoatShortDateiname(name: string): boolean {
@@ -136,7 +152,17 @@ export async function leseRenderStatus(dateiname: string): Promise<MoatShortRend
     if (Date.now() - job.gestartet > timeout) {
       return { ok: false, status: 'fehler', fehler: `Render hat länger als ${Math.round(timeout / 60000)} Minuten gedauert.` }
     }
-    return { ok: true, status: 'laeuft', dateiname, sekunden: Math.floor((Date.now() - job.gestartet) / 1000) }
+    return {
+      ok: true,
+      status: 'laeuft',
+      dateiname,
+      sekunden: Math.floor((Date.now() - job.gestartet) / 1000),
+      phase: job.phase,
+      prozent: job.prozent,
+      gerendertFrames: job.gerendertFrames,
+      gesamtFrames: job.gesamtFrames,
+      restSekunden: job.restSekunden,
+    }
   }
   if (fertigDatei) return { ok: true, status: 'fertig', dateiname }
   return { ok: false, status: 'fehler', fehler: 'Kein Render-Auftrag zu dieser Datei.' }
@@ -148,13 +174,29 @@ export async function leseRenderDatei(dateiname: string): Promise<Buffer | null>
   return fs.readFile(renderDateiPfad(dateiname))
 }
 
-export async function starteMoatShortRender(props: MoatShortProps): Promise<{ dateiname: string }> {
-  await stelleTracksSicher()
-  const fertig = normalisiereRenderProps(props)
-  return starteRender({ composition: 'MoatShort', props: fertig, ticker: fertig.ticker, longform: false })
+export type RenderProgressOpts = {
+  onProgress?: (p: RenderFortschritt) => void
 }
 
-export async function starteStockRaceRender(props: StockRaceProps): Promise<{ dateiname: string }> {
+export async function starteMoatShortRender(
+  props: MoatShortProps,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
+  await stelleTracksSicher()
+  const fertig = normalisiereRenderProps(props)
+  return starteRender({
+    composition: 'MoatShort',
+    props: fertig,
+    ticker: fertig.ticker,
+    longform: false,
+    onProgress: opts?.onProgress,
+  })
+}
+
+export async function starteStockRaceRender(
+  props: StockRaceProps,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
   const fertig: StockRaceProps = {
     ...props,
     musicSrc: musikPfadOk(props.musicSrc),
@@ -164,24 +206,41 @@ export async function starteStockRaceRender(props: StockRaceProps): Promise<{ da
     props: fertig,
     ticker: `${props.tickerA}VS${props.tickerB}`,
     longform: false,
+    onProgress: opts?.onProgress,
   })
 }
 
-export async function starteAktienAnalyseRender(props: AktienAnalyseProps): Promise<{ dateiname: string }> {
-  return starteRender({ composition: 'AktienAnalyseStudio', props, ticker: props.ticker, longform: true })
+export async function starteAktienAnalyseRender(
+  props: AktienAnalyseProps,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
+  return starteRender({
+    composition: 'AktienAnalyseStudio',
+    props,
+    ticker: props.ticker,
+    longform: true,
+    onProgress: opts?.onProgress,
+  })
 }
 
-async function starteRender(opts: { composition: string; props: unknown; ticker: string; longform: boolean }): Promise<{ dateiname: string }> {
+async function starteRender(opts: {
+  composition: string
+  props: unknown
+  ticker: string
+  longform: boolean
+  onProgress?: (p: RenderFortschritt) => void
+}): Promise<{ dateiname: string }> {
   const ticker = opts.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'SHORT'
   const stempel = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
   const dateiname = `${ticker}${opts.longform ? '-LF' : ''}-${stempel}.mp4`
   const ziel = renderDateiPfad(dateiname)
   const propsDatei = path.join(os.tmpdir(), `${opts.composition}-${ticker}-${stempel}.json`)
   const logDatei = path.join(MOAT_SHORT_OUT_ORDNER, `.${dateiname}.log`)
+  const gestartet = Date.now()
 
   await fs.mkdir(MOAT_SHORT_OUT_ORDNER, { recursive: true })
   await fs.writeFile(propsDatei, JSON.stringify(opts.props), 'utf8')
-  await schreibeJob({ status: 'laeuft', dateiname, gestartet: Date.now() })
+  await schreibeJob({ status: 'laeuft', dateiname, gestartet })
   const port = await freierPort()
 
   const kind = spawn(
@@ -201,8 +260,34 @@ async function starteRender(opts: { composition: string; props: unknown; ticker:
   )
 
   let log = ''
+  let letzterProgress: RenderFortschritt | null = null
+  let letzterJobWriteMs = 0
   const anhaengen = (d: Buffer) => {
-    log = (log + d.toString()).slice(-8000)
+    const chunk = d.toString()
+    log = (log + chunk).slice(-8000)
+    const p = parseRemotionProgressChunk(chunk, letzterProgress, gestartet)
+    if (!p) return
+    const phasenWechsel = letzterProgress?.phase !== p.phase || (p.prozent === 100 && letzterProgress?.prozent !== 100)
+    letzterProgress = p
+    try {
+      opts.onProgress?.(p)
+    } catch {
+      /* Callback darf Render nie abbrechen */
+    }
+    const jetzt = Date.now()
+    if (phasenWechsel || jetzt - letzterJobWriteMs >= 2500) {
+      letzterJobWriteMs = jetzt
+      void schreibeJob({
+        status: 'laeuft',
+        dateiname,
+        gestartet,
+        phase: p.phase,
+        prozent: p.prozent,
+        gerendertFrames: p.gerendertFrames,
+        gesamtFrames: p.gesamtFrames,
+        restSekunden: p.restSekunden,
+      }).catch(() => undefined)
+    }
   }
   kind.stdout?.on('data', anhaengen)
   kind.stderr?.on('data', anhaengen)
@@ -233,8 +318,11 @@ async function starteRender(opts: { composition: string; props: unknown; ticker:
   return { dateiname }
 }
 
-export async function rendereMoatShort(props: MoatShortProps): Promise<{ dateiname: string; ziel: string }> {
-  const { dateiname } = await starteMoatShortRender(props)
+export async function rendereMoatShort(
+  props: MoatShortProps,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteMoatShortRender(props, opts)
   for (;;) {
     const stand = await leseRenderStatus(dateiname)
     if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
@@ -243,8 +331,11 @@ export async function rendereMoatShort(props: MoatShortProps): Promise<{ dateina
   }
 }
 
-export async function rendereStockRace(props: StockRaceProps): Promise<{ dateiname: string; ziel: string }> {
-  const { dateiname } = await starteStockRaceRender(props)
+export async function rendereStockRace(
+  props: StockRaceProps,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteStockRaceRender(props, opts)
   for (;;) {
     const stand = await leseRenderStatus(dateiname)
     if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
@@ -253,8 +344,11 @@ export async function rendereStockRace(props: StockRaceProps): Promise<{ dateina
   }
 }
 
-export async function rendereAktienAnalyse(props: AktienAnalyseProps): Promise<{ dateiname: string; ziel: string }> {
-  const { dateiname } = await starteAktienAnalyseRender(props)
+export async function rendereAktienAnalyse(
+  props: AktienAnalyseProps,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteAktienAnalyseRender(props, opts)
   for (;;) {
     const stand = await leseRenderStatus(dateiname)
     if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }

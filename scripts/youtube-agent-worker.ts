@@ -84,6 +84,7 @@ import {
 import { MOAT_SHORT_KATALOG_PFADE, musikTrack, trackZumUrteil } from '@/lib/youtube/moat-short-musik'
 import { erzeugeStockRaceMusik } from '@/lib/youtube/elevenlabs-musik-server'
 import { rendereAktienAnalyse, rendereMoatShort, rendereStockRace } from '@/lib/youtube/moat-short-render-server'
+import { berechneAgentGesamtFortschritt, formatiereRenderSchritt, type RenderFortschritt } from '@/lib/youtube/render-progress'
 import { generiereMoatShort } from '@/lib/youtube/moat-short-script-server'
 import { STOCK_RACE_MUSIK_VOLUME } from '@/lib/youtube/stock-race/stock-race-musik'
 import { generiereStockRace } from '@/lib/youtube/stock-race/stock-race-script-server'
@@ -202,6 +203,38 @@ function offeneStimmenZaehlen(z: LongformProjektZustand): { offenSaetze: number;
   })
   const zeichen = offen.reduce((sum, s) => sum + s.text.length, 0)
   return { offenSaetze: offen.length, gesamtSaetze: saetze.length, zeichen }
+}
+
+function erstelleRenderProgressHandler(
+  aid: string | null,
+  prefix: string,
+  startPct: number,
+  endPct: number,
+): (p: RenderFortschritt) => void {
+  let letzterUpdateMs = 0
+  let letztePhase: RenderFortschritt['phase'] | null = null
+  let laufenderUpdate = false
+
+  return (p) => {
+    const jetzt = Date.now()
+    const phasenWechsel = letztePhase !== p.phase || (p.prozent === 100 && letztePhase != null)
+    if (!phasenWechsel && jetzt - letzterUpdateMs < 5000) return
+    if (laufenderUpdate && !phasenWechsel) return
+
+    letzterUpdateMs = jetzt
+    letztePhase = p.phase
+    const schritt = formatiereRenderSchritt(p, prefix)
+    const fortschritt = berechneAgentGesamtFortschritt(p, startPct, endPct)
+    log(`${schritt} (${fortschritt}%)`)
+    if (!aid) return
+
+    laufenderUpdate = true
+    void aktualisiereAgentAuftrag(aid, { schritt, fortschritt })
+      .catch(() => undefined)
+      .finally(() => {
+        laufenderUpdate = false
+      })
+  }
 }
 
 async function bereiteStimmenFuerLongform(id: string, zustand: LongformProjektZustand): Promise<LongformProjektZustand> {
@@ -508,8 +541,10 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
   const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
   if (ohneStimme > 0) contentKritisch.push(`${ohneStimme} Sätze haben keine Audio-URL.`)
 
-  await schrittUpdate(aid, 'Rendere Longform-MP4 (AktienAnalyseStudio, 1,1× Export) headless…', 74)
-  const rendered = await rendereAktienAnalyse(props)
+  await schrittUpdate(aid, 'Rendere Longform-MP4 (AktienAnalyseStudio, 1,1× Export) headless…', 68)
+  const rendered = await rendereAktienAnalyse(props, {
+    onProgress: erstelleRenderProgressHandler(aid, 'Rendere Longform-MP4 (1,1×)', 68, 86),
+  })
 
   await schrittUpdate(aid, 'Führe Audio- & Vision-Gegenchecks durch…', 86)
   const audioQa = await pruefeVideoAudio(rendered.ziel, 'longform')
@@ -629,8 +664,10 @@ async function verarbeiteShort(auftrag: AgentAuftrag | null, params: {
       musicTrim: Math.round((track?.startSekunden ?? 0) * MOAT_SHORT_FPS),
       sfx: true,
     }
-    await schrittUpdate(aid, 'Rendere MoatShort headless…', 65)
-    rendered = await rendereMoatShort(shortProps)
+    await schrittUpdate(aid, 'Rendere MoatShort headless…', 60)
+    rendered = await rendereMoatShort(shortProps, {
+      onProgress: erstelleRenderProgressHandler(aid, 'Rendere Short-MP4', 60, 82),
+    })
   } finally {
     await audioServer.schliessen()
   }
@@ -754,8 +791,10 @@ async function verarbeiteStockRace(auftrag: AgentAuftrag | null, params: {
       musicSrc,
       musicGain: STOCK_RACE_MUSIK_VOLUME,
     }
-    await schrittUpdate(aid, 'Rendere StockRace headless…', 62)
-    rendered = await rendereStockRace(raceProps)
+    await schrittUpdate(aid, 'Rendere StockRace headless…', 60)
+    rendered = await rendereStockRace(raceProps, {
+      onProgress: erstelleRenderProgressHandler(aid, 'Rendere Stock-Race-MP4', 60, 82),
+    })
   } finally {
     await audioServer.schliessen()
   }

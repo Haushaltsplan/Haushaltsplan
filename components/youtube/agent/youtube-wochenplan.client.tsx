@@ -6,6 +6,7 @@ import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfo
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
 import { parseStockRacePair, parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
 import type { AgentAuftrag } from '@/lib/youtube/agent/types'
+import { formatDauerKurz } from '@/lib/youtube/render-progress'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 
 const WOCHENTAGE = [
@@ -73,6 +74,46 @@ Mittwoch (09.12.) | Longform | SPGI | Fokus auf Preismacht`
 
 type VideoFormatWahl = 'longform' | 'short' | 'stock_race'
 
+function LiveRenderFortschritt({
+  auftrag,
+  jetztMs,
+  trackKlasse,
+  labelKlasse,
+}: {
+  auftrag: AgentAuftrag
+  jetztMs: number
+  trackKlasse: string
+  labelKlasse: string
+}) {
+  const startIso = auftrag.gestartetAm || auftrag.aktualisiertAm
+  const startMs = Date.parse(startIso)
+  const updateMs = Date.parse(auftrag.aktualisiertAm)
+  const laufSek = Number.isFinite(startMs) ? Math.max(0, Math.floor((jetztMs - startMs) / 1000)) : null
+  const heartbeatSek = Number.isFinite(updateMs) ? Math.max(0, Math.floor((jetztMs - updateMs) / 1000)) : null
+  const veraltet = heartbeatSek != null && heartbeatSek > 90
+
+  return (
+    <div className="space-y-1.5">
+      <div className={`flex flex-wrap items-center justify-between gap-2 text-xs ${labelKlasse}`}>
+        <span className="font-medium">{auftrag.schritt}</span>
+        <span className="font-mono font-semibold">{auftrag.fortschritt}%</span>
+      </div>
+      <div className={`h-2 overflow-hidden rounded-full ${trackKlasse}`}>
+        <div className="h-full bg-amber-400 transition-[width] duration-300" style={{ width: `${Math.max(4, auftrag.fortschritt)}%` }} />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] opacity-85">
+        {laufSek != null ? <span>Läuft seit: {formatDauerKurz(laufSek)}</span> : null}
+        {heartbeatSek != null ? (
+          <span className={`inline-flex items-center gap-1.5 ${veraltet ? 'font-medium text-red-300' : ''}`}>
+            <span className={`inline-block h-1.5 w-1.5 rounded-full ${veraltet ? 'bg-red-400' : 'animate-pulse bg-emerald-400'}`} />
+            {veraltet ? `Kein Live-Update seit ${formatDauerKurz(heartbeatSek)}` : `Live-Update vor ${formatDauerKurz(heartbeatSek)}`}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 export function YoutubeWochenplan() {
   const [auftraege, setAuftraege] = useState<AgentAuftrag[]>([])
   const [laedt, setLaedt] = useState(true)
@@ -97,6 +138,7 @@ export function YoutubeWochenplan() {
   const [privacy, setPrivacy] = useState<YoutubePrivacy>('private')
   const [planText, setPlanText] = useState('')
   const [offenQa, setOffenQa] = useState<Record<string, boolean>>({})
+  const [jetztMs, setJetztMs] = useState(() => Date.now())
 
   const geparsterPlan = useMemo(() => parseWochenplanText(planText), [planText])
 
@@ -123,11 +165,21 @@ export function YoutubeWochenplan() {
 
   useEffect(() => {
     if (!hatAktive) return
+    const intervallMs = laufender != null ? 4_000 : 8_000
     const timer = window.setInterval(() => {
       void ladeAuftraege(true)
-    }, 8_000)
+    }, intervallMs)
     return () => window.clearInterval(timer)
-  }, [hatAktive, ladeAuftraege])
+  }, [hatAktive, laufender, ladeAuftraege])
+
+  useEffect(() => {
+    if (!laufender) return
+    setJetztMs(Date.now())
+    const tick = window.setInterval(() => {
+      setJetztMs(Date.now())
+    }, 1_000)
+    return () => window.clearInterval(tick)
+  }, [laufender])
 
   const sortierteAuftraege = useMemo(() => {
     return [...auftraege].sort((a, b) => {
@@ -259,17 +311,21 @@ export function YoutubeWochenplan() {
   return (
     <div className="space-y-4">
       {laufender ? (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+        <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-medium text-amber-200">
               Agent produziert gerade: {laufender.firmenname ?? laufender.ticker} ({laufender.typ.toUpperCase()} · {laufender.geplantFuer})
             </div>
-            <span className="text-xs font-semibold text-amber-300">{laufender.fortschritt}%</span>
+            <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-200">
+              {laufender.fortschritt}%
+            </span>
           </div>
-          <p className="mt-1 text-xs text-amber-100/80">{laufender.schritt}</p>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/30">
-            <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${Math.max(4, laufender.fortschritt)}%` }} />
-          </div>
+          <LiveRenderFortschritt
+            auftrag={laufender}
+            jetztMs={jetztMs}
+            trackKlasse="bg-black/35"
+            labelKlasse="text-amber-100/90"
+          />
         </div>
       ) : wartende.length > 0 ? (
         <div className="rounded-2xl border border-sky-500/35 bg-sky-500/10 px-4 py-3">
@@ -617,15 +673,12 @@ export function YoutubeWochenplan() {
                 {a.thema ? <p className="text-xs text-[var(--app-text-muted)]">Fokus: {a.thema}</p> : null}
 
                 {a.status === 'laeuft' ? (
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs text-[var(--app-text-muted)]">
-                      <span>{a.schritt}</span>
-                      <span>{a.fortschritt}%</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--app-surface-muted)]">
-                      <div className="h-full bg-amber-400 transition-[width]" style={{ width: `${Math.max(4, a.fortschritt)}%` }} />
-                    </div>
-                  </div>
+                  <LiveRenderFortschritt
+                    auftrag={a}
+                    jetztMs={jetztMs}
+                    trackKlasse="bg-[var(--app-surface-muted)]"
+                    labelKlasse="text-[var(--app-text-muted)]"
+                  />
                 ) : a.status === 'wartend' ? (
                   <p className="text-xs text-[var(--app-text-muted)]">
                     Gespeichert — startet automatisch, sobald <code>npm run youtube:agent</code> auf deinem PC läuft.
