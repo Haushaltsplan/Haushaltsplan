@@ -7,21 +7,83 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { ladeEarningsCallZusammenfassung } from '@/lib/portfolio-analyse/earnings-call-server'
 import {
   ladeFundamentalExportAnreicherung,
   type EarningsExportPaket,
   type SecExportPaket,
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-anreichern-server'
+import { ladeFundamentalNews, type FundamentalNewsArtikel } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
+import {
+  baueSecBerichtEintrag,
+  ladeSecEdgarBerichteHistorie,
+  ladeSecEdgarBerichtVolltext,
+} from '@/lib/portfolio-analyse/sec-edgar-filings-server'
 import { faktenFuerPrompt } from '@/lib/youtube/longform/longform-fakten'
-import { erkenneAccountingAnomalien, validiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-logik'
+import {
+  bereinigeSecTextFuerForensik,
+  erkenneAccountingAnomalien,
+  extrahiereStrukturAuszug,
+  validiereForensicInsights,
+} from '@/lib/youtube/longform/longform-forensic-logik'
 import type { LongformFaktenblatt, LongformForensicInsights } from '@/lib/youtube/longform/longform-types'
 
 const MAX_QUELLEN_ZEICHEN = 45_000
+
+async function mitTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+async function holeLiveSecFallbackBerichte(ticker: string): Promise<SecExportPaket['berichte']> {
+  const historie = await ladeSecEdgarBerichteHistorie(ticker, { max: 5 })
+  if (!historie.berichte.length) return []
+
+  const gewaehlt: typeof historie.berichte = []
+  const erster10Q = historie.berichte.find((b) => b.formular === '10-Q')
+  const erster10K = historie.berichte.find((b) => b.formular === '10-K')
+  const erster8K = historie.berichte.find((b) => b.formular === '8-K-ER')
+  for (const cand of [erster10Q, erster10K, erster8K]) {
+    if (cand && !gewaehlt.some((g) => g.accession === cand.accession)) gewaehlt.push(cand)
+    if (gewaehlt.length >= 2) break
+  }
+  if (!gewaehlt.length && historie.berichte[0]) gewaehlt.push(historie.berichte[0])
+
+  const out: SecExportPaket['berichte'] = []
+  for (const f of gewaehlt) {
+    const voll = await ladeSecEdgarBerichtVolltext(ticker, f.accession).catch(() => null)
+    if (!voll?.text || voll.text.length < 200) continue
+    const eintrag = voll.eintrag ?? baueSecBerichtEintrag(f, historie.cik, voll.text, true)
+    out.push({
+      id: eintrag.id,
+      formular: eintrag.formular,
+      label: eintrag.label,
+      filingDatum: eintrag.filingDatum,
+      berichtszeitraum: eintrag.berichtszeitraum,
+      url: eintrag.url,
+      accession: eintrag.accession,
+      zusammenfassung: null,
+      textAuszug: extrahiereStrukturAuszug(voll.text, 7500),
+    })
+  }
+  return out
+}
 
 function baueQuellenPaket(opts: {
   vollExport?: Record<string, unknown> | null
   dbEarnings: EarningsExportPaket | null
   dbSec: SecExportPaket | null
+  liveSec?: SecExportPaket['berichte']
+  newsArtikel?: FundamentalNewsArtikel[]
 }): string {
   const tabs = (opts.vollExport?.tabs ?? {}) as {
     earningsCalls?: EarningsExportPaket | null
@@ -41,12 +103,14 @@ function baueQuellenPaket(opts: {
   }
 
   const secBerichte = new Map<string, SecExportPaket['berichte'][number]>()
-  for (const list of [tabs.secBerichte?.berichte ?? [], opts.dbSec?.berichte ?? []]) {
+  for (const list of [tabs.secBerichte?.berichte ?? [], opts.dbSec?.berichte ?? [], opts.liveSec ?? []]) {
     for (const b of list) {
       if (!b?.formular && !b?.id) continue
       const key = `${b.formular}-${b.accession || b.filingDatum || b.label}`.toLowerCase()
       const existing = secBerichte.get(key)
-      if (!existing || (b.zusammenfassung?.length ?? 0) > (existing.zusammenfassung?.length ?? 0)) {
+      const len = (b.zusammenfassung?.length ?? 0) + (b.textAuszug?.length ?? 0)
+      const exLen = (existing?.zusammenfassung?.length ?? 0) + (existing?.textAuszug?.length ?? 0)
+      if (!existing || len > exLen) {
         secBerichte.set(key, b)
       }
     }
@@ -67,25 +131,32 @@ function baueQuellenPaket(opts: {
   for (const q of sortedCalls.slice(0, 6)) {
     const header = `[EARNINGS CALL: ${q.label || `Q${q.quartal} ${q.jahr}`}${q.callDatum ? ` (${q.callDatum})` : ''}${q.titel ? ` — ${q.titel}` : ''}]`
     const body = [
-      q.zusammenfassung ? `Summary:\n${q.zusammenfassung}` : '',
-      q.transcriptText ? `Transcript Excerpt:\n${q.transcriptText.slice(0, 5000)}` : '',
+      q.zusammenfassung ? `Summary:\n${bereinigeSecTextFuerForensik(q.zusammenfassung)}` : '',
+      q.transcriptText ? `Transcript Excerpt:\n${extrahiereStrukturAuszug(q.transcriptText, 5500)}` : '',
     ]
       .filter(Boolean)
       .join('\n')
     if (body) pushBlock(`${header}\n${body}\n`)
   }
 
-  // Danach 10-K / 10-Q SEC-Berichte
+  // Danach 10-K / 10-Q SEC-Berichte (HTML-Entitäten bereinigt, strukturell fokussiert)
   const sortedSec = [...secBerichte.values()].sort((a, b) => (b.filingDatum || '').localeCompare(a.filingDatum || ''))
   for (const b of sortedSec.slice(0, 6)) {
-    const header = `[SEC FILING: ${b.formular} ${b.label || ''}${b.filingDatum ? ` (filed ${b.filingDatum})` : ''}${b.berichtszeitraum ? ` · Period ${b.berichtszeitraum}` : ''}]`
+    const header = `[SEC FILING: ${b.formular || 'SEC'} ${b.label || ''}${b.filingDatum ? ` (filed ${b.filingDatum})` : ''}${b.berichtszeitraum ? ` · Period ${b.berichtszeitraum}` : ''}]`
     const body = [
-      b.zusammenfassung ? `Summary:\n${b.zusammenfassung}` : '',
-      b.textAuszug ? `Filing Excerpt:\n${b.textAuszug.slice(0, 4500)}` : '',
+      b.zusammenfassung ? `Summary:\n${bereinigeSecTextFuerForensik(b.zusammenfassung)}` : '',
+      b.textAuszug ? `Filing Excerpt:\n${extrahiereStrukturAuszug(b.textAuszug, 6500)}` : '',
     ]
       .filter(Boolean)
       .join('\n')
     if (body) pushBlock(`${header}\n${body}\n`)
+  }
+
+  if (opts.newsArtikel?.length) {
+    const zeilen = opts.newsArtikel
+      .slice(0, 8)
+      .map((n) => `- ${n.veroeffentlicht ? n.veroeffentlicht.slice(0, 10) : 'recent'} | ${bereinigeSecTextFuerForensik(n.titel)}`)
+    pushBlock(`[RECENT NEWS HEADLINES — subordinate context only]\n${zeilen.join('\n')}\n`)
   }
 
   return bloecke.join('\n---\n')
@@ -175,17 +246,48 @@ export async function extrahiereForensicInsights(opts: {
     if (!provider || provider.provider !== 'gemini') return null
 
     const anomalien = erkenneAccountingAnomalien(faktenblatt)
-    const dbAnreicherung = await ladeFundamentalExportAnreicherung({ ticker }).catch(() => ({
+    let dbAnreicherung = await ladeFundamentalExportAnreicherung({ ticker }).catch(() => ({
       earningsCalls: null,
       secBerichte: null,
       moatKi: null,
       aktienanalyse: null,
     }))
 
+    const tabs = (vollExport?.tabs ?? {}) as {
+      earningsCalls?: EarningsExportPaket | null
+      secBerichte?: SecExportPaket | null
+    }
+    const hatSecQuellen =
+      (tabs.secBerichte?.berichte?.some((b) => Boolean(b.zusammenfassung || b.textAuszug)) ?? false) ||
+      (dbAnreicherung.secBerichte?.berichte?.some((b) => Boolean(b.zusammenfassung || b.textAuszug)) ?? false)
+    const hatEarningsQuellen =
+      (tabs.earningsCalls?.quartale?.some((q) => Boolean(q.zusammenfassung || q.transcriptText)) ?? false) ||
+      (dbAnreicherung.earningsCalls?.quartale?.some((q) => Boolean(q.zusammenfassung || q.transcriptText)) ?? false)
+    const hatStrukturSignal = anomalien.beschreibungen.some((b) => b.includes('CRITICAL STRUCTURAL CHECK'))
+
+    const [liveSec, newsArtikel] = await Promise.all([
+      !hatSecQuellen || hatStrukturSignal
+        ? mitTimeout(holeLiveSecFallbackBerichte(ticker).catch(() => []), 20_000, [])
+        : Promise.resolve([]),
+      mitTimeout(ladeFundamentalNews(ticker, faktenblatt.firmenname).catch(() => []), 8_000, []),
+    ])
+
+    if (!hatEarningsQuellen) {
+      await mitTimeout(
+        ladeEarningsCallZusammenfassung({ ticker, firmenname: faktenblatt.firmenname }).catch(() => null),
+        15_000,
+        null,
+      )
+      const aktualisiert = await ladeFundamentalExportAnreicherung({ ticker }).catch(() => null)
+      if (aktualisiert?.earningsCalls) dbAnreicherung = { ...dbAnreicherung, earningsCalls: aktualisiert.earningsCalls }
+    }
+
     const quellenText = baueQuellenPaket({
       vollExport,
       dbEarnings: dbAnreicherung.earningsCalls,
       dbSec: dbAnreicherung.secBerichte,
+      liveSec,
+      newsArtikel,
     })
     if (quellenText.trim().length < 80) {
       if (!anomalien.deterministicFallback) return null
@@ -223,9 +325,14 @@ CRITICAL ANTI-HALLUCINATION RULES:
         ? `PRE-DETECTED FINANCIAL STATEMENT ANOMALIES (check SCRAPED SOURCES for the root cause):\n${anomalien.beschreibungen.map((b) => `- ${b}`).join('\n')}`
         : '',
       `VERIFIED FACT SHEET SUMMARY:\n${faktenFuerPrompt(faktenblatt).slice(0, 6000)}`,
+      `PRIORITY #1 — CORPORATE ACTIONS & PORTFOLIO RESHAPING CHECK:\n` +
+        `First scan SCRAPED SOURCES for any recent or pending spin-off, divestiture, discontinued operation, major M&A separation, or segment realignment.\n` +
+        `If ANY segment in KNOWN PRODUCT SEGMENTS was spun off, divested, or reclassified into discontinued operations, you MUST prioritize that exact corporate action:\n` +
+        `- Put it in segmentInsight (matching that exact segmentName, direction: "gegenwind" when removed/spun off, noting the separation effective date / spun-off entity if present).\n` +
+        `- Put its impact on historical vs. forward continuing-operations figures (such as why forward consensus revenue or FCF steps down optically) in accountingInsight (kapitel: "zahlen", targetReihe: "umsatz" or "fcf").`,
       `TASK: Extract 4 specific forensic structures as JSON:\n` +
-        `1. segmentInsight (Chapter 2): Identify the most notable segment divergence (multi-year headwind/deceleration or standout backlog tailwind) and management's reason, framed to contrast with the headline story. Set to null if segments unavailable or unsupported.\n` +
-        `2. accountingInsight (Chapter 4 "zahlen" OR Chapter 6 "bewertung"): Real accounting/margin/CapEx/SBC reality check (especially explaining any pre-detected anomaly such as Net Margin > Operating Margin due to non-operating investment gains, depreciation changes, CapEx surges, or SBC dilution). Choose triggerKeywords (2-5 lowercase English keywords likely spoken when discussing that line/series).\n` +
+        `1. segmentInsight (Chapter 2): Highest priority goes to any segment spin-off, divestiture, discontinued-operation reclassification, or realignment; otherwise identify the most notable multi-year headwind/deceleration or standout backlog tailwind and management's reason, contrasted against the headline story. Set to null if segments unavailable or unsupported.\n` +
+        `2. accountingInsight (Chapter 4 "zahlen" OR Chapter 6 "bewertung"): Real accounting/structural reality check — prioritize explaining any spin-off / discontinued-operations step-down in forward estimates OR pre-detected anomalies (Net Margin > Operating Margin due to non-operating investment gains, depreciation changes, CapEx surges, M&A vs. SBC share dilution). Choose triggerKeywords (2-5 lowercase English keywords likely spoken when discussing that line/series, including e.g. "discontinued", "spin-off", "separated", or the metric name).\n` +
         `3. bullInsight & riskInsight (Chapter 7): bullInsight = one quantitative competitive/economic moat advantage from call/filing; riskInsight = most concrete operational risk raised in management commentary or analyst Q&A.\n` +
         `4. thesisGuardrails (End of Chapter 7): Derive 2 measurable KPI thresholds under holdsIf (when the thesis remains intact) and 2 measurable warning triggers under exitIf (when to revisit/exit), grounded in filings/analyst Q&A + company KPIs.`,
       `SCRAPED SOURCES (quote verbatim substrings from here in "sourceEvidence"):\n${quellenText}`,

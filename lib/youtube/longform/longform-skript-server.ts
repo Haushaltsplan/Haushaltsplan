@@ -427,7 +427,16 @@ function satzIstSchaetzungOderVerlust(s: LongformSatz, fb: LongformFaktenblatt):
   return false
 }
 
-/** Pro Fokus höchstens zwei zahl_reihe-Sätze. Ein dritter nur für Schätzung oder Verlust. Bildsätze bleiben. */
+function satzTraegtAccountingInsight(s: LongformSatz, fokus: string, fb: LongformFaktenblatt): boolean {
+  const acct = fb.forensicInsights?.accountingInsight
+  if (!acct || acct.kapitel !== 'zahlen') return false
+  const passtReihe = acct.targetReihe === fokus || (acct.targetReihe === 'fcf' && fokus === 'umsatz')
+  if (!passtReihe) return false
+  const low = s.text.toLowerCase()
+  return acct.triggerKeywords.some((kw) => kw.length >= 3 && low.includes(kw.toLowerCase()))
+}
+
+/** Pro Fokus höchstens zwei zahl_reihe-Sätze. Ein dritter für Schätzung/Verlust; verifizierte Accounting-Insights bleiben immer erhalten. */
 function kappeZahlenSaetze(abschnitte: LongformAbschnitt[], fb: LongformFaktenblatt) {
   const zahlen = abschnitte.find((a) => a.id === 'zahlen')
   if (!zahlen) return
@@ -435,6 +444,10 @@ function kappeZahlenSaetze(abschnitte: LongformAbschnitt[], fb: LongformFaktenbl
   zahlen.saetze = zahlen.saetze.filter((s) => {
     if (s.visual.szene !== 'zahl_reihe') return true
     const fokus = s.visual.fokus ?? zahlenFokus(s.faktIds) ?? '_'
+    if (satzTraegtAccountingInsight(s, fokus, fb)) {
+      zaehler.set(fokus, (zaehler.get(fokus) ?? 0) + 1)
+      return true
+    }
     const n = zaehler.get(fokus) ?? 0
     if (n < 2) {
       zaehler.set(fokus, n + 1)
@@ -475,14 +488,30 @@ function hatSchaetzung(fb: LongformFaktenblatt, prefix: string): boolean {
   return fb.fakten.some((f) => new RegExp(`^reihe\\.${prefix}\\.e\\.\\d+$`).test(f.id))
 }
 
+function ersterSchaetzRueckgang(fb: LongformFaktenblatt, reiheId: 'umsatz' | 'fcf'): { lastJahr: number; firstEstJahr: number; pct: number } | null {
+  const punkte = fb.reihen.find((r) => r.id === reiheId)?.linien[0]?.punkte.slice().sort((a, b) => a.jahr - b.jahr) ?? []
+  const ists = punkte.filter((p) => !p.schaetzung && p.wert > 0)
+  const ests = punkte.filter((p) => p.schaetzung && p.wert > 0)
+  const lastIst = ists[ists.length - 1]
+  const firstEst = ests[0]
+  if (!lastIst || !firstEst || firstEst.jahr <= lastIst.jahr) return null
+  const pct = ((firstEst.wert - lastIst.wert) / lastIst.wert) * 100
+  if (pct > -2.0) return null
+  return { lastJahr: lastIst.jahr, firstEstJahr: firstEst.jahr, pct: Math.round(pct * 10) / 10 }
+}
+
 function zahlenAuftrag(fb: LongformFaktenblatt): string {
   const ids = new Set((fb.reihen ?? []).map((r) => r.id))
   const hat = (id: (typeof fb.reihen)[number]['id']) => ids.has(id)
   const schritte: string[] = []
   const nr = () => String(schritte.length + 1)
   if (hat('umsatz')) {
+    const dip = ersterSchaetzRueckgang(fb, 'umsatz')
+    const dipHinweis = dip
+      ? ` CRITICAL: The earliest consensus estimate (reihe.umsatz.e.${dip.firstEstJahr}) steps DOWN (${dip.pct}%) versus ${dip.lastJahr}. Do NOT skip ${dip.firstEstJahr}e to jump straight to a later year — state ${dip.firstEstJahr}e directly and explain the verified structural reason (such as a spin-off or discontinued operation from the Forensic Insight) so viewers understand why the bar dips.`
+      : ''
     schritte.push(
-      `${nr()}. fokus umsatz. At most two sentences. First: the last finished year is the big number reihe.umsatz, and say in that same sentence that these are revenue bars. Second, only if reihe.umsatz.wachstum exists: that average annual growth alone, no other number.${hatSchaetzung(fb, 'umsatz') ? ' A third sentence only for an estimate fact (reihe.umsatz.e.<year>), spoken as an estimate, with no other number.' : ' Do not mention a forecast.'} Do not list the first year, the low, or the high as their own sentences. The chart already shows every year.`,
+      `${nr()}. fokus umsatz. At most two sentences${dip ? ' (plus one sentence if explaining the estimate step-down)' : ''}. First: the last finished year is the big number reihe.umsatz, and say in that same sentence that these are revenue bars. Second, only if reihe.umsatz.wachstum exists: that average annual growth alone, no other number.${hatSchaetzung(fb, 'umsatz') ? ' A third sentence only for an estimate fact (reihe.umsatz.e.<year>), spoken as an estimate, with no other number.' : ' Do not mention a forecast.'}${dipHinweis} Do not list the first year, the low, or the high as their own sentences. The chart already shows every year.`,
     )
   }
   if (hat('gewinn')) {
@@ -492,8 +521,12 @@ function zahlenAuftrag(fb: LongformFaktenblatt): string {
     )
   }
   if (hat('fcf')) {
+    const fcfDip = ersterSchaetzRueckgang(fb, 'fcf')
+    const fcfDipHinweis = fcfDip
+      ? ` CRITICAL: The earliest consensus FCF estimate (reihe.fcf.e.${fcfDip.firstEstJahr}) dips (${fcfDip.pct}%) vs. ${fcfDip.lastJahr} — address ${fcfDip.firstEstJahr}e directly instead of skipping over it.`
+      : ''
     schritte.push(
-      `${nr()}. fokus fcf. At most two sentences. First: the last finished year reihe.fcf, and say this is what is left after the factories. Second, only if reihe.fcf.wachstum exists: whether that free cash flow moved with profit, that one number alone. ${hatSchaetzung(fb, 'fcf') ? 'A third sentence only for an estimate (reihe.fcf.e.<year>), spoken as an estimate.' : 'Do not mention a forecast.'}`,
+      `${nr()}. fokus fcf. At most two sentences. First: the last finished year reihe.fcf, and say this is what is left after the factories. Second, only if reihe.fcf.wachstum exists: whether that free cash flow moved with profit, that one number alone. ${hatSchaetzung(fb, 'fcf') ? 'A third sentence only for an estimate (reihe.fcf.e.<year>), spoken as an estimate.' : 'Do not mention a forecast.'}${fcfDipHinweis}`,
     )
   }
   if (hat('marge')) {

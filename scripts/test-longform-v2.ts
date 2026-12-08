@@ -60,6 +60,7 @@ import {
   berechneRenditeSpanne5J,
   erkenneAccountingAnomalien,
   ermittleForensicTriggerFrame,
+  extrahiereStrukturAuszug,
   formatiereForensicFuerPrompt,
   passtSegmentName,
   validiereForensicInsights,
@@ -2659,6 +2660,143 @@ test('Longform 1,1x Export-Standard skaliert Props, Timeline, Word-Timings und K
   assert.equal(ts11x.length, 2)
   assert.equal(ts11x[0]!.sekunden, 0)
   assert.ok(ts11x[1]!.sekunden < ts1x[1]!.sekunden, `Erwartet kürzeren Kap.-2-Start bei 1.1x (${ts11x[1]!.sekunden} < ${ts1x[1]!.sekunden})`)
+})
+
+test('Forensik-Schärfung: Struktur-Auszug (tief im 10-Q + HTML-Entities), Spin-off-Step-Down & Prompt-Hinweise', () => {
+  const padding = 'Standard corporate boilerplate financial table footnote item without structural portfolio event. '.repeat(600)
+  const note2Html =
+    'On July 1, 2026, the previously announced &#8220;Separation&#8221; of Mobility Global Inc. from S&amp;P Global became effective. ' +
+    'Accordingly, the historical results of Mobility have been presented as discontinued operations&#160;for all periods presented.'
+  const volltext10Q = `${padding}\n\nNote 2 - Acquisitions, Divestitures and Discontinued Operations\n${note2Html}\n\n${padding.slice(0, 2000)}`
+  assert.ok(volltext10Q.length > 55_000)
+
+  const auszug = extrahiereStrukturAuszug(volltext10Q, 2500)
+  assert.ok(auszug.length <= 2500)
+  assert.ok(!auszug.includes('&#8220;') && !auszug.includes('&#160;') && !auszug.includes('&amp;'))
+  assert.ok(auszug.includes('"Separation" of Mobility Global Inc. from S&P Global became effective'))
+
+  const quote = 'the historical results of Mobility have been presented as discontinued operations for all periods presented.'
+  assert.equal(verifiziereSourceEvidence(quote, auszug), true)
+
+  const stepDownFb = {
+    ticker: 'SPGI',
+    firmenname: 'S&P Global Inc.',
+    sektor: 'Financial Services',
+    branche: 'Financial Data',
+    datum: '2026-12-08',
+    waehrung: 'USD',
+    fakten: [],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    scorecard: [],
+    segmente: {
+      art: 'produkt' as const,
+      jahr: 2025,
+      eintraege: [{ name: 'Mobility', anteilPct: 11.4, margePct: null, wachstumPct: 10 }],
+    },
+    geografien: null,
+    reihen: [
+      {
+        id: 'umsatz' as const,
+        label: 'Revenue',
+        einheit: 'usd' as const,
+        art: 'balken' as const,
+        linien: [
+          {
+            id: 'umsatz',
+            label: 'Revenue',
+            punkte: [
+              { jahr: 2024, wert: 14208, schaetzung: false },
+              { jahr: 2025, wert: 15336, schaetzung: false },
+              { jahr: 2026, wert: 14690, schaetzung: true },
+              { jahr: 2027, wert: 15687, schaetzung: true },
+            ],
+          },
+        ],
+        wacc: null,
+        schnitt: null,
+        quelle: 'Test',
+        gross: null,
+      },
+      {
+        id: 'fcf' as const,
+        label: 'Free Cash Flow',
+        einheit: 'usd' as const,
+        art: 'balken' as const,
+        linien: [
+          {
+            id: 'fcf',
+            label: 'FCF',
+            punkte: [
+              { jahr: 2025, wert: 5456, schaetzung: false },
+              { jahr: 2026, wert: 5332, schaetzung: true },
+            ],
+          },
+        ],
+        wacc: null,
+        schnitt: null,
+        quelle: 'Test',
+        gross: null,
+      },
+      {
+        id: 'aktien' as const,
+        label: 'Share Count',
+        einheit: 'stk' as const,
+        art: 'linie' as const,
+        linien: [
+          {
+            id: 'aktien',
+            label: 'Shares',
+            punkte: [
+              { jahr: 2021, wert: 241.8, schaetzung: false },
+              { jahr: 2022, wert: 318.5, schaetzung: false },
+              { jahr: 2025, wert: 305.1, schaetzung: false },
+            ],
+          },
+        ],
+        wacc: null,
+        schnitt: null,
+        quelle: 'Test',
+        gross: null,
+      },
+    ],
+    logoUrl: null,
+    hinweise: [],
+  }
+
+  const anomalien = erkenneAccountingAnomalien(stepDownFb)
+  assert.ok(anomalien.beschreibungen.some((b) => b.includes('CRITICAL STRUCTURAL CHECK') && b.includes('revenue')))
+  assert.ok(anomalien.beschreibungen.some((b) => b.includes('CRITICAL STRUCTURAL CHECK') && b.includes('free cash flow')))
+  assert.ok(anomalien.beschreibungen.some((b) => b.includes('One-time historical share-count step-up')))
+
+  const spinOffInsights = {
+    extractedAt: '2026-12-08T00:00:00Z',
+    segmentInsight: {
+      segmentName: 'Mobility',
+      direction: 'gegenwind' as const,
+      calloutText: 'Spun off as independent Mobility Global on July 1, 2026',
+      voiceoverFact: 'While Ratings and Indices compound, S&P Global spun off Mobility on July 1, 2026 as discontinued operations.',
+      sourceEvidence: quote,
+      sourceLabel: 'Q3 2026 10-Q',
+    },
+    accountingInsight: {
+      kapitel: 'zahlen' as const,
+      targetReihe: 'umsatz',
+      triggerKeywords: ['discontinued', 'spin-off', '2026'],
+      pillText: '2026E DIP REFLECTS MOBILITY SPIN-OFF',
+      voiceoverFact: 'The 2026 consensus revenue dip reflects the July 1, 2026 Mobility spin-off rather than operational weakness.',
+      sourceEvidence: quote,
+      sourceLabel: 'Q3 2026 10-Q',
+    },
+    bullInsight: null,
+    riskInsight: null,
+    thesisGuardrails: null,
+  }
+  const promptGeschaeft = formatiereForensicFuerPrompt(spinOffInsights, 'geschaeft')
+  const promptZahlen = formatiereForensicFuerPrompt(spinOffInsights, 'zahlen')
+  assert.ok(promptGeschaeft.includes('CRITICAL SEPARATION CONTEXT'))
+  assert.ok(promptZahlen.includes('earliest estimate year'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

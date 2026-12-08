@@ -48,6 +48,7 @@ import {
   pruefeDepotPositionCli,
 } from '@/lib/youtube/longform-v2/youtube-cli-upload'
 import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
+import { extrahiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { erzeugeNaechstesBett, aktuellerMusikModus, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
 import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
@@ -70,6 +71,7 @@ import {
   LONGFORM_ABSCHNITTE,
   LONGFORM_AKTIVE_ABSCHNITTE,
   LONGFORM_STANDARD_TEMPO,
+  type LongformAbschnittId,
   type LongformProjektZustand,
   type LongformSatzStimme,
   type LongformSkript,
@@ -107,6 +109,10 @@ type WorkerOpts = {
   typ: AgentVideoTyp
   thema: string
   planDatei: string | null
+  projektId: string | null
+  auftragId: string | null
+  refreshForensic: boolean
+  refreshKapitel: LongformAbschnittId[]
   privacy: YoutubePrivacy
   skipUpload: boolean
   skipVision: boolean
@@ -119,26 +125,55 @@ function parseArgs(argv: string[]): WorkerOpts {
   let typ: AgentVideoTyp = 'longform'
   let thema = ''
   let planDatei: string | null = null
+  let projektId: string | null = null
+  let auftragId: string | null = null
+  let refreshForensic = false
+  let refreshKapitel: LongformAbschnittId[] = []
   let privacy: YoutubePrivacy = 'private'
   let skipUpload = false
   let skipVision = false
   let forceUpload = false
+
+  const erlaubteKapitel = new Set<string>(LONGFORM_AKTIVE_ABSCHNITTE)
 
   for (const arg of argv) {
     if (arg === '--watch') watch = true
     else if (arg === '--skip-upload') skipUpload = true
     else if (arg === '--skip-vision') skipVision = true
     else if (arg === '--force-upload') forceUpload = true
+    else if (arg === '--refresh-forensic') refreshForensic = true
     else if (arg.startsWith('--ticker=')) ticker = arg.slice('--ticker='.length).trim().toUpperCase() || null
     else if (arg.startsWith('--typ=')) typ = arg.slice('--typ='.length).trim().toLowerCase() === 'short' ? 'short' : 'longform'
     else if (arg.startsWith('--thema=')) thema = arg.slice('--thema='.length).trim()
     else if (arg.startsWith('--plan=')) planDatei = arg.slice('--plan='.length).trim() || null
-    else if (arg.startsWith('--privacy=')) {
+    else if (arg.startsWith('--projekt=')) projektId = arg.slice('--projekt='.length).trim() || null
+    else if (arg.startsWith('--auftrag=')) auftragId = arg.slice('--auftrag='.length).trim() || null
+    else if (arg.startsWith('--refresh-kapitel=')) {
+      refreshKapitel = arg
+        .slice('--refresh-kapitel='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s): s is LongformAbschnittId => erlaubteKapitel.has(s))
+    } else if (arg.startsWith('--privacy=')) {
       const p = arg.slice('--privacy='.length).trim().toLowerCase()
       if (p === 'private' || p === 'unlisted' || p === 'public') privacy = p
     }
   }
-  return { watch, ticker, typ, thema, planDatei, privacy, skipUpload, skipVision, forceUpload }
+  return {
+    watch,
+    ticker,
+    typ,
+    thema,
+    planDatei,
+    projektId,
+    auftragId,
+    refreshForensic,
+    refreshKapitel,
+    privacy,
+    skipUpload,
+    skipVision,
+    forceUpload,
+  }
 }
 
 function log(msg: string) {
@@ -244,17 +279,32 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
   ticker: string
   isin: string | null
   thema: string
+  projektId?: string | null
+  auftragId?: string | null
+  refreshForensic?: boolean
+  refreshKapitel?: LongformAbschnittId[]
   privacy: YoutubePrivacy
   skipUpload: boolean
   skipVision: boolean
   forceUpload: boolean
 }) {
-  const aid = auftrag?.id ?? null
+  const aid = auftrag?.id ?? params.auftragId ?? null
+  if (!auftrag && params.auftragId) {
+    await aktualisiereAgentAuftrag(params.auftragId, {
+      status: 'laeuft',
+      schritt: 'Starte Optimierung & 1,1× Render…',
+      fortschritt: 5,
+      fehler: null,
+      gestartet_am: new Date().toISOString(),
+      beendet_am: null,
+    }).catch(() => undefined)
+  }
   let projektId: string
   let z: LongformProjektZustand
   let datenStand: string
 
-  const altProjekt = auftrag?.projektId ? await ladeProjekt(auftrag.projektId).catch(() => null) : null
+  const zielAltProjektId = params.projektId ?? auftrag?.projektId ?? null
+  const altProjekt = zielAltProjektId ? await ladeProjekt(zielAltProjektId).catch(() => null) : null
   const hatAlleKapitel =
     altProjekt != null &&
     LONGFORM_AKTIVE_ABSCHNITTE.every((k) =>
@@ -268,7 +318,68 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
     projektId = altProjekt.id
     z = altProjekt.zustand
     datenStand = z.faktenblatt.exportDatum || new Date().toISOString()
-    await schrittUpdate(aid, `Verwende gespeichertes Longform-Projekt & Stimmen-Cache (${z.faktenblatt.firmenname})…`, 52)
+    await schrittUpdate(aid, `Verwende gespeichertes Longform-Projekt & Stimmen-Cache (${z.faktenblatt.firmenname})…`, 24, {
+      projekt_id: projektId,
+    })
+
+    if (params.refreshForensic) {
+      await schrittUpdate(aid, `Aktualisiere Forensic-Insights aus SEC-Filings & Calls (${params.ticker})…`, 30)
+      const forensicInsights = await extrahiereForensicInsights({
+        ticker: z.faktenblatt.ticker || params.ticker,
+        faktenblatt: z.faktenblatt,
+      })
+      z = { ...z, faktenblatt: { ...z.faktenblatt, forensicInsights } }
+      log(
+        `Forensic-Refresh (${params.ticker}): seg=${forensicInsights?.segmentInsight?.segmentName ?? 'null'} (${forensicInsights?.segmentInsight?.calloutText ?? '-'}), acct=${forensicInsights?.accountingInsight?.targetReihe ?? 'null'} (${forensicInsights?.accountingInsight?.pillText ?? '-'})`,
+      )
+      await speichereProjekt(projektId, z)
+    }
+
+    const zuErneuern = params.refreshKapitel ?? []
+    if (zuErneuern.length > 0 && z.skript) {
+      const verlauf = await ladeVerlauf(projektId)
+      const frueher = verlauf.flatMap((v) => v.kernphrasen)
+      const dokumente = await ladeDokumente(z)
+      const hook = z.hooks?.[z.gewaehlterHook ?? 0] ?? {
+        typ: z.skript.hookTyp ?? 'offene_frage',
+        leitfrage: z.skript.leitfrage,
+        begruendung: '',
+        saetze: [],
+      }
+
+      for (let i = 0; i < zuErneuern.length; i++) {
+        const abschnittId = zuErneuern[i]!
+        const fortschritt = 34 + Math.round(((i + 1) / zuErneuern.length) * 16)
+        await schrittUpdate(aid, `Optimiere Kapitel ${i + 1}/${zuErneuern.length} (${abschnittId})…`, fortschritt)
+        z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+        const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
+        const stueck = teil.abschnitte[0]
+        if (!stueck?.saetze.length) throw new Error(`Kapitel ${abschnittId} wurde leer generiert.`)
+        const bisher = (z.skript?.abschnitte ?? []).filter((a) => a.id !== abschnittId)
+        const abschnitte = LONGFORM_ABSCHNITTE.flatMap((k) => {
+          if (k === abschnittId) return [stueck]
+          const alt = bisher.find((a) => a.id === k)
+          return alt ? [alt] : []
+        })
+        if (abschnittId === 'fazit') {
+          setzeFazit(abschnitte, z.faktenblatt)
+          haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+        }
+        if (abschnittId === 'burggraben') haengeLikeAnMoat(abschnitte)
+        const skript: LongformSkript = pruefeSkript(
+          {
+            leitfrage: z.skript?.leitfrage ?? hook.leitfrage,
+            hookTyp: z.skript?.hookTyp ?? hook.typ,
+            abschnitte,
+            kernphrasen: [...new Set([...(z.skript?.kernphrasen ?? []), ...teil.kernphrasen])],
+          },
+          { faktenblatt: z.faktenblatt, frueher },
+        )
+        z = { ...z, skript }
+      }
+      await speichereProjekt(projektId, z)
+    }
+
     const dq = pruefeDatenQualitaetFaktenblatt(z.faktenblatt)
     contentKritisch = dq.checks.filter((c) => c.severity === 'error').map((c) => `${c.label}: ${c.detail}`)
     contentWarnungen = dq.checks.filter((c) => c.severity === 'warn').map((c) => `${c.label}: ${c.detail}`)
@@ -347,8 +458,8 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
     await speichereProjekt(projektId, z)
   }
 
-  if (z.wiedergabeTempo !== LONGFORM_STANDARD_TEMPO) {
-    z = { ...z, wiedergabeTempo: LONGFORM_STANDARD_TEMPO }
+  if (z.wiedergabeTempo !== LONGFORM_STANDARD_TEMPO || (params.refreshKapitel?.length ?? 0) > 0) {
+    z = { ...z, wiedergabeTempo: LONGFORM_STANDARD_TEMPO, kapitelDateien: undefined }
   }
 
   await schrittUpdate(aid, 'Erzeuge ElevenLabs-Stimme für alle Sätze…', 56)
@@ -805,6 +916,10 @@ async function einmalAusfuehren(opts: WorkerOpts) {
         ticker: opts.ticker,
         isin: null,
         thema: opts.thema,
+        projektId: opts.projektId,
+        auftragId: opts.auftragId,
+        refreshForensic: opts.refreshForensic,
+        refreshKapitel: opts.refreshKapitel,
         privacy: opts.privacy,
         skipUpload: opts.skipUpload,
         skipVision: opts.skipVision,

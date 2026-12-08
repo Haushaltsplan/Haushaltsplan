@@ -34,6 +34,98 @@ function normAlnum(raw: string): string {
     .trim()
 }
 
+/**
+ * Bereinigt SEC-HTML-Entitäten (z. B. `&#8220;`, `&#8217;`, `&#160;`) und whitespace,
+ * damit sowohl Prompts als auch `verifiziereSourceEvidence` saubere Klartext-Zitate verarbeiten.
+ */
+export function bereinigeSecTextFuerForensik(raw: string): string {
+  return String(raw || '')
+    .replace(/&#(?:8220|8221|34);|&(?:ldquo|rdquo|quot);/gi, '"')
+    .replace(/&#(?:8216|8217|39);|&(?:lsquo|rsquo|apos);/gi, "'")
+    .replace(/&#(?:8211|8212|45);|&(?:ndash|mdash);/gi, '-')
+    .replace(/&#(?:160|8201|8202|8203);|&nbsp;/gi, ' ')
+    .replace(/&amp;|&#38;/gi, '&')
+    .replace(/&lt;|&#60;/gi, '<')
+    .replace(/&gt;|&#62;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Extrahiert gezielt strukturelle & forensische Kernabschnitte aus langen 10-Q/10-K-Volltexten
+ * (Spin-offs, Discontinued Operations, Segment-Umgliederungen, Akquisitionen, Abschreibungen, Backlog),
+ * statt tief im Dokument vergrabene Notes durch hartes `.slice(0, N)` abzuschneiden.
+ */
+export function extrahiereStrukturAuszug(volltext: string, maxZeichen = 7500): string {
+  const clean = bereinigeSecTextFuerForensik(volltext)
+  if (!clean) return ''
+  if (clean.length <= maxZeichen) return clean
+
+  const tierPatterns = [
+    /\b(spin[- ]?offs?|spinoffs?|discontinued operations?|separation|separated|divestitures?|divested|distribution of \d+%|reportable segments?|segment realignment)\b/gi,
+    /\b(acquisitions?|mergers?|goodwill|impairments?|restructuring|depreciation|non-operating|stock-based compensation|backlog|remaining performance obligations?)\b/gi,
+  ]
+
+  type Fenster = { start: number; end: number; tier: number }
+  const fenster: Fenster[] = []
+
+  tierPatterns.forEach((re, tier) => {
+    for (const m of clean.matchAll(re)) {
+      const idx = m.index ?? 0
+      const start = Math.max(0, idx - 150)
+      const end = Math.min(clean.length, idx + 600)
+      fenster.push({ start, end, tier })
+      if (fenster.length >= 40) break
+    }
+  })
+
+  if (fenster.length === 0) return clean.slice(0, maxZeichen)
+
+  // Tier 1 zuerst, innerhalb des Tiers chronologisch; überlappende Fenster zusammenführen
+  const gewaehlt: { start: number; end: number }[] = []
+  let gesamt = 0
+
+  for (const tier of [0, 1]) {
+    const tierListe = fenster.filter((f) => f.tier === tier).sort((a, b) => a.start - b.start)
+    for (const f of tierListe) {
+      if (gesamt >= maxZeichen) break
+      const prev = gewaehlt.find((g) => !(f.end <= g.start || f.start >= g.end))
+      if (prev) {
+        const vorherLen = prev.end - prev.start
+        const neuStart = Math.min(prev.start, f.start)
+        const neuEnd = Math.min(clean.length, Math.max(prev.end, f.end))
+        const delta = neuEnd - neuStart - vorherLen
+        if (delta > 0 && gesamt + delta <= maxZeichen) {
+          prev.start = neuStart
+          prev.end = neuEnd
+          gesamt += delta
+        }
+        continue
+      }
+      const laenge = f.end - f.start
+      if (gesamt + laenge > maxZeichen) {
+        const rest = maxZeichen - gesamt
+        if (rest >= 200) {
+          gewaehlt.push({ start: f.start, end: f.start + rest })
+          gesamt += rest
+        }
+        break
+      }
+      gewaehlt.push({ start: f.start, end: f.end })
+      gesamt += laenge
+    }
+  }
+
+  const auszug = gewaehlt
+    .sort((a, b) => a.start - b.start)
+    .map((g) => clean.slice(g.start, g.end).trim())
+    .filter(Boolean)
+    .join(' … ')
+
+  if (auszug.length < 400) return clean.slice(0, maxZeichen)
+  return auszug.slice(0, maxZeichen)
+}
+
 function wortAnzahl(s: string): number {
   return s.trim().split(/\s+/).filter(Boolean).length
 }
@@ -451,7 +543,7 @@ export function erkenneAccountingAnomalien(fb: LongformFaktenblatt): {
     }
   }
 
-  // 3) Verwässerung / Share-Count-Ausweitung >= +1.5 %/yr
+  // 3) Verwässerung / Share-Count-Ausweitung >= +1.5 %/yr vs. einmaliger M&A-Sprung mit Rückkäufen
   const aktienReihe = fb.reihen.find((r) => r.id === 'aktien')
   const aktienIst = aktienReihe?.linien[0]?.punkte.filter((p) => !p.schaetzung).sort((a, b) => a.jahr - b.jahr) ?? []
   if (aktienIst.length >= 3) {
@@ -463,6 +555,44 @@ export function erkenneAccountingAnomalien(fb: LongformFaktenblatt): {
       if (cagr >= 1.5) {
         beschreibungen.push(
           `Share count expanded at ${runde1(cagr)}% per year from ${first.jahr} to ${last.jahr}, reflecting meaningful equity or acquisition dilution.`,
+        )
+      }
+    }
+
+    let maPeak: { jahr: number; wert: number; jumpPct: number } | null = null
+    for (let i = 1; i < aktienIst.length; i++) {
+      const prev = aktienIst[i - 1]!
+      const cur = aktienIst[i]!
+      if (prev.wert > 0 && cur.wert > 0) {
+        const yoy = ((cur.wert - prev.wert) / prev.wert) * 100
+        if (yoy >= 15 && (!maPeak || yoy > maPeak.jumpPct)) {
+          maPeak = { jahr: cur.jahr, wert: cur.wert, jumpPct: yoy }
+        }
+      }
+    }
+    if (maPeak && last.wert < maPeak.wert * 0.98) {
+      beschreibungen.push(
+        `One-time historical share-count step-up (+${Math.round(maPeak.jumpPct)}% in ${maPeak.jahr}) was followed by net buybacks (${runde1(maPeak.wert)}M -> ${runde1(last.wert)}M by ${last.jahr}), suggesting an acquisition/merger issuance rather than ongoing SBC dilution.`,
+      )
+    }
+  }
+
+  // 4) Optischer Konsens-Rückgang (erstes Schätzjahr <= -2 % unter letztem abgeschlossenen Jahr -> Spin-Off / Divestiture / Discontinued Operations)
+  for (const check of [
+    { id: 'umsatz' as const, label: 'revenue' },
+    { id: 'fcf' as const, label: 'free cash flow' },
+  ]) {
+    const reihe = fb.reihen.find((r) => r.id === check.id)
+    const punkte = reihe?.linien[0]?.punkte.slice().sort((a, b) => a.jahr - b.jahr) ?? []
+    const ists = punkte.filter((p) => !p.schaetzung && p.wert > 0)
+    const ests = punkte.filter((p) => p.schaetzung && p.wert > 0)
+    const lastIst = ists[ists.length - 1]
+    const firstEst = ests[0]
+    if (lastIst && firstEst && firstEst.jahr > lastIst.jahr) {
+      const pct = ((firstEst.wert - lastIst.wert) / lastIst.wert) * 100
+      if (pct <= -2.0) {
+        beschreibungen.push(
+          `CRITICAL STRUCTURAL CHECK: Forward consensus ${check.label} for ${firstEst.jahr}e drops ${runde1(pct)}% vs. completed ${lastIst.jahr} (${runde1(lastIst.wert)} -> ${runde1(firstEst.wert)}). Check SCRAPED SOURCES immediately for a recent spin-off, divestiture, discontinued operation, or segment realignment explaining this optical step-down!`,
         )
       }
     }
@@ -731,23 +861,39 @@ export function formatiereForensicFuerPrompt(
 ): string {
   if (abschnitt === 'geschaeft' && insights?.segmentInsight) {
     const s = insights.segmentInsight
+    const istSeparation = /spin[- ]?off|spinoff|separat|discontinued|divest|carve[- ]?out|independent/i.test(
+      `${s.calloutText} ${s.voiceoverFact} ${s.sourceEvidence}`,
+    )
     return [
       `VERIFIED FILING / EARNINGS CALL INSIGHT (Chapter 2 — Segments, source: ${s.sourceLabel}):`,
       `- Affected segment: "${s.segmentName}" (${s.direction === 'gegenwind' ? 'headwind' : 'tailwind'}).`,
       `- Contrast "${s.segmentName}" directly against the core headline story (e.g., "While [core segment] keeps compounding, ${s.segmentName}...").`,
-      `- Replace ONE generic segment filler sentence with this exact factual insight: "${s.voiceoverFact}"`,
+      ...(istSeparation
+        ? [
+            `- CRITICAL SEPARATION CONTEXT: Make unmistakably clear that the FY segment pie shows historical pre-separation revenue and that "${s.segmentName}" has since been separated/spun off — do NOT describe it merely as an ongoing growth engine without noting the spin-off.`,
+          ]
+        : []),
+      `- Replace ONE generic segment filler sentence (or the generic growth follow-up on "${s.segmentName}") with this exact factual insight: "${s.voiceoverFact}"`,
       `- Keep spoken length identical (~260 words total); mention the exact segment name "${s.segmentName}" cleanly so the on-screen callout syncs.`,
     ].join('\n')
   }
 
   if ((abschnitt === 'zahlen' || abschnitt === 'bewertung') && insights?.accountingInsight?.kapitel === abschnitt) {
     const a = insights.accountingInsight
+    const istStepDown = /spin[- ]?off|spinoff|separat|discontinued|divest|realign/i.test(
+      `${a.pillText} ${a.voiceoverFact} ${a.sourceEvidence}`,
+    )
     return [
       `VERIFIED ACCOUNTING / FILING REALITY CHECK (source: ${a.sourceLabel}):`,
       `- Relevant metric / series: ${a.targetReihe}.`,
       `- Replace ONE generic commentary filler sentence while discussing that metric with this verified fact in ONE crisp sentence: "${a.voiceoverFact}"`,
+      ...(istStepDown
+        ? [
+            `- Do NOT skip over the earliest estimate year if estimates step down optically — address that first estimate year directly so viewers understand the spin-off / discontinued-operations effect.`,
+          ]
+        : []),
       `- Use at least one of these exact keywords in that sentence so the on-screen GAAP note pill activates cleanly: ${a.triggerKeywords.slice(0, 4).join(', ')}.`,
-      `- Do NOT add extra sentences or length.`,
+      `- Do NOT add extra length outside this metric block.`,
     ].join('\n')
   }
 

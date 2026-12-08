@@ -11,6 +11,7 @@ Analyse-Struktur (alle Abschnitte ausführlich, mit konkreten Zahlen wo im Text 
 
 1. Executive Summary
 - Wesentliche Entwicklung dieser Berichtsperiode
+- Strukturelle Portfolio-Veränderungen (Spin-offs, Abspaltungen, Discontinued Operations, größere Zukäufe/Verkäufe oder Segment-Umgliederungen inkl. Stichtag, Ticker/Name der Einheit und Auswirkung auf Vorjahresvergleich sowie Ausblick)
 - Die drei wichtigsten Takeaways für einen Langfrist-Anleger
 
 2. Quality Dashboard (Kennzahlen-Audit)
@@ -22,7 +23,7 @@ Prüfe gegen das Quality Investing Framework (nur wenn im Bericht ableitbar):
 - Net Debt/EBITDA <2×; SBC-Verwässerung <2 % p.a.
 
 3. Geschäftsmodell & Moat
-- Segmententwicklung, Preismacht, Wettbewerb
+- Segmententwicklung, Segment-Umgliederungen oder Abspaltungen/Discontinued Operations, Preismacht, Wettbewerb
 - Hinweise auf Burggraben-Erosion oder -Stärkung (vier Killer-Fragen des Moat-Checks)
 
 4. Risiken & Sell-Trigger-Kandidaten
