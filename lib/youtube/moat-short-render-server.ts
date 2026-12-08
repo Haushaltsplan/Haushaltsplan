@@ -115,16 +115,45 @@ export function normalisiereRenderProps(props: MoatShortProps): MoatShortProps {
   }
 }
 
+const liveJobs = new Map<string, JobDatei>()
+const schreibKetten = new Map<string, Promise<void>>()
+
 async function schreibeJob(job: JobDatei): Promise<void> {
-  await fs.writeFile(jobPfad(job.dateiname), JSON.stringify(job), 'utf8')
+  liveJobs.set(job.dateiname, job)
+  const pfad = jobPfad(job.dateiname)
+  const inhalt = JSON.stringify(job)
+  const vorher = schreibKetten.get(job.dateiname) ?? Promise.resolve()
+  const naechste = vorher
+    .catch(() => undefined)
+    .then(async () => {
+      const tmp = `${pfad}.${process.pid}.${Date.now()}.tmp`
+      try {
+        await fs.writeFile(tmp, inhalt, 'utf8')
+        await fs.rename(tmp, pfad)
+      } catch (err) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined)
+        const code = (err as NodeJS.ErrnoException | undefined)?.code
+        if (code === 'EPERM' || code === 'EACCES') {
+          await fs.writeFile(pfad, inhalt, 'utf8').catch(() => undefined)
+        }
+      }
+    })
+  schreibKetten.set(job.dateiname, naechste)
+  await naechste
 }
 
 async function leseJob(dateiname: string): Promise<JobDatei | null> {
-  try {
-    return JSON.parse(await fs.readFile(jobPfad(dateiname), 'utf8')) as JobDatei
-  } catch {
-    return null
+  const mem = liveJobs.get(dateiname)
+  if (mem) return mem
+  const pfad = jobPfad(dateiname)
+  for (let versuch = 0; versuch < 3; versuch++) {
+    try {
+      return JSON.parse(await fs.readFile(pfad, 'utf8')) as JobDatei
+    } catch {
+      if (versuch < 2) await new Promise((r) => setTimeout(r, 40))
+    }
   }
+  return null
 }
 
 export async function leseRenderStatus(dateiname: string): Promise<MoatShortRenderStand> {
@@ -293,25 +322,31 @@ async function starteRender(opts: {
   kind.stderr?.on('data', anhaengen)
 
   kind.on('error', (e) => {
-    void schreibeJob({ status: 'fehler', dateiname, gestartet: Date.now(), fehler: e.message })
-    void fs.writeFile(logDatei, log || e.message, 'utf8')
-    void fs.rm(propsDatei, { force: true })
+    void schreibeJob({ status: 'fehler', dateiname, gestartet, fehler: e.message }).finally(() => {
+      schreibKetten.delete(dateiname)
+    })
+    void fs.writeFile(logDatei, log || e.message, 'utf8').catch(() => undefined)
+    void fs.rm(propsDatei, { force: true }).catch(() => undefined)
   })
 
   kind.on('close', (code) => {
     void (async () => {
       await fs.writeFile(logDatei, log, 'utf8').catch(() => undefined)
-      await fs.rm(propsDatei, { force: true })
-      if (code === 0 && existsSync(ziel)) {
-        await schreibeJob({ status: 'fertig', dateiname, gestartet: Date.now() })
-        return
+      await fs.rm(propsDatei, { force: true }).catch(() => undefined)
+      try {
+        if (code === 0 && existsSync(ziel)) {
+          await schreibeJob({ status: 'fertig', dateiname, gestartet })
+          return
+        }
+        await schreibeJob({
+          status: 'fehler',
+          dateiname,
+          gestartet,
+          fehler: (log.trim().slice(-600) || `Remotion endete mit Code ${code}.`).replace(/\s+/g, ' '),
+        })
+      } finally {
+        schreibKetten.delete(dateiname)
       }
-      await schreibeJob({
-        status: 'fehler',
-        dateiname,
-        gestartet: Date.now(),
-        fehler: (log.trim().slice(-600) || `Remotion endete mit Code ${code}.`).replace(/\s+/g, ' '),
-      })
     })()
   })
 
