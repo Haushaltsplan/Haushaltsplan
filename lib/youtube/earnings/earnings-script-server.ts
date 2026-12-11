@@ -21,6 +21,12 @@ import {
   type EarningsVisualType,
 } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
+import {
+  YPP_ANTI_SCHABLONEN_REGELN,
+  hashTickerSeed,
+  waehleEinstiegsPerspektive,
+  waehleVariiertenDisclaimerHinweis,
+} from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
@@ -86,8 +92,10 @@ NON-NEGOTIABLE RULES:
 1. ZERO MATH / STRICT FACT GROUNDING: Every single number, %, bps, dollar figure, quote, and guidance range MUST come verbatim from the provided VERIFIED FACT SHEET & EXTRACTION JSON. Never calculate ratios or invent numbers.
 2. THE "SO WHAT?" RULE PER METRIC: Never rattle off numbers back-to-back like a spreadsheet readout. Immediately pair every key number with one crisp consequence clause explaining why it matters to shareholders or why the market moved.
 3. DISPLACEMENT RULE (1-FOR-1) & STRICT WORD BUDGET (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} WORDS TOTAL): When weaving in forensic quality checks (FX, GAAP/Non-GAAP, Cash Conversion, Pull-Forward, Buybacks/SBC), delete generic filler sentences so analytical depth rises while staying tightly inside each chapter's word target. Zero throat-clearing, zero "Welcome back", zero "Let's dive in", zero "Game changer", zero spoken "Like and subscribe".
-4. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1, 2, and 3 with ONE sharp, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing any new numbers.
-5. VISUAL PACING (ANTI-MONOTONY): Return chronological visual beats every ~22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the same visualType + focusTarget consecutively.`
+4. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1, 2, and 3 with ONE unique, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing any new numbers and WITHOUT generic phrases like "Now let's look at...".
+5. VISUAL PACING (ANTI-MONOTONY & STORY-DRIVEN VARIATION): Return chronological visual beats every ~22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the same visualType + focusTarget consecutively, and tailor highlightBadge labels and beat emphasis order to this company's actual story.
+
+${YPP_ANTI_SCHABLONEN_REGELN}`
 
 const BEAT_SCHEMA = {
   type: 'object',
@@ -119,10 +127,14 @@ CHAPTER ${spec.nummer} OF 4: ${spec.titel} (${spec.zielZeit})
 TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.`
 
   switch (spec.id) {
-    case 'ch01_verdict':
+    case 'ch01_verdict': {
+      const perspektive = waehleEinstiegsPerspektive('earnings', ex.ticker)
       return {
         allowedVisuals: ['estimate_vs_actual'],
         prompt: `${header}
+
+OPENING PERSPECTIVE FOR THIS QUARTER (${perspektive.titel}):
+${perspektive.promptAnweisung}
 
 VERIFIED HEADLINE DATA:
 Stock Reaction: ${ex.stockReactionPct != null ? `${ex.stockReactionPct > 0 ? '+' : ''}${ex.stockReactionPct}% (${ex.stockReactionSession})` : 'N/A'} — ${ex.stockReactionSummary}
@@ -147,13 +159,13 @@ FORENSIC EARNINGS QUALITY CHECK (One-time items, GAAP vs Non-GAAP, Constant Curr
 ${JSON.stringify(ex.forensicQuality?.earningsQuality ?? { status: 'CLEAN', summary: 'No distortions flagged.' })}
 
 INSTRUCTIONS:
-- Start IMMEDIATELY at 00:00 with the market reaction & verdict (no "Welcome back" or generic intro).
-- Walk cleanly through the headline Consensus vs Actual comparisons (Revenue, EPS, Free Cash Flow) with exact deltas and BEAT/MISS/IN-LINE status.
+- Start IMMEDIATELY at 00:00 following the Opening Perspective above (no "Welcome back", no generic template opener).
+- Walk cleanly through the headline Consensus vs Actual comparisons (Revenue, EPS, Free Cash Flow) in the order that best illuminates the market move, citing exact deltas and BEAT/MISS/IN-LINE status.
 - Explicitly mention whether the beat/miss was operationally clean or distorted/helped by FX (constant currency vs reported), unusual tax/other income, or GAAP/Non-GAAP adjustments using the verified forensicQuality note.
 - Apply the "So What?" rule: immediately explain WHY the market reacted this way (headline beat vs underlying quality, guidance hint, or expectations bar).
-- End with a sharp Contrast Bridge sentence pulling the viewer into Chapter 2 (Behind the Numbers & Key KPIs) without adding new numbers.
+- End with one unique, curiosity-driven Contrast Bridge sentence pulling into Chapter 2 (Behind the Numbers & Key KPIs) without adding new numbers or boilerplate transitions.
 - Also return verdictHeadline (short 4–8 word punchy screen headline summarizing the quarter).
-- Visual beats (5 to 7 beats, chronological): visualType "estimate_vs_actual", cycling focusTarget across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')}), and "verdict_summary" (set dimOthers: true when focusing on a specific metric).`,
+- Visual beats (5 to 7 beats, chronological): visualType "estimate_vs_actual", ordering focusTarget across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')}), and "verdict_summary" (set dimOthers: true when spotlighting a metric). ${perspektive.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -165,11 +177,25 @@ INSTRUCTIONS:
           required: ['scriptText', 'verdictHeadline', 'faktIds', 'beats'],
         },
       }
+    }
 
-    case 'ch02_kpis_margins':
+    case 'ch02_kpis_margins': {
+      const hasPullForward = Boolean(ex.forensicQuality?.pullForward?.detected)
+      const capAllocDetected = Boolean(
+        ex.forensicQuality?.capitalAllocation?.buybacksM != null ||
+          ex.forensicQuality?.capitalAllocation?.sbcM != null ||
+          ex.forensicQuality?.capitalAllocation?.dilutedShareCountYoYPct != null,
+      )
+      const weightCue = hasPullForward
+        ? `DYNAMIC EDITORIAL WEIGHTING: A pull-forward/seasonality effect was flagged — invest extra scrutiny on how sustainable KPI growth really is, and keep routine capital allocation brief if unremarkable.`
+        : !capAllocDetected
+          ? `DYNAMIC EDITORIAL WEIGHTING: Capital allocation details are minimal — invest the saved words into the key KPI inflection and CapEx vs. Free Cash Flow conversion trade-off.`
+          : `DYNAMIC EDITORIAL WEIGHTING: Dynamically weight the deepest word share toward whichever lever is truly controversial this quarter (KPI acceleration/slowdown, margin move, CapEx intensity vs. FCF conversion, or SBC vs. buybacks).`
       return {
         allowedVisuals: ['key_kpi_spotlight', 'margins_cashflow_panel'],
         prompt: `${header}
+
+${weightCue}
 
 AUTONOMOUSLY IDENTIFIED FOCUS KPIs (the 2–3 metrics moving ${ex.ticker}'s stock):
 ${JSON.stringify(
@@ -212,10 +238,10 @@ ${JSON.stringify({
 })}
 
 INSTRUCTIONS:
-- Part 1 (~185 words): Break down the ${ex.focusKpis.length} Focus KPIs sequentially, explaining why each KPI actually drives the stock and what changed YoY (plus any filing note or pull-forward/seasonality context if detected).
-- Part 2 (~145 words): Margin, Cash Conversion & Capital Allocation Check — Gross/Operating/Net margin moves in basis points (bps), Net/Operating Income to Free Cash Flow conversion (${ex.forensicQuality?.cashConversion.fcfConversionPct ?? 'N/A'}%) + CapEx/Working Capital impact, and quarterly Buybacks vs SBC & Diluted Share Count YoY. Apply the 1-for-1 displacement rule to keep prose tight and high-signal.
-- End with a sharp Contrast Bridge sentence leading into Chapter 3 (Earnings Call Decoder) without new numbers.
-- Visual beats (8 to 10 beats, chronological): start with "key_kpi_spotlight" cycling across ${ex.focusKpis.map((k) => `"${k.id}"`).join(', ')}, then switch to "margins_cashflow_panel" with focusTarget "margins_bps", "capex_fcf", and "accounting_note".`,
+- Focus KPIs (~165–205 words weighted to relevance): Break down the ${ex.focusKpis.length} Focus KPIs in the order that best tells this quarter's story (leading with the biggest stock driver or surprise), explaining why each KPI moves the stock and what changed YoY (plus any filing note or pull-forward/seasonality context if detected).
+- Margin, Cash Conversion & Capital Allocation Check (~125–165 words): Gross/Operating/Net margin moves in basis points (bps), Net/Operating Income to Free Cash Flow conversion (${ex.forensicQuality?.cashConversion.fcfConversionPct ?? 'N/A'}%) + CapEx/Working Capital impact, and quarterly Buybacks vs SBC & Diluted Share Count YoY (brief if unremarkable, deeper if dilutive). Include AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is...", or "at the expense of...").
+- End with one unique Contrast Bridge sentence leading into Chapter 3 (Earnings Call Decoder) without new numbers or boilerplate phrasing.
+- Visual beats (8 to 10 beats, chronological): vary emphasis and custom highlightBadge labels across "key_kpi_spotlight" (${ex.focusKpis.map((k) => `"${k.id}"`).join(', ')}) and "margins_cashflow_panel" ("margins_bps", "capex_fcf", "accounting_note").`,
         schema: {
           type: 'object',
           properties: {
@@ -226,6 +252,7 @@ INSTRUCTIONS:
           required: ['scriptText', 'faktIds', 'beats'],
         },
       }
+    }
 
     case 'ch03_call_decoder':
       return {
@@ -245,9 +272,10 @@ ${JSON.stringify(
 
 INSTRUCTIONS:
 - Decode all 3 verified insights from management remarks and the toughest analyst Q&A questions (demand trends, pricing power, competition, CapEx/margin risks).
-- Quote or closely paraphrase the verified management/Q&A insight accurately, immediately pairing it with the "So What?" investor consequence.
-- End with a sharp Contrast Bridge sentence leading into Chapter 4 (Guidance & Thesis Check) without new numbers.
-- Visual beats (7 to 9 beats, chronological): use visualType "call_decoder", progressing cleanly across "overview", ${ex.callInsights.map((c) => `"${c.id}"`).join(', ')}, and "qa_summary" (set dimOthers: true on individual insight focuses).`,
+- Vary card emphasis/order to fit this quarter's narrative impact (for instance, open straight on the toughest analyst Q&A pushback if that is the real tension rather than mechanically reading prepared remarks first every time).
+- Quote or closely paraphrase the verified management/Q&A insight accurately, immediately pairing it with the "So What?" investor consequence AND at least one explicit analytical trade-off contrasting management optimism against analyst pushback or execution risk.
+- End with one unique Contrast Bridge sentence leading into Chapter 4 (Guidance & Thesis Check) without new numbers or boilerplate transitions.
+- Visual beats (7 to 9 beats, chronological): use visualType "call_decoder", moving across "overview", ${ex.callInsights.map((c) => `"${c.id}"`).join(', ')} (in the narrative order you chose, with custom highlightBadge emphasis and dimOthers: true on single-card focuses), and "qa_summary".`,
         schema: {
           type: 'object',
           properties: {
@@ -260,12 +288,12 @@ INSTRUCTIONS:
       }
 
     case 'ch04_guidance_thesis': {
-      const disclosure =
-        owned === true
-          ? `Disclosure: I currently own shares of ${cleanName}.`
-          : owned === false
-            ? `Disclosure: I do not currently own shares of ${cleanName}.`
-            : `Disclosure: This breakdown is for educational purposes only and is not financial advice.`
+      const disclosureCue = waehleVariiertenDisclaimerHinweis(cleanName, owned, ex.ticker)
+      const verdict = ex.guidance.guidanceVerdict ?? ex.guidance.direction
+      const leadWarning = verdict === 'BEAT & LOWER' || verdict === 'MISS' || ex.guidance.direction === 'LOWERED'
+      const guardrailOrder = leadWarning
+        ? 'Lead with WARNING SIGN IF first given the cautious/lowered guidance tone, then contrast against THESIS INTACT IF with an analytical trade-off.'
+        : 'Compare THESIS INTACT IF against WARNING SIGN IF with a sharp analytical trade-off rather than reading a checklist.'
       return {
         allowedVisuals: ['guidance_thesis_guardrails'],
         prompt: `${header}
@@ -276,13 +304,13 @@ ${JSON.stringify(ex.guidance)}
 FACT SHEET (Ch 4):
 ${factBlock(ex, 'ch4.')}
 
-DISCLOSURE LINE (briefly at the very end):
-${disclosure}
+CLOSING OWNERSHIP & RESEARCH DISCLOSURE (vary naturally — zero boilerplate):
+${disclosureCue}
 
 INSTRUCTIONS:
 - Part 1 (~105 words): State the classified 3-tier Guidance Verdict (${ex.guidance.guidanceVerdict ?? ex.guidance.direction}) clearly! Compare Next-Quarter guidance (${ex.guidance.periodLabel} ${ex.guidance.metricLabel}: ${ex.guidance.guidanceDisplay} vs consensus ${ex.guidance.consensusDisplay}, delta: ${ex.guidance.deltaDisplay ?? 'in-line'})${ex.guidance.fullYearDisplay ? ` AND Full-Year outlook (${ex.guidance.fullYearPeriodLabel ?? 'Full Year'}: ${ex.guidance.fullYearDisplay} vs consensus ${ex.guidance.fullYearConsensusDisplay ?? 'N/A'}, delta: ${ex.guidance.fullYearDeltaDisplay ?? 'in-line'})` : ''} + updated forward multiple (${ex.guidance.forwardMultipleLabel ?? 'Forward Multiple'} ${ex.guidance.forwardMultipleValue ? `${ex.guidance.forwardMultipleValue}x` : 'N/A'}) and what is priced in now.
-- Part 2 (~100 words): Two crisp Thesis Guardrails — THESIS INTACT IF (${ex.guidance.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${ex.guidance.warningSignIf.join(' & ')}), then end cleanly with the one-sentence disclosure (NO like/subscribe).
-- Visual beats (5 to 7 beats, chronological): visualType "guidance_thesis_guardrails" cycling through "guidance_box", "forward_multiple", "thesis_intact", "warning_sign", and "final_disclosure".`,
+- Part 2 (~100 words): ${guardrailOrder} Ground both guardrails — THESIS INTACT IF (${ex.guidance.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${ex.guidance.warningSignIf.join(' & ')}) — then end on a company-specific closing thought + natural varied disclosure following the disclosure guidance above (NO like/subscribe, NO copy-paste disclaimer line).
+- Visual beats (5 to 7 beats, chronological): visualType "guidance_thesis_guardrails" emphasizing "guidance_box", "forward_multiple", ${leadWarning ? '"warning_sign", "thesis_intact"' : '"thesis_intact", "warning_sign"'}, and "final_disclosure" with custom highlightBadge callouts.`,
         schema: {
           type: 'object',
           properties: {
@@ -423,6 +451,9 @@ export async function generiereEarningsVideoPlan(opts: {
 
   const now = new Date().toISOString()
 
+  const EARNINGS_AKZENTE = ['#E9B44C', '#7FB7FF', '#6FD39A', '#C9A7FF', '#5FD4D0'] as const
+  const tickerAccent = EARNINGS_AKZENTE[hashTickerSeed(ex.ticker) % EARNINGS_AKZENTE.length]!
+
   const plan: EarningsVideoPlan = {
     schemaVersion: 1,
     mode: 'quarterly_earnings',
@@ -433,7 +464,7 @@ export async function generiereEarningsVideoPlan(opts: {
     logoUrl: opts.logoUrl ?? null,
     kanalName: opts.kanalName ?? 'DailyMoat',
     kanalLogoUrl: opts.kanalLogoUrl ?? 'youtube-longform/dailymoat.jpg',
-    accentColor: '#E9B44C',
+    accentColor: tickerAccent,
     generatedAt: now,
     updatedAt: now,
     owned,

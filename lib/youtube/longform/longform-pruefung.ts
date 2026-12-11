@@ -30,6 +30,9 @@ export const FLOSKELN: RegExp[] = [
   /\bstay tuned\b/i,
   /\bto the moon\b/i,
   /\bno[- ]brainer\b/i,
+  /\bnow let'?s (?:look at|turn to|move on to)\b/i,
+  /\bmoving on to (?:the next|our next)\b/i,
+  /\bthis (?:analysis|breakdown|video) is for educational purposes only and is not financial advice\b/i,
 ]
 
 function istNahe(a: number, b: number): boolean {

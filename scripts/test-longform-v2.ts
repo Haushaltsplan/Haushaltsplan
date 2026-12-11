@@ -106,6 +106,11 @@ import {
   LONGFORM_KAPITEL_WORT_BUDGET,
   LONGFORM_STORYTELLING_REGELN,
   LONGFORM_WORT_BUDGET,
+  YPP_ANTI_SCHABLONEN_REGELN,
+  pruefeYppAntiSchablonen,
+  waehleEinstiegsPerspektive,
+  waehleVariiertenDisclaimerHinweis,
+  waehleVariiertenSchlussSatz,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { KAPITEL_SPECS } from '@/lib/youtube/longform-v2/types'
 import {
@@ -2879,6 +2884,50 @@ test('Storytelling- & Pacing-Regeln: So-What, Kontrast-Brücken, 1.950–2.150 W
   const repOver = pruefeVideoPlan(overPlan)
   assert.ok(repOver.totalWords > LONGFORM_WORT_BUDGET.gesamtMax)
   assert.ok(repOver.warnings.some((w) => w.includes(`${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax}`)))
+})
+
+test('YPP Anti-Schablonen-Regeln: Zero Boilerplate, Einstiegsvariation, >=2 Abwägungen & Validator', () => {
+  assert.ok(YPP_ANTI_SCHABLONEN_REGELN.includes('ZERO BOILERPLATE POLICY'))
+  assert.ok(YPP_ANTI_SCHABLONEN_REGELN.includes('DYNAMIC EDITORIAL WEIGHTING'))
+  assert.ok(YPP_ANTI_SCHABLONEN_REGELN.includes('AT LEAST TWO explicit analytical trade-offs'))
+  assert.ok(YPP_ANTI_SCHABLONEN_REGELN.includes('VISUAL & DRAMATURGICAL VARIATION'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes(YPP_ANTI_SCHABLONEN_REGELN))
+
+  const tickers = ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'COST', 'ASML']
+  const deepPerspectives = new Set(tickers.map((t) => waehleEinstiegsPerspektive('deepdive', t).id))
+  const schlusse = new Set(tickers.map((t) => waehleVariiertenSchlussSatz(t, true, t).disclaimerText))
+  const schlussLines = new Set(tickers.map((t) => waehleVariiertenSchlussSatz(t, true, t).schlussText))
+  assert.ok(deepPerspectives.size >= 3, `Zu wenig Einstiegsvariation: ${deepPerspectives.size}`)
+  assert.ok(schlusse.size >= 3, `Zu wenig Disclaimer-Variation: ${schlusse.size}`)
+  assert.ok(schlussLines.size >= 3, `Zu wenig Schluss-Variation: ${schlussLines.size}`)
+
+  const discOwn = waehleVariiertenDisclaimerHinweis('Apple', true, 'AAPL')
+  const discNone = waehleVariiertenDisclaimerHinweis('Apple', false, 'AAPL')
+  assert.ok(discOwn.includes('DO currently hold shares'))
+  assert.ok(discNone.includes('DO NOT currently hold shares'))
+
+  // Boilerplate + <2 Abwägungen wird erkannt
+  const badYpp = pruefeYppAntiSchablonen(
+    'Imagine investing $10,000 into DemoCorp ten years ago. Now let\'s look at margins. This analysis is for educational purposes only and is not financial advice.',
+  )
+  assert.ok(badYpp.boilerplateTreffer.length >= 3)
+  assert.equal(badYpp.abwaegungsTreffer, 0)
+  assert.ok(badYpp.warnings.some((w) => w.includes('Anti-Schablone')))
+  assert.ok(badYpp.warnings.some((w) => w.includes('Abwägung')))
+
+  // Sauberer Text mit >=2 Abwägungen und ohne Schablonen-Sätze besteht ohne YPP-Warnung
+  const goodYpp = pruefeYppAntiSchablonen(
+    'Ten years ago a ten thousand dollar stake compounded sharply. On one hand gross margins expanded, on the other hand rising capital expenditures absorb cash. While buybacks shrink the float, the catch is heavy stock-based compensation.',
+  )
+  assert.equal(goodYpp.boilerplateTreffer.length, 0)
+  assert.ok(goodYpp.abwaegungsTreffer >= 2)
+  assert.equal(goodYpp.warnings.length, 0)
+
+  // pruefeVideoPlan warnt bei variiertem Kapitel-1-Einstieg NICHT mehr wegen fehlendem "Imagine investing $10,000"
+  const variedPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  variedPlan.chapters[0]!.scriptText = 'Back in 2016 a ten thousand dollar position in this compounder looked expensive. Does the multiple make sense today?'
+  const repVaried = pruefeVideoPlan(variedPlan)
+  assert.ok(!repVaried.warnings.some((w) => w.includes('Imagine investing $10,000 into [Company]')))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

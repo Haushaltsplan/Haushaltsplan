@@ -5,6 +5,7 @@
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
 import { pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
+import { pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import {
   EARNINGS_WORT_BUDGET,
   type EarningsChapterPlan,
@@ -158,6 +159,9 @@ export function pruefeEarningsVideoPlan(plan: EarningsVideoPlan): EarningsValida
       `Gesamtwortzahl ${totalWords} liegt außerhalb des 6–8-Minuten-Zielbereichs (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} Wörter).`,
     )
   }
+
+  const ypp = pruefeYppAntiSchablonen(plan.chapters.map((c) => c.scriptText).join(' '))
+  warnings.push(...ypp.warnings)
 
   const estimatedMinutes = Math.round((totalWords / 152) * 10) / 10
   return {

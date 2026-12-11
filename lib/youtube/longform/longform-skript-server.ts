@@ -17,6 +17,9 @@ import {
 import {
   LONGFORM_KAPITEL_WORT_BUDGET,
   LONGFORM_STORYTELLING_REGELN,
+  waehleEinstiegsPerspektive,
+  waehleVariiertenDisclaimerHinweis,
+  waehleVariiertenSchlussSatz,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
@@ -553,7 +556,7 @@ function zahlenAuftrag(fb: LongformFaktenblatt): string {
   if (!schritte.length) {
     return 'zahlen: no yearly series is in the fact sheet. Write one sentence that says the yearly figures are not in the filing export. Scene zahl_reihe. Do not invent a chart or a number.'
   }
-  return `zahlen (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[1]} spoken words, ~2:45 to 3:05 minutes — 3 logical blocks per GEMINI.md: Growth & Cash Conversion, Profitability, Capital Efficiency): Scene zahl_reihe only (NO scene bild). One idea per sentence, paired with a crisp "So What?" shareholder takeaway (never isolated metric dumps). Every number needs its fact id. Do not invent a year, a figure, or an estimate. Do not read out every single historical year — focus on the 10-year trend (CAGR), latest completed year, and 2-year estimates where available. At most two sentences per fokus (a third only for an estimate fact, loss year, or verified filing insight). When umsatz is active, free cash flow appears as an overlay line on the same chart so mention cash conversion naturally. Same fokus keeps one chart; next fokus cuts straight to the next chart. No valuation multiples, no debt/share-count charts here (those belong in Chapter 5). End the final sentence with one crisp contrast bridge (zero new numbers) pulling into Capital Allocation & Balance Sheet. Order:\n${schritte.join('\n')}`
+  return `zahlen (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[1]} spoken words, ~2:45 to 3:05 minutes — 3 logical blocks per GEMINI.md: Growth & Cash Conversion, Profitability, Capital Efficiency): Scene zahl_reihe only (NO scene bild). One idea per sentence, paired with a crisp "So What?" shareholder takeaway (never isolated metric dumps). Every number needs its fact id. Do not invent a year, a figure, or an estimate. Do not read out every single historical year — focus on the 10-year trend (CAGR), latest completed year, and 2-year estimates where available. DYNAMIC EDITORIAL WEIGHTING: keep unremarkable sub-metrics concise and invest analytical depth into whatever genuinely drives debate for ${firmaName(fb)} (e.g., CapEx vs. FCF conversion, margin trajectory, or ROIC vs. WACC spread), including AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is...", or "at the expense of..."). At most two sentences per fokus (a third only for an estimate fact, loss year, or verified filing insight). When umsatz is active, free cash flow appears as an overlay line on the same chart so mention cash conversion naturally. Same fokus keeps one chart; next fokus cuts straight to the next chart. No valuation multiples, no debt/share-count charts here (those belong in Chapter 5). End the final sentence with one unique, content-driven contrast bridge (zero new numbers) pulling into Capital Allocation & Balance Sheet. Order:\n${schritte.join('\n')}`
 }
 
 function bewertungAuftrag(fb: LongformFaktenblatt): string {
@@ -580,21 +583,18 @@ function bewertungAuftrag(fb: LongformFaktenblatt): string {
   if (!schritte.length) {
     return 'bewertung: no yearly multiple series is in the fact sheet. Write one sentence that says the yearly multiples are not in the filing export. Scene zahl_reihe. Do not invent a chart or a number.'
   }
-  return `bewertung (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[1]} spoken words, ~1:45 to 2:00 minutes): Scene zahl_reihe only (NO scene bild). Historical valuation corridor charts. One idea per sentence, translating what each multiple means for the buyer ("So What?"). Every number needs its fact id. Do not invent a year, a figure, or an average. Compare each multiple directly to the company's own historical average (discount vs premium). Every sentence must be a complete spoken clause; never output isolated one-word fragments such as "valuation.". Do not cite val.ntm_pe, val.ltm_pe, val.ntm_ev_ebitda, val.ev_ebitda_mitte, val.ev_ebitda_abstand, val.ntm_fcf_rendite, or val.peg_ratio. Those are not the lines on screen. End with one crisp contrast-bridge sentence (zero new numbers) leading into Risks, Scorecard & Buy Zone. Order:\n${schritte.join('\n')}`
+  return `bewertung (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[1]} spoken words, ~1:45 to 2:00 minutes): Scene zahl_reihe only (NO scene bild). Historical valuation corridor charts. One idea per sentence, translating what each multiple means for the buyer ("So What?"). Every number needs its fact id. Do not invent a year, a figure, or an average. Compare each multiple directly to the company's own historical average (discount vs premium), weighting more emphasis onto the multiple that best captures the company's current valuation debate and weighing one explicit trade-off between multiple level and fundamental quality. Every sentence must be a complete spoken clause; never output isolated one-word fragments such as "valuation.". Do not cite val.ntm_pe, val.ltm_pe, val.ntm_ev_ebitda, val.ev_ebitda_mitte, val.ev_ebitda_abstand, val.ntm_fcf_rendite, or val.peg_ratio. Those are not the lines on screen. End with one unique contrast-bridge sentence (zero new numbers) leading into Risks, Scorecard & Buy Zone (never "Now let's look at risks"). Order:\n${schritte.join('\n')}`
 }
 
-function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt): string {
+function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt, investiert: boolean | null = null): string {
   const firma = firmaName(fb)
   switch (id) {
     case 'hook':
       return `hook: Keep the chosen opening almost word for word. 2 to 3 spoken English sentences. Every sentence is scene hook_bild. ${bildWunschRegel(fb)}. Show a moment from this company's real business, not a headquarters facade and not a logo poster alone. If the sentence cites a fact id, that number may appear on the picture. Do not invent a founding year, a headcount, a CEO or any number that is not in the fact sheet. Do not use hook_zahl or hook_frage. Do not describe an image as if it were already chosen.`
     case 'chart10k': {
       const jahre = Math.round(fb.chart?.jahre ?? 10)
-      const einstieg =
-        jahre >= 9
-          ? `"Imagine investing $10,000 into ${firma} exactly 10 years ago..."`
-          : `"Imagine investing $10,000 into ${firma} ${jahre} years ago..."`
-      return `chart10k (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1]} words, ~65–75 seconds — starts immediately at 00:00 with ZERO separate intro): Open with ${einstieg} Scene order (NO scene bild): (1) chart_linie while both curves race synchronously — k10.nur_kurs (price only), k10.dividenden_usd if present, then k10.endwert (dividends reinvested) + k10.cagr (annual CAGR); (2) ${fb.chart?.drawdown ? 'chart_drawdown for the largest historical drawdown (k10.drawdown, k10.drawdown_wert) as a reality check — say that holding through it was required and never call a price a bottom;' : 'Do not describe a correction or bottom (no drawdown fact).'} (3) chart_vergleich comparing directly against the S&P 500 (${fb.chart?.endwertSpy != null ? 'k10.spy_endwert / k10.spy_rendite / k10.vs_spy' : 'qualitatively'}${fb.chart?.endwertSektor != null ? ', optionally k10.sektor_endwert / k10.vs_sektor' : ''}). (4) End the VERY LAST sentence of this chapter with EXACTLY ONE sharp open valuation question / contrast bridge (the Open Loop guiding the rest of the video). Each chart sentence = one core number matching faktIds + betonung, paired with its "So What?" consequence.`
+      const perspektive = waehleEinstiegsPerspektive('deepdive', fb.ticker)
+      return `chart10k (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1]} words, ~65–75 seconds — starts immediately at 00:00 with ZERO separate intro): OPENING PERSPECTIVE (${perspektive.titel}): ${perspektive.promptAnweisung} Do NOT start with the boilerplate phrase "Imagine investing $10,000 into ${firma}...". Use the ${jahre}-year $10,000 portfolio facts cleanly across scenes (NO scene bild): (1) chart_linie while both curves race synchronously — k10.nur_kurs (price only), k10.dividenden_usd if present, then k10.endwert (dividends reinvested) + k10.cagr (annual CAGR); (2) ${fb.chart?.drawdown ? 'chart_drawdown for the largest historical drawdown (k10.drawdown, k10.drawdown_wert) as a reality check — say that holding through it was required and never call a price a bottom;' : 'Do not describe a correction or bottom (no drawdown fact).'} (3) chart_vergleich comparing directly against the S&P 500 (${fb.chart?.endwertSpy != null ? 'k10.spy_endwert / k10.spy_rendite / k10.vs_spy' : 'qualitatively'}${fb.chart?.endwertSektor != null ? ', optionally k10.sektor_endwert / k10.vs_sektor' : ''}). Visual rhythm hint: ${perspektive.visualFokusHinweis} (4) End the VERY LAST sentence of this chapter with EXACTLY ONE sharp open valuation question / contrast bridge (the Open Loop guiding the rest of the video). Each chart sentence = one core number matching faktIds + betonung, paired with its "So What?" consequence.`
     }
     case 'geschaeft': {
       return `geschaeft (TARGET: strictly ${LONGFORM_KAPITEL_WORT_BUDGET.geschaeft[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.geschaeft[1]} spoken words, ~1:35 to 1:45 minutes, 9 to 12 sentences total): how ${firma} gets paid in crisp everyday English. Never add share-class suffixes like 'C' or 'B' to ${firma}. Remotion draws full-frame beats — do NOT use scene bild. No scores, no moat theory, no IR fluff.
@@ -608,11 +608,17 @@ End the final sentence of the chapter with one crisp contrast bridge (zero new n
 Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_pfeiler, setting fokus = exact pillar id (preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte) — 2 to 3 crisp sentences per pillar grounded strictly in the moat check reasons, translating each score into its "So What?" economic effect. Credibility rule: do NOT give 10/10 everywhere; clearly explain why the weakest pillar sits below perfection (regulation, competition, or tech shifts). Then close with 1–2 sentences of scene moat_scorecard giving the overall moat verdict (Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0, citing moat.score ONCE) and optional km.* moat evidence (scene moat_finanzen), ending with one crisp contrast-bridge sentence (zero new numbers) asking whether this moat actually shows up in cash flow and capital efficiency. Never add a like or subscribe line.`
     case 'zahlen':
       return zahlenAuftrag(fb)
-    case 'inhaber':
-      return `inhaber (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[1]} spoken words, ~1:45 to 1:55 minutes — Capital Allocation, Balance Sheet & Ownership, NO scene bild): Cover three clean beats, giving every key number a "So What?" shareholder takeaway:
+    case 'inhaber': {
+      const netDebtFakt = fb.fakten.find((f) => f.id === 'km.net_debt_ebitda')
+      const cleanBalance = netDebtFakt?.wert != null && netDebtFakt.wert < 1.0
+      const weightCue = cleanBalance
+        ? 'DYNAMIC EDITORIAL WEIGHTING: Balance sheet leverage is benign here (<1x Net Debt/EBITDA), so keep debt brief (1–2 crisp sentences) and spend more analytical depth on buybacks vs. SBC dilution and owner alignment.'
+        : 'DYNAMIC EDITORIAL WEIGHTING: Weigh debt load and interest coverage carefully against buyback capacity and SBC dilution.'
+      return `inhaber (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[1]} spoken words, ~1:45 to 1:55 minutes — Capital Allocation, Balance Sheet & Ownership, NO scene bild): ${weightCue} Cover three clean beats, giving every key number a "So What?" shareholder takeaway and including at least one explicit analytical trade-off:
 1. Share Count (buybacks vs. stock-based compensation dilution): if reihe.aktien.* exists, write 2 to 3 sentences with scene zahl_reihe and fokus = "aktien", translating what management's share-count trend (reihe.aktien.aenderung / km.aktien_verwaesserung) does to an owner's slice.
-2. Balance Sheet Stability: if reihe.schulden.* or km.net_debt_ebitda exists, write 2 to 3 sentences with scene zahl_reihe and fokus = "schulden", citing reihe.schulden.deckung and/or km.net_debt_ebitda / km.zinsdeckung to judge debt resilience.
-3. Ownership Reality Check: 2 crisp sentences with scene inhaber_anteile covering who owns the shares (own.institutionen, own.insider, top holders own.inst1/2/3, and own.insider_netto if present — skip missing facts, never invent holders), ending with one crisp contrast bridge (zero new numbers) pivoting straight to whether the stock's price tag leaves real upside.`
+2. Balance Sheet Stability: if reihe.schulden.* or km.net_debt_ebitda exists, write 1 to 3 sentences (weighted to leverage relevance) with scene zahl_reihe and fokus = "schulden", citing reihe.schulden.deckung and/or km.net_debt_ebitda / km.zinsdeckung to judge debt resilience.
+3. Ownership Reality Check: 2 crisp sentences with scene inhaber_anteile covering who owns the shares (own.institutionen, own.insider, top holders own.inst1/2/3, and own.insider_netto if present — skip missing facts, never invent holders), ending with one unique contrast bridge (zero new numbers) pivoting straight to whether the stock's price tag leaves real upside.`
+    }
     case 'bewertung':
       return bewertungAuftrag(fb)
     case 'risiken':
@@ -621,10 +627,14 @@ Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_p
       return `scorecard (about 45 to 75 seconds): scene scorecard_spalten. One sentence per sc.* fact (dividendenertrag, dividendenwachstum, gewinnwachstum, burggraben). fokus = the id without the sc. prefix.`
     case 'fazit': {
       const hat5Y = fb.fakten.some((f) => f.id === 'val.cagr5y_range')
+      const abstand = fb.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert
+      const leadBear = abstand != null && abstand > 10
+      const disclosureCue = waehleVariiertenDisclaimerHinweis(firma, investiert, fb.ticker)
       return `fazit (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.fazit[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.fazit[1]} spoken words, ~2:00 to 2:10 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, Accumulation Zone, 5Y Return Range & Thesis Guardrails; NO scene bild and NO spoken like/subscribe):
-1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present), keeping every point anchored in its "So What?" investor impact.
+1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present; ${leadBear ? 'lead with the biggest Bear valuation/execution risks first given the premium multiple, then test against bull strengths' : 'contrast bull strengths and bear risks with an explicit analytical trade-off'}), keeping every point anchored in its "So What?" investor impact.
 2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts). Use exact moat verdict thresholds consistent with Chapter 3: Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0 (never call a 7/10 moat "narrow moat").
-3. Valuation, 5-Year Return Range & Guardrails (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative, explicitly state that on a forward basis the stock ALREADY trades at a discount below its historical average. ${hat5Y ? 'State the pre-computed implied 5-year return range using val.cagr5y_range (never invent your own return math).' : ''} Cite moat.score, then close the chapter with the two Thesis Guardrail sentences (fokus = "guardrails_hold" followed by fokus = "guardrails_exit") right before the disclaimer without adding a duplicate conclusion or like-and-subscribe pitch.`
+3. Valuation, 5-Year Return Range & Guardrails (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative, explicitly state that on a forward basis the stock ALREADY trades at a discount below its historical average. ${hat5Y ? 'State the pre-computed implied 5-year return range using val.cagr5y_range (never invent your own return math).' : ''} Cite moat.score, then add the two Thesis Guardrail sentences (fokus = "guardrails_hold" followed by fokus = "guardrails_exit").
+4. End cleanly with ONE natural, company-specific disclaimer sentence (scene "disclaimer") and ONE brief varied closing line (scene "schluss") — NO duplicate conclusion, NO like-and-subscribe pitch, NO copy-paste boilerplate: ${disclosureCue}`
     }
     default:
       return `${id}: ${LONGFORM_ABSCHNITT_TITEL[id]}`
@@ -661,7 +671,7 @@ export async function erzeugeSkript(opts: {
     nur === 'hook' && z.hookHinweis?.trim()
       ? `CREATOR NOTES FOR THIS OPENING (shape the spoken lines to these notes. Every number still needs a fact id. Leave out any number the notes ask for that is not in the fact sheet):\n${z.hookHinweis.trim()}`
       : '',
-    `TASK: Write only this section. ${nur !== 'fazit' ? 'Keep the guiding question alive without answering it.' : 'This is the final section. Do not write the verdict sentence.'}\n- ${abschnittAuftrag(nur, fb)}${nur === 'hook' && z.hookHinweis?.trim() ? ' The creator notes outrank keeping the opening word for word: keep its angle, change the lines so the notes are met.' : ''}
+    `TASK: Write only this section. ${nur !== 'fazit' ? 'Keep the guiding question alive without answering it.' : 'This is the final section. Do not write the verdict sentence.'}\n- ${abschnittAuftrag(nur, fb, z.investiert)}${nur === 'hook' && z.hookHinweis?.trim() ? ' The creator notes outrank keeping the opening word for word: keep its angle, change the lines so the notes are met.' : ''}
 For every sentence choose the scene that best shows what is being said. Consecutive sentences may share a scene. NO AI-generated images (never use scene bild or hook_bild — leave bildWunsch null); use clean Dark-UI vector charts and typography only. For chart10k: one sentence per core beat; one core number per chart sentence so faktIds + betonung sync cleanly with the HUD. For geschaeft: use only moat_geschaeft and moat_segmente.
 Never cite a hook.* fact in any section. Leave konkurrenten empty (visuals are 100% typographic without company logos).
 kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks in later videos).`,
@@ -934,33 +944,54 @@ export function haengeLikeAnMoat(abschnitte: LongformAbschnitt[]): boolean {
   return geaendert
 }
 
-/** Gesprochenes Disclaimer + Schlusswort ans Fazit anhängen — ohne Like & Subscribe im Audio. */
+function istNatuerlicherDisclaimerPassend(text: string, investiert: boolean): boolean {
+  const clean = text.trim()
+  if (!clean || /\beducational purposes only and is not financial advice\b/i.test(clean)) return false
+  if (investiert) {
+    const hatBesitz = /\b(?:own|hold|shareholder|invested|position)\b/i.test(clean)
+    const hatNegation = /\b(?:do not|don't|no shares|no position|not own|not invested|zero shares)\b/i.test(clean)
+    return hatBesitz && !hatNegation
+  }
+  return /\b(?:do not|don't|no shares|no position|not own|not invested|zero shares|sidelines|not a shareholder)\b/i.test(clean)
+}
+
+/** Gesprochenes Disclaimer + Schlusswort ans Fazit anhängen — variiert pro Ticker statt starrer Schablone, ohne Like & Subscribe im Audio. */
 export function haengeSchlussAn(abschnitte: LongformAbschnitt[], fb: LongformFaktenblatt, investiert: boolean | null) {
   entferneSchlussVorFazit(abschnitte)
   const ziel = abschnitte.find((a) => a.id === 'fazit')
   if (!ziel) return
   const name = firmaName(fb).replace(/[.\s]+$/, '')
-  const gewollt: { szene: 'disclaimer' | 'schluss'; text: string }[] = []
-  if (investiert === true || investiert === false) {
-    gewollt.push({
-      szene: 'disclaimer',
-      text: investiert ? `I own shares of ${name}.` : `I do not own shares of ${name}.`,
-    })
-  }
-  gewollt.push({ szene: 'schluss', text: 'Cheers.' })
+  const fallback = waehleVariiertenSchlussSatz(name, investiert, fb.ticker)
   const vorhanden = ziel.saetze.filter((s) => SCHLUSS_SZENEN.has(s.visual.szene))
   ziel.saetze = ziel.saetze.filter((s) => s.visual.szene !== 'abo_karte' && s.visual.fokus !== 'abo' && !SCHLUSS_SZENEN.has(s.visual.szene))
-  for (const g of gewollt) {
-    const alt = vorhanden.find((s) => s.visual.szene === g.szene && s.text === g.text)
+
+  if (investiert === true || investiert === false) {
+    const bestehend = vorhanden.find((s) => s.visual.szene === 'disclaimer' && istNatuerlicherDisclaimerPassend(s.text, investiert))
     ziel.saetze.push(
-      alt ?? {
+      bestehend ?? {
         id: neueSatzId(ziel.id),
-        text: g.text,
+        text: fallback.disclaimerText!,
         faktIds: [],
-        visual: { szene: g.szene, fokus: null, betonung: null, bildWunsch: null },
+        visual: { szene: 'disclaimer', fokus: null, betonung: null, bildWunsch: null },
       },
     )
   }
+
+  const schlussAlt = vorhanden.find(
+    (s) =>
+      s.visual.szene === 'schluss' &&
+      s.text.trim().length > 4 &&
+      s.text.trim() !== 'Cheers.' &&
+      !/\beducational purposes only and is not financial advice\b/i.test(s.text),
+  )
+  ziel.saetze.push(
+    schlussAlt ?? {
+      id: neueSatzId(ziel.id),
+      text: fallback.schlussText,
+      faktIds: [],
+      visual: { szene: 'schluss', fokus: null, betonung: null, bildWunsch: null },
+    },
+  )
 }
 
 /** Carbon prüft qualitative Aussagen gegen die Quellen. Zahlen prüft der Code. Ein Kapitel prüft nur seine neuen Sätze. */

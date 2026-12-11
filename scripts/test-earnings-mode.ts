@@ -20,6 +20,11 @@ import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/yout
 import { formatiereEarningsFuerElevenLabs, pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
 import { EARNINGS_WORT_BUDGET } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsAntiMonotonie, pruefeEarningsVideoPlan, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
+import {
+  pruefeYppAntiSchablonen,
+  waehleEinstiegsPerspektive,
+  waehleVariiertenDisclaimerHinweis,
+} from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_EARNINGS_PLAN } from '@/remotion/earnings/demo-earnings-plan'
 import { computeEarningsTimeline } from '@/remotion/earnings/earnings-timeline'
@@ -268,6 +273,33 @@ test('youtube_meta.txt Export enthält 3 Titel-Vorschläge, Remotion-Timestamps 
   assert.ok(txt.includes('00:00 The Verdict: Beat or Miss?'))
   assert.ok(txt.includes('=== PINNED COMMENT (15-MIN DEEP DIVE CTA) ==='))
   assert.ok(txt.includes('15-minute'))
+})
+
+test('YPP Anti-Schablonen-Regeln im Quarterly-Earnings-Modus: Einstiegsvariation, Disclaimer & Trade-off-Prüfung', () => {
+  const tickers = ['ASML', 'MSFT', 'NVDA', 'GOOGL', 'META']
+  const perspectives = new Set(tickers.map((t) => waehleEinstiegsPerspektive('earnings', t).id))
+  assert.ok(perspectives.size >= 3, `Erwartet >= 3 Earnings-Einstiegs-Perspektiven, erhalten: ${perspectives.size}`)
+
+  const discNote = waehleVariiertenDisclaimerHinweis('ASML', false, 'ASML')
+  assert.ok(discNote.includes('DO NOT currently hold shares'))
+  assert.ok(discNote.includes('NO BOILERPLATE'))
+
+  const badPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  badPlan.chapters[0]!.scriptText = 'Welcome back to the channel. Now let\'s look at revenue.'
+  badPlan.chapters[1]!.scriptText = 'Margins were up slightly.'
+  badPlan.chapters[2]!.scriptText = 'Management talked about demand.'
+  badPlan.chapters[3]!.scriptText = 'Guidance stayed flat. This breakdown is for educational purposes only and is not financial advice.'
+
+  const rep = pruefeEarningsVideoPlan(badPlan)
+  assert.ok(rep.warnings.some((w) => w.includes('Anti-Schablone')))
+  assert.ok(rep.warnings.some((w) => w.includes('Abwägung')))
+
+  const cleanCheck = pruefeYppAntiSchablonen(
+    'Shares jumped after hours on free cash flow upside. On one hand datacenter demand surged, on the other hand gross margin compression raises a real trade-off. While management sounded upbeat, the catch is rising capital intensity.',
+  )
+  assert.equal(cleanCheck.boilerplateTreffer.length, 0)
+  assert.ok(cleanCheck.abwaegungsTreffer >= 2)
+  assert.equal(cleanCheck.warnings.length, 0)
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

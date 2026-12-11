@@ -9,7 +9,7 @@ import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
 import { pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import type { FactEntry, KapitelPlan, VideoPlan, VisualBeat } from '@/lib/youtube/longform-v2/types'
-import { LONGFORM_WORT_BUDGET } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import { LONGFORM_WORT_BUDGET, pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storytelling-regeln'
 
 const VERBOTENE_PHRASEN: RegExp[] = [
   /\blike\s+and\s+subscribe\b/i,
@@ -101,9 +101,6 @@ export function pruefeKapitel(ch: KapitelPlan, facts: Record<string, FactEntry>)
   }
 
   if (ch.nummer === 1) {
-    if (!/^imagine investing \$10,000 into\b/i.test(ch.scriptText.trim())) {
-      warnings.push(`${prefix}: Einstieg weicht von "Imagine investing $10,000 into [Company]..." ab.`)
-    }
     if (!ch.scriptText.trim().endsWith('?')) {
       warnings.push(`${prefix}: Kapitel 1 sollte mit einer offenen Bewertungsfrage (?) enden.`)
     }
@@ -164,6 +161,9 @@ export function pruefeVideoPlan(plan: VideoPlan): ValidationReport {
       `Gesamtwortzahl ${totalWords} liegt außerhalb des 13–14,5-Minuten-Zielbereichs (${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} Wörter).`,
     )
   }
+
+  const ypp = pruefeYppAntiSchablonen(plan.chapters.map((c) => c.scriptText).join(' '))
+  warnings.push(...ypp.warnings)
 
   const estimatedMinutes = Math.round((totalWords / 153) * 10) / 10
   return {

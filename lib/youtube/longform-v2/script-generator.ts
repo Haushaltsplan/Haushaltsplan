@@ -9,7 +9,11 @@
  */
 import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
-import { LONGFORM_STORYTELLING_REGELN } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import {
+  LONGFORM_STORYTELLING_REGELN,
+  waehleEinstiegsPerspektive,
+  waehleVariiertenDisclaimerHinweis,
+} from '@/lib/youtube/longform/longform-storytelling-regeln'
 import {
   KAPITEL_SPECS,
   type BullBearItem,
@@ -93,7 +97,7 @@ NON-NEGOTIABLE RULES:
 3. NO INTRO / NO LIKE & SUBSCRIBE / NO DOUBLE CONCLUSION:
    - Never write "Welcome back", "In today's video", "Let's dive in", "Without further ado", "Game changer", "No-brainer", "Buckle up", "At the end of the day", "Delve", "Testament to".
    - NEVER mention "like", "subscribe", "comment below", or "notification bell" anywhere in the spoken script.
-4. VISUAL PACING (ANTI-MONOTONY): Return structured visual beats spaced roughly every 22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring copied from your scriptText in chronological order. Never repeat the same visualType + focusTarget consecutively.
+4. VISUAL PACING (ANTI-MONOTONY & STORY-DRIVEN VARIATION): Return structured visual beats spaced roughly every 22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring copied from your scriptText in chronological order. Never repeat the same visualType + focusTarget consecutively, and tailor highlightBadge wording and beat emphasis order to THIS company's central tension rather than reusing identical boilerplate labels across consecutive videos.
 
 ${LONGFORM_STORYTELLING_REGELN}`
 
@@ -149,10 +153,7 @@ TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spo
   switch (spec.id) {
     case 'ch01_reality_check': {
       const yrs = data.chapter1.years
-      const isFullTenYear = yrs >= 9.4
-      const openingPattern = isFullTenYear
-        ? `"Imagine investing $10,000 into ${data.companyName} exactly 10 years ago..."`
-        : `"Imagine investing $10,000 into ${data.companyName} ${Math.round(yrs)} years ago, back in ${data.chapter1.startDate.slice(0, 4)}..."`
+      const perspektive = waehleEinstiegsPerspektive('deepdive', data.ticker)
       return {
         allowedVisuals: ['split_race_10y', 'drawdown_pause'],
         prompt: `${header}
@@ -162,17 +163,15 @@ ${factBlock(data, 'ch1.')}
 Holding period: ${data.chapter1.startDate} to ${data.chapter1.endDate} (${yrs.toFixed(1)} years).
 Drawdown dates: peak ${data.chapter1.maxDrawdown?.peakDate ?? 'N/A'} to trough ${data.chapter1.maxDrawdown?.troughDate ?? 'N/A'}.
 
+OPENING PERSPECTIVE FOR THIS COMPANY (${perspektive.titel}):
+${perspektive.promptAnweisung}
+
 INSTRUCTIONS:
-- Start IMMEDIATELY at 00:00 with the exact opening pattern: ${openingPattern}
-- Walk through the total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_usd) as a reality check.
-- End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) that creates an open loop for the rest of the video (and make sure the very last sentence of scriptText IS that question ending with "?").
-- Visual beats (6 to 8 beats, chronological):
-  1. visualType "split_race_10y", focusTarget "start" (opening $10,000)
-  2. visualType "split_race_10y", focusTarget "growth" (compounding / dividends reinvested)
-  3. visualType "drawdown_pause", focusTarget "max_drawdown" (the moment you discuss the largest historical drawdown)
-  4. visualType "split_race_10y", focusTarget "spy_compare" (comparing against the S&P 500)
-  5. visualType "split_race_10y", focusTarget "cagr_badge" (highlighting CAGR)
-  6. visualType "split_race_10y", focusTarget "open_loop" (the closing valuation question)`,
+- Start IMMEDIATELY at 00:00 following the Opening Perspective above (no separate intro, no "Welcome back", and DO NOT start with the boilerplate phrase "Imagine investing $10,000 into...").
+- Naturally weave in the ${yrs.toFixed(1)}-year $10,000 total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_usd) as a reality check.
+- End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) tailored to this company that creates an open loop for the rest of the video (and make sure the very last sentence of scriptText IS that question ending with "?").
+- Visual beats (6 to 8 beats, chronological across "split_race_10y" and "drawdown_pause" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
+  ${perspektive.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -307,11 +306,18 @@ INSTRUCTIONS:
       }
     }
 
-    case 'ch04_cash_machine':
+    case 'ch04_cash_machine': {
+      const heavyCapex = (data.chapter4.capexPctOfRevenue ?? 0) >= 10
+      const fcfGap = data.chapter4.fcfConversionNetIncomePct != null && data.chapter4.fcfConversionNetIncomePct < 85
+      const editorialCue = heavyCapex || fcfGap
+        ? `DYNAMIC EDITORIAL FOCUS: Capital intensity (${data.chapter4.capexPctOfRevenue ?? 'N/A'}% of revenue) or FCF conversion (${data.chapter4.fcfConversionNetIncomePct ?? 'N/A'}%) is a central debate for ${cleanName} — keep routine revenue summary tight and spend deeper analytical trade-off words on cash conversion vs. CapEx demands.`
+        : `DYNAMIC EDITORIAL FOCUS: Cash conversion is healthy — keep routine margin/top-line recital concise and focus deeper on sustainability of value spread (ROIC vs. WACC) and margin durability.`
       return {
         allowedVisuals: ['combo_rev_fcf', 'dual_margin_lines', 'roic_wacc_spread'],
         prompt: `${header}
 OPEN LOOP: ${openLoopQuestion}
+
+${editorialCue}
 
 FUNDAMENTAL QUALITY DATA:
 ${JSON.stringify({
@@ -335,10 +341,11 @@ FACT SHEET (Chapter 4):
 ${factBlock(data, 'ch4.')}
 
 INSTRUCTIONS:
-- DO NOT read out individual year-by-year numbers from 2015 to 2026! Focus strictly on the 10-year trend (CAGR), current TTM figures, and 2-year forward estimates across 3 logical blocks:
-  - Block 1 (~185 words) — Growth & Cash Conversion: Revenue TTM + 10Y CAGR, Free Cash Flow TTM + 10Y CAGR, FCF Conversion rate, and 2-year consensus revenue estimates (if present). VisualType: "combo_rev_fcf" (focusTargets: "revenue_bars", "fcf_line", "conversion_badge", "estimates_dashed").
-  - Block 2 (~165 words) — Profitability: Operating Margin & Net Margin trajectory over the decade vs TTM. VisualType: "dual_margin_lines" (focusTargets: "operating_margin", "net_margin", "margin_spread").
-  - Block 3 (~170 words) — Capital Efficiency: ROIC vs WACC (= Value Spread in percentage points) combined with CapEx intensity (% of revenue). VisualType: "roic_wacc_spread" (focusTargets: "wacc_baseline", "roic_spread_area", "capex_intensity").
+- DO NOT read out individual year-by-year numbers from 2015 to 2026! Focus on the 10-year trend (CAGR), current TTM figures, and 2-year forward estimates across 3 logical blocks weighted dynamically to what actually drives ${cleanName}:
+  - Growth & Cash Conversion: Revenue TTM + 10Y CAGR, Free Cash Flow TTM + 10Y CAGR, FCF Conversion rate, and 2-year consensus revenue estimates (if present). VisualType: "combo_rev_fcf" (focusTargets: "revenue_bars", "fcf_line", "conversion_badge", "estimates_dashed").
+  - Profitability: Operating Margin & Net Margin trajectory over the decade vs TTM. VisualType: "dual_margin_lines" (focusTargets: "operating_margin", "net_margin", "margin_spread").
+  - Capital Efficiency: ROIC vs WACC (= Value Spread in percentage points) combined with CapEx intensity (% of revenue). VisualType: "roic_wacc_spread" (focusTargets: "wacc_baseline", "roic_spread_area", "capex_intensity").
+- ANALYTICAL TRADE-OFF & VARIATION: Include at least one explicit analytical trade-off in this chapter (e.g., contrasting high ROIC or top-line scale against rising CapEx or margin compression using "On one hand... on the other hand...", "While..., the catch is...", or "comes at the expense of..."). Vary custom highlightBadge labels and block emphasis rather than using flat identical pacing.
 - ANTI-MONOTONY: Produce 14 to 18 beats spaced every 25–35 words across the 3 distinct chart types.`,
         schema: {
           type: 'object',
@@ -350,15 +357,25 @@ INSTRUCTIONS:
           required: ['scriptText', 'faktIds', 'beats'],
         },
       }
+    }
 
     case 'ch05_capital_allocation': {
       const capNotes = data.enrichment?.capitalAllocationNotes
         ? `\nADDITIONAL CAPITAL ALLOCATION CONTEXT (translate meaning to English):\n${data.enrichment.capitalAllocationNotes}`
         : ''
+      const cleanDebt =
+        data.chapter5.netDebtStatus === 'green' ||
+        (data.chapter5.netDebtUsdM != null && data.chapter5.netDebtUsdM <= 0) ||
+        (data.chapter5.netDebtToEbitda != null && data.chapter5.netDebtToEbitda < 1)
+      const debtWeightCue = cleanDebt
+        ? `DYNAMIC EDITORIAL WEIGHTING: ${cleanName}'s balance sheet is unremarkable/fortress-clean (Net Debt/EBITDA ${data.chapter5.netDebtToEbitda ?? 'N/A'}). Keep the debt check crisp (1–2 sentences) and reinvest words into the real capital allocation trade-off: buybacks vs. stock-based compensation dilution (${data.chapter5.buybacksTtmUsdM ?? 'N/A'} vs. ${data.chapter5.sbcTtmUsdM ?? 'N/A'}).`
+        : `DYNAMIC EDITORIAL WEIGHTING: Leverage matters for ${cleanName} (Net Debt/EBITDA ${data.chapter5.netDebtToEbitda ?? 'N/A'}). Weigh debt flexibility and interest coverage against share buybacks or dividends carefully.`
       return {
         allowedVisuals: ['share_count_area', 'balance_sheet_pill', 'ownership_split'],
         prompt: `${header}
 OPEN LOOP: ${openLoopQuestion}
+
+${debtWeightCue}
 
 CAPITAL ALLOCATION, BALANCE SHEET & OWNERSHIP DATA:
 ${JSON.stringify({
@@ -379,9 +396,10 @@ FACT SHEET (Chapter 5):
 ${factBlock(data, 'ch5.')}
 
 INSTRUCTIONS:
-- Part 1 (~140 words): What does management do with Free Cash Flow? Share count trajectory (ch5.share_cagr): buybacks (ch5.buybacks_ttm) vs stock-based compensation dilution (ch5.sbc_ttm). VisualType: "share_count_area" (focusTargets: "share_trend", "buyback_badge", "sbc_vs_buyback").
-- Part 2 (~115 words): Balance sheet strength — Total Debt vs Cash, Net Debt / EBITDA (ch5.net_debt_ebitda), and Interest Coverage (ch5.interest_cov). VisualType: "balance_sheet_pill" (focusTargets: "debt_vs_cash", "net_debt_ebitda", "interest_coverage").
-- Part 3 (~45 words, EXACTLY 2 sentences): Concise ownership fact-check (institutional vs insider ownership from ch5.inst_pct / ch5.insider_pct and top holders if available). VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
+- Capital Allocation (~115–155 words depending on relevance): Share count trajectory (ch5.share_cagr): buybacks (ch5.buybacks_ttm) vs stock-based compensation dilution (ch5.sbc_ttm). VisualType: "share_count_area" (focusTargets: "share_trend", "buyback_badge", "sbc_vs_buyback").
+- Balance Sheet Check (~75–125 words depending on leverage risk): Total Debt vs Cash, Net Debt / EBITDA (ch5.net_debt_ebitda), and Interest Coverage (ch5.interest_cov). VisualType: "balance_sheet_pill" (focusTargets: "debt_vs_cash", "net_debt_ebitda", "interest_coverage").
+- Ownership Reality Check (~40–50 words, 2 sentences): Institutional vs insider ownership from ch5.inst_pct / ch5.insider_pct and top holders if available. VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
+- Include one sharp analytical trade-off (e.g., gross buybacks vs. net share-count impact after SBC, or reinvestment vs. capital return), vary your highlightBadge phrasing, and end with a unique contrast bridge into valuation (NO boilerplate "Now let's look at valuation").
 - Produce 8 to 10 beats spaced every 25–35 words.`,
         schema: {
           type: 'object',
@@ -423,9 +441,9 @@ FACT SHEET (Chapter 6):
 ${factBlock(data, 'ch6.')}
 
 INSTRUCTIONS:
-- Analyze all 3 selected multiples (${data.chapter6.metrics.map((m) => m.label).join(', ')}) directly against ${data.companyName}'s own 10-year historical average.
-- Explain Free Cash Flow Yield in clear, intuitive terms for everyday investors (how much cash yield you get per dollar of market value compared to safe bonds or the company's own history).
-- Visual beats (9 to 11 beats): use visualType "valuation_corridor", cycling cleanly through focusTarget "${mIds[0]}_avg", "${mIds[0]}_pulse", "${mIds[1]}_avg", "${mIds[1]}_pulse", "${mIds[2]}_avg", "${mIds[2]}_pulse", "corridor_summary".`,
+- Analyze all 3 selected multiples (${data.chapter6.metrics.map((m) => m.label).join(', ')}) directly against ${data.companyName}'s own 10-year historical average, weighting more time toward whichever multiple best exposes the company's current valuation debate.
+- Explain Free Cash Flow Yield in fresh, clear everyday English (how much cash yield you get per dollar of market value compared to safe bonds or the company's own history) AND include an explicit analytical trade-off weighing valuation discount/premium against growth or CapEx quality.
+- Visual beats (9 to 11 beats): use visualType "valuation_corridor", varying the beat emphasis and highlightBadge labels across "${mIds[0]}_avg", "${mIds[0]}_pulse", "${mIds[1]}_avg", "${mIds[1]}_pulse", "${mIds[2]}_avg", "${mIds[2]}_pulse", and "corridor_summary".`,
         schema: {
           type: 'object',
           properties: {
@@ -453,12 +471,11 @@ INSTRUCTIONS:
       ]
         .filter(Boolean)
         .join('\n\n')
-      const disclosureLine =
-        owned === true
-          ? `Disclosure: I currently own shares of ${data.companyName}.`
-          : owned === false
-            ? `Disclosure: I do not currently own shares of ${data.companyName}.`
-            : `Disclosure: This analysis is for educational purposes only and is not financial advice.`
+      const disclosureHint = waehleVariiertenDisclaimerHinweis(cleanName, owned, data.ticker)
+      const leadBearFirst = data.chapter7.actionZone.verdict !== 'BUY'
+      const splitOrderCue = leadBearFirst
+        ? `Because the verdict is "${data.chapter7.actionZone.verdict}", lead first with the 3 biggest Bear risks ("bear_points") before contrasting the 3 strongest Bull arguments ("bull_points") and weighing the trade-off ("bull_vs_bear_balance").`
+        : `Because the verdict is "${data.chapter7.actionZone.verdict}", lead first with the 3 strongest Bull arguments ("bull_points") before testing them against the 3 biggest Bear risks ("bear_points") and weighing the trade-off ("bull_vs_bear_balance").`
       return {
         allowedVisuals: ['bull_bear_split', 'scorecard_action_zone'],
         prompt: `${header}
@@ -471,20 +488,20 @@ ACTION ZONE & VERDICT (use exact numbers & exact verdict):
 ${JSON.stringify(data.chapter7.actionZone)}
 ${realEvidence ? `\nCOMPANY-SPECIFIC FILING & EARNINGS EVIDENCE (ground your 3 Bull & 3 Bear arguments here!):\n${realEvidence}` : ''}
 
-POSITION DISCLOSURE (must appear briefly at the very end):
-${disclosureLine}
+CLOSING OWNERSHIP & RESEARCH DISCLOSURE (vary naturally — zero boilerplate):
+${disclosureHint}
 
 FACT SHEET (Chapter 7):
 ${factBlock(data, 'ch7.')}
 
 INSTRUCTIONS:
-- Structure strictly in 4 tight beats (NO double conclusion, NO spoken like/subscribe):
-  1. Contrast the 3 strongest bull arguments against the 3 biggest risks for ${data.companyName} (grounded in the business summary, moat, balance sheet & valuation). VisualType: "bull_bear_split" (focusTargets: "bull_points", "bear_points", "bull_vs_bear_balance").
+- Structure cleanly in 4 tight beats (NO double conclusion, NO spoken like/subscribe, NO boilerplate outro):
+  1. ${splitOrderCue} Ground every argument in the business summary, moat, balance sheet & valuation with one explicit analytical trade-off. VisualType: "bull_bear_split" (focusTargets: ${leadBearFirst ? '"bear_points", "bull_points"' : '"bull_points", "bear_points"'}, "bull_vs_bear_balance").
   2. Present the Quality Scorecard ONCE: Dividend Yield, Dividend Growth, Earnings Growth, Competitive Moat -> Total ${data.chapter7.scorecard.total}/40. VisualType: "scorecard_action_zone" (focusTarget: "scorecard_reveal").
   3. Concrete Buy-Zone logic based on historical multiples: explain at what multiple (${data.chapter7.actionZone.targetMultipleLow}x to ${data.chapter7.actionZone.targetMultipleHigh}x ${data.chapter7.actionZone.anchorMetricLabel}) and price zone (${sym}${data.chapter7.actionZone.targetZoneLow} to ${sym}${data.chapter7.actionZone.targetZoneHigh} vs current ${sym}${data.chapter7.actionZone.currentPrice}) the risk-reward becomes compelling. VisualType: "scorecard_action_zone" (focusTarget: "action_slider").
-  4. Directly answer the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}") and end cleanly with the brief position disclosure. VisualType: "scorecard_action_zone" (focusTarget: "final_verdict").
+  4. Directly resolve the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}") and close on a company-specific final thought + natural varied disclosure matching the disclosure instruction above. VisualType: "scorecard_action_zone" (focusTarget: "final_verdict").
 - Also return structured bullPoints (exact 3 items) and bearPoints (exact 3 items) for the Split-Screen Card (crisp title <= 38 chars, detail <= 80 chars).
-- Produce 9 to 11 beats spaced every 25–35 words.`,
+- Produce 9 to 11 beats spaced every 25–35 words, using custom company-specific highlightBadge wording.`,
         schema: {
           type: 'object',
           properties: {
