@@ -892,7 +892,7 @@ export function formatiereForensicFuerPrompt(
           ]
         : []),
       `- Replace ONE generic segment filler sentence (or the generic growth follow-up on "${s.segmentName}") with this exact factual insight: "${s.voiceoverFact}"`,
-      `- Keep spoken length identical (~260 words total); mention the exact segment name "${s.segmentName}" cleanly so the on-screen callout syncs.`,
+      `- Keep spoken length strictly within 225 to 255 words total (1-for-1 Displacement Rule: cut one generic filler sentence for every filing/call insight integrated); mention the exact segment name "${s.segmentName}" cleanly so the on-screen callout syncs.`,
     ].join('\n')
   }
 
@@ -911,7 +911,7 @@ export function formatiereForensicFuerPrompt(
           ]
         : []),
       `- Use at least one of these exact keywords in that sentence so the on-screen GAAP note pill activates cleanly: ${a.triggerKeywords.slice(0, 4).join(', ')}.`,
-      `- Do NOT add extra length outside this metric block.`,
+      `- 1-for-1 Displacement Rule: delete one generic filler sentence to make room — do NOT add extra length outside this metric block.`,
     ].join('\n')
   }
 
@@ -958,7 +958,7 @@ export function formatiereForensicFuerPrompt(
       )
     }
     if (bloecke.length > 0) {
-      bloecke.push('- Keep total Chapter 7 word count ~310 to 340 words; integrate cleanly without adding padding.')
+      bloecke.push('- Keep total Chapter 7 word count strictly 295 to 330 words (1-for-1 Displacement Rule: cut generic filler for every filing/call insight integrated).')
       return bloecke.join('\n')
     }
   }

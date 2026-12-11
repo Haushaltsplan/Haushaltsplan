@@ -9,6 +9,7 @@
  */
 import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { LONGFORM_STORYTELLING_REGELN } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import {
   KAPITEL_SPECS,
   type BullBearItem,
@@ -84,7 +85,7 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Skript-Aufruf fehlgeschlagen: ${letzterFehler}`)
 }
 
-const SYSTEM_PROMPT = `You are a calm, authoritative, institutional-grade equity analyst writing a 14 to 15 minute YouTube deep-dive stock analysis in ENGLISH ONLY.
+const SYSTEM_PROMPT = `You are a calm, authoritative, institutional-grade equity analyst writing a 13 to max 14.5 minute (1,950–2,150 words) YouTube deep-dive stock analysis in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / ZERO HALLUCINATION: Every single number, percentage, multiple, dollar figure, date, and score MUST come verbatim from the provided FACT SHEET JSON. Never compute new ratios, never invent estimates, never cite external news not in the JSON.
@@ -92,7 +93,9 @@ NON-NEGOTIABLE RULES:
 3. NO INTRO / NO LIKE & SUBSCRIBE / NO DOUBLE CONCLUSION:
    - Never write "Welcome back", "In today's video", "Let's dive in", "Without further ado", "Game changer", "No-brainer", "Buckle up", "At the end of the day", "Delve", "Testament to".
    - NEVER mention "like", "subscribe", "comment below", or "notification bell" anywhere in the spoken script.
-4. VISUAL PACING (ANTI-MONOTONY): Return structured visual beats spaced roughly every 22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring copied from your scriptText in chronological order. Never repeat the same visualType + focusTarget consecutively.`
+4. VISUAL PACING (ANTI-MONOTONY): Return structured visual beats spaced roughly every 22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring copied from your scriptText in chronological order. Never repeat the same visualType + focusTarget consecutively.
+
+${LONGFORM_STORYTELLING_REGELN}`
 
 const BEAT_SCHEMA = {
   type: 'object',

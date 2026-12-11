@@ -103,6 +103,12 @@ import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
 import { markenStart, satzZahlen, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
 import { LONGFORM_STANDARD_TEMPO, LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
 import {
+  LONGFORM_KAPITEL_WORT_BUDGET,
+  LONGFORM_STORYTELLING_REGELN,
+  LONGFORM_WORT_BUDGET,
+} from '@/lib/youtube/longform/longform-storytelling-regeln'
+import { KAPITEL_SPECS } from '@/lib/youtube/longform-v2/types'
+import {
   berechneAgentGesamtFortschritt,
   formatDauerKurz,
   formatiereRenderSchritt,
@@ -2845,6 +2851,34 @@ test('Live-Render-Progress-Parser erkennt Bundling, Rendering, Encoding, ANSI & 
   assert.ok(e && e.phase === 'encoding' && e.prozent === 96 && e.gerendertFrames === 25000 && e.restSekunden === null)
   assert.equal(berechneAgentGesamtFortschritt(e, 68, 86), 86)
   assert.ok(formatiereRenderSchritt(e, 'Rendere Longform-MP4 (1,1×)').includes('Encodiere MP4 96%'))
+})
+
+test('Storytelling- & Pacing-Regeln: So-What, Kontrast-Brücken, 1.950–2.150 Wortbudget & Verdrängungs-Regel', () => {
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('THE "SO WHAT?" RULE'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('CONTRAST BRIDGES BETWEEN CHAPTERS'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('WITHOUT introducing any new numbers'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('DISPLACEMENT RULE (1-FOR-1)'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes(`${LONGFORM_WORT_BUDGET.gesamtMin} to ${LONGFORM_WORT_BUDGET.gesamtMax}`))
+
+  const ranges = Object.values(LONGFORM_KAPITEL_WORT_BUDGET)
+  const sumMin = ranges.reduce((s, [a]) => s + a, 0)
+  const sumMax = ranges.reduce((s, [, b]) => s + b, 0)
+  const sumMid = Math.round((sumMin + sumMax) / 2)
+  assert.ok(sumMid >= LONGFORM_WORT_BUDGET.gesamtMin && sumMid <= LONGFORM_WORT_BUDGET.gesamtMax)
+  assert.ok(sumMax <= LONGFORM_WORT_BUDGET.gesamtMax)
+
+  const v2Max = KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMax, 0)
+  assert.equal(v2Max, sumMax)
+
+  // pruefeVideoPlan warnt konsequent bei Überschreiten von 2.150 Wörtern (z. B. 2.300 Wörter)
+  const overPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  const filler = 'word '.repeat(329).trim() // 7 * 329 = 2.303 Wörter
+  for (const ch of overPlan.chapters) {
+    ch.scriptText = filler
+  }
+  const repOver = pruefeVideoPlan(overPlan)
+  assert.ok(repOver.totalWords > LONGFORM_WORT_BUDGET.gesamtMax)
+  assert.ok(repOver.warnings.some((w) => w.includes(`${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax}`)))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

@@ -9,6 +9,7 @@ import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
 import { pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import type { FactEntry, KapitelPlan, VideoPlan, VisualBeat } from '@/lib/youtube/longform-v2/types'
+import { LONGFORM_WORT_BUDGET } from '@/lib/youtube/longform/longform-storytelling-regeln'
 
 const VERBOTENE_PHRASEN: RegExp[] = [
   /\blike\s+and\s+subscribe\b/i,
@@ -158,8 +159,10 @@ export function pruefeVideoPlan(plan: VideoPlan): ValidationReport {
     warnings.push(...r.warnings)
   }
 
-  if (totalWords < 1950 || totalWords > 2450) {
-    warnings.push(`Gesamtwortzahl ${totalWords} liegt außerhalb des 14–15-Minuten-Zielbereichs (2.100–2.300 Wörter).`)
+  if (totalWords < LONGFORM_WORT_BUDGET.gesamtMin || totalWords > LONGFORM_WORT_BUDGET.gesamtMax) {
+    warnings.push(
+      `Gesamtwortzahl ${totalWords} liegt außerhalb des 13–14,5-Minuten-Zielbereichs (${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} Wörter).`,
+    )
   }
 
   const estimatedMinutes = Math.round((totalWords / 153) * 10) / 10
