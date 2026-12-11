@@ -12,12 +12,14 @@ import {
   type EarningsExtraction,
   type EarningsFact,
   type EarningsFocusKpi,
+  type EarningsForensicQuality,
   type EarningsGuidanceData,
   type EarningsMarginLine,
   type EarningsMetricRow,
   type EarningsVideoPlan,
   type GroundingStatus,
   type GuidanceDirection,
+  type GuidanceVerdict,
   type MetricUnit,
   type SourceDocumentKind,
 } from '@/lib/youtube/earnings/earnings-types'
@@ -28,6 +30,155 @@ function round1(n: number): number {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100
+}
+
+const CURRENCY_ALIASES: Record<string, string> = {
+  $: 'USD',
+  US$: 'USD',
+  USD: 'USD',
+  '€': 'EUR',
+  EUR: 'EUR',
+  '£': 'GBP',
+  GBP: 'GBP',
+  '¥': 'JPY',
+  JPY: 'JPY',
+  CHF: 'CHF',
+  C$: 'CAD',
+  CAD: 'CAD',
+  A$: 'AUD',
+  AUD: 'AUD',
+  HK$: 'HKD',
+  HKD: 'HKD',
+  DKK: 'DKK',
+  SEK: 'SEK',
+  NOK: 'NOK',
+}
+
+/** Normiert Währungszeichen/-kürzel auf einen einheitlichen 3-Buchstaben-ISO-Code. */
+export function normalizeCurrencyCode(raw?: string | null, fallback = 'USD'): string {
+  const clean = (raw ?? '').trim().toUpperCase()
+  if (!clean) return fallback.trim().toUpperCase() || 'USD'
+  if (CURRENCY_ALIASES[clean]) return CURRENCY_ALIASES[clean]!
+  return clean.slice(0, 4)
+}
+
+function isMonetaryUnit(unit: MetricUnit): boolean {
+  return unit === 'money_m' || unit === 'money_b'
+}
+
+function toMillions(value: number | null | undefined, unit: MetricUnit): number | null {
+  if (value == null || !Number.isFinite(value)) return null
+  return unit === 'money_b' ? round2(value * 1000) : round2(value)
+}
+
+export type NormalizedMoneyResult = {
+  currencyMismatch: boolean
+  currency: string
+  unit: MetricUnit
+  actualValue: number | null
+  consensusValue: number | null
+  priorYearValue: number | null
+  warning: string | null
+}
+
+/**
+ * Zwingende Einheiten- & Währungs-Normalisierung vor jeder Beat/Miss-Berechnung:
+ * - Prüft Währungsgleichheit (z. B. EUR vs. USD -> blockiert irreführende Beat/Miss-Rechnung).
+ * - Konvertiert monetäre Werte (`money_m` / `money_b`) strikt auf USD/EUR/... Millionen (`money_m`).
+ * - Erkennt klassische 1000x-Fehlzuordnungen (z. B. 9.26 vs. 9020 bei gleicher Einheit).
+ */
+export function normalizeMoneyPairToMillions(opts: {
+  label?: string
+  actualValue: number | null | undefined
+  consensusValue: number | null | undefined
+  priorYearValue?: number | null | undefined
+  actualUnit: MetricUnit
+  consensusUnit?: MetricUnit
+  priorYearUnit?: MetricUnit
+  actualCurrency?: string | null
+  consensusCurrency?: string | null
+  fallbackCurrency: string
+}): NormalizedMoneyResult {
+  const baseCcy = normalizeCurrencyCode(opts.fallbackCurrency, 'USD')
+  const actCcy = opts.actualCurrency ? normalizeCurrencyCode(opts.actualCurrency, baseCcy) : baseCcy
+  const conCcy = opts.consensusCurrency ? normalizeCurrencyCode(opts.consensusCurrency, baseCcy) : baseCcy
+
+  const hasBothVals =
+    opts.actualValue != null &&
+    Number.isFinite(opts.actualValue) &&
+    opts.consensusValue != null &&
+    Number.isFinite(opts.consensusValue)
+
+  if (opts.actualCurrency && opts.consensusCurrency && actCcy !== conCcy && hasBothVals) {
+    return {
+      currencyMismatch: true,
+      currency: actCcy,
+      unit: isMonetaryUnit(opts.actualUnit) ? 'money_m' : opts.actualUnit,
+      actualValue: opts.actualValue ?? null,
+      consensusValue: opts.consensusValue ?? null,
+      priorYearValue: opts.priorYearValue ?? null,
+      warning: `${opts.label || 'Metric'}: Währungskonflikt (${conCcy} Consensus vs. ${actCcy} Actual) — Beat/Miss bis zur Angleichung blockiert.`,
+    }
+  }
+
+  const resolvedCcy = opts.actualCurrency ? actCcy : conCcy
+  const cUnit = opts.consensusUnit ?? opts.actualUnit
+  const pUnit = opts.priorYearUnit ?? opts.actualUnit
+
+  if (!isMonetaryUnit(opts.actualUnit) && !isMonetaryUnit(cUnit)) {
+    return {
+      currencyMismatch: false,
+      currency: resolvedCcy,
+      unit: opts.actualUnit,
+      actualValue: opts.actualValue ?? null,
+      consensusValue: opts.consensusValue ?? null,
+      priorYearValue: opts.priorYearValue ?? null,
+      warning: null,
+    }
+  }
+
+  let actM = toMillions(opts.actualValue, isMonetaryUnit(opts.actualUnit) ? opts.actualUnit : 'money_m')
+  let conM = toMillions(opts.consensusValue, isMonetaryUnit(cUnit) ? cUnit : 'money_m')
+  let priorM = toMillions(opts.priorYearValue, isMonetaryUnit(pUnit) ? pUnit : 'money_m')
+  let warning: string | null = null
+
+  if (cUnit !== opts.actualUnit && actM != null && conM != null) {
+    warning = `${opts.label || 'Metric'}: Einheiten (${cUnit} vs. ${opts.actualUnit}) automatisch auf ${resolvedCcy} Millionen normalisiert.`
+  }
+
+  // 1000x-Skalen-Plausibilitätsprüfung (falls beide Quellen gleich getaggt wurden, aber ~1000x auseinanderliegen)
+  if (actM != null && conM != null && actM > 0 && conM > 0) {
+    const ratio = Math.max(actM, conM) / Math.min(actM, conM)
+    if (ratio >= 400 && ratio <= 2500) {
+      if (opts.actualUnit === 'money_b' && cUnit === 'money_b') {
+        // Beide waren als Milliarden getaggt, der größere Rohwert lag aber faktisch in Millionen vor
+        if (actM > conM) actM = round2(actM / 1000)
+        else conM = round2(conM / 1000)
+      } else {
+        // Beide waren als Millionen getaggt, der kleinere Rohwert lag aber faktisch in Milliarden vor
+        if (actM < conM) actM = round2(actM * 1000)
+        else conM = round2(conM * 1000)
+      }
+      warning = `${opts.label || 'Metric'}: 1000x-Einheitenabweichung erkannt und auf ${resolvedCcy} Millionen normalisiert.`
+    }
+  }
+
+  if (priorM != null && actM != null && priorM > 0 && actM > 0) {
+    const pRatio = Math.max(actM, priorM) / Math.min(actM, priorM)
+    if (pRatio >= 400 && pRatio <= 2500 && priorM < actM) {
+      priorM = round2(priorM * 1000)
+    }
+  }
+
+  return {
+    currencyMismatch: false,
+    currency: resolvedCcy,
+    unit: 'money_m',
+    actualValue: actM,
+    consensusValue: conM,
+    priorYearValue: priorM,
+    warning,
+  }
 }
 
 function normVergleich(raw: string): string {
@@ -224,6 +375,76 @@ export function computeGuidanceDelta(
 }
 
 /**
+ * 3-Ebenen-Guidance-Klassifizierung:
+ * `BEAT & RAISE` | `BEAT & MAINTAIN` | `BEAT & LOWER` | `MISS`
+ */
+export function classifyGuidanceVerdict(opts: {
+  headlineMetrics: EarningsMetricRow[]
+  nextQuarterDirection: GuidanceDirection
+  nextQuarterDeltaPct: number | null
+  fullYearDirection?: GuidanceDirection | null
+  fullYearDeltaPct?: number | null
+}): GuidanceVerdict {
+  const beats = opts.headlineMetrics.filter((m) => m.status === 'BEAT').length
+  const misses = opts.headlineMetrics.filter((m) => m.status === 'MISS').length
+  if (misses > beats || (beats === 0 && misses > 0)) {
+    return 'MISS'
+  }
+
+  const nqLowered =
+    opts.nextQuarterDirection === 'LOWERED' ||
+    (opts.nextQuarterDeltaPct != null && opts.nextQuarterDeltaPct < -0.75)
+  const fyLowered =
+    opts.fullYearDirection === 'LOWERED' ||
+    (opts.fullYearDeltaPct != null && opts.fullYearDeltaPct < -0.75)
+  if (nqLowered || fyLowered) {
+    return 'BEAT & LOWER'
+  }
+
+  const nqRaised =
+    opts.nextQuarterDirection === 'RAISED' ||
+    (opts.nextQuarterDeltaPct != null && opts.nextQuarterDeltaPct > 0.75)
+  const fyRaised =
+    opts.fullYearDirection === 'RAISED' ||
+    (opts.fullYearDeltaPct != null && opts.fullYearDeltaPct > 0.75)
+  if (nqRaised || fyRaised) {
+    return 'BEAT & RAISE'
+  }
+
+  return 'BEAT & MAINTAIN'
+}
+
+export function getGuidanceBannerPresentation(
+  verdict: GuidanceVerdict,
+  nextQuarterDirection: GuidanceDirection,
+  fullYearDirection?: GuidanceDirection | null,
+): { tone: 'green' | 'amber' | 'red'; badge: string; detail: string } {
+  if (verdict === 'BEAT & RAISE') {
+    return { tone: 'green', badge: 'BEAT & RAISE', detail: 'Beat + Outlook Raised Above Consensus' }
+  }
+  if (verdict === 'BEAT & LOWER') {
+    return { tone: 'red', badge: 'GUIDANCE CUT', detail: 'Beat & Lower vs. Consensus Outlook' }
+  }
+  if (verdict === 'MISS') {
+    const cut = nextQuarterDirection === 'LOWERED' || fullYearDirection === 'LOWERED'
+    return {
+      tone: 'red',
+      badge: cut ? 'MISS · GUIDANCE CUT' : 'MISS',
+      detail: 'Below Consensus Expectations',
+    }
+  }
+  const mixed =
+    nextQuarterDirection === 'MIXED' ||
+    fullYearDirection === 'MIXED' ||
+    (fullYearDirection != null && fullYearDirection !== nextQuarterDirection)
+  return {
+    tone: 'amber',
+    badge: mixed ? 'MIXED GUIDANCE' : 'BEAT & MAINTAIN',
+    detail: mixed ? 'Beat + Mixed Next-Quarter / Full-Year Signals' : 'Beat + In-Line Forward Outlook',
+  }
+}
+
+/**
  * Strict Grounding: prüft ob `quote` wörtlich im hochgeladenen Textkorpus (PDF / Call-Transkript / Konsens-Text)
  * vorkommt. Screenshot-Belege werden transparent als `'screenshot_visual'` markiert, damit der Nutzer sie
  * im 30-Sekunden-Verifizierungs-Stopp gegen das Bild abhakt.
@@ -378,6 +599,43 @@ export function buildEarningsFacts(ex: Omit<EarningsExtraction, 'facts'>): Recor
       `${round1(g.forwardMultipleValue)}x`,
     )
   }
+  if (g.fullYearMid != null) {
+    add('ch4.fy_guidance_mid', `${g.fullYearPeriodLabel ?? 'Full Year'} Guidance Mid`, g.fullYearMid, formatMetricValue(g.fullYearMid, g.unit, ex.currency))
+  }
+  if (g.fullYearConsensus != null) {
+    add('ch4.fy_guidance_consensus', `${g.fullYearPeriodLabel ?? 'Full Year'} Consensus`, g.fullYearConsensus, g.fullYearConsensusDisplay ?? formatMetricValue(g.fullYearConsensus, g.unit, ex.currency))
+  }
+  if (g.fullYearDeltaPct != null) {
+    add('ch4.fy_guidance_delta', 'Full Year Guidance vs Consensus %', g.fullYearDeltaPct, `${g.fullYearDeltaPct > 0 ? '+' : ''}${g.fullYearDeltaPct.toFixed(1)}%`)
+  }
+
+  const fq = ex.forensicQuality
+  if (fq) {
+    if (fq.cashConversion.fcfConversionPct != null) {
+      add('ch2.fcf_conversion_pct', 'FCF Conversion %', fq.cashConversion.fcfConversionPct, `${fq.cashConversion.fcfConversionPct.toFixed(1)}%`)
+    }
+    if (fq.cashConversion.incomeActualM != null) {
+      add('ch2.income_actual_m', fq.cashConversion.incomeMetricLabel, fq.cashConversion.incomeActualM, formatMetricValue(fq.cashConversion.incomeActualM, 'money_m', ex.currency))
+    }
+    if (fq.cashConversion.capexToFcfPct != null) {
+      add('ch2.capex_to_fcf_pct', 'CapEx % of FCF', fq.cashConversion.capexToFcfPct, `${fq.cashConversion.capexToFcfPct.toFixed(1)}%`)
+    }
+    if (fq.capitalAllocation.buybacksM != null) {
+      add('ch2.buybacks_m', 'Quarterly Buybacks', fq.capitalAllocation.buybacksM, formatMetricValue(fq.capitalAllocation.buybacksM, 'money_m', ex.currency))
+    }
+    if (fq.capitalAllocation.sbcM != null) {
+      add('ch2.sbc_m', 'Quarterly SBC', fq.capitalAllocation.sbcM, formatMetricValue(fq.capitalAllocation.sbcM, 'money_m', ex.currency))
+    }
+    if (fq.capitalAllocation.sbcToBuybacksPct != null) {
+      add('ch2.sbc_to_buybacks_pct', 'SBC as % of Buybacks', fq.capitalAllocation.sbcToBuybacksPct, `${fq.capitalAllocation.sbcToBuybacksPct.toFixed(1)}%`)
+    }
+    if (fq.capitalAllocation.dilutedSharesActualM != null) {
+      add('ch2.diluted_shares_m', 'Diluted Shares (M)', fq.capitalAllocation.dilutedSharesActualM, `${round1(fq.capitalAllocation.dilutedSharesActualM)}M`)
+    }
+    if (fq.capitalAllocation.dilutedShareCountYoYPct != null) {
+      add('ch2.diluted_shares_yoy', 'Diluted Share Count YoY %', fq.capitalAllocation.dilutedShareCountYoYPct, `${fq.capitalAllocation.dilutedShareCountYoYPct > 0 ? '+' : ''}${fq.capitalAllocation.dilutedShareCountYoYPct.toFixed(1)}%`)
+    }
+  }
 
   return facts
 }
@@ -391,8 +649,9 @@ export function recalculateAndGroundExtraction(
   raw: Omit<EarningsExtraction, 'facts'> & { facts?: Record<string, EarningsFact> },
   corpusText?: string | null,
 ): EarningsExtraction {
-  const ccy = (raw.currency || 'USD').trim().toUpperCase()
+  const ccy = normalizeCurrencyCode(raw.currency, 'USD')
   const cleanCompany = bereinigeFirmenname(raw.companyName || raw.ticker)
+  const normWarnings: string[] = []
 
   const ground = (quote: string, sourceDoc: SourceDocumentKind, existing?: GroundingStatus): GroundingStatus => {
     if (corpusText != null) return verifyEvidenceQuote(quote, sourceDoc, corpusText)
@@ -401,10 +660,54 @@ export function recalculateAndGroundExtraction(
   }
 
   const headlineMetrics: EarningsMetricRow[] = raw.headlineMetrics.map((m) => {
-    const bm = computeBeatMiss(m.actualValue, m.consensusValue, m.unit, ccy)
-    const yoy = computeYoY(m.actualValue, m.priorYearValue, m.unit)
+    const norm = normalizeMoneyPairToMillions({
+      label: m.label,
+      actualValue: m.actualValue,
+      consensusValue: m.consensusValue,
+      priorYearValue: m.priorYearValue,
+      actualUnit: m.actualUnit ?? m.unit,
+      consensusUnit: m.consensusUnit ?? m.unit,
+      priorYearUnit: m.priorYearUnit ?? m.actualUnit ?? m.unit,
+      actualCurrency: m.actualCurrency,
+      consensusCurrency: m.consensusCurrency,
+      fallbackCurrency: ccy,
+    })
+    if (norm.warning) normWarnings.push(norm.warning)
+
+    if (norm.currencyMismatch) {
+      const actCcy = normalizeCurrencyCode(m.actualCurrency, ccy)
+      const conCcy = normalizeCurrencyCode(m.consensusCurrency, ccy)
+      return {
+        ...m,
+        currencyMismatch: true,
+        normalizationWarning: norm.warning,
+        surprisePct: null,
+        surpriseAbs: null,
+        surpriseBps: null,
+        yoyPct: null,
+        status: 'IN-LINE',
+        deltaDisplay: 'FX MISMATCH',
+        yoyDisplay: null,
+        actualDisplay: formatMetricValue(m.actualValue, m.actualUnit ?? m.unit, actCcy),
+        consensusDisplay: formatMetricValue(m.consensusValue, m.consensusUnit ?? m.unit, conCcy),
+        groundingStatus: ground(m.evidenceQuote, m.sourceDoc, m.groundingStatus),
+      }
+    }
+
+    const bm = computeBeatMiss(norm.actualValue, norm.consensusValue, norm.unit, norm.currency)
+    const yoy = computeYoY(norm.actualValue, norm.priorYearValue, norm.unit)
     return {
       ...m,
+      unit: norm.unit,
+      normalizedUnit: norm.unit,
+      consensusUnit: norm.unit,
+      actualUnit: norm.unit,
+      priorYearUnit: norm.unit,
+      actualValue: norm.actualValue,
+      consensusValue: norm.consensusValue,
+      priorYearValue: norm.priorYearValue,
+      currencyMismatch: false,
+      normalizationWarning: norm.warning,
       surprisePct: bm.surprisePct,
       surpriseAbs: bm.surpriseAbs,
       surpriseBps: bm.surpriseBps,
@@ -412,19 +715,56 @@ export function recalculateAndGroundExtraction(
       deltaDisplay: bm.displayDelta,
       yoyPct: yoy.yoyPct,
       yoyDisplay: yoy.displayYoY,
-      actualDisplay: formatMetricValue(m.actualValue, m.unit, ccy),
-      consensusDisplay: formatMetricValue(m.consensusValue, m.unit, ccy),
+      actualDisplay: formatMetricValue(norm.actualValue, norm.unit, norm.currency),
+      consensusDisplay: formatMetricValue(norm.consensusValue, norm.unit, norm.currency),
       groundingStatus: ground(m.evidenceQuote, m.sourceDoc, m.groundingStatus),
     }
   })
 
   const focusKpis: EarningsFocusKpi[] = raw.focusKpis.map((k) => {
-    const yoy = computeYoY(k.actualValue, k.priorYearValue, k.unit)
-    const hasConsensus = k.consensusValue != null && Number.isFinite(k.consensusValue)
-    const bm = hasConsensus ? computeBeatMiss(k.actualValue, k.consensusValue, k.unit, ccy) : null
+    const norm = normalizeMoneyPairToMillions({
+      label: k.name,
+      actualValue: k.actualValue,
+      consensusValue: k.consensusValue,
+      priorYearValue: k.priorYearValue,
+      actualUnit: k.actualUnit ?? k.unit,
+      consensusUnit: k.consensusUnit ?? k.unit,
+      priorYearUnit: k.priorYearUnit ?? k.actualUnit ?? k.unit,
+      actualCurrency: k.actualCurrency,
+      consensusCurrency: k.consensusCurrency,
+      fallbackCurrency: ccy,
+    })
+    if (norm.warning) normWarnings.push(norm.warning)
+
+    if (norm.currencyMismatch) {
+      return {
+        ...k,
+        currencyMismatch: true,
+        normalizationWarning: norm.warning,
+        actualDisplay: formatMetricValue(k.actualValue, k.actualUnit ?? k.unit, normalizeCurrencyCode(k.actualCurrency, ccy)),
+        yoyPct: null,
+        yoyDisplay: null,
+        surprisePct: null,
+        status: null,
+        groundingStatus: ground(k.evidenceQuote, k.sourceDoc, k.groundingStatus),
+      }
+    }
+
+    const yoy = computeYoY(norm.actualValue, norm.priorYearValue, norm.unit)
+    const hasConsensus = norm.consensusValue != null && Number.isFinite(norm.consensusValue)
+    const bm = hasConsensus ? computeBeatMiss(norm.actualValue, norm.consensusValue, norm.unit, norm.currency) : null
     return {
       ...k,
-      actualDisplay: formatMetricValue(k.actualValue, k.unit, ccy),
+      unit: norm.unit,
+      consensusUnit: norm.unit,
+      actualUnit: norm.unit,
+      priorYearUnit: norm.unit,
+      actualValue: norm.actualValue,
+      consensusValue: norm.consensusValue,
+      priorYearValue: norm.priorYearValue,
+      currencyMismatch: false,
+      normalizationWarning: norm.warning,
+      actualDisplay: formatMetricValue(norm.actualValue, norm.unit, norm.currency),
       yoyPct: yoy.yoyPct,
       yoyDisplay: yoy.displayYoY,
       surprisePct: bm?.surprisePct ?? null,
@@ -460,22 +800,177 @@ export function recalculateAndGroundExtraction(
   }))
 
   const gRaw = raw.guidance
-  const gCalc = computeGuidanceDelta(gRaw.guidanceLow, gRaw.guidanceHigh, gRaw.consensusValue, gRaw.direction)
+  const gNormLow = normalizeMoneyPairToMillions({
+    label: `${gRaw.periodLabel} ${gRaw.metricLabel}`,
+    actualValue: gRaw.guidanceLow,
+    consensusValue: gRaw.consensusValue,
+    actualUnit: gRaw.unit,
+    consensusUnit: gRaw.consensusUnit ?? gRaw.unit,
+    actualCurrency: gRaw.guidanceCurrency,
+    consensusCurrency: gRaw.consensusCurrency,
+    fallbackCurrency: ccy,
+  })
+  const gNormHigh = normalizeMoneyPairToMillions({
+    label: `${gRaw.periodLabel} ${gRaw.metricLabel}`,
+    actualValue: gRaw.guidanceHigh,
+    consensusValue: gRaw.consensusValue,
+    actualUnit: gRaw.unit,
+    consensusUnit: gRaw.consensusUnit ?? gRaw.unit,
+    actualCurrency: gRaw.guidanceCurrency,
+    consensusCurrency: gRaw.consensusCurrency,
+    fallbackCurrency: ccy,
+  })
+  const gMismatch = gNormLow.currencyMismatch || gNormHigh.currencyMismatch
+  const gNormWarn = gNormLow.warning ?? gNormHigh.warning
+  if (gNormWarn) normWarnings.push(gNormWarn)
+
+  const gUnit = gMismatch ? gRaw.unit : gNormLow.unit
+  const gLow = gMismatch ? (gRaw.guidanceLow ?? null) : gNormLow.actualValue
+  const gHigh = gMismatch ? (gRaw.guidanceHigh ?? null) : gNormHigh.actualValue
+  const gCon = gMismatch ? (gRaw.consensusValue ?? null) : (gNormLow.consensusValue ?? gNormHigh.consensusValue)
+
+  const gCalc = gMismatch
+    ? { midpoint: null, deltaPct: null, deltaDisplay: 'FX MISMATCH', direction: gRaw.direction }
+    : computeGuidanceDelta(gLow, gHigh, gCon, gRaw.direction)
   const guidanceDisplay =
-    gRaw.guidanceLow != null && gRaw.guidanceHigh != null && gRaw.guidanceLow !== gRaw.guidanceHigh
-      ? `${formatMetricValue(gRaw.guidanceLow, gRaw.unit, ccy)} – ${formatMetricValue(gRaw.guidanceHigh, gRaw.unit, ccy)}`
-      : formatMetricValue(gCalc.midpoint, gRaw.unit, ccy)
+    gLow != null && gHigh != null && gLow !== gHigh
+      ? `${formatMetricValue(gLow, gUnit, gNormLow.currency)} – ${formatMetricValue(gHigh, gUnit, gNormLow.currency)}`
+      : formatMetricValue(gCalc.midpoint, gUnit, gNormLow.currency)
+
+  const hasFy = gRaw.fullYearLow != null || gRaw.fullYearHigh != null || gRaw.fullYearConsensus != null
+  const fyNormLow = hasFy
+    ? normalizeMoneyPairToMillions({
+        label: `${gRaw.fullYearPeriodLabel ?? 'Full Year'} ${gRaw.metricLabel}`,
+        actualValue: gRaw.fullYearLow,
+        consensusValue: gRaw.fullYearConsensus,
+        actualUnit: gRaw.unit,
+        consensusUnit: gRaw.consensusUnit ?? gRaw.unit,
+        actualCurrency: gRaw.guidanceCurrency,
+        consensusCurrency: gRaw.consensusCurrency,
+        fallbackCurrency: ccy,
+      })
+    : null
+  const fyNormHigh = hasFy
+    ? normalizeMoneyPairToMillions({
+        label: `${gRaw.fullYearPeriodLabel ?? 'Full Year'} ${gRaw.metricLabel}`,
+        actualValue: gRaw.fullYearHigh,
+        consensusValue: gRaw.fullYearConsensus,
+        actualUnit: gRaw.unit,
+        consensusUnit: gRaw.consensusUnit ?? gRaw.unit,
+        actualCurrency: gRaw.guidanceCurrency,
+        consensusCurrency: gRaw.consensusCurrency,
+        fallbackCurrency: ccy,
+      })
+    : null
+  const fyLow = fyNormLow ? fyNormLow.actualValue : null
+  const fyHigh = fyNormHigh ? fyNormHigh.actualValue : null
+  const fyCon = fyNormLow ? (fyNormLow.consensusValue ?? fyNormHigh?.consensusValue ?? null) : null
+  const fyCalc = hasFy && !gMismatch
+    ? computeGuidanceDelta(fyLow, fyHigh, fyCon, gRaw.fullYearDirection ?? undefined)
+    : null
+  const fullYearDisplay = hasFy
+    ? fyLow != null && fyHigh != null && fyLow !== fyHigh
+      ? `${formatMetricValue(fyLow, gUnit, gNormLow.currency)} – ${formatMetricValue(fyHigh, gUnit, gNormLow.currency)}`
+      : formatMetricValue(fyCalc?.midpoint ?? null, gUnit, gNormLow.currency)
+    : null
+
+  const guidanceVerdict = classifyGuidanceVerdict({
+    headlineMetrics,
+    nextQuarterDirection: gCalc.direction,
+    nextQuarterDeltaPct: gCalc.deltaPct,
+    fullYearDirection: fyCalc?.direction ?? gRaw.fullYearDirection ?? null,
+    fullYearDeltaPct: fyCalc?.deltaPct ?? null,
+  })
 
   const guidance: EarningsGuidanceData = {
     ...gRaw,
+    unit: gUnit,
+    consensusUnit: gUnit,
+    guidanceLow: gLow,
+    guidanceHigh: gHigh,
+    consensusValue: gCon,
+    currencyMismatch: gMismatch,
+    normalizationWarning: gNormWarn,
     guidanceMid: gCalc.midpoint,
     deltaPct: gCalc.deltaPct,
     deltaDisplay: gCalc.deltaDisplay,
     direction: gCalc.direction,
+    guidanceVerdict,
     guidanceDisplay,
-    consensusDisplay: formatMetricValue(gRaw.consensusValue, gRaw.unit, ccy),
+    consensusDisplay: formatMetricValue(
+      gCon,
+      gMismatch ? (gRaw.consensusUnit ?? gRaw.unit) : gUnit,
+      gMismatch ? normalizeCurrencyCode(gRaw.consensusCurrency, ccy) : gNormLow.currency,
+    ),
+    fullYearLow: fyLow,
+    fullYearHigh: fyHigh,
+    fullYearConsensus: fyCon,
+    fullYearMid: fyCalc?.midpoint ?? null,
+    fullYearDeltaPct: fyCalc?.deltaPct ?? null,
+    fullYearDeltaDisplay: fyCalc?.deltaDisplay ?? null,
+    fullYearDirection: fyCalc?.direction ?? gRaw.fullYearDirection ?? null,
+    fullYearDisplay,
+    fullYearConsensusDisplay: fyCon != null ? formatMetricValue(fyCon, gUnit, gNormLow.currency) : null,
     groundingStatus: ground(gRaw.evidenceQuote, gRaw.sourceDoc, gRaw.groundingStatus),
   }
+
+  let forensicQuality: EarningsForensicQuality | undefined = raw.forensicQuality
+  if (forensicQuality) {
+    const cc = forensicQuality.cashConversion
+    const fcfM = cc.fcfActualM ?? marginCashflow.fcfActualM ?? null
+    const capexM = cc.capexActualM ?? marginCashflow.capexActualM ?? null
+    const incM = cc.incomeActualM ?? null
+    const fcfConversionPct =
+      fcfM != null && incM != null && Number.isFinite(fcfM) && Number.isFinite(incM) && incM !== 0
+        ? round1((fcfM / Math.abs(incM)) * 100)
+        : null
+    const capexToFcfPct =
+      capexM != null && fcfM != null && Number.isFinite(capexM) && Number.isFinite(fcfM) && fcfM > 0
+        ? round1((Math.abs(capexM) / fcfM) * 100)
+        : null
+
+    const ca = forensicQuality.capitalAllocation
+    const shareYoY = computeYoY(ca.dilutedSharesActualM, ca.dilutedSharesPriorM, 'other')
+    const sbcToBuybacksPct =
+      ca.sbcM != null && ca.buybacksM != null && Number.isFinite(ca.sbcM) && Number.isFinite(ca.buybacksM) && ca.buybacksM > 0
+        ? round1((ca.sbcM / ca.buybacksM) * 100)
+        : null
+
+    forensicQuality = {
+      earningsQuality: {
+        ...forensicQuality.earningsQuality,
+        groundingStatus: ground(
+          forensicQuality.earningsQuality.evidenceQuote,
+          forensicQuality.earningsQuality.sourceDoc,
+          forensicQuality.earningsQuality.groundingStatus,
+        ),
+      },
+      cashConversion: {
+        ...cc,
+        fcfActualM: fcfM,
+        capexActualM: capexM,
+        fcfConversionPct,
+        capexToFcfPct,
+        groundingStatus: ground(cc.evidenceQuote, cc.sourceDoc, cc.groundingStatus),
+      },
+      pullForward: {
+        ...forensicQuality.pullForward,
+        groundingStatus: ground(
+          forensicQuality.pullForward.evidenceQuote,
+          forensicQuality.pullForward.sourceDoc,
+          forensicQuality.pullForward.groundingStatus,
+        ),
+      },
+      capitalAllocation: {
+        ...ca,
+        dilutedShareCountYoYPct: shareYoY.yoyPct,
+        sbcToBuybacksPct,
+        groundingStatus: ground(ca.evidenceQuote, ca.sourceDoc, ca.groundingStatus),
+      },
+    }
+  }
+
+  const mergedWarnings = [...new Set([...(raw.warnings ?? []).filter((w) => !w.includes('Währungskonflikt') && !w.includes('normalisiert')), ...normWarnings])]
 
   const base: Omit<EarningsExtraction, 'facts'> = {
     ...raw,
@@ -488,6 +983,8 @@ export function recalculateAndGroundExtraction(
     marginCashflow,
     callInsights,
     guidance,
+    warnings: mergedWarnings,
+    ...(forensicQuality ? { forensicQuality } : {}),
   }
 
   return {

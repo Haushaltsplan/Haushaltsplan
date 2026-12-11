@@ -9,9 +9,9 @@ export const EARNINGS_HEIGHT = 1080
 export const EARNINGS_CHAPTER_GAP_MS = 400
 
 export const EARNINGS_WORT_BUDGET = {
-  gesamtMin: 900,
+  gesamtMin: 950,
   gesamtMax: 1150,
-  zielMinutenMin: 6,
+  zielMinutenMin: 6.5,
   zielMinutenMax: 8,
 } as const
 
@@ -34,10 +34,10 @@ export type EarningsKapitelSpec = {
 }
 
 export const EARNINGS_KAPITEL_SPECS: readonly EarningsKapitelSpec[] = [
-  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat or Miss?', zielZeit: '00:00 – 01:30', zielWoerterMin: 190, zielWoerterMax: 245 },
-  { id: 'ch02_kpis_margins', nummer: 2, titel: 'Behind the Numbers & Key KPIs', zielZeit: '01:30 – 03:45', zielWoerterMin: 285, zielWoerterMax: 355 },
-  { id: 'ch03_call_decoder', nummer: 3, titel: 'Earnings Call Decoder', zielZeit: '03:45 – 06:00', zielWoerterMin: 250, zielWoerterMax: 315 },
-  { id: 'ch04_guidance_thesis', nummer: 4, titel: 'Guidance & Thesis Check', zielZeit: '06:00 – 07:30', zielWoerterMin: 175, zielWoerterMax: 235 },
+  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat or Miss?', zielZeit: '00:00 – 01:30', zielWoerterMin: 200, zielWoerterMax: 245 },
+  { id: 'ch02_kpis_margins', nummer: 2, titel: 'Behind the Numbers & Key KPIs', zielZeit: '01:30 – 03:45', zielWoerterMin: 300, zielWoerterMax: 360 },
+  { id: 'ch03_call_decoder', nummer: 3, titel: 'Earnings Call Decoder', zielZeit: '03:45 – 06:00', zielWoerterMin: 260, zielWoerterMax: 310 },
+  { id: 'ch04_guidance_thesis', nummer: 4, titel: 'Guidance & Thesis Check', zielZeit: '06:00 – 07:30', zielWoerterMin: 190, zielWoerterMax: 235 },
 ] as const
 
 export type EarningsVisualType =
@@ -81,6 +81,14 @@ export type EarningsMetricRow = {
   id: string
   label: string
   unit: MetricUnit
+  consensusUnit?: MetricUnit
+  actualUnit?: MetricUnit
+  priorYearUnit?: MetricUnit
+  consensusCurrency?: string | null
+  actualCurrency?: string | null
+  normalizedUnit?: MetricUnit
+  currencyMismatch?: boolean
+  normalizationWarning?: string | null
   accountingBasis: AccountingBasis
   consensusValue: number | null
   actualValue: number | null
@@ -108,6 +116,13 @@ export type EarningsFocusKpi = {
   priorYearValue: number | null
   consensusValue: number | null
   unit: MetricUnit
+  consensusUnit?: MetricUnit
+  actualUnit?: MetricUnit
+  priorYearUnit?: MetricUnit
+  consensusCurrency?: string | null
+  actualCurrency?: string | null
+  currencyMismatch?: boolean
+  normalizationWarning?: string | null
   actualDisplay: string
   yoyPct: number | null
   yoyDisplay: string | null
@@ -164,11 +179,62 @@ export type EarningsCallInsight = {
 }
 
 export type GuidanceDirection = 'RAISED' | 'REAFFIRMED' | 'LOWERED' | 'INITIATED' | 'MIXED'
+export type GuidanceVerdict = 'BEAT & RAISE' | 'BEAT & MAINTAIN' | 'BEAT & LOWER' | 'MISS'
+export type EarningsQualityStatus = 'CLEAN' | 'DISTORTED' | 'MIXED'
+
+export type EarningsForensicQuality = {
+  earningsQuality: {
+    status: EarningsQualityStatus
+    flagLabel: string | null
+    summary: string
+    constantCurrencyNote: string | null
+    gaapVsNonGaapNote: string | null
+    sourceDoc: SourceDocumentKind
+    evidenceQuote: string
+    groundingStatus: GroundingStatus
+  }
+  cashConversion: {
+    incomeMetricLabel: 'Net Income' | 'Operating Income'
+    incomeActualM: number | null
+    fcfActualM: number | null
+    capexActualM: number | null
+    fcfConversionPct: number | null
+    capexToFcfPct: number | null
+    workingCapitalNote: string | null
+    sourceDoc: SourceDocumentKind
+    evidenceQuote: string
+    groundingStatus: GroundingStatus
+  }
+  pullForward: {
+    detected: boolean
+    summary: string
+    sourceDoc: SourceDocumentKind
+    evidenceQuote: string
+    groundingStatus: GroundingStatus
+  }
+  capitalAllocation: {
+    buybacksM: number | null
+    sbcM: number | null
+    dilutedSharesActualM: number | null
+    dilutedSharesPriorM: number | null
+    dilutedShareCountYoYPct: number | null
+    sbcToBuybacksPct: number | null
+    summary: string
+    sourceDoc: SourceDocumentKind
+    evidenceQuote: string
+    groundingStatus: GroundingStatus
+  }
+}
 
 export type EarningsGuidanceData = {
   periodLabel: string
   metricLabel: string
   unit: MetricUnit
+  consensusUnit?: MetricUnit
+  guidanceCurrency?: string | null
+  consensusCurrency?: string | null
+  currencyMismatch?: boolean
+  normalizationWarning?: string | null
   guidanceLow: number | null
   guidanceHigh: number | null
   guidanceMid: number | null
@@ -177,12 +243,26 @@ export type EarningsGuidanceData = {
   deltaPct: number | null
   deltaDisplay: string | null
   direction: GuidanceDirection
+  /** 3-Ebenen-Klassifizierung: BEAT & RAISE / BEAT & MAINTAIN / BEAT & LOWER / MISS */
+  guidanceVerdict?: GuidanceVerdict
   guidanceDisplay: string
   consensusDisplay: string
   summaryNote: string
   evidenceQuote: string
   sourceDoc: SourceDocumentKind
   groundingStatus: GroundingStatus
+  /** Optionaler Gesamtjahres-Ausblick vs. Konsens */
+  fullYearPeriodLabel?: string | null
+  fullYearLow?: number | null
+  fullYearHigh?: number | null
+  fullYearMid?: number | null
+  fullYearConsensus?: number | null
+  fullYearDeltaPct?: number | null
+  fullYearDeltaDisplay?: string | null
+  fullYearDirection?: GuidanceDirection | null
+  fullYearDisplay?: string | null
+  fullYearConsensusDisplay?: string | null
+  fullYearEvidenceQuote?: string | null
   forwardMultipleLabel: string | null
   forwardMultipleValue: number | null
   forwardMultipleNote: string | null
@@ -205,6 +285,7 @@ export type EarningsExtraction = {
   marginCashflow: EarningsMarginCashflow
   callInsights: EarningsCallInsight[]
   guidance: EarningsGuidanceData
+  forensicQuality?: EarningsForensicQuality
   extractedAt: string
   warnings: string[]
   facts: Record<string, EarningsFact>
@@ -249,7 +330,9 @@ export type EarningsVideoPlan = {
   youtubeChapters: { timestamp: string; title: string }[]
   youtubeMeta: {
     title: string
+    titleOptions?: string[]
     description: string
+    pinnedComment?: string
     tags: string[]
     privacy: 'private' | 'unlisted' | 'public'
   }

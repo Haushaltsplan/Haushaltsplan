@@ -236,24 +236,73 @@ const DEMO_EXTRACTION = recalculateAndGroundExtraction({
     forwardMultipleLabel: 'Forward P/E',
     forwardMultipleValue: 29.4,
     forwardMultipleNote: 'Near 10-year historical average despite monopoly positioning.',
+    fullYearPeriodLabel: 'FY 2026',
+    fullYearLow: 34.0,
+    fullYearHigh: 37.0,
+    fullYearConsensus: 34.8,
+    fullYearDirection: 'RAISED',
+    fullYearEvidenceQuote: 'We expect full-year 2026 total net sales between €34 billion and €37 billion',
     thesisIntactIf: ['Quarterly net bookings stay above €4.5B', 'Gross margin holds above 51% through High-NA ramp'],
     warningSignIf: ['Net bookings fall below €3.5B for two quarters', 'Gross margin slips below 50% on customer delays'],
+  },
+  forensicQuality: {
+    earningsQuality: {
+      status: 'MIXED',
+      flagLabel: 'WORKING CAPITAL & FX WATCH',
+      summary: 'Operating beat is clean, though customer prepayments lifted FCF and FX added a minor tailwind.',
+      constantCurrencyNote: 'Constant Currency +26.4% vs Reported +27.9%',
+      gaapVsNonGaapNote: 'Clean GAAP print with no restructuring add-backs.',
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Free cash flow reached €5.04 billion supported by customer down payments',
+      groundingStatus: 'verified',
+    },
+    cashConversion: {
+      incomeMetricLabel: 'Net Income',
+      incomeActualM: 2690,
+      fcfActualM: 5040,
+      capexActualM: 540,
+      fcfConversionPct: null,
+      capexToFcfPct: null,
+      workingCapitalNote: 'Customer down payments boosted Q4 operating cash inflow.',
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Net income of €2.69B or 29.1% of sales',
+      groundingStatus: 'verified',
+    },
+    pullForward: {
+      detected: false,
+      summary: 'No tariff pull-forward flagged; EUV orders reflect multi-year AI node ramps.',
+      sourceDoc: 'transcript',
+      evidenceQuote: 'AI continues to be the primary growth driver across our customer base, creating a shift in market dynamics.',
+      groundingStatus: 'verified',
+    },
+    capitalAllocation: {
+      buybacksM: 750,
+      sbcM: 120,
+      dilutedSharesActualM: 393.0,
+      dilutedSharesPriorM: 398.2,
+      dilutedShareCountYoYPct: null,
+      sbcToBuybacksPct: null,
+      summary: 'Buybacks outpaced SBC 6-to-1, shrinking diluted share count 1.3% year over year.',
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Repurchased €750 million of shares while diluted shares declined to 393.0 million',
+      groundingStatus: 'verified',
+    },
   },
   extractedAt: '2026-01-29T08:00:00.000Z',
   warnings: [],
 })
 
 const CH1_TEXT =
-  "ASML shares surged 6.4 percent in pre-market trading, and one number explains nearly the entire move. Total net sales reached €9.26 billion, beating the €9.02 billion consensus by 2.7 percent and climbing 27.9 percent year over year. For shareholders, that top-line acceleration confirms that wafer fab equipment spending is recovering faster than cautious sell-side models assumed heading into the print. Across the semiconductor supply chain, investors had worried that sluggish smartphone and PC demand might delay factory expansions, yet leading-edge AI demand pushed shipments cleanly above expectations. Diluted earnings per share landed at €6.85 versus €6.68 expected, a clean €0.17 beat that represents 31.5 percent growth over last year and reflects strong operating leverage across the factory footprint. Free cash flow was the quiet standout at €5.04 billion against €4.10 billion expected, up 61.5 percent from last year and beating estimates by 22.9 percent. In plain terms, ASML is not just booking accounting profit—it is collecting hard cash upfront from leading-edge chipmakers racing to lock in AI lithography capacity. When a company beats on revenue, earnings per share, and cash flow simultaneously, short-term skepticism tends to evaporate quickly across institutional desks. Still, headline revenue and earnings only tell you what shipped last quarter, not what happens inside the order book over the next twelve months."
+  "ASML shares surged 6.4 percent in pre-market trading, and one number explains nearly the entire move. Total net sales reached €9.26 billion, beating the €9.02 billion consensus by 2.7 percent and climbing 27.9 percent year over year, or 26.4 percent in constant currency. For shareholders, that top-line acceleration confirms that wafer fab equipment spending is recovering faster than cautious sell-side models assumed heading into the print. Across the semiconductor supply chain, investors had worried that sluggish smartphone and PC demand might delay factory expansions, yet leading-edge AI demand pushed shipments cleanly above expectations. Diluted earnings per share landed at €6.85 versus €6.68 expected, a clean €0.17 beat that represents 31.5 percent growth over last year and reflects strong operating leverage across the factory footprint without relying on restructuring add-backs. Free cash flow was the quiet standout at €5.04 billion against €4.10 billion expected, up 61.5 percent from last year and beating estimates by 22.9 percent. In plain terms, ASML is not just booking accounting profit—it is collecting hard cash upfront from leading-edge chipmakers racing to lock in AI lithography capacity, even though customer prepayments also create an elevated cash baseline. When a company beats on revenue, earnings per share, and cash flow simultaneously, short-term skepticism tends to evaporate quickly across institutional desks. Still, headline revenue and earnings only tell you what shipped last quarter, not what happens inside the order book over the next twelve months."
 
 const CH2_TEXT =
-  "That is why Wall Street immediately looked beneath the headline beat at ASML's three operational drivers. Quarterly net bookings jumped to €7.09 billion, smashing the €3.99 billion consensus by 77.7 percent and rising 27.5 percent year over year—and €3.0 billion of that came directly from high-margin EUV systems. For investors, bookings are the true lifeblood of the equity story because they lock in cleanroom utilization twelve to eighteen months ahead and de-risk revenue visibility well into next year. Installed Base Management added €2.15 billion, surging 39.6 percent year over year as foundries paid up for EUV field upgrades and productivity packages, giving ASML a recurring software-like margin buffer whenever new tool deliveries fluctuate from quarter to quarter. Meanwhile, EUV systems reached 48 percent of net system sales, up seven percentage points from 41 percent a year ago, helped by initial High-NA revenue recognition on the EXE:5000 platform. Because each next-generation tool carries substantially higher average selling prices, this structural mix shift supports long-term earnings power. Turning to profitability, gross margin ticked up 30 basis points to 51.7 percent versus 51.4 percent last year, while operating margin expanded 310 basis points to 36.2 percent as research and overhead costs scaled cleanly against higher shipments. Net margin reached 29.1 percent, up 80 basis points from 28.3 percent, and capital expenditures stayed disciplined at €540 million compared to €490 million a year earlier. Notice one important accounting nuance in the cash flow statement: customer down payments gave free cash flow a working-capital boost that will naturally normalize across upcoming quarters. Those numbers look rock-solid on paper, yet analysts on the earnings call zeroed in on three strategic questions that will determine how durable this momentum really is."
+  "That is why Wall Street immediately looked beneath the headline beat at ASML's three operational drivers. Quarterly net bookings jumped to €7.09 billion, smashing the €3.99 billion consensus by 77.7 percent and rising 27.5 percent year over year—and €3.0 billion of that came directly from high-margin EUV systems. For investors, bookings are the true lifeblood of the equity story because they lock in cleanroom utilization twelve to eighteen months ahead and de-risk revenue visibility well into next year. Installed Base Management added €2.15 billion, surging 39.6 percent year over year as foundries paid up for EUV field upgrades and productivity packages, giving ASML a recurring software-like margin buffer whenever new tool deliveries fluctuate from quarter to quarter. Meanwhile, EUV systems reached 48 percent of net system sales, up seven percentage points from 41 percent a year ago, helped by initial High-NA revenue recognition on the EXE:5000 platform. Because each next-generation tool carries substantially higher average selling prices, this structural mix shift supports long-term earnings power. Turning to profitability, gross margin ticked up 30 basis points to 51.7 percent versus 51.4 percent last year, while operating margin expanded 310 basis points to 36.2 percent as research and overhead costs scaled cleanly against higher shipments. Net margin reached 29.1 percent, up 80 basis points from 28.3 percent, and capital expenditures stayed disciplined at €540 million compared to €490 million a year earlier. Free cash flow reached 187.4 percent of net income, aided by customer down payments, while €750 million in share buybacks easily absorbed €120 million in stock-based compensation and reduced diluted shares 1.3 percent year over year. Those numbers look rock-solid on paper, yet analysts on the earnings call zeroed in on three strategic questions that will determine how durable this momentum really is."
 
 const CH3_TEXT =
   "First, on AI demand, the CEO noted that AI continues to be the primary growth driver across the customer base, creating a structural shift in market dynamics as leading-edge logic and high-bandwidth memory fabs pull forward lithography orders. For shareholders, that confirms ASML's monopoly EUV machines remain the indispensable bottleneck for next-generation compute rather than a discretionary capital item that foundries can easily defer during macro slowdowns. Second, addressing export and geopolitical concerns, the CFO guided China's share of total net sales to normalize around 20 percent of system revenue in 2026 as earlier backlog deliveries finish. The takeaway here is critical for long-term holders: non-China foundry and memory demand is now strong enough to absorb that geographic normalization without breaking overall top-line growth or leaving factory bays underutilized. Third, in the analyst Q and A, management candidly addressed High-NA EUV economics, acknowledging that early High-NA gross margin will initially be dilutive as ASML scales manufacturing volume through 2026 and 2027. That honest admission matters for your financial model because it sets a realistic near-term ceiling on gross margin expansion, even as long-term pricing power per wafer layer remains completely untouched. Together, these three call signals clarify why the market rewarded the bookings surprise while keeping a disciplined eye on margin mix. So how did management translate those qualitative signals into hard financial guidance for next quarter?"
 
 const CH4_TEXT =
-  "Management guided Q1 2026 revenue to a range of €7.5 billion to €8.0 billion, putting the €7.75 billion midpoint 4.0 percent above the €7.45 billion consensus estimate. Management also framed gross margin steadily, signaling healthy underlying mix even as early High-NA shipments enter the income statement and start ramping toward full commercial production across leading foundries. At roughly 29.4 times forward earnings, ASML trades near its own ten-year historical average—a reasonable multiple for an entrenched monopoly with clear secular tailwinds, leaving room for multi-year compounding as long as order momentum holds and execution stays tight. Going forward, keep two crisp thesis guardrails in focus every quarter. The investment thesis stays intact if quarterly net bookings hold above €4.5 billion and gross margin remains above 51 percent throughout the High-NA ramp. By contrast, a clear warning sign flashes if net bookings drop below €3.5 billion for two consecutive quarters or gross margin slips below 50 percent due to customer fab delays or weaker memory spending. Disclosure: this breakdown is for educational purposes only and is not financial advice."
+  "That sets up a clear beat-and-raise verdict on guidance. Management guided Q1 2026 revenue to a range of €7.5 billion to €8.0 billion, putting the €7.75 billion midpoint 4.0 percent above the €7.45 billion consensus estimate. For full-year 2026, management guided net sales to €34 billion to €37 billion, placing the €35.5 billion midpoint 2.0 percent above the €34.8 billion consensus. Management also framed gross margin steadily, signaling healthy underlying mix even as early High-NA shipments enter the income statement and start ramping toward full commercial production across leading foundries. At roughly 29.4 times forward earnings, ASML trades near its own ten-year historical average—a reasonable multiple for an entrenched monopoly with clear secular tailwinds, leaving room for multi-year compounding as long as order momentum holds and execution stays tight. Going forward, keep two crisp thesis guardrails in focus every quarter. The investment thesis stays intact if quarterly net bookings hold above €4.5 billion and gross margin remains above 51 percent throughout the High-NA ramp. By contrast, a clear warning sign flashes if net bookings drop below €3.5 billion for two consecutive quarters or gross margin slips below 50 percent due to customer fab delays or weaker memory spending. Disclosure: this breakdown is for educational purposes only and is not financial advice."
 
 export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
   schemaVersion: 1,
@@ -312,8 +361,8 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
         { id: 'c2_b2', anchorPhrase: 'Installed Base Management added', visualType: 'key_kpi_spotlight', focusTarget: 'installed_base', highlightBadge: '+39.6% YOY', dimOthers: true },
         { id: 'c2_b3', anchorPhrase: 'Meanwhile, EUV systems reached', visualType: 'key_kpi_spotlight', focusTarget: 'euv_share', highlightBadge: '48% MIX', dimOthers: true },
         { id: 'c2_b4', anchorPhrase: 'Turning to profitability, gross', visualType: 'margins_cashflow_panel', focusTarget: 'margins_bps', highlightBadge: '+310 BPS OP MARGIN', dimOthers: false },
-        { id: 'c2_b5', anchorPhrase: 'Net margin hit 29.1', visualType: 'margins_cashflow_panel', focusTarget: 'capex_fcf', dimOthers: false },
-        { id: 'c2_b6', anchorPhrase: 'Notice one accounting nuance', visualType: 'margins_cashflow_panel', focusTarget: 'accounting_note', dimOthers: false },
+        { id: 'c2_b5', anchorPhrase: 'Net margin reached 29.1', visualType: 'margins_cashflow_panel', focusTarget: 'capex_fcf', dimOthers: false },
+        { id: 'c2_b6', anchorPhrase: 'Free cash flow reached', visualType: 'margins_cashflow_panel', focusTarget: 'accounting_note', dimOthers: false },
       ],
     },
     {
@@ -365,8 +414,15 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
     { timestamp: '06:00', title: EARNINGS_KAPITEL_SPECS[3]!.titel },
   ],
   youtubeMeta: {
-    title: 'ASML (ASML) Q4 2025 Earnings Analysis: Bookings Shock Ignites 6.4% Rally',
+    title: 'ASML (ASML) Q4 2025 Earnings: Bookings Shock Ignites 6.4% Rally',
+    titleOptions: [
+      'ASML (ASML) Q4 2025 Earnings: Bookings Shock Ignites 6.4% Rally',
+      'ASML Q4 2025 (+6.4%): Why Quarterly Net Bookings Moved the Stock',
+      'ASML Q4 2025 Breakdown: BEAT & RAISE & What Comes Next',
+    ],
     description: 'ASML (ASML) Q4 2025 Quarterly Earnings Breakdown.',
+    pinnedComment:
+      'Want the full 10-year competitive moat, ROIC & fair-value corridor on ASML (ASML)?\nWatch our complete 15-minute ASML Deep Dive here: [LINK_TO_15_MIN_DEEP_DIVE]\n\nWhich Q4 2025 metric stood out most to you — Quarterly Net Bookings or the updated guidance?',
     tags: ['ASML earnings', 'ASML Q4 2025', 'ASML stock analysis'],
     privacy: 'private',
   },

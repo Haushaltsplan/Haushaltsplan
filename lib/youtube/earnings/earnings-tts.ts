@@ -28,9 +28,16 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
     .replace(/[‘’]/g, "'")
     .replace(/\(([^()]{1,80})\)/g, ', $1,')
 
-  // Quartale & Perioden
+  // Quartale & Perioden (Q1 -> first quarter ... Q4 -> fourth quarter)
+  const QUARTER_ORD: Record<string, string> = {
+    '1': 'first quarter',
+    '2': 'second quarter',
+    '3': 'third quarter',
+    '4': 'fourth quarter',
+  }
   t = t
-    .replace(/\bQ([1-4])\s*['’]?(\d{2})\b/g, 'Q$1 20$2')
+    .replace(/\bQ([1-4])\s*['’](\d{2})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} 20${yr}`)
+    .replace(/\bQ([1-4])\b/gi, (_, q: string) => QUARTER_ORD[q]!)
     .replace(/\bFY\s?(\d{4})E\b/gi, 'estimated fiscal year $1')
     .replace(/\bFY\s?(\d{4})\b/gi, 'fiscal year $1')
     .replace(/\bFY\s?(\d{2})E\b/gi, 'estimated fiscal year 20$1')
@@ -60,8 +67,8 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
     .replace(/\bCapEx\b/gi, 'capital expenditures')
     .replace(/\bSBC\b/g, 'stock-based compensation')
     .replace(/\bTTM\b/g, 'trailing twelve months')
-    .replace(/\bYoY\b/gi, 'year over year')
-    .replace(/\bQoQ\b/gi, 'quarter over quarter')
+    .replace(/\bYoY\b/gi, 'year-over-year')
+    .replace(/\bQoQ\b/gi, 'quarter-over-quarter')
     .replace(/\bEPS\b/g, 'earnings per share')
     .replace(/\bQ&A\b/gi, 'Q and A')
     .replace(/\bpp\b/g, 'percentage points')
@@ -147,6 +154,9 @@ export function pruefeEarningsTtsSanity(ttsText: string): EarningsTtsIssue[] {
     { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
     { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
     { re: /\bbps\b/gi, reason: 'Unformatiertes "bps" gefunden' },
+    { re: /\bQ[1-4]\b/gi, reason: 'Unformatiertes Quartalskürzel (Q1-Q4) gefunden' },
+    { re: /\bYoY\b/gi, reason: 'Unformatiertes "YoY" gefunden' },
+    { re: /\bQoQ\b/gi, reason: 'Unformatiertes "QoQ" gefunden' },
     { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
     { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
   ]

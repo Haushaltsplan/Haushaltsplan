@@ -6,7 +6,8 @@
  */
 import 'server-only'
 
-import { aktualisiereEarningsBeschreibung, berechneEarningsYoutubeChapters } from '@/lib/youtube/earnings/earnings-math'
+import { aktualisiereEarningsBeschreibung } from '@/lib/youtube/earnings/earnings-math'
+import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import { formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
 import {
   EARNINGS_KAPITEL_SPECS,
@@ -79,13 +80,13 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Earnings-Skript fehlgeschlagen: ${letzterFehler}`)
 }
 
-const EARNINGS_SYSTEM_PROMPT = `You are a calm, razor-sharp, institutional-grade equity analyst narrating a fast, high-signal 6 to 8 minute (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words total) YouTube Quarterly Earnings Breakdown in ENGLISH ONLY.
+const EARNINGS_SYSTEM_PROMPT = `You are a calm, razor-sharp, institutional-grade equity analyst narrating a fast, high-signal 6.5 to 8 minute (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words total) YouTube Quarterly Earnings Breakdown in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / STRICT FACT GROUNDING: Every single number, %, bps, dollar figure, quote, and guidance range MUST come verbatim from the provided VERIFIED FACT SHEET & EXTRACTION JSON. Never calculate ratios or invent numbers.
 2. THE "SO WHAT?" RULE PER METRIC: Never rattle off numbers back-to-back like a spreadsheet readout. Immediately pair every key number with one crisp consequence clause explaining why it matters to shareholders or why the market moved.
-3. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1, 2, and 3 with ONE sharp, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing any new numbers.
-4. STRICT WORD BUDGET (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} WORDS TOTAL): Stay tightly inside each chapter's word target. Zero throat-clearing, zero "Welcome back", zero "Let's dive in", zero "Game changer", zero spoken "Like and subscribe".
+3. DISPLACEMENT RULE (1-FOR-1) & STRICT WORD BUDGET (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} WORDS TOTAL): When weaving in forensic quality checks (FX, GAAP/Non-GAAP, Cash Conversion, Pull-Forward, Buybacks/SBC), delete generic filler sentences so analytical depth rises while staying tightly inside each chapter's word target. Zero throat-clearing, zero "Welcome back", zero "Let's dive in", zero "Game changer", zero spoken "Like and subscribe".
+4. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1, 2, and 3 with ONE sharp, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing any new numbers.
 5. VISUAL PACING (ANTI-MONOTONY): Return chronological visual beats every ~22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the same visualType + focusTarget consecutively.`
 
 const BEAT_SCHEMA = {
@@ -142,9 +143,13 @@ ${JSON.stringify(
 FACT SHEET (Ch 1):
 ${factBlock(ex, 'ch1.')}
 
+FORENSIC EARNINGS QUALITY CHECK (One-time items, GAAP vs Non-GAAP, Constant Currency FX):
+${JSON.stringify(ex.forensicQuality?.earningsQuality ?? { status: 'CLEAN', summary: 'No distortions flagged.' })}
+
 INSTRUCTIONS:
 - Start IMMEDIATELY at 00:00 with the market reaction & verdict (no "Welcome back" or generic intro).
 - Walk cleanly through the headline Consensus vs Actual comparisons (Revenue, EPS, Free Cash Flow) with exact deltas and BEAT/MISS/IN-LINE status.
+- Explicitly mention whether the beat/miss was operationally clean or distorted/helped by FX (constant currency vs reported), unusual tax/other income, or GAAP/Non-GAAP adjustments using the verified forensicQuality note.
 - Apply the "So What?" rule: immediately explain WHY the market reacted this way (headline beat vs underlying quality, guidance hint, or expectations bar).
 - End with a sharp Contrast Bridge sentence pulling the viewer into Chapter 2 (Behind the Numbers & Key KPIs) without adding new numbers.
 - Also return verdictHeadline (short 4–8 word punchy screen headline summarizing the quarter).
@@ -199,9 +204,16 @@ ${JSON.stringify({
 FACT SHEET (Ch 2):
 ${factBlock(ex, 'ch2.')}
 
+FORENSIC CASH CONVERSION, PULL-FORWARD & CAPITAL ALLOCATION:
+${JSON.stringify({
+  cashConversion: ex.forensicQuality?.cashConversion ?? null,
+  pullForward: ex.forensicQuality?.pullForward ?? null,
+  capitalAllocation: ex.forensicQuality?.capitalAllocation ?? null,
+})}
+
 INSTRUCTIONS:
-- Part 1 (~180 words): Break down the ${ex.focusKpis.length} Focus KPIs sequentially, explaining why each KPI actually drives the stock and what changed YoY (plus any filing note).
-- Part 2 (~130 words): Margin & Cashflow Check — Gross/Operating/Net margin moves in basis points (bps), CapEx trajectory, Free Cash Flow conversion, and any one-time effects or GAAP vs Non-GAAP gap.
+- Part 1 (~185 words): Break down the ${ex.focusKpis.length} Focus KPIs sequentially, explaining why each KPI actually drives the stock and what changed YoY (plus any filing note or pull-forward/seasonality context if detected).
+- Part 2 (~145 words): Margin, Cash Conversion & Capital Allocation Check — Gross/Operating/Net margin moves in basis points (bps), Net/Operating Income to Free Cash Flow conversion (${ex.forensicQuality?.cashConversion.fcfConversionPct ?? 'N/A'}%) + CapEx/Working Capital impact, and quarterly Buybacks vs SBC & Diluted Share Count YoY. Apply the 1-for-1 displacement rule to keep prose tight and high-signal.
 - End with a sharp Contrast Bridge sentence leading into Chapter 3 (Earnings Call Decoder) without new numbers.
 - Visual beats (8 to 10 beats, chronological): start with "key_kpi_spotlight" cycling across ${ex.focusKpis.map((k) => `"${k.id}"`).join(', ')}, then switch to "margins_cashflow_panel" with focusTarget "margins_bps", "capex_fcf", and "accounting_note".`,
         schema: {
@@ -268,8 +280,8 @@ DISCLOSURE LINE (briefly at the very end):
 ${disclosure}
 
 INSTRUCTIONS:
-- Part 1 (~95 words): Next-quarter / full-year guidance (${ex.guidance.periodLabel} ${ex.guidance.metricLabel}: ${ex.guidance.guidanceDisplay} vs consensus ${ex.guidance.consensusDisplay}, direction: ${ex.guidance.direction}, delta: ${ex.guidance.deltaDisplay ?? 'in-line'}) + updated forward multiple (${ex.guidance.forwardMultipleLabel ?? 'Forward Multiple'} ${ex.guidance.forwardMultipleValue ? `${ex.guidance.forwardMultipleValue}x` : 'N/A'}) and what is priced in now.
-- Part 2 (~95 words): Two crisp Thesis Guardrails — THESIS INTACT IF (${ex.guidance.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${ex.guidance.warningSignIf.join(' & ')}), then end cleanly with the one-sentence disclosure (NO like/subscribe).
+- Part 1 (~105 words): State the classified 3-tier Guidance Verdict (${ex.guidance.guidanceVerdict ?? ex.guidance.direction}) clearly! Compare Next-Quarter guidance (${ex.guidance.periodLabel} ${ex.guidance.metricLabel}: ${ex.guidance.guidanceDisplay} vs consensus ${ex.guidance.consensusDisplay}, delta: ${ex.guidance.deltaDisplay ?? 'in-line'})${ex.guidance.fullYearDisplay ? ` AND Full-Year outlook (${ex.guidance.fullYearPeriodLabel ?? 'Full Year'}: ${ex.guidance.fullYearDisplay} vs consensus ${ex.guidance.fullYearConsensusDisplay ?? 'N/A'}, delta: ${ex.guidance.fullYearDeltaDisplay ?? 'in-line'})` : ''} + updated forward multiple (${ex.guidance.forwardMultipleLabel ?? 'Forward Multiple'} ${ex.guidance.forwardMultipleValue ? `${ex.guidance.forwardMultipleValue}x` : 'N/A'}) and what is priced in now.
+- Part 2 (~100 words): Two crisp Thesis Guardrails — THESIS INTACT IF (${ex.guidance.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${ex.guidance.warningSignIf.join(' & ')}), then end cleanly with the one-sentence disclosure (NO like/subscribe).
 - Visual beats (5 to 7 beats, chronological): visualType "guidance_thesis_guardrails" cycling through "guidance_box", "forward_multiple", "thesis_intact", "warning_sign", and "final_disclosure".`,
         schema: {
           type: 'object',
@@ -410,7 +422,6 @@ export async function generiereEarningsVideoPlan(opts: {
   }
 
   const now = new Date().toISOString()
-  const youtubeChapters = berechneEarningsYoutubeChapters(chapters)
 
   const plan: EarningsVideoPlan = {
     schemaVersion: 1,
@@ -430,10 +441,12 @@ export async function generiereEarningsVideoPlan(opts: {
     backgroundMusicSrc: opts.backgroundMusicSrc ?? 'youtube-music/brain-trust.mp3',
     extraction: ex,
     chapters,
-    youtubeChapters,
+    youtubeChapters: [],
     youtubeMeta: {
       title: `${ex.companyName} (${ex.ticker}) ${ex.quarterLabel} Earnings Analysis: ${verdictHeadline}`,
+      titleOptions: [],
       description: '',
+      pinnedComment: '',
       tags: [
         `${ex.companyName} earnings`,
         `${ex.ticker} ${ex.quarterLabel}`,
@@ -446,6 +459,11 @@ export async function generiereEarningsVideoPlan(opts: {
       privacy: 'private',
     },
   }
+  plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
+  const titleOptions = buildEarningsTitleOptions(plan)
+  plan.youtubeMeta.titleOptions = titleOptions
+  plan.youtubeMeta.title = titleOptions[0]
+  plan.youtubeMeta.pinnedComment = buildEarningsPinnedComment(plan)
   plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
   return plan
 }

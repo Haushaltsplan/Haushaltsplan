@@ -4,6 +4,7 @@
  * - Unten: Split-Screen Thesis Guardrails (`THESIS INTACT IF` vs. `WARNING SIGN IF`) + Offenlegung.
  */
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { classifyGuidanceVerdict, getGuidanceBannerPresentation } from '../../../lib/youtube/earnings/earnings-math'
 import type { EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-types'
 import {
   EARNINGS_BORDER,
@@ -46,6 +47,19 @@ export function Ch04GuidanceThesis({
         : g.direction === 'REAFFIRMED'
           ? accent
           : EARNINGS_SILVER
+
+  const verdict =
+    g.guidanceVerdict ??
+    classifyGuidanceVerdict({
+      headlineMetrics: ex.headlineMetrics,
+      nextQuarterDirection: g.direction,
+      nextQuarterDeltaPct: g.deltaPct,
+      fullYearDirection: g.fullYearDirection ?? null,
+      fullYearDeltaPct: g.fullYearDeltaPct ?? null,
+    })
+  const banner = getGuidanceBannerPresentation(verdict, g.direction, g.fullYearDirection)
+  const bannerColor =
+    banner.tone === 'green' ? LONG_GRUEN : banner.tone === 'red' ? LONG_ROT : accent
 
   const dimGuidance = focus === 'thesis_intact' || focus === 'warning_sign'
   const dimGuardrails = focus === 'guidance_box' || focus === 'forward_multiple'
@@ -167,13 +181,59 @@ export function Ch04GuidanceThesis({
         </div>
       </div>
 
+      {/* Klassifiziertes Guidance-Urteil direkt über den Thesis Guardrails */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 18,
+          marginTop: 14,
+          padding: '12px 24px',
+          borderRadius: 16,
+          background: mitAlpha(bannerColor, 0.14),
+          border: `1.5px solid ${mitAlpha(bannerColor, 0.58)}`,
+          opacity: dimGuardrails ? 0.5 : 1,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <span
+            style={{
+              padding: '5px 14px',
+              borderRadius: 999,
+              background: bannerColor,
+              color: '#0A0A0C',
+              fontFamily: LONG_MONO,
+              fontWeight: 900,
+              fontSize: 13,
+              letterSpacing: 1.4,
+            }}
+          >
+            {banner.badge}
+          </span>
+          <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+            {banner.detail}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontFamily: LONG_MONO, fontSize: 13 }}>
+          {g.deltaDisplay ? <span style={{ color: bannerColor, fontWeight: 700 }}>{g.periodLabel}: {g.deltaDisplay}</span> : null}
+          {g.fullYearDisplay ? (
+            <span style={{ color: LONG_TEXT }}>
+              {g.fullYearPeriodLabel || 'FY'}: {g.fullYearDisplay}
+              {g.fullYearDeltaDisplay ? ` (${g.fullYearDeltaDisplay})` : ''}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
       {/* Untere Reihe: Thesis Guardrails */}
       <div
         style={{
           display: 'flex',
           gap: 24,
-          marginTop: 18,
-          marginBottom: 14,
+          marginTop: 12,
+          marginBottom: 12,
           opacity: dimGuardrails ? 0.34 : 1,
           transition: 'opacity 0.25s',
         }}

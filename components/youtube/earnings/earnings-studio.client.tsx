@@ -4,7 +4,13 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER } from '@/components/youtube/longform/longform-api'
-import { aktualisiereEarningsBeschreibung, berechneEarningsYoutubeChapters, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import { aktualisiereEarningsBeschreibung, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import {
+  buildEarningsPinnedComment,
+  buildEarningsTitleOptions,
+  computeRemotionYoutubeChapters,
+  formatYoutubeMetaTxt,
+} from '@/lib/youtube/earnings/earnings-packaging'
 import { rendereQuarterlyEarningsImBrowser } from '@/lib/youtube/earnings/earnings-render-web'
 import { formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
 import {
@@ -103,6 +109,7 @@ export function EarningsStudio() {
   const [ytPrivacy, setYtPrivacy] = useState<YoutubePrivacy>('private')
   const [uploadTitle, setUploadTitle] = useState('')
   const [uploadDesc, setUploadDesc] = useState('')
+  const [pinnedComment, setPinnedComment] = useState('')
   const [uploadPct, setUploadPct] = useState(0)
   const [uploading, setUploading] = useState(false)
   const [videoId, setVideoId] = useState<string | null>(null)
@@ -148,6 +155,7 @@ export function EarningsStudio() {
     setPlan(demo)
     setUploadTitle(demo.youtubeMeta.title)
     setUploadDesc(demo.youtubeMeta.description)
+    setPinnedComment(demo.youtubeMeta.pinnedComment || buildEarningsPinnedComment(demo))
     setChapterBlobUrls({})
     setRenderStatus({ running: false, prozent: 0 })
     setSchritt('verify')
@@ -218,6 +226,7 @@ export function EarningsStudio() {
     setPlan(j.plan)
     setUploadTitle(j.plan.youtubeMeta.title)
     setUploadDesc(j.plan.youtubeMeta.description)
+    setPinnedComment(j.plan.youtubeMeta.pinnedComment || buildEarningsPinnedComment(j.plan))
     return j.plan
   }
 
@@ -257,14 +266,21 @@ export function EarningsStudio() {
       nextUrls[ch.id] = base64ZuMp3Url(j.audioBase64)
     }
 
-    const ytChapters = berechneEarningsYoutubeChapters(nextPlan.chapters)
+    const ytChapters = computeRemotionYoutubeChapters(nextPlan)
     nextPlan.youtubeChapters = ytChapters
     const baseDesc = aktualisiereEarningsBeschreibung(nextPlan)
     nextPlan.youtubeMeta.description = baseDesc
+    if (!nextPlan.youtubeMeta.titleOptions?.length) {
+      nextPlan.youtubeMeta.titleOptions = buildEarningsTitleOptions(nextPlan)
+    }
+    if (!nextPlan.youtubeMeta.pinnedComment) {
+      nextPlan.youtubeMeta.pinnedComment = buildEarningsPinnedComment(nextPlan)
+    }
 
     setChapterBlobUrls(nextUrls)
     setPlan(nextPlan)
     setUploadDesc(baseDesc)
+    setPinnedComment(nextPlan.youtubeMeta.pinnedComment)
     return { updatedPlan: nextPlan, urls: nextUrls }
   }
 
@@ -406,6 +422,28 @@ export function EarningsStudio() {
     const a = document.createElement('a')
     a.href = url
     a.download = renderStatus.dateiname || `${plan?.ticker || 'EARNINGS'}-QE.mp4`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function downloadYoutubeMeta() {
+    if (!plan) return
+    const synced: EarningsVideoPlan = {
+      ...plan,
+      youtubeChapters: computeRemotionYoutubeChapters(plan),
+      youtubeMeta: {
+        ...plan.youtubeMeta,
+        title: uploadTitle.trim() || plan.youtubeMeta.title,
+        description: uploadDesc,
+        pinnedComment,
+      },
+    }
+    const txt = formatYoutubeMetaTxt(synced)
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${plan.ticker}_youtube_meta.txt`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -816,8 +854,38 @@ export function EarningsStudio() {
                           <div className="mt-0.5 max-w-xs truncate text-[11px] text-[var(--app-text-muted)]" title={m.evidenceQuote}>
                             “{m.evidenceQuote}”
                           </div>
+                          {m.normalizationWarning ? (
+                            <div className={`mt-1 text-[11px] ${m.currencyMismatch ? 'font-semibold text-red-300' : 'text-sky-300'}`}>
+                              {m.normalizationWarning}
+                            </div>
+                          ) : null}
+                          {m.currencyMismatch ? (
+                            <div className="mt-1 flex items-center gap-1.5 text-[11px]">
+                              <span className="text-red-300">Währung angleichen:</span>
+                              <select
+                                value={m.actualCurrency || extraction.currency}
+                                onChange={(e) =>
+                                  updateExtraction((d) => {
+                                    d.headlineMetrics[idx]!.actualCurrency = e.target.value
+                                    d.headlineMetrics[idx]!.consensusCurrency = e.target.value
+                                  })
+                                }
+                                className="rounded border border-red-500/40 bg-[var(--app-surface)] px-1.5 py-0.5 text-[11px] text-[var(--app-text)]"
+                              >
+                                <option value="USD">USD</option>
+                                <option value="EUR">EUR</option>
+                                <option value="GBP">GBP</option>
+                                <option value="CHF">CHF</option>
+                              </select>
+                            </div>
+                          ) : null}
                         </td>
-                        <td className="px-3 py-2 text-[var(--app-text-muted)]">{m.accountingBasis}</td>
+                        <td className="px-3 py-2 text-[var(--app-text-muted)]">
+                          <div>{m.accountingBasis}</div>
+                          <div className="font-mono text-[10px] opacity-75">
+                            {m.unit === 'money_m' ? `${extraction.currency} M` : m.unit}
+                          </div>
+                        </td>
                         <td className="px-3 py-2">
                           <input
                             type="number"
@@ -931,13 +999,21 @@ export function EarningsStudio() {
                   <span className="font-semibold text-[var(--app-text)]">
                     Guidance ({extraction.guidance.periodLabel} · {extraction.guidance.metricLabel})
                   </span>
-                  <span className="font-mono font-bold text-amber-300">{extraction.guidance.direction}</span>
+                  <span className="font-mono font-bold text-emerald-300">
+                    {extraction.guidance.guidanceVerdict ?? extraction.guidance.direction}
+                  </span>
                 </div>
-                <div className="mt-2 flex items-center gap-3">
+                <div className="mt-2 flex flex-wrap items-center gap-3">
                   <span>Spanne: <strong className="text-[var(--app-text)]">{extraction.guidance.guidanceDisplay}</strong></span>
                   <span>Konsens: <strong className="text-[var(--app-text)]">{extraction.guidance.consensusDisplay}</strong></span>
                   {extraction.guidance.deltaDisplay ? (
                     <span className="font-mono text-emerald-300">{extraction.guidance.deltaDisplay}</span>
+                  ) : null}
+                  {extraction.guidance.fullYearDisplay ? (
+                    <span>
+                      {extraction.guidance.fullYearPeriodLabel || 'FY'}:{' '}
+                      <strong className="text-[var(--app-text)]">{extraction.guidance.fullYearDisplay}</strong>
+                    </span>
                   ) : null}
                 </div>
                 <p className="mt-1.5 text-[var(--app-text-muted)]">{extraction.guidance.summaryNote}</p>
@@ -965,6 +1041,99 @@ export function EarningsStudio() {
                 />
               </div>
             </div>
+
+            {/* Forensische Earnings-Quality-Checks (4 Pflichtprüfungen) */}
+            {extraction.forensicQuality ? (
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--app-text-muted)]">
+                  Forensische Earnings-Quality-Checks
+                </h3>
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+                  {/* 1. Einmaleffekte / FX / GAAP vs Non-GAAP */}
+                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--app-text)]">1. Earnings Quality</span>
+                      <select
+                        value={extraction.forensicQuality.earningsQuality.status}
+                        onChange={(e) =>
+                          updateExtraction((d) => {
+                            if (d.forensicQuality) {
+                              d.forensicQuality.earningsQuality.status = e.target.value as 'CLEAN' | 'MIXED' | 'DISTORTED'
+                            }
+                          })
+                        }
+                        className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[11px] font-semibold text-amber-300"
+                      >
+                        <option value="CLEAN">CLEAN</option>
+                        <option value="MIXED">MIXED</option>
+                        <option value="DISTORTED">DISTORTED</option>
+                      </select>
+                    </div>
+                    <p className="mt-1.5 text-[var(--app-text-muted)]">{extraction.forensicQuality.earningsQuality.summary}</p>
+                    {extraction.forensicQuality.earningsQuality.constantCurrencyNote ? (
+                      <p className="mt-1 font-mono text-[11px] text-sky-300">
+                        {extraction.forensicQuality.earningsQuality.constantCurrencyNote}
+                      </p>
+                    ) : null}
+                    <div className="mt-2">
+                      <GroundingBadge status={extraction.forensicQuality.earningsQuality.groundingStatus} />
+                    </div>
+                  </div>
+
+                  {/* 2. Cash-Conversion & CapEx */}
+                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--app-text)]">2. Cash Conversion</span>
+                      <GroundingBadge status={extraction.forensicQuality.cashConversion.groundingStatus} />
+                    </div>
+                    <div className="mt-1.5 font-mono text-sm font-bold text-emerald-300">
+                      {extraction.forensicQuality.cashConversion.fcfConversionPct != null
+                        ? `${extraction.forensicQuality.cashConversion.fcfConversionPct.toFixed(1)}% FCF / ${extraction.forensicQuality.cashConversion.incomeMetricLabel}`
+                        : '—'}
+                    </div>
+                    <p className="mt-1 text-[var(--app-text-muted)]">
+                      {extraction.forensicQuality.cashConversion.workingCapitalNote || 'Kein Working-Capital-Ausreißer.'}
+                    </p>
+                  </div>
+
+                  {/* 3. Pull-Forward & Saisonalität */}
+                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--app-text)]">3. Pull-Forward</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          extraction.forensicQuality.pullForward.detected
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-emerald-500/15 text-emerald-300'
+                        }`}
+                      >
+                        {extraction.forensicQuality.pullForward.detected ? 'Erkannt' : 'Unauffällig'}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[var(--app-text-muted)]">{extraction.forensicQuality.pullForward.summary}</p>
+                    <div className="mt-2">
+                      <GroundingBadge status={extraction.forensicQuality.pullForward.groundingStatus} />
+                    </div>
+                  </div>
+
+                  {/* 4. Kapitalallokation im Quartal */}
+                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--app-text)]">4. Kapitalallokation</span>
+                      <GroundingBadge status={extraction.forensicQuality.capitalAllocation.groundingStatus} />
+                    </div>
+                    <div className="mt-1.5 font-mono text-[11px] text-[var(--app-text)]">
+                      Buybacks: {extraction.forensicQuality.capitalAllocation.buybacksM ?? '—'}M · SBC:{' '}
+                      {extraction.forensicQuality.capitalAllocation.sbcM ?? '—'}M
+                      {extraction.forensicQuality.capitalAllocation.dilutedShareCountYoYPct != null
+                        ? ` · Shares YoY: ${extraction.forensicQuality.capitalAllocation.dilutedShareCountYoYPct > 0 ? '+' : ''}${extraction.forensicQuality.capitalAllocation.dilutedShareCountYoYPct.toFixed(1)}%`
+                        : ''}
+                    </div>
+                    <p className="mt-1 text-[var(--app-text-muted)]">{extraction.forensicQuality.capitalAllocation.summary}</p>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -1079,19 +1248,53 @@ export function EarningsStudio() {
               ) : null}
 
               {renderStatus.blob ? (
-                <div className="flex items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs">
                   <span className="text-emerald-200">
                     MP4 bereit: <code>{renderStatus.dateiname}</code> ({(renderStatus.blob.size / (1024 * 1024)).toFixed(1)} MB)
                   </span>
-                  <button type="button" onClick={downloadMp4} className="font-semibold text-emerald-300 underline">
-                    Herunterladen
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button type="button" onClick={downloadYoutubeMeta} className="font-semibold text-amber-300 underline">
+                      youtube_meta.txt
+                    </button>
+                    <button type="button" onClick={downloadMp4} className="font-semibold text-emerald-300 underline">
+                      MP4 herunterladen
+                    </button>
+                  </div>
                 </div>
               ) : null}
 
-              {/* Direkt zu YouTube */}
+              {/* Direkt zu YouTube + Packaging-Export */}
               <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] p-3">
-                <p className="text-xs font-semibold text-[var(--app-text)]">YouTube-Upload & Kapitel-Timestamps</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[var(--app-text)]">YouTube-Packaging & Upload</p>
+                  <button type="button" onClick={downloadYoutubeMeta} className="text-[11px] text-amber-300 underline">
+                    youtube_meta.txt exportieren
+                  </button>
+                </div>
+                {(plan.youtubeMeta.titleOptions?.length ? plan.youtubeMeta.titleOptions : buildEarningsTitleOptions(plan)).length ? (
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-[var(--app-text-muted)]">3 Titel-Vorschläge (klicken zum Übernehmen):</span>
+                    <div className="flex flex-col gap-1">
+                      {(plan.youtubeMeta.titleOptions?.length
+                        ? plan.youtubeMeta.titleOptions
+                        : buildEarningsTitleOptions(plan)
+                      ).map((opt, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setUploadTitle(opt)}
+                          className={`rounded-lg border px-2.5 py-1 text-left text-[11px] transition ${
+                            uploadTitle === opt
+                              ? 'border-amber-400/60 bg-amber-500/10 text-amber-200'
+                              : 'border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
+                          }`}
+                        >
+                          {idx + 1}. {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 <input
                   value={uploadTitle}
                   maxLength={100}
@@ -1105,6 +1308,26 @@ export function EarningsStudio() {
                   onChange={(e) => setUploadDesc(e.target.value)}
                   className={`${LF_FELD} font-mono text-xs`}
                 />
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-[11px] text-[var(--app-text-muted)]">Pinned Comment (Verweis auf 15-Min-Deep-Dive)</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(pinnedComment).then(() => toast.success('Pinned Comment kopiert'))
+                      }
+                      className="text-[11px] text-[var(--app-text-muted)] underline"
+                    >
+                      Kopieren
+                    </button>
+                  </div>
+                  <textarea
+                    value={pinnedComment}
+                    rows={3}
+                    onChange={(e) => setPinnedComment(e.target.value)}
+                    className={`${LF_FELD} font-sans text-xs`}
+                  />
+                </div>
                 <div className="flex items-center gap-2">
                   <select
                     value={ytPrivacy}

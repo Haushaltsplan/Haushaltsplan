@@ -11,6 +11,7 @@ import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } 
 import { oeffentlichSrc } from '../longform/long-bausteine'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
+import { EarningsDisclaimerOutro } from './components/EarningsDisclaimerOutro'
 import { EARNINGS_BG, LONG_MONO, LONG_SANS, LONG_TEXT, LONG_MUTED, mitAlpha } from './earnings-look'
 import { computeEarningsTimeline, type TimedEarningsChapter } from './earnings-timeline'
 import { Ch01VerdictBeatMiss } from './scenes/Ch01VerdictBeatMiss'
@@ -40,14 +41,17 @@ function EarningsChapterScene({ plan, chapter }: { plan: EarningsVideoPlan; chap
 function EarningsTopStatusBar({
   plan,
   chapters,
+  outroFrom,
   totalFrames,
 }: {
   plan: EarningsVideoPlan
   chapters: TimedEarningsChapter[]
+  outroFrom: number
   totalFrames: number
 }) {
   const frame = useCurrentFrame()
   const accent = plan.accentColor || '#E9B44C'
+  const isOutro = frame >= outroFrom
   const active =
     chapters.find((c) => frame >= c.from && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
   const pct = Math.max(0, Math.min(100, (frame / Math.max(1, totalFrames - 1)) * 100))
@@ -100,7 +104,16 @@ function EarningsTopStatusBar({
           </span>
         </div>
 
-        {active && (
+        {isOutro ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: mitAlpha(accent, 0.92), letterSpacing: 1.5 }}>
+              OUTRO
+            </span>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
+              DISCLAIMER
+            </span>
+          </div>
+        ) : active ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: mitAlpha(accent, 0.92), letterSpacing: 1.5 }}>
               0{active.nummer} / 04
@@ -109,7 +122,7 @@ function EarningsTopStatusBar({
               {active.titel.toUpperCase()}
             </span>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   )
@@ -184,7 +197,22 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
         </Sequence>
       ))}
 
-      <EarningsTopStatusBar plan={plan} chapters={timeline.chapters} totalFrames={timeline.durationInFrames} />
+      <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>
+        <EarningsDisclaimerOutro
+          companyName={plan.companyName}
+          ticker={plan.ticker}
+          owned={plan.owned}
+          kanalName={plan.kanalName || 'DailyMoat'}
+          accentColor={accent}
+        />
+      </Sequence>
+
+      <EarningsTopStatusBar
+        plan={plan}
+        chapters={timeline.chapters}
+        outroFrom={timeline.disclaimerOutro.from}
+        totalFrames={timeline.durationInFrames}
+      />
 
       <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
         <SilentSubscribeBanner

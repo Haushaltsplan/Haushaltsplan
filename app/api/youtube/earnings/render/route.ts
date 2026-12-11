@@ -3,11 +3,14 @@
  * Startet `starteQuarterlyEarningsRender` und liefert `{ ok: true, dateiname }`.
  * Polling & Download laufen über `/api/youtube/render?datei=...`.
  */
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
+import { formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
 import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { safeEarningsProjectDir } from '@/lib/youtube/earnings/earnings-voice-server'
-import { starteQuarterlyEarningsRender } from '@/lib/youtube/moat-short-render-server'
+import { MOAT_SHORT_OUT_ORDNER, starteQuarterlyEarningsRender } from '@/lib/youtube/moat-short-render-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -40,7 +43,13 @@ export async function POST(req: Request) {
     try {
       const projectDir = safeEarningsProjectDir(body.projectId || body.plan.projectId)
       const { dateiname } = await starteQuarterlyEarningsRender(body.plan, projectDir)
-      return { ok: true as const, dateiname }
+      const youtubeMetaTxt = formatYoutubeMetaTxt(body.plan)
+      const metaBaseName = dateiname.replace(/\.mp4$/i, '.youtube_meta.txt')
+      await Promise.all([
+        fs.mkdir(projectDir, { recursive: true }).then(() => fs.writeFile(path.join(projectDir, 'youtube_meta.txt'), youtubeMetaTxt, 'utf8')),
+        fs.mkdir(MOAT_SHORT_OUT_ORDNER, { recursive: true }).then(() => fs.writeFile(path.join(MOAT_SHORT_OUT_ORDNER, metaBaseName), youtubeMetaTxt, 'utf8')),
+      ]).catch(() => undefined)
+      return { ok: true as const, dateiname, youtubeMetaTxt }
     } catch (e) {
       return { ok: false as const, fehler: e instanceof Error ? e.message : 'Render-Start fehlgeschlagen.' }
     }

@@ -47,6 +47,9 @@ export function Ch01VerdictBeatMiss({
 
   const metrics = ex.headlineMetrics.slice(0, 3)
   const anyMetricFocused = metrics.some((m) => focus === m.id.toLowerCase())
+  const eq = ex.forensicQuality?.earningsQuality
+  const showQualityFlag = Boolean(eq && (eq.status === 'DISTORTED' || eq.status === 'MIXED'))
+  const qualityFlagColor = eq?.status === 'DISTORTED' ? LONG_ROT : accent
 
   return (
     <AbsoluteFill style={{ padding: '86px 96px 64px', justifyContent: 'space-between' }}>
@@ -92,7 +95,7 @@ export function Ch01VerdictBeatMiss({
       </div>
 
       {/* Hauptbereich: 2–3 EstimateVsActualCards */}
-      <div style={{ display: 'flex', gap: 26, alignItems: 'stretch', margin: '18px 0' }}>
+      <div style={{ display: 'flex', gap: 26, alignItems: 'stretch', margin: '14px 0' }}>
         {metrics.map((m, idx) => {
           const isFocused = focus === m.id.toLowerCase()
           const isDimmed = Boolean(beat?.dimOthers && anyMetricFocused && !isFocused)
@@ -108,6 +111,50 @@ export function Ch01VerdictBeatMiss({
           )
         })}
       </div>
+
+      {/* Optionales EARNINGS QUALITY FLAG-Badge bei Einmaleffekten, Steuerquoten-Sprüngen oder FX-Effekten */}
+      {showQualityFlag && eq ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 18,
+            padding: '12px 22px',
+            borderRadius: 14,
+            background: mitAlpha(qualityFlagColor, 0.1),
+            border: `1px solid ${mitAlpha(qualityFlagColor, 0.45)}`,
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span
+              style={{
+                padding: '4px 10px',
+                borderRadius: 999,
+                background: mitAlpha(qualityFlagColor, 0.18),
+                border: `1px solid ${mitAlpha(qualityFlagColor, 0.55)}`,
+                fontFamily: LONG_MONO,
+                fontWeight: 800,
+                fontSize: 12,
+                letterSpacing: 1.3,
+                color: qualityFlagColor,
+                flexShrink: 0,
+              }}
+            >
+              EARNINGS QUALITY FLAG{eq.flagLabel ? ` · ${eq.flagLabel.toUpperCase()}` : ''}
+            </span>
+            <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 17, color: LONG_TEXT }}>
+              {eq.summary}
+            </span>
+          </div>
+          {eq.constantCurrencyNote ? (
+            <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: qualityFlagColor, flexShrink: 0 }}>
+              {eq.constantCurrencyNote}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Bottom Verdict Bar: Warum reagiert der Markt so? */}
       <div

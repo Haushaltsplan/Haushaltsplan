@@ -25,12 +25,14 @@ export function EstimateVsActualCard({
   isFocused,
   isDimmed,
   accentColor,
+  qualityFlag,
 }: {
   metric: EarningsMetricRow
   index: number
   isFocused: boolean
   isDimmed: boolean
   accentColor: string
+  qualityFlag?: string | null
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
@@ -83,6 +85,9 @@ export function EstimateVsActualCard({
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.6, color: LONG_MUTED }}>
             {metric.accountingBasis.toUpperCase()}
+            {qualityFlag ? (
+              <span style={{ marginLeft: 8, color: accentColor }}>· {qualityFlag}</span>
+            ) : null}
           </div>
           <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_TEXT, marginTop: 4 }}>
             {metric.label}

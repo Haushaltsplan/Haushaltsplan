@@ -6,13 +6,17 @@
 import assert from 'node:assert/strict'
 import {
   berechneEarningsYoutubeChapters,
+  classifyGuidanceVerdict,
   computeBeatMiss,
   computeGuidanceDelta,
   computeMarginBps,
   computeYoY,
+  getGuidanceBannerPresentation,
+  normalizeMoneyPairToMillions,
   recalculateAndGroundExtraction,
   verifyEvidenceQuote,
 } from '@/lib/youtube/earnings/earnings-math'
+import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
 import { formatiereEarningsFuerElevenLabs, pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
 import { EARNINGS_WORT_BUDGET } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsAntiMonotonie, pruefeEarningsVideoPlan, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
@@ -77,8 +81,10 @@ test('Strict Grounding verifiziert wörtliche Zitate, Screenshot-Belege und erke
 
 test('recalculateAndGroundExtraction aktualisiert abgeleitete Felder nach manuellem Edit', () => {
   const edited = structuredClone(DEFAULT_EARNINGS_PLAN.extraction)
-  edited.headlineMetrics[0]!.actualValue = 8.5
-  edited.headlineMetrics[0]!.consensusValue = 9.0
+  // DEFAULT_EARNINGS_PLAN ist bereits auf Millionen (money_m) normiert
+  assert.equal(edited.headlineMetrics[0]!.unit, 'money_m')
+  edited.headlineMetrics[0]!.actualValue = 8500
+  edited.headlineMetrics[0]!.consensusValue = 9000
   const recalc = recalculateAndGroundExtraction(edited)
   assert.equal(recalc.headlineMetrics[0]!.status, 'MISS')
   assert.equal(recalc.headlineMetrics[0]!.surprisePct, -5.6)
@@ -86,16 +92,75 @@ test('recalculateAndGroundExtraction aktualisiert abgeleitete Felder nach manuel
   assert.ok(recalc.facts['ch1.revenue_actual'])
 })
 
-test('TTS Sanitizer für Earnings formatiert bps, cRPO, Non-GAAP, Währungen und % sauber', () => {
-  const raw = 'Operating margin expanded +310 bps while cRPO grew 22.5% YoY, Non-GAAP EPS reached $3.45 and revenue hit €9.26B.'
+test('TTS Sanitizer für Earnings formatiert Q1-Q4, YoY, QoQ, bps, cRPO, Non-GAAP, Währungen und % sauber', () => {
+  const raw = 'In Q4 2025, operating margin expanded +310 bps while cRPO grew 22.5% YoY and 4.1% QoQ, Non-GAAP EPS reached $3.45 and revenue hit $96.5B.'
   const tts = formatiereEarningsFuerElevenLabs(raw)
+  assert.ok(tts.includes('fourth quarter 2025'), tts)
   assert.ok(tts.includes('plus 310 basis points'), tts)
   assert.ok(tts.includes('C R P O'), tts)
-  assert.ok(tts.includes('22 point 5 percent'), tts)
+  assert.ok(tts.includes('22 point 5 percent year-over-year'), tts)
+  assert.ok(tts.includes('4 point 1 percent quarter-over-quarter'), tts)
   assert.ok(tts.includes('non GAAP'), tts)
   assert.ok(tts.includes('3.45 dollars'), tts)
-  assert.ok(tts.includes('9.26 billion euros'), tts)
+  assert.ok(tts.includes('96.5 billion dollars'), tts)
   assert.equal(pruefeEarningsTtsSanity(tts).length, 0, JSON.stringify(pruefeEarningsTtsSanity(tts)))
+
+  const badTts = 'In Q4 revenue grew 12% YoY and 3% QoQ with +50 bps.'
+  const issues = pruefeEarningsTtsSanity(badTts)
+  assert.ok(issues.some((x) => x.token === 'Q4'))
+  assert.ok(issues.some((x) => x.token === 'YoY'))
+  assert.ok(issues.some((x) => x.token === 'QoQ'))
+  assert.ok(issues.some((x) => x.token === 'bps'))
+})
+
+test('Forensische Checks (Cash Conversion, Capital Allocation) und 3-Ebenen-Guidance-Klassifizierung', () => {
+  const fq = DEFAULT_EARNINGS_PLAN.extraction.forensicQuality
+  assert.ok(fq)
+  assert.equal(fq.earningsQuality.status, 'MIXED')
+  assert.equal(fq.cashConversion.fcfConversionPct, 187.4)
+  assert.equal(fq.capitalAllocation.dilutedShareCountYoYPct, -1.3)
+  assert.equal(fq.capitalAllocation.sbcToBuybacksPct, 16)
+  assert.equal(DEFAULT_EARNINGS_PLAN.extraction.guidance.guidanceVerdict, 'BEAT & RAISE')
+
+  const beatMetrics = DEFAULT_EARNINGS_PLAN.extraction.headlineMetrics
+  assert.equal(
+    classifyGuidanceVerdict({
+      headlineMetrics: beatMetrics,
+      nextQuarterDirection: 'RAISED',
+      nextQuarterDeltaPct: 3.2,
+    }),
+    'BEAT & RAISE',
+  )
+  assert.equal(
+    classifyGuidanceVerdict({
+      headlineMetrics: beatMetrics,
+      nextQuarterDirection: 'REAFFIRMED',
+      nextQuarterDeltaPct: 0.1,
+    }),
+    'BEAT & MAINTAIN',
+  )
+  assert.equal(
+    classifyGuidanceVerdict({
+      headlineMetrics: beatMetrics,
+      nextQuarterDirection: 'LOWERED',
+      nextQuarterDeltaPct: -2.4,
+    }),
+    'BEAT & LOWER',
+  )
+  const missMetrics = beatMetrics.map((m) => ({ ...m, status: 'MISS' as const }))
+  assert.equal(
+    classifyGuidanceVerdict({
+      headlineMetrics: missMetrics,
+      nextQuarterDirection: 'RAISED',
+      nextQuarterDeltaPct: 1.5,
+    }),
+    'MISS',
+  )
+
+  assert.equal(getGuidanceBannerPresentation('BEAT & RAISE', 'RAISED').tone, 'green')
+  assert.equal(getGuidanceBannerPresentation('BEAT & MAINTAIN', 'MIXED').badge, 'MIXED GUIDANCE')
+  assert.equal(getGuidanceBannerPresentation('BEAT & LOWER', 'LOWERED').tone, 'red')
+  assert.equal(getGuidanceBannerPresentation('BEAT & LOWER', 'LOWERED').badge, 'GUIDANCE CUT')
 })
 
 test('Demo-Earnings-Plan besteht Validator und liegt im 900–1.150-Wörter-Budget (6–8 Min.)', () => {
@@ -129,11 +194,15 @@ test('Earnings-Validator blockt verbotene Like/Subscribe-Phrasen, Deutsch und An
   assert.ok(mono.some((m) => m.includes('Anti-Monotonie')))
 })
 
-test('Timeline & YouTube-Kapitel-Timestamps starten bei 00:00 und Dateiname-Regex akzeptiert -QE-', () => {
+test('Timeline & YouTube-Kapitel-Timestamps starten bei 00:00, 3s-Disclaimer-Outro folgt auf Kap. 4', () => {
   const tl = computeEarningsTimeline(DEFAULT_EARNINGS_PLAN)
   assert.equal(tl.chapters.length, 4)
   assert.equal(tl.chapters[0]!.from, 0)
   assert.ok(tl.silentBanner.from > 0 && tl.silentBanner.durationInFrames === 150)
+  assert.equal(tl.disclaimerOutro.durationInFrames, 90)
+  const ch4 = tl.chapters[3]!
+  assert.ok(tl.disclaimerOutro.from >= ch4.from + ch4.durationInFrames)
+  assert.equal(tl.durationInFrames, tl.disclaimerOutro.from + 90)
 
   const planWithAudio = structuredClone(DEFAULT_EARNINGS_PLAN)
   planWithAudio.chapters.forEach((c, idx) => {
@@ -143,8 +212,62 @@ test('Timeline & YouTube-Kapitel-Timestamps starten bei 00:00 und Dateiname-Rege
   assert.equal(ytChaps[0]!.timestamp, '00:00')
   assert.equal(ytChaps[1]!.timestamp, '01:30')
 
+  const remotionChaps = computeRemotionYoutubeChapters(planWithAudio)
+  assert.equal(remotionChaps.length, 4)
+  assert.equal(remotionChaps[0]!.timestamp, '00:00')
+
   assert.equal(istMoatShortDateiname('ASML-QE-20261211201500.mp4'), true)
   assert.equal(istMoatShortDateiname('ASML-LF-20261211201500.mp4'), true)
+})
+
+test('Einheiten- & Währungs-Normalisierung (M vs B, 1000x Guard, EUR vs USD Block)', () => {
+  // 1. Consensus in Billions (9.02) vs Actual in Millions (9260) -> normiert auf Millionen -> +2.7% BEAT
+  const norm = normalizeMoneyPairToMillions({
+    label: 'Revenue',
+    actualValue: 9260,
+    consensusValue: 9.02,
+    actualUnit: 'money_m',
+    consensusUnit: 'money_b',
+    fallbackCurrency: 'USD',
+  })
+  assert.equal(norm.currencyMismatch, false)
+  assert.equal(norm.unit, 'money_m')
+  assert.equal(norm.actualValue, 9260)
+  assert.equal(norm.consensusValue, 9020)
+
+  // 2. 1000x-Fehltagging bei identischem unit-Tag ("money_b" auf 9.02 und 9260)
+  const scaleGuard = normalizeMoneyPairToMillions({
+    label: 'Revenue',
+    actualValue: 9260,
+    consensusValue: 9.02,
+    actualUnit: 'money_b',
+    consensusUnit: 'money_b',
+    fallbackCurrency: 'USD',
+  })
+  assert.equal(scaleGuard.unit, 'money_m')
+  assert.equal(scaleGuard.actualValue, 9260)
+  assert.equal(scaleGuard.consensusValue, 9020)
+
+  // 3. Währungskonflikt (USD vs EUR) blockiert Beat/Miss
+  const edited = structuredClone(DEFAULT_EARNINGS_PLAN.extraction)
+  edited.headlineMetrics[0]!.consensusCurrency = 'USD'
+  edited.headlineMetrics[0]!.actualCurrency = 'EUR'
+  const recalc = recalculateAndGroundExtraction(edited)
+  assert.equal(recalc.headlineMetrics[0]!.currencyMismatch, true)
+  assert.equal(recalc.headlineMetrics[0]!.deltaDisplay, 'FX MISMATCH')
+  assert.ok(recalc.warnings.some((w) => w.includes('Währungskonflikt')))
+})
+
+test('youtube_meta.txt Export enthält 3 Titel-Vorschläge, Remotion-Timestamps und Pinned Comment', () => {
+  const txt = formatYoutubeMetaTxt(DEFAULT_EARNINGS_PLAN)
+  assert.ok(txt.includes('=== 3 TITLE OPTIONS ==='))
+  assert.ok(txt.includes('1. '))
+  assert.ok(txt.includes('2. '))
+  assert.ok(txt.includes('3. '))
+  assert.ok(txt.includes('=== EXACT REMOTION CHAPTER TIMESTAMPS ==='))
+  assert.ok(txt.includes('00:00 The Verdict: Beat or Miss?'))
+  assert.ok(txt.includes('=== PINNED COMMENT (15-MIN DEEP DIVE CTA) ==='))
+  assert.ok(txt.includes('15-minute'))
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

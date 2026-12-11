@@ -28,14 +28,16 @@ export type TimedEarningsChapter = {
   beats: TimedEarningsBeat[]
 }
 
+export const EARNINGS_DISCLAIMER_OUTRO_FRAMES = 3 * EARNINGS_FPS // 90 Frames = 3 Sekunden
+
 export type EarningsTimeline = {
   durationInFrames: number
   chapters: TimedEarningsChapter[]
   silentBanner: { from: number; durationInFrames: number }
+  disclaimerOutro: { from: number; durationInFrames: number }
 }
 
 const GAP_FRAMES = Math.round((EARNINGS_CHAPTER_GAP_MS / 1000) * EARNINGS_FPS)
-const OUTRO_TAIL_FRAMES = 15
 const BANNER_DURATION_FRAMES = 150 // 5 Sek.
 
 function normWord(w: string): string {
@@ -120,13 +122,15 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
     cursor += durFrames + GAP_FRAMES
   }
 
-  const durationInFrames = Math.max(EARNINGS_FPS * 10, cursor + OUTRO_TAIL_FRAMES)
-  const bannerFrom = Math.max(EARNINGS_FPS * 10, Math.round(durationInFrames * 0.45))
+  const outroFrom = Math.max(EARNINGS_FPS * 3, cursor)
+  const durationInFrames = outroFrom + EARNINGS_DISCLAIMER_OUTRO_FRAMES
+  const bannerFrom = Math.max(EARNINGS_FPS * 10, Math.round(outroFrom * 0.45))
 
   return {
     durationInFrames,
     chapters,
     silentBanner: { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+    disclaimerOutro: { from: outroFrom, durationInFrames: EARNINGS_DISCLAIMER_OUTRO_FRAMES },
   }
 }
 
