@@ -1,0 +1,170 @@
+/**
+ * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 900–1.150 Wörter).
+ * Kein `server-only` — nutzbar in API-Routen, UI-Studio und Unit-Tests.
+ */
+import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
+import { zahlenImText } from '@/lib/youtube/longform/longform-format'
+import { pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
+import {
+  EARNINGS_WORT_BUDGET,
+  type EarningsChapterPlan,
+  type EarningsFact,
+  type EarningsVideoPlan,
+  type EarningsVisualBeat,
+} from '@/lib/youtube/earnings/earnings-types'
+
+const VERBOTENE_PHRASEN: RegExp[] = [
+  /\blike\s+and\s+subscribe\b/i,
+  /\bsmash\s+(?:that|the)\s+like\b/i,
+  /\bhit\s+(?:that|the)\s+(?:like|subscribe)\b/i,
+  /\bdon'?t\s+forget\s+to\s+subscribe\b/i,
+  /\blet'?s\s+dive\s+(?:in|into)\b/i,
+  /\bin\s+today'?s\s+video\b/i,
+  /\bwithout\s+further\s+ado\b/i,
+  /\bgame[-\s]?changer\b/i,
+  /\bbuckle\s+up\b/i,
+  /\bno[- ]brainer\b/i,
+]
+
+const EIGENNAMEN_ZAHLEN = [
+  /S&P\s*500/gi,
+  /Nasdaq[-\s]*100/gi,
+  /\b(?:19|20)\d{2}\b/g,
+  /\bQ[1-4]\b/g,
+  /\b(?:1|2|3|4)[-\s]?quarter\b/gi,
+]
+
+const NARRATIVE_KLEINZAHLEN = new Set([1, 2, 3, 4, 5, 10, 100])
+
+export function zaehleEarningsWoerter(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length
+}
+
+function istNahe(a: number, b: number): boolean {
+  const x = Math.abs(a)
+  const y = Math.abs(b)
+  if (x === y) return true
+  if (y === 0) return x < 0.05
+  const rel = Math.abs(x - y) / y
+  return rel <= 0.03 || Math.abs(x - y) <= 0.6
+}
+
+function erlaubteWerte(f: EarningsFact): number[] {
+  const out: number[] = []
+  if (f.value != null && Number.isFinite(f.value)) out.push(f.value)
+  for (const z of zahlenImText(f.text)) out.push(z.wert)
+  return out
+}
+
+export type EarningsValidationReport = {
+  ok: boolean
+  totalWords: number
+  estimatedMinutes: number
+  errors: string[]
+  warnings: string[]
+}
+
+export function pruefeEarningsAntiMonotonie(beats: EarningsVisualBeat[], scriptText: string): string[] {
+  const issues: string[] = []
+  const words = zaehleEarningsWoerter(scriptText)
+  const minBeats = Math.max(2, Math.floor(words / 42))
+  if (beats.length < minBeats) {
+    issues.push(`Zu wenige visuelle Beats (${beats.length}, empfohlen >= ${minBeats} bei ${words} Wörtern).`)
+  }
+
+  const lowScript = scriptText.toLowerCase()
+  for (let i = 0; i < beats.length; i++) {
+    const b = beats[i]!
+    const anchor = b.anchorPhrase.trim().toLowerCase()
+    if (!anchor || !lowScript.includes(anchor)) {
+      issues.push(`Beat "${b.id}": anchorPhrase "${b.anchorPhrase}" wurde im Kapiteltext nicht exakt gefunden.`)
+    }
+    if (i > 0) {
+      const prev = beats[i - 1]!
+      if (prev.visualType === b.visualType && (prev.focusTarget ?? '') === (b.focusTarget ?? '')) {
+        issues.push(`Anti-Monotonie: Beat "${prev.id}" und "${b.id}" nutzen identischen visualType (${b.visualType}) ohne Fokus-Wechsel.`)
+      }
+    }
+  }
+  return issues
+}
+
+export function pruefeEarningsKapitel(
+  ch: EarningsChapterPlan,
+  facts: Record<string, EarningsFact>,
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const prefix = `Kapitel ${ch.nummer} (${ch.id})`
+
+  const words = zaehleEarningsWoerter(ch.scriptText)
+  if (words === 0) {
+    errors.push(`${prefix}: Kapiteltext ist leer.`)
+  } else if (words < ch.targetWords[0] * 0.8) {
+    warnings.push(`${prefix}: zu kurz (${words} Wörter, Ziel ${ch.targetWords[0]}–${ch.targetWords[1]}).`)
+  } else if (words > ch.targetWords[1] * 1.2) {
+    warnings.push(`${prefix}: zu lang (${words} Wörter, Ziel ${ch.targetWords[0]}–${ch.targetWords[1]}).`)
+  }
+
+  for (const re of VERBOTENE_PHRASEN) {
+    const m = ch.scriptText.match(re)
+    if (m) errors.push(`${prefix}: Verbotene Phrase "${m[0]}" gefunden.`)
+  }
+
+  if (klingtNachDeutsch(ch.scriptText)) {
+    errors.push(`${prefix}: Text enthält deutsche Wörter (Skript muss 100 % Englisch sein).`)
+  }
+
+  let cleaned = ch.scriptText
+  for (const re of EIGENNAMEN_ZAHLEN) cleaned = cleaned.replace(re, ' ')
+  const allFacts = Object.values(facts)
+  for (const z of zahlenImText(cleaned)) {
+    if (z.einheit === 'zahl' && NARRATIVE_KLEINZAHLEN.has(z.wert)) continue
+    const matched = allFacts.some((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
+    if (!matched) {
+      warnings.push(`${prefix}: Zahl "${z.roh}" nicht direkt in den extrahierten Fakten gefunden — im Zweifel prüfen.`)
+    }
+  }
+
+  for (const issue of pruefeEarningsAntiMonotonie(ch.beats, ch.scriptText)) {
+    warnings.push(`${prefix}: ${issue}`)
+  }
+
+  for (const issue of pruefeEarningsTtsSanity(ch.ttsText)) {
+    warnings.push(`${prefix} [TTS]: ${issue.reason} ("${issue.token}")`)
+  }
+
+  return { errors, warnings }
+}
+
+export function pruefeEarningsVideoPlan(plan: EarningsVideoPlan): EarningsValidationReport {
+  const errors: string[] = []
+  const warnings: string[] = []
+
+  if (plan.chapters.length !== 4) {
+    errors.push(`Erwartet exakt 4 Kapitel für Quarterly Earnings, gefunden: ${plan.chapters.length}.`)
+  }
+
+  let totalWords = 0
+  for (const ch of plan.chapters) {
+    totalWords += zaehleEarningsWoerter(ch.scriptText)
+    const r = pruefeEarningsKapitel(ch, plan.extraction.facts)
+    errors.push(...r.errors)
+    warnings.push(...r.warnings)
+  }
+
+  if (totalWords < EARNINGS_WORT_BUDGET.gesamtMin || totalWords > EARNINGS_WORT_BUDGET.gesamtMax) {
+    warnings.push(
+      `Gesamtwortzahl ${totalWords} liegt außerhalb des 6–8-Minuten-Zielbereichs (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} Wörter).`,
+    )
+  }
+
+  const estimatedMinutes = Math.round((totalWords / 152) * 10) / 10
+  return {
+    ok: errors.length === 0,
+    totalWords,
+    estimatedMinutes,
+    errors,
+    warnings,
+  }
+}

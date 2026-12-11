@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { YoutubeKommentare } from '@/components/youtube/kommentare/youtube-kommentare.client'
+import { EarningsStudio } from '@/components/youtube/earnings/earnings-studio.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { YoutubeWochenplan } from '@/components/youtube/agent/youtube-wochenplan.client'
 import { MoatScriptStudio } from '@/components/youtube/moat-script-studio.client'
@@ -32,7 +33,7 @@ import { MOAT_SHORT_DEFAULT_PROPS, MOAT_SHORT_FPS, type MoatShortProps } from '@
 
 type YtStatus = { configured: boolean; connected: boolean; channelTitle: string | null }
 type YtPrivacy = 'unlisted' | 'private' | 'public'
-type YoutubeModus = 'moat' | 'race' | 'analyse' | 'kommentare' | 'wochenplan'
+type YoutubeModus = 'moat' | 'race' | 'analyse' | 'earnings' | 'kommentare' | 'wochenplan'
 
 function base64ZuMp3(b64: string): Blob {
   const bin = atob(b64)
@@ -452,7 +453,7 @@ export function YoutubeShortsClient() {
       .catch(() => setStimmeOk(false))
     const sp = new URLSearchParams(window.location.search)
     const modusParam = sp.get('modus')
-    if (modusParam === 'analyse' || modusParam === 'kommentare' || modusParam === 'race' || modusParam === 'wochenplan') {
+    if (modusParam === 'analyse' || modusParam === 'earnings' || modusParam === 'kommentare' || modusParam === 'race' || modusParam === 'wochenplan') {
       setModus(modusParam)
     }
     if (sp.get('yt') === 'connected') {
@@ -919,24 +920,28 @@ export function YoutubeShortsClient() {
         title={
           modus === 'analyse'
             ? 'Aktienanalyse (Long-Form)'
-            : modus === 'kommentare'
-              ? 'YouTube-Kommentare'
-              : modus === 'wochenplan'
-                ? 'Wochenplan (KI-Agent)'
-                : modus === 'race'
-                  ? 'Aktienkursentwicklung'
-                  : 'Moat Check Shorts'
+            : modus === 'earnings'
+              ? 'Quarterly Earnings (6–8 Min.)'
+              : modus === 'kommentare'
+                ? 'YouTube-Kommentare'
+                : modus === 'wochenplan'
+                  ? 'Wochenplan (KI-Agent)'
+                  : modus === 'race'
+                    ? 'Aktienkursentwicklung'
+                    : 'Moat Check Shorts'
         }
         description={
           modus === 'analyse'
             ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
-            : modus === 'kommentare'
-              ? 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
-              : modus === 'wochenplan'
-                ? 'Wochenplan für Longform & Shorts vorgeben. Der lokale Worker holt frische Unternehmensdaten, rendert, prüft Content/Audio/Vision und lädt als Privat auf YouTube hoch.'
-                : modus === 'race'
-                  ? 'Zwei Ticker, $10.000 Einsatz, ein Wendepunkt. Daraus entsteht ein Stock-Race-Short von höchstens 30 Sekunden, mit Stimme und eigener Musik.'
-                  : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
+            : modus === 'earnings'
+              ? 'Konsens-Screenshot, Quartalsbericht-PDFs und Call-Transkript einfügen. Die KI erkennt die wichtigsten Kurs-KPIs autonom, rechnet alle Beat/Miss-Werte deterministisch und rendert ein 6–8-Minuten-Video.'
+              : modus === 'kommentare'
+                ? 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
+                : modus === 'wochenplan'
+                  ? 'Wochenplan für Longform & Shorts vorgeben. Der lokale Worker holt frische Unternehmensdaten, rendert, prüft Content/Audio/Vision und lädt als Privat auf YouTube hoch.'
+                  : modus === 'race'
+                    ? 'Zwei Ticker, $10.000 Einsatz, ein Wendepunkt. Daraus entsteht ein Stock-Race-Short von höchstens 30 Sekunden, mit Stimme und eigener Musik.'
+                    : 'Fundamentaldaten-Export einfügen. Daraus entstehen Moat-Urteil, englisches Script und ein Short, das unsichtbar in sich zurückläuft.'
         }
       />
       <div className="mb-4 flex flex-wrap gap-2 px-1">
@@ -972,6 +977,17 @@ export function YoutubeShortsClient() {
           }`}
         >
           Aktienanalyse
+        </button>
+        <button
+          type="button"
+          onClick={() => wechsleModus('earnings')}
+          className={`rounded-xl px-4 py-2 text-sm font-medium ${
+            modus === 'earnings'
+              ? 'bg-red-600 text-white'
+              : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
+          }`}
+        >
+          Quarterly Earnings
         </button>
         <button
           type="button"
@@ -1051,6 +1067,8 @@ export function YoutubeShortsClient() {
       {modus === 'race' ? <StockRaceStudio /> : null}
 
       {modus === 'analyse' ? <LongformStudio /> : null}
+
+      {modus === 'earnings' ? <EarningsStudio /> : null}
 
       {modus === 'moat' ? (
       <>

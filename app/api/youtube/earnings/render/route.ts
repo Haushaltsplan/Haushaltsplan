@@ -1,0 +1,51 @@
+/**
+ * POST JSON { projectId, plan } (nur lokal — auf Vercel HTTP 501, damit der Browser-Web-Renderer übernimmt).
+ * Startet `starteQuarterlyEarningsRender` und liefert `{ ok: true, dateiname }`.
+ * Polling & Download laufen über `/api/youtube/render?datei=...`.
+ */
+import { NextResponse } from 'next/server'
+import { jsonMitOwner } from '@/lib/request-owner'
+import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { safeEarningsProjectDir } from '@/lib/youtube/earnings/earnings-voice-server'
+import { starteQuarterlyEarningsRender } from '@/lib/youtube/moat-short-render-server'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+export async function POST(req: Request) {
+  const env = process.env.VERCEL_ENV
+  if (env === 'production' || env === 'preview') {
+    return NextResponse.json(
+      { ok: false, fehler: 'Lokaler CLI-Render nur unter npm run dev — nutze Browser-Export.' },
+      { status: 501 },
+    )
+  }
+
+  const out = await jsonMitOwner(req, async () => {
+    let body: { projectId?: string; plan?: EarningsVideoPlan }
+    try {
+      body = (await req.json()) as typeof body
+    } catch {
+      return { ok: false as const, fehler: 'Kein gültiges JSON.' }
+    }
+    if (!body.plan?.ticker || !Array.isArray(body.plan.chapters) || body.plan.chapters.length !== 4) {
+      return { ok: false as const, fehler: 'Ungültiger EarningsVideoPlan (erwartet 4 Kapitel).' }
+    }
+    const ohneAudio = body.plan.chapters.filter((ch) => !ch.audioPath || ch.audioPath.startsWith('blob:')).length
+    if (ohneAudio > 0) {
+      return { ok: false as const, fehler: `${ohneAudio} Kapitel haben noch keine gecachte Server-MP3. Bitte zuerst Stimme erzeugen.` }
+    }
+
+    try {
+      const projectDir = safeEarningsProjectDir(body.projectId || body.plan.projectId)
+      const { dateiname } = await starteQuarterlyEarningsRender(body.plan, projectDir)
+      return { ok: true as const, dateiname }
+    } catch (e) {
+      return { ok: false as const, fehler: e instanceof Error ? e.message : 'Render-Start fehlgeschlagen.' }
+    }
+  })
+
+  if (out instanceof NextResponse) return out
+  return NextResponse.json(out, { status: out.ok ? 200 : 400 })
+}

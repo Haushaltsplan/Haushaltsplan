@@ -11,6 +11,7 @@
     "youtube:render": "tsx scripts/moat-short-render.ts",
     "youtube:longform": "tsx scripts/longform-pipeline.ts",
     "test:longform-v2": "tsx scripts/test-longform-v2.ts",
+    "test:earnings": "tsx scripts/test-earnings-mode.ts",
     "remotion:studio": "remotion studio",
     "build": "next build",
     "start": "next start",

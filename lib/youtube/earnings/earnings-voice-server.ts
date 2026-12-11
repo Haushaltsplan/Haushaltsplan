@@ -1,0 +1,222 @@
+/**
+ * Kapitelweise ElevenLabs-Vertonung mit SHA-256 Hash-Caching (`server-only`) für Quarterly Earnings.
+ * Speichert MP3 + Word-Timing-Metadaten lokal unter `out/earnings/<projectId>/audio/`,
+ * damit sowohl Remotion CLI (via `audioPath`) als auch der Browser-Player (`audioBase64`) exakt synchron laufen.
+ */
+import 'server-only'
+
+import { existsSync } from 'node:fs'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
+import { teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { berechneKapitelHash } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
+import type { EarningsChapterPlan, EarningsWordTiming } from '@/lib/youtube/earnings/earnings-types'
+
+const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
+const DEFAULT_STABILITY = 0.42
+const DEFAULT_SIMILARITY = 0.8
+
+const MPEG1_L3_BITRATE = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+const MPEG_SAMPLE = [44100, 48000, 32000]
+
+function mp3DauerMs(buf: Buffer): number | null {
+  let o = 0
+  if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    const size = ((buf[6]! & 0x7f) << 21) | ((buf[7]! & 0x7f) << 14) | ((buf[8]! & 0x7f) << 7) | (buf[9]! & 0x7f)
+    o = 10 + size
+  }
+  while (o + 4 < buf.length) {
+    if (buf[o] === 0xff && (buf[o + 1]! & 0xe0) === 0xe0) {
+      const brIndex = (buf[o + 2]! >> 4) & 0xf
+      const srIndex = (buf[o + 2]! >> 2) & 3
+      const bitrate = MPEG1_L3_BITRATE[brIndex]! * 1000
+      const sampleRate = MPEG_SAMPLE[srIndex]
+      if (bitrate > 0 && sampleRate) {
+        const audioBytes = buf.length - o
+        const ms = Math.round((audioBytes * 8 * 1000) / bitrate)
+        if (ms > 200 && ms < 600_000) return ms
+      }
+    }
+    o += 1
+    if (o > 64_000) break
+  }
+  return null
+}
+
+function ohneId3Header(buf: Buffer): Buffer {
+  if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    const size = ((buf[6]! & 0x7f) << 21) | ((buf[7]! & 0x7f) << 14) | ((buf[8]! & 0x7f) << 7) | (buf[9]! & 0x7f)
+    return buf.subarray(Math.min(buf.length, 10 + size))
+  }
+  return buf
+}
+
+export function safeEarningsProjectDir(projectId: string): string {
+  const safe = projectId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'earnings-default'
+  return path.join(process.cwd(), 'out', 'earnings', safe)
+}
+
+async function rufeElevenLabsChunk(opts: {
+  text: string
+  previousText?: string
+  nextText?: string
+  apiKey: string
+  voiceId: string
+  modelId: string
+  stability: number
+  similarity: number
+}): Promise<{ mp3: Buffer; durationMs: number; wordTimings: EarningsWordTiming[] }> {
+  const body: Record<string, unknown> = {
+    text: opts.text,
+    model_id: opts.modelId,
+    voice_settings: elevenLabsVoiceSettings({
+      stability: opts.stability,
+      similarity: opts.similarity,
+    }),
+    language_code: 'en',
+  }
+  if (opts.previousText?.trim()) body.previous_text = opts.previousText.trim().slice(-600)
+  if (opts.nextText?.trim()) body.next_text = opts.nextText.trim().slice(0, 600)
+
+  const url = `${TTS_URL}/${encodeURIComponent(opts.voiceId)}/with-timestamps?output_format=mp3_44100_192`
+  const headers = { 'xi-api-key': opts.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' }
+
+  let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  if (!res.ok && res.status === 400) {
+    delete body.language_code
+    res = await fetch(url.replace('mp3_44100_192', 'mp3_44100_128'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120_000),
+    })
+  }
+  if (!res.ok) {
+    throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 260)}`)
+  }
+  const j = (await res.json()) as {
+    audio_base64?: string
+    alignment?: { characters?: string[]; character_start_times_seconds?: number[]; character_end_times_seconds?: number[] }
+    normalized_alignment?: { characters?: string[]; character_start_times_seconds?: number[]; character_end_times_seconds?: number[] }
+  }
+  if (!j.audio_base64) throw new Error('ElevenLabs lieferte kein Audio.')
+
+  const align = j.alignment?.characters?.length ? j.alignment : j.normalized_alignment
+  const ends = align?.character_end_times_seconds ?? []
+  const wordTimings = woerterAusZeichen(align?.characters ?? [], align?.character_start_times_seconds ?? [], ends)
+  const mp3 = Buffer.from(j.audio_base64, 'base64')
+  const fileMs = mp3DauerMs(mp3)
+  const alignMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 60
+  return { mp3, durationMs: Math.max(alignMs, fileMs ?? 0), wordTimings }
+}
+
+export async function vertoneEarningsKapitelMitCache(opts: {
+  projectId: string
+  chapter: EarningsChapterPlan
+  prevTtsText?: string
+  nextTtsText?: string
+  stability?: number
+  similarity?: number
+  force?: boolean
+}): Promise<{
+  chapter: EarningsChapterPlan
+  audioBase64: string
+  cacheHit: boolean
+}> {
+  const apiKey = process.env.ELEVENLABS_API_KEY?.trim()
+  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim()
+  if (!apiKey || !voiceId) {
+    throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt in .env.local.')
+  }
+
+  const modelId = elevenLabsModell()
+  const stability = opts.stability ?? DEFAULT_STABILITY
+  const similarity = opts.similarity ?? DEFAULT_SIMILARITY
+
+  const ttsText = formatiereEarningsFuerElevenLabs(opts.chapter.scriptText)
+  const hash = berechneKapitelHash({ ttsText, voiceId, modelId, stability, similarity })
+  const relAudio = `audio/ch0${opts.chapter.nummer}-${hash}.mp3`
+  const projectDir = safeEarningsProjectDir(opts.projectId)
+  const absAudio = path.join(projectDir, relAudio)
+  const absMeta = path.join(projectDir, `audio/ch0${opts.chapter.nummer}-${hash}.meta.json`)
+
+  if (!opts.force && existsSync(absAudio) && existsSync(absMeta)) {
+    try {
+      const [mp3Buf, metaRaw] = await Promise.all([fs.readFile(absAudio), fs.readFile(absMeta, 'utf8')])
+      const meta = JSON.parse(metaRaw) as { durationMs: number; wordTimings: EarningsWordTiming[] }
+      if (mp3Buf.length > 500 && meta.durationMs > 500) {
+        return {
+          chapter: {
+            ...opts.chapter,
+            ttsText,
+            textHash: hash,
+            audioPath: relAudio,
+            durationMs: meta.durationMs,
+            wordTimings: meta.wordTimings ?? [],
+          },
+          audioBase64: mp3Buf.toString('base64'),
+          cacheHit: true,
+        }
+      }
+    } catch {
+      /* Cache defekt -> neu generieren */
+    }
+  }
+
+  const chunks = teileInTtsChunks(ttsText)
+  const buffers: Buffer[] = []
+  const allWords: EarningsWordTiming[] = []
+  let offsetMs = 0
+
+  for (let c = 0; c < chunks.length; c++) {
+    const chunkText = chunks[c]!
+    const prevContext = c > 0 ? chunks[c - 1] : opts.prevTtsText
+    const nextContext = c < chunks.length - 1 ? chunks[c + 1] : opts.nextTtsText
+    const res = await rufeElevenLabsChunk({
+      text: chunkText,
+      previousText: prevContext,
+      nextText: nextContext,
+      apiKey,
+      voiceId,
+      modelId,
+      stability,
+      similarity,
+    })
+    buffers.push(c === 0 ? res.mp3 : ohneId3Header(res.mp3))
+    for (const w of res.wordTimings) {
+      allWords.push({
+        text: w.text,
+        startMs: w.startMs + offsetMs,
+        endMs: w.endMs + offsetMs,
+      })
+    }
+    offsetMs += res.durationMs
+  }
+
+  const combined = Buffer.concat(buffers)
+
+  // Lokal cachen, wenn Dateisystem beschreibbar ist (auf Vercel schreibgeschützt -> kein Abbruch)
+  try {
+    await fs.mkdir(path.dirname(absAudio), { recursive: true })
+    await fs.writeFile(absAudio, combined)
+    await fs.writeFile(absMeta, JSON.stringify({ durationMs: offsetMs, wordTimings: allWords }), 'utf8')
+  } catch (e) {
+    console.warn('[earnings-voice] Lokaler Audio-Cache nicht beschreibbar:', e)
+  }
+
+  return {
+    chapter: {
+      ...opts.chapter,
+      ttsText,
+      textHash: hash,
+      audioPath: relAudio,
+      durationMs: offsetMs,
+      wordTimings: allWords,
+    },
+    audioBase64: combined.toString('base64'),
+    cacheHit: false,
+  }
+}

@@ -1,0 +1,159 @@
+/**
+ * Browser-sichere TTS-Aufbereitung & Sanity-Prüfung für Quarterly Earnings (kein `node:crypto` / `server-only`).
+ * Wandelt Finanzkürzel (bps, cRPO, NDR, Non-GAAP, Währungen, %, Multiples) in sauber aussprechbares Englisch.
+ */
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
+
+export type EarningsTtsIssue = {
+  token: string
+  reason: string
+}
+
+const SCALE_WORDS: Record<string, string> = {
+  k: 'thousand',
+  m: 'million',
+  b: 'billion',
+  t: 'trillion',
+}
+
+export function formatiereEarningsFuerElevenLabs(raw: string): string {
+  let t = bereinigeDoppelteArtikel(
+    bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+  )
+
+  t = t
+    .replace(/[–—]/g, ', ')
+    .replace(/−/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\(([^()]{1,80})\)/g, ', $1,')
+
+  // Quartale & Perioden
+  t = t
+    .replace(/\bQ([1-4])\s*['’]?(\d{2})\b/g, 'Q$1 20$2')
+    .replace(/\bFY\s?(\d{4})E\b/gi, 'estimated fiscal year $1')
+    .replace(/\bFY\s?(\d{4})\b/gi, 'fiscal year $1')
+    .replace(/\bFY\s?(\d{2})E\b/gi, 'estimated fiscal year 20$1')
+    .replace(/\bFY\s?(\d{2})\b/gi, 'fiscal year 20$1')
+    .replace(/\bS&P\s*500\b/gi, 'S and P 500')
+    .replace(/\bNasdaq[-\s]*100\b/gi, 'Nasdaq 100')
+
+  // Earnings-spezifische Kürzel & Basispunkte
+  t = t
+    .replace(/([+-]?\d+(?:\.\d+)?)\s*bps\b/gi, (_, num: string) => {
+      if (num.startsWith('-')) return `minus ${num.slice(1)} basis points`
+      if (num.startsWith('+')) return `plus ${num.slice(1)} basis points`
+      return `${num} basis points`
+    })
+    .replace(/\bbps\b/gi, 'basis points')
+    .replace(/\bcRPO\b/g, 'C R P O')
+    .replace(/\bRPO\b/g, 'R P O')
+    .replace(/\bNDR\b/g, 'net dollar retention')
+    .replace(/\bNRR\b/g, 'net revenue retention')
+    .replace(/\bARR\b/g, 'annual recurring revenue')
+    .replace(/\bNon-GAAP\b/gi, 'non GAAP')
+    .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to EBITDA')
+    .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
+    .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
+    .replace(/\bP\s*\/\s*E\b/gi, 'P to E')
+    .replace(/\bFCF\b/g, 'free cash flow')
+    .replace(/\bCapEx\b/gi, 'capital expenditures')
+    .replace(/\bSBC\b/g, 'stock-based compensation')
+    .replace(/\bTTM\b/g, 'trailing twelve months')
+    .replace(/\bYoY\b/gi, 'year over year')
+    .replace(/\bQoQ\b/gi, 'quarter over quarter')
+    .replace(/\bEPS\b/g, 'earnings per share')
+    .replace(/\bQ&A\b/gi, 'Q and A')
+    .replace(/\bpp\b/g, 'percentage points')
+
+  const CCY_PATTERNS: { rePrefix: string; word: string }[] = [
+    { rePrefix: 'C\\$', word: 'Canadian dollars' },
+    { rePrefix: 'A\\$', word: 'Australian dollars' },
+    { rePrefix: 'HK\\$', word: 'Hong Kong dollars' },
+    { rePrefix: '\\$', word: 'dollars' },
+    { rePrefix: '€', word: 'euros' },
+    { rePrefix: '£', word: 'pounds' },
+    { rePrefix: '¥', word: 'yen' },
+    { rePrefix: '\\bCHF\\b', word: 'Swiss francs' },
+    { rePrefix: '\\bDKK\\b', word: 'Danish kroner' },
+    { rePrefix: '\\bSEK\\b', word: 'Swedish kronor' },
+    { rePrefix: '\\bNOK\\b', word: 'Norwegian kroner' },
+    { rePrefix: '\\bEUR\\b', word: 'euros' },
+    { rePrefix: '\\bGBP\\b', word: 'pounds' },
+    { rePrefix: '\\bUSD\\b', word: 'dollars' },
+  ]
+  for (const { rePrefix, word } of CCY_PATTERNS) {
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
+      (_, sign, num, suf) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        const scaleWord = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
+        return `${prefix}${num} ${scaleWord} ${word}`
+      },
+    )
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
+      (_, sign, num, scale) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        return `${prefix}${num} ${String(scale).toLowerCase()} ${word}`
+      },
+    )
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
+      (_, sign, num) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        return `${prefix}${num} ${word}`
+      },
+    )
+  }
+
+  t = t.replace(/(?<![A-Za-z])([+-])?(\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    const word = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
+    return `${prefix}${num} ${word}`
+  })
+
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+  })
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, sign, whole, dec, unit) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return `${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
+  })
+
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?(\d+(?:\.\d+)?)x\b/gi, (_, sign, num) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return `${prefix}${num} times`
+  })
+
+  t = t.replace(/(^|[\s,(])-(\d+(?:\.\d+)?)\b/g, '$1minus $2')
+
+  return bereinigeDoppelteArtikel(
+    t
+      .replace(/\s+,/g, ',')
+      .replace(/,\s*,+/g, ',')
+      .replace(/\s+\./g, '.')
+      .replace(/\s{2,}/g, ' ')
+      .trim(),
+  )
+}
+
+export function pruefeEarningsTtsSanity(ttsText: string): EarningsTtsIssue[] {
+  const issues: EarningsTtsIssue[] = []
+  const checks: { re: RegExp; reason: string }[] = [
+    { re: /[$€£¥]\d/g, reason: 'Unformatiertes Währungszeichen gefunden' },
+    { re: /\d\s*%/g, reason: 'Unformatiertes %-Zeichen gefunden' },
+    { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
+    { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
+    { re: /\bbps\b/gi, reason: 'Unformatiertes "bps" gefunden' },
+    { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
+    { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
+  ]
+  for (const { re, reason } of checks) {
+    for (const m of ttsText.matchAll(re)) {
+      issues.push({ token: m[0].trim(), reason })
+    }
+  }
+  return issues
+}

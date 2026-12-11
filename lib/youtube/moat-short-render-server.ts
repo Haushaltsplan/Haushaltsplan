@@ -2,9 +2,11 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
+import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { stelleTracksSicher } from '@/lib/youtube/moat-short-musik-server'
 import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
@@ -26,7 +28,7 @@ function freierPort(): Promise<number> {
   })
 }
 
-const DATEINAME = /^[A-Z0-9]{1,16}(-LF)?-\d{12,14}\.mp4$/
+const DATEINAME = /^[A-Z0-9]{1,16}(-(?:LF|QE))?-\d{12,14}\.mp4$/
 const RENDER_TIMEOUT_MS = 8 * 60 * 1000
 /** 15 Minuten 1080p brauchen lokal deutlich länger als ein Short. */
 const LONGFORM_TIMEOUT_MS = 150 * 60 * 1000
@@ -177,7 +179,7 @@ export async function leseRenderStatus(dateiname: string): Promise<MoatShortRend
     return { ok: false, status: 'fehler', fehler: job.fehler || 'Render fehlgeschlagen.' }
   }
   if (job?.status === 'laeuft') {
-    const timeout = dateiname.includes('-LF-') ? LONGFORM_TIMEOUT_MS : RENDER_TIMEOUT_MS
+    const timeout = dateiname.includes('-LF-') || dateiname.includes('-QE-') ? LONGFORM_TIMEOUT_MS : RENDER_TIMEOUT_MS
     if (Date.now() - job.gestartet > timeout) {
       return { ok: false, status: 'fehler', fehler: `Render hat länger als ${Math.round(timeout / 60000)} Minuten gedauert.` }
     }
@@ -248,8 +250,101 @@ export async function starteAktienAnalyseRender(
     props,
     ticker: props.ticker,
     longform: true,
+    suffix: 'LF',
     onProgress: opts?.onProgress,
   })
+}
+
+async function starteEarningsAudioServer(projectDir: string): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+  const server = http.createServer(async (req, res) => {
+    try {
+      const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]!)
+      const rel = urlPath.replace(/^\/+/, '')
+      if (rel.includes('..') || !rel.startsWith('audio/')) {
+        res.writeHead(404)
+        res.end('Not found')
+        return
+      }
+      const abs = path.join(projectDir, rel)
+      const stat = await fs.stat(abs)
+      const range = req.headers.range
+      if (range) {
+        const m = /bytes=(\d+)-(\d*)/.exec(range)
+        const start = m ? Number(m[1]) : 0
+        const end = m && m[2] ? Number(m[2]) : stat.size - 1
+        const fh = await fs.open(abs, 'r')
+        try {
+          const chunk = Buffer.allocUnsafe(end - start + 1)
+          await fh.read(chunk, 0, chunk.length, start)
+          res.writeHead(206, {
+            'Content-Type': 'audio/mpeg',
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(chunk.length),
+          })
+          res.end(chunk)
+        } finally {
+          await fh.close()
+        }
+        return
+      }
+      const buf = await fs.readFile(abs)
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(buf.length),
+      })
+      res.end(buf)
+    } catch {
+      res.writeHead(404)
+      res.end('Not found')
+    }
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  const addr = server.address()
+  const port = typeof addr === 'object' && addr ? addr.port : 0
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+export async function starteQuarterlyEarningsRender(
+  plan: EarningsVideoPlan,
+  projectDir: string,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
+  const srv = await starteEarningsAudioServer(projectDir)
+  const renderPlan: EarningsVideoPlan = {
+    ...plan,
+    backgroundMusicSrc: musikPfadOk(plan.backgroundMusicSrc),
+    chapters: plan.chapters.map((ch) => ({
+      ...ch,
+      audioPath:
+        ch.audioPath && !/^(https?:|blob:|data:)/i.test(ch.audioPath)
+          ? `${srv.baseUrl}/${ch.audioPath.replace(/^\/+/, '')}`
+          : ch.audioPath,
+    })),
+  }
+
+  try {
+    return await starteRender({
+      composition: 'QuarterlyEarnings',
+      props: renderPlan,
+      ticker: plan.ticker,
+      longform: true,
+      suffix: 'QE',
+      onProgress: opts?.onProgress,
+      onFinish: srv.close,
+    })
+  } catch (err) {
+    await srv.close().catch(() => undefined)
+    throw err
+  }
 }
 
 async function starteRender(opts: {
@@ -257,11 +352,14 @@ async function starteRender(opts: {
   props: unknown
   ticker: string
   longform: boolean
+  suffix?: 'LF' | 'QE'
   onProgress?: (p: RenderFortschritt) => void
+  onFinish?: () => Promise<void>
 }): Promise<{ dateiname: string }> {
   const ticker = opts.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'SHORT'
   const stempel = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
-  const dateiname = `${ticker}${opts.longform ? '-LF' : ''}-${stempel}.mp4`
+  const tag = opts.suffix ? `-${opts.suffix}` : opts.longform ? '-LF' : ''
+  const dateiname = `${ticker}${tag}-${stempel}.mp4`
   const ziel = renderDateiPfad(dateiname)
   const propsDatei = path.join(os.tmpdir(), `${opts.composition}-${ticker}-${stempel}.json`)
   const logDatei = path.join(MOAT_SHORT_OUT_ORDNER, `.${dateiname}.log`)
@@ -322,6 +420,7 @@ async function starteRender(opts: {
   kind.stderr?.on('data', anhaengen)
 
   kind.on('error', (e) => {
+    void opts.onFinish?.().catch(() => undefined)
     void schreibeJob({ status: 'fehler', dateiname, gestartet, fehler: e.message }).finally(() => {
       schreibKetten.delete(dateiname)
     })
@@ -331,6 +430,7 @@ async function starteRender(opts: {
 
   kind.on('close', (code) => {
     void (async () => {
+      await opts.onFinish?.().catch(() => undefined)
       await fs.writeFile(logDatei, log, 'utf8').catch(() => undefined)
       await fs.rm(propsDatei, { force: true }).catch(() => undefined)
       try {
