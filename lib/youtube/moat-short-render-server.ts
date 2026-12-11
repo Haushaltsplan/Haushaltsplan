@@ -6,6 +6,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { stelleTracksSicher } from '@/lib/youtube/moat-short-musik-server'
 import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
@@ -28,7 +29,7 @@ function freierPort(): Promise<number> {
   })
 }
 
-const DATEINAME = /^[A-Z0-9]{1,16}(-(?:LF|QE))?-\d{12,14}\.mp4$/
+const DATEINAME = /^[A-Z0-9]{1,16}(-(?:LF|QE|DL))?-\d{12,14}\.mp4$/
 const RENDER_TIMEOUT_MS = 8 * 60 * 1000
 /** 15 Minuten 1080p brauchen lokal deutlich länger als ein Short. */
 const LONGFORM_TIMEOUT_MS = 150 * 60 * 1000
@@ -347,12 +348,46 @@ export async function starteQuarterlyEarningsRender(
   }
 }
 
+export async function starteStockDuelRender(
+  plan: DuelVideoPlan,
+  projectDir: string,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
+  const srv = await starteEarningsAudioServer(projectDir)
+  const renderPlan: DuelVideoPlan = {
+    ...plan,
+    backgroundMusicSrc: musikPfadOk(plan.backgroundMusicSrc),
+    chapters: plan.chapters.map((ch) => ({
+      ...ch,
+      audioPath:
+        ch.audioPath && !/^(https?:|blob:|data:)/i.test(ch.audioPath)
+          ? `${srv.baseUrl}/${ch.audioPath.replace(/^\/+/, '')}`
+          : ch.audioPath,
+    })),
+  }
+
+  try {
+    return await starteRender({
+      composition: 'StockDuel',
+      props: renderPlan,
+      ticker: `${plan.tickerA}VS${plan.tickerB}`,
+      longform: true,
+      suffix: 'DL',
+      onProgress: opts?.onProgress,
+      onFinish: srv.close,
+    })
+  } catch (err) {
+    await srv.close().catch(() => undefined)
+    throw err
+  }
+}
+
 async function starteRender(opts: {
   composition: string
   props: unknown
   ticker: string
   longform: boolean
-  suffix?: 'LF' | 'QE'
+  suffix?: 'LF' | 'QE' | 'DL'
   onProgress?: (p: RenderFortschritt) => void
   onFinish?: () => Promise<void>
 }): Promise<{ dateiname: string }> {

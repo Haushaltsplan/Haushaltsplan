@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { YoutubeKommentare } from '@/components/youtube/kommentare/youtube-kommentare.client'
+import { DuelStudio } from '@/components/youtube/duel/duel-studio.client'
 import { EarningsStudio } from '@/components/youtube/earnings/earnings-studio.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { YoutubeWochenplan } from '@/components/youtube/agent/youtube-wochenplan.client'
@@ -33,7 +34,7 @@ import { MOAT_SHORT_DEFAULT_PROPS, MOAT_SHORT_FPS, type MoatShortProps } from '@
 
 type YtStatus = { configured: boolean; connected: boolean; channelTitle: string | null }
 type YtPrivacy = 'unlisted' | 'private' | 'public'
-type YoutubeModus = 'moat' | 'race' | 'analyse' | 'earnings' | 'kommentare' | 'wochenplan'
+type YoutubeModus = 'moat' | 'race' | 'analyse' | 'earnings' | 'duel' | 'kommentare' | 'wochenplan'
 
 function base64ZuMp3(b64: string): Blob {
   const bin = atob(b64)
@@ -453,7 +454,7 @@ export function YoutubeShortsClient() {
       .catch(() => setStimmeOk(false))
     const sp = new URLSearchParams(window.location.search)
     const modusParam = sp.get('modus')
-    if (modusParam === 'analyse' || modusParam === 'earnings' || modusParam === 'kommentare' || modusParam === 'race' || modusParam === 'wochenplan') {
+    if (modusParam === 'analyse' || modusParam === 'earnings' || modusParam === 'duel' || modusParam === 'kommentare' || modusParam === 'race' || modusParam === 'wochenplan') {
       setModus(modusParam)
     }
     if (sp.get('yt') === 'connected') {
@@ -922,7 +923,9 @@ export function YoutubeShortsClient() {
             ? 'Aktienanalyse (Long-Form)'
             : modus === 'earnings'
               ? 'Quarterly Earnings (6–8 Min.)'
-              : modus === 'kommentare'
+              : modus === 'duel'
+                ? 'Head-to-Head Stock Duel (13–15 Min.)'
+                : modus === 'kommentare'
                 ? 'YouTube-Kommentare'
                 : modus === 'wochenplan'
                   ? 'Wochenplan (KI-Agent)'
@@ -935,7 +938,9 @@ export function YoutubeShortsClient() {
             ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
             : modus === 'earnings'
               ? 'Konsens-Screenshot, Quartalsbericht-PDFs und Call-Transkript einfügen. Die KI erkennt die wichtigsten Kurs-KPIs autonom, rechnet alle Beat/Miss-Werte deterministisch und rendert ein 6–8-Minuten-Video.'
-              : modus === 'kommentare'
+              : modus === 'duel'
+                ? 'Zwei Aktien (Ticker A vs. Ticker B) im tiefgehenden 7-Kapitel-Parallelvergleich: 10Y-Backtest, Segment-Donuts, Moat-Belege, ROIC vs. WACC, 10Y-Bewertungskorridor, Implied 5Y CAGR & 100-Punkte-Scorecard.'
+                : modus === 'kommentare'
                 ? 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
                 : modus === 'wochenplan'
                   ? 'Wochenplan für Longform & Shorts vorgeben. Der lokale Worker holt frische Unternehmensdaten, rendert, prüft Content/Audio/Vision und lädt als Privat auf YouTube hoch.'
@@ -988,6 +993,17 @@ export function YoutubeShortsClient() {
           }`}
         >
           Quarterly Earnings
+        </button>
+        <button
+          type="button"
+          onClick={() => wechsleModus('duel')}
+          className={`rounded-xl px-4 py-2 text-sm font-medium ${
+            modus === 'duel'
+              ? 'bg-red-600 text-white'
+              : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
+          }`}
+        >
+          Stock Duel
         </button>
         <button
           type="button"
@@ -1069,6 +1085,8 @@ export function YoutubeShortsClient() {
       {modus === 'analyse' ? <LongformStudio /> : null}
 
       {modus === 'earnings' ? <EarningsStudio /> : null}
+
+      {modus === 'duel' ? <DuelStudio /> : null}
 
       {modus === 'moat' ? (
       <>

@@ -12,6 +12,7 @@
     "youtube:longform": "tsx scripts/longform-pipeline.ts",
     "test:longform-v2": "tsx scripts/test-longform-v2.ts",
     "test:earnings": "tsx scripts/test-earnings-mode.ts",
+    "test:duel": "tsx scripts/test-duel-mode.ts",
     "remotion:studio": "remotion studio",
     "build": "next build",
     "start": "next start",

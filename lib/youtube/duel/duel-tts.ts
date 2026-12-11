@@ -1,0 +1,179 @@
+/**
+ * Browser-sichere TTS-Aufbereitung & Sanity-Prüfung für Head-to-Head Stock Duels.
+ * Normalisiert Q1–Q4, YoY, QoQ, bps, Multiples, Währungen, %, und XX/100 Scores für ElevenLabs.
+ */
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
+
+export type DuelTtsIssue = {
+  token: string
+  reason: string
+}
+
+const SCALE_WORDS: Record<string, string> = {
+  k: 'thousand',
+  m: 'million',
+  b: 'billion',
+  t: 'trillion',
+}
+
+export function formatiereDuelFuerElevenLabs(raw: string): string {
+  let t = bereinigeDoppelteArtikel(
+    bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+  )
+
+  t = t
+    .replace(/[–—]/g, ', ')
+    .replace(/−/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\(([^()]{1,80})\)/g, ', $1,')
+
+  const QUARTER_ORD: Record<string, string> = {
+    '1': 'first quarter',
+    '2': 'second quarter',
+    '3': 'third quarter',
+    '4': 'fourth quarter',
+  }
+
+  t = t
+    .replace(/\bQ([1-4])\s*['’](\d{2})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} 20${yr}`)
+    .replace(/\bQ([1-4])\b/gi, (_, q: string) => QUARTER_ORD[q]!)
+    .replace(/\bFY\s?(\d{4})E\b/gi, 'estimated fiscal year $1')
+    .replace(/\bFY\s?(\d{4})\b/gi, 'fiscal year $1')
+    .replace(/\bFY\s?(\d{2})E\b/gi, 'estimated fiscal year 20$1')
+    .replace(/\bFY\s?(\d{2})\b/gi, 'fiscal year 20$1')
+    .replace(/\bS&P\s*500\b/gi, 'S and P 500')
+    .replace(/\bNasdaq[-\s]*100\b/gi, 'Nasdaq 100')
+    .replace(/\b10Y\s+Avg\b/gi, 'ten year average')
+    .replace(/\b10Y\b/gi, 'ten year')
+    .replace(/\b5Y\b/gi, 'five year')
+    .replace(/\b2Y\b/gi, 'two year')
+
+  t = t
+    .replace(/([+-]?\d+(?:\.\d+)?)\s*bps\b/gi, (_, num: string) => {
+      if (num.startsWith('-')) return `minus ${num.slice(1)} basis points`
+      if (num.startsWith('+')) return `plus ${num.slice(1)} basis points`
+      return `${num} basis points`
+    })
+    .replace(/\bbps\b/gi, 'basis points')
+    .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to EBITDA')
+    .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
+    .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
+    .replace(/\bP\s*\/\s*E\b/gi, 'P to E')
+    .replace(/\bNet\s+Debt\s*\/\s*EBITDA\b/gi, 'net debt to EBITDA')
+    .replace(/\bFCF\s+Yield\b/gi, 'free cash flow yield')
+    .replace(/\bFCF\b/g, 'free cash flow')
+    .replace(/\bCapEx\b/gi, 'capital expenditures')
+    .replace(/\bSBC\b/g, 'stock-based compensation')
+    .replace(/\bTTM\b/g, 'trailing twelve months')
+    .replace(/\bYoY\b/gi, 'year-over-year')
+    .replace(/\bQoQ\b/gi, 'quarter-over-quarter')
+    .replace(/\bCAGR\b/g, 'compound annual growth rate')
+    .replace(/\bROIC\b/g, 'R O I C')
+    .replace(/\bWACC\b/g, 'WACC')
+    .replace(/\bEPS\b/g, 'earnings per share')
+    .replace(/\b\/\s*yr\b/gi, ' per year')
+    .replace(/\bp\.a\./gi, 'per year')
+    .replace(/\bpp\b/g, 'percentage points')
+
+  const CCY_PATTERNS: { rePrefix: string; word: string }[] = [
+    { rePrefix: 'C\\$', word: 'Canadian dollars' },
+    { rePrefix: 'A\\$', word: 'Australian dollars' },
+    { rePrefix: 'HK\\$', word: 'Hong Kong dollars' },
+    { rePrefix: '\\$', word: 'dollars' },
+    { rePrefix: '€', word: 'euros' },
+    { rePrefix: '£', word: 'pounds' },
+    { rePrefix: '¥', word: 'yen' },
+    { rePrefix: '\\bCHF\\b', word: 'Swiss francs' },
+    { rePrefix: '\\bDKK\\b', word: 'Danish kroner' },
+    { rePrefix: '\\bSEK\\b', word: 'Swedish kronor' },
+    { rePrefix: '\\bNOK\\b', word: 'Norwegian kroner' },
+    { rePrefix: '\\bEUR\\b', word: 'euros' },
+    { rePrefix: '\\bGBP\\b', word: 'pounds' },
+    { rePrefix: '\\bUSD\\b', word: 'dollars' },
+  ]
+  for (const { rePrefix, word } of CCY_PATTERNS) {
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
+      (_, sign, num, suf) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        const scaleWord = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
+        return `${prefix}${num} ${scaleWord} ${word}`
+      },
+    )
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
+      (_, sign, num, scale) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        return `${prefix}${num} ${String(scale).toLowerCase()} ${word}`
+      },
+    )
+    t = t.replace(
+      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
+      (_, sign, num) => {
+        const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        return `${prefix}${num} ${word}`
+      },
+    )
+  }
+
+  t = t.replace(/(?<![A-Za-z])([+-])?(\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    const word = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
+    return `${prefix}${num} ${word}`
+  })
+
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+  })
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points?|percent)\b/gi, (_, sign, whole, dec, unit) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return `${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
+  })
+
+  t = t.replace(/(?<![A-Za-z0-9])([+-])(\d+(?:\.\d+)?)\s+(percentage points?|percent)\b/gi, (_, sign, num, unit) => {
+    const prefix = sign === '-' ? 'minus ' : 'plus '
+    return `${prefix}${num} ${unit.toLowerCase()}`
+  })
+
+  t = t.replace(/(?<![A-Za-z0-9])([+-])?(\d+(?:\.\d+)?)x\b/gi, (_, sign, num) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    return `${prefix}${num} times`
+  })
+
+  t = t.replace(/\b(\d{1,3}(?:\.\d+)?)\s*\/\s*(10|20|40|100)\b/g, '$1 out of $2')
+  t = t.replace(/(^|[\s,(])-(\d+(?:\.\d+)?)\b/g, '$1minus $2')
+
+  return bereinigeDoppelteArtikel(
+    t
+      .replace(/\s+,/g, ',')
+      .replace(/,\s*,+/g, ',')
+      .replace(/\s+\./g, '.')
+      .replace(/\s{2,}/g, ' ')
+      .trim(),
+  )
+}
+
+export function pruefeDuelTtsSanity(ttsText: string): DuelTtsIssue[] {
+  const issues: DuelTtsIssue[] = []
+  const checks: { re: RegExp; reason: string }[] = [
+    { re: /[$€£¥]\d/g, reason: 'Unformatiertes Währungszeichen gefunden' },
+    { re: /\d\s*%/g, reason: 'Unformatiertes %-Zeichen gefunden' },
+    { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
+    { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
+    { re: /\bbps\b/gi, reason: 'Unformatiertes "bps" gefunden' },
+    { re: /\bQ[1-4]\b/gi, reason: 'Unformatiertes Quartalskürzel (Q1–Q4) gefunden' },
+    { re: /\bYoY\b/gi, reason: 'Unformatiertes "YoY" gefunden' },
+    { re: /\bQoQ\b/gi, reason: 'Unformatiertes "QoQ" gefunden' },
+    { re: /\b\d+\/\d+\b/g, reason: 'Unformatierter Schrägstrich-Score gefunden' },
+    { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
+    { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
+  ]
+  for (const { re, reason } of checks) {
+    for (const m of ttsText.matchAll(re)) {
+      issues.push({ token: m[0].trim(), reason })
+    }
+  }
+  return issues
+}

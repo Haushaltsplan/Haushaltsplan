@@ -1,0 +1,60 @@
+/**
+ * GET: prüft ob ElevenLabs konfiguriert ist.
+ * POST JSON { projectId, chapter, prevTtsText?, nextTtsText?, stability?, similarity?, force? }:
+ *   vertont ein einzelnes Duel-Kapitel mit SHA-256 Hash-Caching.
+ */
+import { NextResponse } from 'next/server'
+import { jsonMitOwner } from '@/lib/request-owner'
+import type { DuelChapterPlan } from '@/lib/youtube/duel/duel-types'
+import { vertoneDuelKapitelMitCache } from '@/lib/youtube/duel/duel-voice-server'
+import { elevenLabsKonfiguriert } from '@/lib/youtube/moat-short-voice-server'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 180
+
+export async function GET() {
+  return NextResponse.json({ configured: elevenLabsKonfiguriert() })
+}
+
+export async function POST(req: Request) {
+  const out = await jsonMitOwner(req, async () => {
+    if (!elevenLabsKonfiguriert()) {
+      return { ok: false as const, fehler: 'ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt in .env.local.' }
+    }
+    let body: {
+      projectId?: string
+      chapter?: DuelChapterPlan
+      prevTtsText?: string
+      nextTtsText?: string
+      stability?: number
+      similarity?: number
+      force?: boolean
+    }
+    try {
+      body = (await req.json()) as typeof body
+    } catch {
+      return { ok: false as const, fehler: 'Kein gültiges JSON.' }
+    }
+    if (!body.projectId || !body.chapter?.scriptText) {
+      return { ok: false as const, fehler: 'projectId oder Kapiteltext fehlt.' }
+    }
+    try {
+      const res = await vertoneDuelKapitelMitCache({
+        projectId: body.projectId,
+        chapter: body.chapter,
+        prevTtsText: body.prevTtsText,
+        nextTtsText: body.nextTtsText,
+        stability: body.stability,
+        similarity: body.similarity,
+        force: body.force,
+      })
+      return { ok: true as const, ...res }
+    } catch (e) {
+      return { ok: false as const, fehler: e instanceof Error ? e.message : 'ElevenLabs Vertonung fehlgeschlagen.' }
+    }
+  })
+
+  if (out instanceof NextResponse) return out
+  return NextResponse.json(out, { status: out.ok ? 200 : 400 })
+}

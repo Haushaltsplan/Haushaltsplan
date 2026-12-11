@@ -1,0 +1,229 @@
+/**
+ * High-End 13–15 Minuten „Head-to-Head Stock Duels“-Composition (`Ticker A` vs. `Ticker B`).
+ * - Einheitliche Dark-UI (#0A0A0C) mit Cyan/Blau (#38BDF8) für Ticker A und Amber/Gold (#F59E0B) für Ticker B
+ * - Auto-geduckte Hintergrundmusik, Duel-Top-Statuszeile, SilentSubscribeBanner & 3s-Disclaimer-Outro
+ */
+import { Audio } from '@remotion/media'
+import { useMemo } from 'react'
+import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
+import type { DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
+import { berechneMusikDuckingVolumen, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
+import { oeffentlichSrc } from '../longform/long-bausteine'
+import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
+import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
+import { DuelDisclaimerOutro } from './components/DuelDisclaimerOutro'
+import { DUEL_BG, DUEL_COLOR_A, DUEL_COLOR_B, LONG_MONO, LONG_MUTED, mitAlpha } from './duel-look'
+import { computeDuelTimeline, type TimedDuelChapter } from './duel-timeline'
+import { Ch01DuelRealityCheck } from './scenes/Ch01DuelRealityCheck'
+import { Ch02DuelBusinessModel } from './scenes/Ch02DuelBusinessModel'
+import { Ch03DuelMoatEdge } from './scenes/Ch03DuelMoatEdge'
+import { Ch04DuelGrowthProfitability } from './scenes/Ch04DuelGrowthProfitability'
+import { Ch05DuelCapitalBalance } from './scenes/Ch05DuelCapitalBalance'
+import { Ch06DuelValuationCorridor } from './scenes/Ch06DuelValuationCorridor'
+import { Ch07DuelScorecardVerdict } from './scenes/Ch07DuelScorecardVerdict'
+
+function mediaSrc(src: string | null | undefined): string | null {
+  if (!src) return null
+  if (/^(https?:|blob:|data:)/i.test(src)) return src
+  return staticFile(src.replace(/^\/+/, ''))
+}
+
+function DuelChapterScene({ plan, chapter }: { plan: DuelVideoPlan; chapter: TimedDuelChapter }) {
+  switch (chapter.id) {
+    case 'ch01_reality_check':
+      return <Ch01DuelRealityCheck plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch02_business_model':
+      return <Ch02DuelBusinessModel plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch03_moat_edge':
+      return <Ch03DuelMoatEdge plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch04_growth_profitability':
+      return <Ch04DuelGrowthProfitability plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch05_capital_balance':
+      return <Ch05DuelCapitalBalance plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch06_valuation_corridor':
+      return <Ch06DuelValuationCorridor plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch07_scorecard_verdict':
+      return <Ch07DuelScorecardVerdict plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+  }
+}
+
+function DuelTopStatusBar({
+  plan,
+  chapters,
+  outroFrom,
+  totalFrames,
+}: {
+  plan: DuelVideoPlan
+  chapters: TimedDuelChapter[]
+  outroFrom: number
+  totalFrames: number
+}) {
+  const frame = useCurrentFrame()
+  const isOutro = frame >= outroFrom
+  const active =
+    chapters.find((c) => frame >= c.from && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
+  const pct = Math.max(0, Math.min(100, (frame / Math.max(1, totalFrames - 1)) * 100))
+
+  return (
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, pointerEvents: 'none' }}>
+      <div style={{ height: 3, width: '100%', background: 'rgba(243,241,236,0.06)' }}>
+        <div
+          style={{
+            height: '100%',
+            width: `${pct}%`,
+            background: `linear-gradient(90deg, ${DUEL_COLOR_A}, ${DUEL_COLOR_B})`,
+          }}
+        />
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '16px 96px 0',
+          opacity: 0.92,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span
+            style={{
+              fontFamily: LONG_MONO,
+              fontWeight: 800,
+              fontSize: 13,
+              color: '#0A0A0C',
+              background: DUEL_COLOR_A,
+              padding: '3px 9px',
+              borderRadius: 6,
+            }}
+          >
+            {plan.tickerA}
+          </span>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>VS</span>
+          <span
+            style={{
+              fontFamily: LONG_MONO,
+              fontWeight: 800,
+              fontSize: 13,
+              color: '#0A0A0C',
+              background: DUEL_COLOR_B,
+              padding: '3px 9px',
+              borderRadius: 6,
+            }}
+          >
+            {plan.tickerB}
+          </span>
+        </div>
+
+        {isOutro ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
+              OUTRO · DISCLAIMER
+            </span>
+          </div>
+        ) : active ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: DUEL_COLOR_A, letterSpacing: 1.5 }}>
+              0{active.nummer} / 07
+            </span>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
+              {active.titel.toUpperCase()}
+            </span>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
+  const timeline = useMemo(() => computeDuelTimeline(plan), [plan])
+
+  const speechIntervals = useMemo<[number, number][]>(
+    () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
+    [timeline.chapters],
+  )
+
+  const musikTeile = useMemo(() => {
+    if (!plan.backgroundMusicSrc) return []
+    return planeMusikSegmente({
+      abschnitte: timeline.chapters.map((c) => ({
+        from: c.from,
+        bis: c.from + c.durationInFrames,
+        src: plan.backgroundMusicSrc!,
+      })),
+      totalFrames: timeline.durationInFrames,
+      maxDauerFrames: 5400,
+      crossfadeFrames: 15,
+    })
+  }, [plan.backgroundMusicSrc, timeline.chapters, timeline.durationInFrames])
+
+  return (
+    <AbsoluteFill style={{ background: DUEL_BG }}>
+      {/* Zweifarbiger dezenter Dark-UI Glow (Cyan links / Amber rechts) */}
+      <AbsoluteFill
+        style={{
+          background: `radial-gradient(ellipse 52% 48% at 24% 25%, ${mitAlpha(DUEL_COLOR_A, 0.055)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 48% at 76% 25%, ${mitAlpha(DUEL_COLOR_B, 0.055)} 0%, rgba(10,10,12,0) 70%)`,
+        }}
+      />
+
+      {timeline.chapters.map((ch) => {
+        const audioUrl = mediaSrc(ch.audioPath)
+        return (
+          <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
+            <DuelChapterScene plan={plan} chapter={ch} />
+            {audioUrl && <Audio src={audioUrl} volume={1} />}
+          </Sequence>
+        )
+      })}
+
+      {/* Auto-geducktes Ambient-Bett */}
+      {musikTeile.map((m, k) => (
+        <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
+          <Audio
+            src={oeffentlichSrc(m.src)}
+            loop
+            volume={(f) =>
+              berechneMusikDuckingVolumen({
+                frame: f + m.von,
+                sprechen: speechIntervals,
+                von: m.von,
+                bis: m.bis,
+                basis: 1,
+                unterStimme: LONG_MUSIK_UNTER_STIMME,
+                frei: LONG_MUSIK_FREI,
+                fadeFrames: 15,
+              })
+            }
+          />
+        </Sequence>
+      ))}
+
+      <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>
+        <DuelDisclaimerOutro
+          tickerA={plan.tickerA}
+          tickerB={plan.tickerB}
+          ownedA={plan.comparison.companyA.owned}
+          ownedB={plan.comparison.companyB.owned}
+          kanalName={plan.kanalName || 'DailyMoat'}
+        />
+      </Sequence>
+
+      <DuelTopStatusBar
+        plan={plan}
+        chapters={timeline.chapters}
+        outroFrom={timeline.disclaimerOutro.from}
+        totalFrames={timeline.durationInFrames}
+      />
+
+      <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
+        <SilentSubscribeBanner
+          durationInFrames={timeline.silentBanner.durationInFrames}
+          kanalName={plan.kanalName || 'DailyMoat'}
+          kanalLogoUrl={plan.kanalLogoUrl}
+          accentColor={DUEL_COLOR_A}
+        />
+      </Sequence>
+    </AbsoluteFill>
+  )
+}

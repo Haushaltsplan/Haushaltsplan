@@ -155,12 +155,60 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
   },
 ] as const
 
+export const EINSTIEGS_PERSPEKTIVEN_DUEL: readonly EinstiegsPerspektive[] = [
+  {
+    id: 'compounding_gap',
+    titel: 'Compounding Gap vs. Today’s Trade-Off',
+    promptAnweisung:
+      'Open directly on the 10-year $10,000 dollar gap between Ticker A and Ticker B alongside the S and P 500, immediately asking whether past dominance came from durable earnings power or valuation expansion — strictly avoid "Imagine investing $10,000".',
+    visualFokusHinweis:
+      'Lead with backtest_10y_overlay highlighting the spread between both curves, then shift into return_attribution before ending on the closing comparison question.',
+  },
+  {
+    id: 'multiple_vs_earnings',
+    titel: 'Earnings Engine vs. Multiple Expansion',
+    promptAnweisung:
+      'Open by separating fundamental EPS compounding from multiple expansion across the 10-year $10,000 race between both businesses, framing why the past winner may not automatically win the next decade.',
+    visualFokusHinweis:
+      'Trigger return_attribution right after revealing the final $10,000 balances, contrasting earnings CAGR against valuation expansion for both stocks.',
+  },
+  {
+    id: 'moat_clash',
+    titel: 'Two Giants, Diverging Economics',
+    promptAnweisung:
+      'Open with a crisp head-to-head contrast of how $10,000 compounded in both rivals over the past decade, highlighting the drawdown reality check and setting up the core question of which moat delivers better forward returns today.',
+    visualFokusHinweis:
+      'Alternate focus cleanly between Ticker A and Ticker B final badges, S and P 500 benchmark line, and the worst historical drawdown comparison.',
+  },
+  {
+    id: 'capital_efficiency_contrast',
+    titel: 'Drawdown Pain & Compounding Efficiency',
+    promptAnweisung:
+      'Lead with the gut-check drawdown both stocks forced shareholders to endure along their 10-year $10,000 compounding paths, then contrast those recoveries against fundamentals vs. valuation tailwinds.',
+    visualFokusHinweis:
+      'Highlight max drawdown early on backtest_10y_overlay, then transition into return_attribution and the open valuation loop.',
+  },
+  {
+    id: 'valuation_paradox',
+    titel: 'Winner’s Premium vs. Runner-Up Opportunity',
+    promptAnweisung:
+      'Open directly on the paradox between which stock won the past 10-year $10,000 race and what each business demands in valuation today, setting up an objective head-to-head test with zero boilerplate.',
+    visualFokusHinweis:
+      'Start on the 10-year race overlay, call out CAGR and benchmark spread badges, and isolate earnings vs. multiple expansion before the open question.',
+  },
+] as const
+
 export function waehleEinstiegsPerspektive(
-  mode: 'deepdive' | 'earnings',
+  mode: 'deepdive' | 'earnings' | 'duel',
   ticker: string,
   seedOffset = 0,
 ): EinstiegsPerspektive {
-  const pool = mode === 'earnings' ? EINSTIEGS_PERSPEKTIVEN_EARNINGS : EINSTIEGS_PERSPEKTIVEN_DEEPDIVE
+  const pool =
+    mode === 'earnings'
+      ? EINSTIEGS_PERSPEKTIVEN_EARNINGS
+      : mode === 'duel'
+        ? EINSTIEGS_PERSPEKTIVEN_DUEL
+        : EINSTIEGS_PERSPEKTIVEN_DEEPDIVE
   const idx = (hashTickerSeed(ticker) + Math.abs(seedOffset)) % pool.length
   return pool[idx]!
 }
@@ -186,6 +234,25 @@ export function waehleVariiertenDisclaimerHinweis(
         ? `TRUE OWNERSHIP STATUS: You DO NOT currently hold shares of ${companyName}. State this clearly and truthfully in fresh, natural wording.`
         : `TRUE OWNERSHIP STATUS: No personal share position is claimed for ${companyName}. Give a brief, natural educational-research note without asserting ownership.`
   return `${truth}\nSTYLE VARIATION (NO BOILERPLATE): ${stil} NEVER use the verbatim stock string "This analysis is for educational purposes only and is not financial advice." or "I own shares of ${companyName}. Cheers."`
+}
+
+export function waehleVariiertenDuelDisclaimerHinweis(
+  companyA: string,
+  tickerA: string,
+  ownedA: boolean | null,
+  companyB: string,
+  tickerB: string,
+  ownedB: boolean | null,
+): string {
+  const seed = `${tickerA}-${tickerB}`
+  const stil = DISCLAIMER_STILE[hashTickerSeed(seed) % DISCLAIMER_STILE.length]!
+  const statusOf = (name: string, owned: boolean | null) =>
+    owned === true
+      ? `You DO currently hold shares of ${name}`
+      : owned === false
+        ? `You DO NOT currently hold shares of ${name}`
+        : `No personal share position is claimed for ${name}`
+  return `TRUE OWNERSHIP STATUS: ${statusOf(companyA, ownedA)}. ${statusOf(companyB, ownedB)}. State both accurately and naturally.\nSTYLE VARIATION (NO BOILERPLATE): ${stil} NEVER use the verbatim stock string "This analysis is for educational purposes only and is not financial advice."`
 }
 
 export function waehleVariiertenSchlussSatz(

@@ -1,6 +1,10 @@
 import { Composition } from 'remotion'
+import { DUEL_FPS, DUEL_HEIGHT, DUEL_WIDTH, type DuelVideoPlan } from '../lib/youtube/duel/duel-types'
 import { EARNINGS_FPS, EARNINGS_HEIGHT, EARNINGS_WIDTH, type EarningsVideoPlan } from '../lib/youtube/earnings/earnings-types'
 import { HIGHEND_FPS, HIGHEND_HEIGHT, HIGHEND_WIDTH, type VideoPlan } from '../lib/youtube/longform-v2/types'
+import { StockDuel } from './duel/StockDuel'
+import { DEFAULT_DUEL_PLAN } from './duel/demo-duel-plan'
+import { computeDuelTimeline } from './duel/duel-timeline'
 import { QuarterlyEarnings } from './earnings/QuarterlyEarnings'
 import { DEFAULT_EARNINGS_PLAN } from './earnings/demo-earnings-plan'
 import { computeEarningsTimeline } from './earnings/earnings-timeline'
@@ -83,6 +87,18 @@ export const RemotionRoot: React.FC = () => (
       defaultProps={DEFAULT_EARNINGS_PLAN}
       calculateMetadata={({ props }: { props: EarningsVideoPlan }) => ({
         durationInFrames: computeEarningsTimeline(props).durationInFrames,
+      })}
+    />
+    <Composition
+      id="StockDuel"
+      component={StockDuel}
+      fps={DUEL_FPS}
+      width={DUEL_WIDTH}
+      height={DUEL_HEIGHT}
+      durationInFrames={computeDuelTimeline(DEFAULT_DUEL_PLAN).durationInFrames}
+      defaultProps={DEFAULT_DUEL_PLAN}
+      calculateMetadata={({ props }: { props: DuelVideoPlan }) => ({
+        durationInFrames: computeDuelTimeline(props).durationInFrames,
       })}
     />
   </>

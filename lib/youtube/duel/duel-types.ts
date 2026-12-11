@@ -1,0 +1,338 @@
+/**
+ * Zentrale Typen für den eigenständigen „Head-to-Head Stock Duels“-Videomodus (`Ticker A` vs. `Ticker B`).
+ * Ziel-Laufzeit: 13–15 Minuten (striktes Wort-Budget: 1.950–2.150 englische Wörter).
+ * Browser- & Remotion-sicher (kein `server-only`, kein `node:*`).
+ */
+
+export const DUEL_FPS = 30
+export const DUEL_WIDTH = 1920
+export const DUEL_HEIGHT = 1080
+export const DUEL_CHAPTER_GAP_MS = 400
+
+export const DUEL_COLOR_A = '#38BDF8' // Cyan / Blau für Ticker A
+export const DUEL_COLOR_B = '#F59E0B' // Amber / Gold für Ticker B
+
+export const DUEL_WORT_BUDGET = {
+  gesamtMin: 1950,
+  gesamtMax: 2150,
+  zielMinutenMin: 13,
+  zielMinutenMax: 15,
+} as const
+
+export const DUEL_KAPITEL_IDS = [
+  'ch01_reality_check',
+  'ch02_business_model',
+  'ch03_moat_edge',
+  'ch04_growth_profitability',
+  'ch05_capital_balance',
+  'ch06_valuation_corridor',
+  'ch07_scorecard_verdict',
+] as const
+
+export type DuelKapitelId = (typeof DUEL_KAPITEL_IDS)[number]
+
+export type DuelKapitelSpec = {
+  id: DuelKapitelId
+  nummer: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  titel: string
+  zielZeit: string
+  zielWoerterMin: number
+  zielWoerterMax: number
+}
+
+export const DUEL_KAPITEL_SPECS: readonly DuelKapitelSpec[] = [
+  { id: 'ch01_reality_check', nummer: 1, titel: 'The 10-Year Reality Check', zielZeit: '00:00 – 01:45', zielWoerterMin: 220, zielWoerterMax: 250 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'How They Make Money', zielZeit: '01:45 – 04:15', zielWoerterMin: 310, zielWoerterMax: 345 },
+  { id: 'ch03_moat_edge', nummer: 3, titel: 'Moat & Competitive Edge', zielZeit: '04:15 – 06:30', zielWoerterMin: 285, zielWoerterMax: 315 },
+  { id: 'ch04_growth_profitability', nummer: 4, titel: 'Growth & Profitability Showdown', zielZeit: '06:30 – 09:00', zielWoerterMin: 340, zielWoerterMax: 375 },
+  { id: 'ch05_capital_balance', nummer: 5, titel: 'Capital Efficiency & Balance Sheet', zielZeit: '09:00 – 11:00', zielWoerterMin: 265, zielWoerterMax: 295 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & 5-Year Return Corridor', zielZeit: '11:00 – 13:00', zielWoerterMin: 270, zielWoerterMax: 300 },
+  { id: 'ch07_scorecard_verdict', nummer: 7, titel: 'Dual Scorecard & Final Verdict', zielZeit: '13:00 – 14:45', zielWoerterMin: 260, zielWoerterMax: 290 },
+] as const
+
+export type DuelVisualType =
+  | 'backtest_10y_overlay'
+  | 'return_attribution'
+  | 'segment_donuts_split'
+  | 'filing_insight_footer'
+  | 'moat_comparison_cards'
+  | 'growth_cagr_parallel'
+  | 'margins_fcf_parallel'
+  | 'forensic_quality_check'
+  | 'roic_wacc_panels'
+  | 'balance_capital_split'
+  | 'valuation_corridor_stacked'
+  | 'implied_cagr_5y'
+  | 'dual_scorecard_table'
+  | 'investor_fit_guardrails'
+
+export type DuelVisualBeat = {
+  id: string
+  /** Exakte kurze Phrase aus `scriptText` in chronologischer Reihenfolge. */
+  anchorPhrase: string
+  visualType: DuelVisualType
+  /** Konkreter Fokus (z. B. 'ticker_a', 'ticker_b', 'attribution', 'open_loop', 'filing_insight', 'margins', 'forensic', 'roic', 'balance', 'forward_pe', 'ev_ebitda', 'implied_5y', 'scorecard', 'guardrails'). */
+  focusTarget?: string | null
+  highlightBadge?: string | null
+  dimOthers?: boolean
+}
+
+export type DuelWordTiming = {
+  text: string
+  startMs: number
+  endMs: number
+}
+
+export type DuelFact = {
+  id: string
+  label: string
+  value: number | null
+  text: string
+  unit: string
+}
+
+export type DuelGroundingStatus = 'verified' | 'deterministic_kpi' | 'unverified'
+
+export type DuelGroundedQuote = {
+  headline: string
+  detail: string
+  evidenceQuote: string
+  sourceLabel: string
+  groundingStatus: DuelGroundingStatus
+}
+
+export type DuelMoatPillarId =
+  | 'pricing_power'
+  | 'barriers_to_replication'
+  | 'switching_costs'
+  | 'market_control'
+
+export type DuelMoatPillar = {
+  id: DuelMoatPillarId
+  label: string
+  score: number
+  note: string
+}
+
+export type DuelSegmentSlice = {
+  name: string
+  sharePct: number
+  revenueUsdM: number | null
+  growthPct: number | null
+  operatingMarginPct: number | null
+}
+
+export type DuelAnnualPoint = {
+  year: number
+  revenueUsdM: number | null
+  operatingMarginPct: number | null
+  netMarginPct: number | null
+  fcfUsdM: number | null
+  fcfMarginPct: number | null
+  roicPct: number | null
+  isEstimate: boolean
+}
+
+export type DuelValuationBand = {
+  id: 'forward_pe' | 'ev_ebitda'
+  label: string
+  current: number | null
+  tenYearMedian: number | null
+  p25: number | null
+  p75: number | null
+  deltaVsMedianPct: number | null
+  isDiscounted: boolean | null
+  series: { year: number; value: number }[]
+}
+
+export type DuelImplied5y = {
+  baseCagrPct: number
+  bullCagrPct: number
+  baseExitMultiple: number
+  bullExitMultiple: number
+  currentMultiple: number
+  multipleBasisLabel: string
+  growthCagrPct: number
+  growthSource: string
+  divYieldPct: number
+}
+
+export type DuelScoreCategoryId = 'moat' | 'growth' | 'profitability' | 'capital' | 'valuation'
+
+export type DuelScoreCategory = {
+  id: DuelScoreCategoryId
+  label: string
+  score: number
+  maxScore: 20
+  metricSummary: string
+}
+
+export type DuelBacktestSummary = {
+  endUsd: number
+  totalReturnPct: number
+  cagrPct: number
+  priceOnlyCagrPct: number | null
+  dividendContributionPp: number | null
+  earningsCagr10yPct: number | null
+  multipleExpansionPp: number | null
+  maxDrawdown: {
+    peakDate: string
+    troughDate: string
+    pct: number
+    troughIndex: number
+  } | null
+}
+
+export type DuelCompanyData = {
+  ticker: string
+  companyName: string
+  currency: string
+  sector: string
+  industry: string
+  currentPrice: number
+  marketCapUsdM: number | null
+  logoUrl: string | null
+  owned: boolean | null
+  backtest: DuelBacktestSummary
+  businessModel: {
+    revenueModelTag: 'Recurring' | 'Transactional' | 'Hybrid'
+    summary: string
+    segments: DuelSegmentSlice[]
+    filingInsight: DuelGroundedQuote
+  }
+  moat: {
+    averageScore: number
+    verdict: 'Wide' | 'Narrow' | 'None'
+    pillars: DuelMoatPillar[]
+    edgeSummary: string
+    evidenceQuote: string
+    sourceLabel: string
+    groundingStatus: DuelGroundingStatus
+  }
+  growthProfitability: {
+    revCagr5yPct: number | null
+    revCagr10yPct: number | null
+    epsCagr5yPct: number | null
+    epsCagr10yPct: number | null
+    consensusGrowth2yPct: number | null
+    grossMarginPct: number | null
+    operatingMarginPct: number | null
+    netMarginPct: number | null
+    fcfMarginPct: number | null
+    fcfConversionPct: number | null
+    capexPctOfRev: number | null
+    capexYoYPct: number | null
+    sbcPctOfRev: number | null
+    shareCountCagrPct: number | null
+    oneTimeAnomalyNote: string | null
+    anomalyEvidenceQuote: string | null
+    anomalySourceLabel: string | null
+    anomalyGroundingStatus: DuelGroundingStatus
+    series: DuelAnnualPoint[]
+  }
+  capitalBalance: {
+    roicPct: number | null
+    waccPct: number
+    valueSpreadPp: number | null
+    roicSeries: { year: number; roicPct: number }[]
+    netDebtUsdM: number
+    totalDebtUsdM: number
+    cashUsdM: number
+    ebitdaTtmUsdM: number | null
+    netDebtToEbitda: number | null
+    interestCoverage: number | null
+    buybacksTtmM: number | null
+    dividendsPaidTtmM: number | null
+    dividendYieldPct: number | null
+    capexTtmM: number | null
+    capitalAllocationSummary: string
+  }
+  valuation: {
+    forwardPe: DuelValuationBand
+    evEbitda: DuelValuationBand
+    implied5y: DuelImplied5y | null
+  }
+  scorecard100: {
+    total: number
+    categories: DuelScoreCategory[]
+  }
+  guardrail: {
+    chooseIf: string
+    thesisHoldsIf: string
+    exitTriggerIf: string
+    evidenceQuote: string
+    sourceLabel: string
+    groundingStatus: DuelGroundingStatus
+  }
+}
+
+export type DuelBacktestPoint = {
+  date: string
+  stockAUsd: number
+  stockBUsd: number
+  spyUsd: number | null
+}
+
+export type DuelComparisonData = {
+  schemaVersion: 1
+  loadedAt: string
+  years: number
+  startDate: string
+  endDate: string
+  backtestPoints: DuelBacktestPoint[]
+  spyEndUsd: number | null
+  spyCagrPct: number | null
+  companyA: DuelCompanyData
+  companyB: DuelCompanyData
+  competitiveOverlapNote: string
+  scorecardDeltaAminusB: number
+  winnerTicker: string | 'TIE'
+  warnings: string[]
+  facts: Record<string, DuelFact>
+}
+
+export type DuelChapterPlan = {
+  id: DuelKapitelId
+  nummer: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  titel: string
+  targetWords: [number, number]
+  wordCount: number
+  scriptText: string
+  ttsText: string
+  textHash: string | null
+  /** Relativer Pfad zur gecachten MP3 (z. B. audio/ch01-<hash>.mp3) oder blob:-URL im Browser. */
+  audioPath: string | null
+  durationMs: number | null
+  wordTimings: DuelWordTiming[]
+  beats: DuelVisualBeat[]
+  faktIds: string[]
+  warnings?: string[]
+}
+
+export type DuelVideoPlan = {
+  schemaVersion: 1
+  mode: 'stock_duel'
+  projectId: string
+  tickerA: string
+  tickerB: string
+  companyAName: string
+  companyBName: string
+  colorA: string
+  colorB: string
+  kanalName: string
+  kanalLogoUrl: string | null
+  generatedAt: string
+  updatedAt: string
+  backgroundMusicSrc?: string | null
+  comparison: DuelComparisonData
+  chapters: DuelChapterPlan[]
+  youtubeChapters: { timestamp: string; title: string }[]
+  youtubeMeta: {
+    title: string
+    titleOptions?: string[]
+    description: string
+    pinnedComment?: string
+    tags: string[]
+    privacy: 'private' | 'unlisted' | 'public'
+  }
+}
