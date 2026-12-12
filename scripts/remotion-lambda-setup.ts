@@ -94,9 +94,9 @@ async function main() {
   console.log(`[1/4] Deploye Remotion Lambda Funktion in ${region}…`)
   const fn = await deployFunction({
     region,
-    timeoutInSeconds: 240,
-    memorySizeInMb: 2048,
-    diskSizeInMb: 2048,
+    timeoutInSeconds: 900,
+    memorySizeInMb: 3008,
+    diskSizeInMb: 4096,
     createCloudWatchLogGroup: true,
   })
   console.log(`  -> Funktion: ${fn.functionName} (${fn.alreadyExisted ? 'bereits vorhanden' : 'neu erstellt'})`)

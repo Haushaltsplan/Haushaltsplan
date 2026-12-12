@@ -26,6 +26,8 @@ export type RemotionLambdaConfig = {
   functionName: string
   serveUrl: string
   framesPerLambda: number | null
+  concurrency: number
+  concurrencyPerLambda: number
   allowShorts: boolean
 }
 
@@ -69,6 +71,10 @@ export function leseRemotionLambdaConfig(): RemotionLambdaConfig {
   const serveUrl = (process.env.REMOTION_LAMBDA_SERVE_URL || '').trim()
   const rawFpl = Number(process.env.REMOTION_LAMBDA_FRAMES_PER_LAMBDA || '')
   const framesPerLambda = Number.isFinite(rawFpl) && rawFpl > 0 ? Math.round(rawFpl) : null
+  const rawConc = Number(process.env.REMOTION_LAMBDA_CONCURRENCY || '')
+  const concurrency = Number.isFinite(rawConc) && rawConc >= 1 ? Math.round(rawConc) : 8
+  const rawCpl = Number(process.env.REMOTION_LAMBDA_CONCURRENCY_PER_LAMBDA || '')
+  const concurrencyPerLambda = Number.isFinite(rawCpl) && rawCpl >= 1 ? Math.round(rawCpl) : 2
   const allowShorts = process.env.REMOTION_LAMBDA_SHORTS === '1'
 
   return {
@@ -79,6 +85,8 @@ export function leseRemotionLambdaConfig(): RemotionLambdaConfig {
     functionName,
     serveUrl,
     framesPerLambda,
+    concurrency,
+    concurrencyPerLambda,
     allowShorts,
   }
 }
@@ -161,13 +169,11 @@ function mapProgress(progress: RenderProgress, fallbackStartMs: number): RenderF
   }
 }
 
-export async function starteLambdaRenderJob(opts: {
-  composition: string
-  props: Record<string, unknown>
-  dateiname: string
-}): Promise<{ token: string; renderId: string; bucketName: string }> {
-  const cfg = requireLambdaConfig()
-  const { renderId, bucketName } = await renderMediaOnLambda({
+async function rufeLambdaRenderAuf(
+  cfg: RemotionLambdaConfig,
+  opts: { composition: string; props: Record<string, unknown>; outName: string },
+) {
+  return renderMediaOnLambda({
     region: cfg.region,
     functionName: cfg.functionName,
     serveUrl: cfg.serveUrl,
@@ -178,10 +184,24 @@ export async function starteLambdaRenderJob(opts: {
     jpegQuality: 92,
     x264Preset: 'veryfast',
     privacy: 'private',
-    outName: opts.dateiname,
+    outName: opts.outName,
     maxRetries: 2,
-    timeoutInMilliseconds: 240_000,
-    ...(cfg.framesPerLambda ? { framesPerLambda: cfg.framesPerLambda } : {}),
+    timeoutInMilliseconds: 900_000,
+    concurrencyPerLambda: cfg.concurrencyPerLambda,
+    ...(cfg.framesPerLambda ? { framesPerLambda: cfg.framesPerLambda } : { concurrency: cfg.concurrency }),
+  })
+}
+
+export async function starteLambdaRenderJob(opts: {
+  composition: string
+  props: Record<string, unknown>
+  dateiname: string
+}): Promise<{ token: string; renderId: string; bucketName: string }> {
+  const cfg = requireLambdaConfig()
+  const { renderId, bucketName } = await rufeLambdaRenderAuf(cfg, {
+    composition: opts.composition,
+    props: opts.props,
+    outName: opts.dateiname,
   })
   return {
     token: `LAMBDA--${renderId}--${bucketName}--${opts.dateiname}`,
@@ -270,21 +290,10 @@ export async function rendereAufRemotionLambda(opts: {
   const gestartetMs = Date.now()
   await fs.mkdir(path.dirname(opts.zielPfad), { recursive: true })
 
-  const { renderId, bucketName } = await renderMediaOnLambda({
-    region: cfg.region,
-    functionName: cfg.functionName,
-    serveUrl: cfg.serveUrl,
+  const { renderId, bucketName } = await rufeLambdaRenderAuf(cfg, {
     composition: opts.composition,
-    inputProps: opts.props,
-    codec: 'h264',
-    imageFormat: 'jpeg',
-    jpegQuality: 92,
-    x264Preset: 'veryfast',
-    privacy: 'private',
+    props: opts.props,
     outName: path.basename(opts.zielPfad),
-    maxRetries: 2,
-    timeoutInMilliseconds: 240_000,
-    ...(cfg.framesPerLambda ? { framesPerLambda: cfg.framesPerLambda } : {}),
   })
 
   let costDisplay: string | null = null
