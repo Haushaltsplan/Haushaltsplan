@@ -7,16 +7,14 @@ import type { AktienAnalyseProps } from './long-types'
 
 export type SzeneProps = { p: AktienAnalyseProps; t: LongTimeline; block: LongBlock }
 
-/** Dunkler Grund mit leichtem Akzent-Schimmer, Vignette und Filmkorn gegen den glatten KI-Look. */
+/** Dunkler Grund mit leichtem Akzent-Schimmer und Vignette (statisch, damit Chromium pro Frame cached). */
 export function Hintergrund({ akzent, seed }: { akzent: string; seed: number }) {
-  const frame = useCurrentFrame()
   const x = 30 + ((seed * 37) % 40)
-  const drift = Math.sin(frame / 240) * 4
   return (
     <AbsoluteFill style={{ background: LONG_BG }}>
       <AbsoluteFill
         style={{
-          background: `radial-gradient(ellipse 70% 60% at ${x + drift}% ${28 + drift}%, ${mitAlpha(akzent, 0.09)} 0%, rgba(0,0,0,0) 70%)`,
+          background: `radial-gradient(ellipse 70% 60% at ${x}% 28%, ${mitAlpha(akzent, 0.09)} 0%, rgba(0,0,0,0) 70%)`,
         }}
       />
       <AbsoluteFill style={{ background: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%)' }} />
@@ -25,19 +23,7 @@ export function Hintergrund({ akzent, seed }: { akzent: string; seed: number }) 
 }
 
 export function Korn() {
-  const frame = useCurrentFrame()
-  const versatz = (frame % 6) * 17
-  return (
-    <AbsoluteFill style={{ pointerEvents: 'none', opacity: 0.07, mixBlendMode: 'overlay' }}>
-      <svg width="100%" height="100%" style={{ transform: `translate(${-versatz % 40}px, ${-(versatz * 3) % 40}px) scale(1.05)` }}>
-        <filter id="lf-korn">
-          <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed={frame % 6} stitchTiles="stitch" />
-          <feColorMatrix type="saturate" values="0" />
-        </filter>
-        <rect width="100%" height="100%" filter="url(#lf-korn)" />
-      </svg>
-    </AbsoluteFill>
-  )
+  return null
 }
 
 export function oeffentlichSrc(rel: string): string {

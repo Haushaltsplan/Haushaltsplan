@@ -74,7 +74,7 @@ export function leseRemotionLambdaConfig(): RemotionLambdaConfig {
   const rawConc = Number(process.env.REMOTION_LAMBDA_CONCURRENCY || '')
   const concurrency = Number.isFinite(rawConc) && rawConc >= 1 ? Math.round(rawConc) : 8
   const rawCpl = Number(process.env.REMOTION_LAMBDA_CONCURRENCY_PER_LAMBDA || '')
-  const concurrencyPerLambda = Number.isFinite(rawCpl) && rawCpl >= 1 ? Math.round(rawCpl) : 2
+  const concurrencyPerLambda = Number.isFinite(rawCpl) && rawCpl >= 1 ? Math.round(rawCpl) : 1
   const allowShorts = process.env.REMOTION_LAMBDA_SHORTS === '1'
 
   return {
