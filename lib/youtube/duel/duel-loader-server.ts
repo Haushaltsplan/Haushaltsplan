@@ -18,21 +18,24 @@ import {
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-anreichern-server'
 import { ladeFundamentalNews } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
-import { generiereMoatKiBewertung, ladeMoatKiCache } from '@/lib/portfolio-analyse/moat-ki-server'
+import { generiereMoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-server'
 import {
   baueSecBerichtEintrag,
   ladeSecEdgarBerichteHistorie,
   ladeSecEdgarBerichtVolltext,
 } from '@/lib/portfolio-analyse/sec-edgar-filings-server'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
+import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   alignDualBacktestSeries,
   computeCagrPct,
   computeReturnAttribution,
   computeValuationVsMedian,
+  normalizeDuelDirectives,
   recalculateAndGroundDuel,
 } from '@/lib/youtube/duel/duel-math'
 import type {
+  DuelAnalysisDirectives,
   DuelAnnualPoint,
   DuelCompanyData,
   DuelComparisonData,
@@ -166,11 +169,13 @@ async function loadSingleSide(opts: {
   ticker: string
   exportJson?: unknown
   ownedOverride?: boolean | null
+  directives?: DuelAnalysisDirectives
 }): Promise<{
   exportEingabe: LongformExportEingabe
   fb: LongformFaktenblatt
   chart: Awaited<ReturnType<typeof ladeChart10k>>
   corpus: string
+  moatError: string | null
 }> {
   let exportEingabe: LongformExportEingabe
   if (opts.exportJson) {
@@ -188,13 +193,18 @@ async function loadSingleSide(opts: {
   const ticker = (paket.symbolYahoo?.split('.')[0] || paket.ticker || opts.ticker).trim().toUpperCase()
   const symYahoo = paket.symbolYahoo || ticker
 
+  let moatError: string | null = null
   const [chart, moatKi, logoUrl, depotOwned, anreicherung, news] = await Promise.all([
     ladeChart10k(symYahoo, 10, paket.sektor).catch(() => null),
-    exportEingabe.exportMoatKi
-      ? Promise.resolve(exportEingabe.exportMoatKi)
-      : ladeMoatKiCache(ticker)
-          .then((cached) => cached ?? generiereMoatKiBewertung(paket, isin))
-          .catch(() => null),
+    generiereMoatKiBewertung(paket, isin, undefined, {
+      nichtSpeichern: true,
+      nutzerHinweise: opts.directives?.userNotes,
+      bruttomargeIgnorieren: Boolean(opts.directives?.excludeGrossMargin),
+      allowPaidFallback: true,
+    }).catch((e) => {
+      moatError = e instanceof Error ? e.message : String(e)
+      return null
+    }),
     findeMoatShortLogo({
       ticker,
       firmenname: paket.firmenname,
@@ -247,10 +257,14 @@ async function loadSingleSide(opts: {
     newsTitles: news.map((n) => n.titel),
   })
 
-  return { exportEingabe, fb, chart, corpus }
+  return { exportEingabe, fb, chart, corpus, moatError }
 }
 
 type GroundedExtractionResult = {
+  brandColorA?: string
+  brandColorAltA?: string
+  brandColorB?: string
+  brandColorAltB?: string
   revenueModelTagA: 'Recurring' | 'Transactional' | 'Hybrid'
   revenueModelTagB: 'Recurring' | 'Transactional' | 'Hybrid'
   filingInsightA: { headline: string; detail: string; evidenceQuote: string; sourceLabel: string } | null
@@ -281,28 +295,45 @@ async function extractGroundedDuelInsights(opts: {
   fbB: LongformFaktenblatt
   corpusA: string
   corpusB: string
+  directives?: DuelAnalysisDirectives
 }): Promise<GroundedExtractionResult | null> {
   const provider = resolveCoachProviderFromMode('gemini')
   if (!provider || provider.provider !== 'gemini') return null
+
+  const directiveLines: string[] = []
+  if (opts.directives?.userNotes?.trim()) {
+    directiveLines.push(`CREATOR DIRECTIVES (may be in German or English — MUST be followed):\n${opts.directives.userNotes.trim()}`)
+  }
+  if (opts.directives?.excludeGrossMargin) {
+    directiveLines.push(
+      'METRIC EXCLUSION RULE: DO NOT reference, mention, or evaluate Gross Margin in any extracted field (filingInsight, moatEdgeSummary, anomalyNote, chooseIf, guardrails).',
+    )
+  }
 
   const system = `You are a Forensic Equity Analyst preparing a strictly grounded Head-to-Head Stock Duel (${opts.fbA.ticker} vs. ${opts.fbB.ticker}).
 STRICT GROUNDING RULES:
 1. NEVER invent numbers, margins, or facts. Only cite facts from the VERIFIED SUMMARIES or verbatim substrings from the SCRAPED SOURCES.
 2. Whenever you populate an "evidenceQuote" or "Quote" field, you MUST copy an exact verbatim substring (>= 20 chars) from that company's SCRAPED SOURCES. If no exact quote exists, return null for that quote field.
 3. All viewer-facing text must be crisp, plain ENGLISH (translate German summaries cleanly without changing numbers).
-4. Keep "headline" <= 8 words, "detail" <= 20 words, "chooseIf" <= 16 words, "thesisHolds" / "exitTrigger" <= 12 words.`
+4. Keep "headline" <= 8 words, "detail" <= 20 words, "chooseIf" <= 16 words, "thesisHolds" / "exitTrigger" <= 12 words.
+5. For brandColorA / brandColorB, provide each company's authentic, recognizable corporate brand hex color (#RRGGBB) that reads crisply on a dark #0A0A0C background (avoid near-black). Also provide brandColorAltA / brandColorAltB as a distinct secondary corporate accent (#RRGGBB).`
 
   const prompt = [
     `COMPANY A: ${opts.fbA.firmenname} (${opts.fbA.ticker}) | Sector: ${opts.fbA.sektor ?? 'N/A'} | Segments: ${(opts.fbA.segmente?.eintraege ?? []).map((s) => `${s.name} ${s.anteilPct}%`).join(', ') || 'N/A'}`,
     `COMPANY A SCRAPED SOURCES:\n${opts.corpusA.slice(0, 14000) || '(no filings/call text available)'}`,
     `COMPANY B: ${opts.fbB.firmenname} (${opts.fbB.ticker}) | Sector: ${opts.fbB.sektor ?? 'N/A'} | Segments: ${(opts.fbB.segmente?.eintraege ?? []).map((s) => `${s.name} ${s.anteilPct}%`).join(', ') || 'N/A'}`,
     `COMPANY B SCRAPED SOURCES:\n${opts.corpusB.slice(0, 14000) || '(no filings/call text available)'}`,
-    `Extract the structured comparison fields as JSON. Identify revenueModelTag (Recurring / Transactional / Hybrid), one grounded filingInsight per company (segment driver/headwind or recurring dynamics), competitiveOverlapNote explaining where they directly compete vs. diverge, moat edge summaries with verbatim quotes, any 1-time accounting/CapEx/SBC anomaly note with quote, and crisp chooseIf + measurable thesisHolds + exitTrigger per stock.`,
+    ...directiveLines,
+    `Extract the structured comparison fields as JSON. Identify brandColorA/brandColorAltA and brandColorB/brandColorAltB (#RRGGBB), revenueModelTag (Recurring / Transactional / Hybrid), one grounded filingInsight per company (segment driver/headwind or recurring dynamics), competitiveOverlapNote explaining where they directly compete vs. diverge, moat edge summaries with verbatim quotes, any 1-time accounting/CapEx/SBC anomaly note with quote, and crisp chooseIf + measurable thesisHolds + exitTrigger per stock.`,
   ].join('\n\n')
 
   const schema = {
     type: 'object',
     properties: {
+      brandColorA: { type: 'string' },
+      brandColorAltA: { type: 'string' },
+      brandColorB: { type: 'string' },
+      brandColorAltB: { type: 'string' },
       revenueModelTagA: { type: 'string', enum: ['Recurring', 'Transactional', 'Hybrid'] },
       revenueModelTagB: { type: 'string', enum: ['Recurring', 'Transactional', 'Hybrid'] },
       filingInsightA: {
@@ -388,6 +419,7 @@ STRICT GROUNDING RULES:
 function buildCompanyData(opts: {
   paket: FundamentaldatenPaket
   fb: LongformFaktenblatt
+  brandColor?: string
   backtestSummary: {
     endUsd: number
     totalReturnPct: number
@@ -536,6 +568,7 @@ function buildCompanyData(opts: {
   return {
     ticker: fb.ticker,
     companyName: bereinigeFirmenname(fb.firmenname),
+    brandColor: opts.brandColor,
     currency: (fb.waehrung || 'USD').toUpperCase(),
     sector: fb.sektor || 'Technology',
     industry: fb.branche || 'Software & Services',
@@ -645,15 +678,22 @@ export async function loadDuelComparisonData(opts: {
   exportJsonB?: unknown
   ownedA?: boolean | null
   ownedB?: boolean | null
+  directives?: DuelAnalysisDirectives
+  userNotes?: string
+  excludeGrossMargin?: boolean
 }): Promise<DuelComparisonData> {
   const tickerA = opts.tickerA.trim().toUpperCase()
   const tickerB = opts.tickerB.trim().toUpperCase()
   if (!tickerA || !tickerB) throw new Error('Bitte Ticker A und Ticker B angeben.')
   if (tickerA === tickerB) throw new Error('Ticker A und Ticker B müssen unterschiedlich sein.')
 
+  const directives = normalizeDuelDirectives(
+    opts.directives ?? { userNotes: opts.userNotes, excludeGrossMargin: opts.excludeGrossMargin },
+  )
+
   const [sideA, sideB] = await Promise.all([
-    loadSingleSide({ ticker: tickerA, exportJson: opts.exportJsonA, ownedOverride: opts.ownedA }),
-    loadSingleSide({ ticker: tickerB, exportJson: opts.exportJsonB, ownedOverride: opts.ownedB }),
+    loadSingleSide({ ticker: tickerA, exportJson: opts.exportJsonA, ownedOverride: opts.ownedA, directives }),
+    loadSingleSide({ ticker: tickerB, exportJson: opts.exportJsonB, ownedOverride: opts.ownedB, directives }),
   ])
 
   if (!sideA.chart?.punkte.length || !sideB.chart?.punkte.length) {
@@ -670,11 +710,26 @@ export async function loadDuelComparisonData(opts: {
     fbB: sideB.fb,
     corpusA: sideA.corpus,
     corpusB: sideB.corpus,
+    directives,
+  })
+
+  const { colorA, colorB } = resolveDuelBrandColors({
+    tickerA: sideA.fb.ticker,
+    tickerB: sideB.fb.ticker,
+    companyNameA: sideA.fb.firmenname,
+    companyNameB: sideB.fb.firmenname,
+    sectorA: sideA.fb.sektor ?? undefined,
+    sectorB: sideB.fb.sektor ?? undefined,
+    suggestedA: extracted?.brandColorA,
+    suggestedAltA: extracted?.brandColorAltA,
+    suggestedB: extracted?.brandColorB,
+    suggestedAltB: extracted?.brandColorAltB,
   })
 
   const companyA = buildCompanyData({
     paket: sideA.exportEingabe.paket,
     fb: sideA.fb,
+    brandColor: colorA,
     backtestSummary: aligned.summaryA,
     revenueModelTag: extracted?.revenueModelTagA ?? 'Hybrid',
     filingInsight: extracted?.filingInsightA ?? null,
@@ -692,6 +747,7 @@ export async function loadDuelComparisonData(opts: {
   const companyB = buildCompanyData({
     paket: sideB.exportEingabe.paket,
     fb: sideB.fb,
+    brandColor: colorB,
     backtestSummary: aligned.summaryB,
     revenueModelTag: extracted?.revenueModelTagB ?? 'Hybrid',
     filingInsight: extracted?.filingInsightB ?? null,
@@ -722,9 +778,21 @@ export async function loadDuelComparisonData(opts: {
       `${companyA.companyName} and ${companyB.companyName} compete in overlapping end markets while monetizing distinct core ecosystems.`,
     scorecardDeltaAminusB: 0,
     winnerTicker: 'TIE',
+    directives,
     warnings: [],
     facts: {},
   }
 
-  return recalculateAndGroundDuel(raw, sideA.corpus, sideB.corpus)
+  const grounded = recalculateAndGroundDuel(raw, sideA.corpus, sideB.corpus)
+  const moatWarnings: string[] = []
+  if (sideA.moatError) {
+    moatWarnings.push(`${companyA.ticker}: Moat-KI konnte nicht frisch berechnet werden (${sideA.moatError}) — Fallback-Werte aktiv.`)
+  }
+  if (sideB.moatError) {
+    moatWarnings.push(`${companyB.ticker}: Moat-KI konnte nicht frisch berechnet werden (${sideB.moatError}) — Fallback-Werte aktiv.`)
+  }
+  if (moatWarnings.length) {
+    grounded.warnings = [...moatWarnings, ...grounded.warnings]
+  }
+  return grounded
 }

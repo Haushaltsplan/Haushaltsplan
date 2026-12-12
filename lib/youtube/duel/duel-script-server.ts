@@ -6,7 +6,8 @@
  */
 import 'server-only'
 
-import { aktualisiereDuelBeschreibung } from '@/lib/youtube/duel/duel-math'
+import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
+import { aktualisiereDuelBeschreibung, normalizeDuelDirectives } from '@/lib/youtube/duel/duel-math'
 import {
   buildDuelPinnedComment,
   buildDuelTitleOptions,
@@ -121,11 +122,34 @@ function factLines(cmp: DuelComparisonData, prefixes: string[]): string {
   return items.map((f) => `- ${f.id} | ${f.label}: ${f.text}`).join('\n')
 }
 
+function buildCreatorDirectivesBlock(cmp: DuelComparisonData, customAngle?: string): string {
+  const directives = normalizeDuelDirectives(cmp.directives)
+  const noteParts: string[] = []
+  const dirNote = directives.userNotes?.trim()
+  const angleNote = customAngle?.trim()
+  if (dirNote) noteParts.push(dirNote)
+  if (angleNote && angleNote !== dirNote) noteParts.push(angleNote)
+
+  const blocks: string[] = []
+  if (noteParts.length) {
+    blocks.push(
+      `CREATOR PRE-GENERATION DIRECTIVES (may be in German or English — follow strictly while outputting 100% ENGLISH scriptText):\n${noteParts.join('\n')}`,
+    )
+  }
+  if (directives.excludeGrossMargin) {
+    blocks.push(
+      `STRICT METRIC EXCLUSION: Gross Margin is intentionally excluded for this duel. DO NOT mention, cite, compare, or evaluate Gross Margin anywhere in your scriptText.`,
+    )
+  }
+  return blocks.join('\n\n')
+}
+
 function buildDuelChapterPrompt(
   spec: DuelKapitelSpec,
   cmp: DuelComparisonData,
   openLoopQuestion: string,
 ): { prompt: string; schema: Record<string, unknown>; allowedVisuals: DuelVisualType[] } {
+  const directives = normalizeDuelDirectives(cmp.directives)
   const a = cmp.companyA
   const b = cmp.companyB
   const nameA = bereinigeFirmenname(a.companyName)
@@ -213,7 +237,7 @@ ${factLines(cmp, ['a.moat.', 'b.moat.'])}
 
 INSTRUCTIONS:
 - Compare all 4 moat pillars (Pricing Power, Barriers to Replication, Switching Costs, Market Control/Network Effects), explain honestly where each rival is vulnerable, and clarify where they directly collide vs. occupy separate lanes.
-- End with a contrast bridge into Growth & Profitability.
+${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- End with a contrast bridge into Growth & Profitability.
 - Visual beats (7–9 chronological beats using "moat_comparison_cards" with distinct focusTargets: "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "overlap", "quotes").`,
         schema: {
           type: 'object',
@@ -233,35 +257,63 @@ INSTRUCTIONS:
         prompt: `${header}
 
 GROWTH, MARGINS & FORENSIC QUALITY FACTS:
-${factLines(cmp, [
-  'a.rev_cagr',
-  'a.eps_cagr',
-  'a.consensus_growth',
-  'a.gross_margin',
-  'a.op_margin',
-  'a.net_margin',
-  'a.fcf_',
-  'a.capex_',
-  'a.sbc_',
-  'a.share_cagr',
-  'b.rev_cagr',
-  'b.eps_cagr',
-  'b.consensus_growth',
-  'b.gross_margin',
-  'b.op_margin',
-  'b.net_margin',
-  'b.fcf_',
-  'b.capex_',
-  'b.sbc_',
-  'b.share_cagr',
-])}
+${factLines(
+  cmp,
+  directives.excludeGrossMargin
+    ? [
+        'a.rev_cagr',
+        'a.eps_cagr',
+        'a.consensus_growth',
+        'a.op_margin',
+        'a.net_margin',
+        'a.fcf_',
+        'a.capex_',
+        'a.sbc_',
+        'a.share_cagr',
+        'b.rev_cagr',
+        'b.eps_cagr',
+        'b.consensus_growth',
+        'b.op_margin',
+        'b.net_margin',
+        'b.fcf_',
+        'b.capex_',
+        'b.sbc_',
+        'b.share_cagr',
+      ]
+    : [
+        'a.rev_cagr',
+        'a.eps_cagr',
+        'a.consensus_growth',
+        'a.gross_margin',
+        'a.op_margin',
+        'a.net_margin',
+        'a.fcf_',
+        'a.capex_',
+        'a.sbc_',
+        'a.share_cagr',
+        'b.rev_cagr',
+        'b.eps_cagr',
+        'b.consensus_growth',
+        'b.gross_margin',
+        'b.op_margin',
+        'b.net_margin',
+        'b.fcf_',
+        'b.capex_',
+        'b.sbc_',
+        'b.share_cagr',
+      ],
+)}
 
 ANOMALY CONTEXT:
 - ${a.ticker}: ${a.growthProfitability.oneTimeAnomalyNote ?? 'Check CapEx intensity and SBC vs share count trends.'} ${a.growthProfitability.anomalyEvidenceQuote ? `Quote: "${a.growthProfitability.anomalyEvidenceQuote}"` : ''}
 - ${b.ticker}: ${b.growthProfitability.oneTimeAnomalyNote ?? 'Check CapEx intensity and SBC vs share count trends.'} ${b.growthProfitability.anomalyEvidenceQuote ? `Quote: "${b.growthProfitability.anomalyEvidenceQuote}"` : ''}
 
 INSTRUCTIONS:
-- Compare 5Y/10Y Revenue & EPS CAGR, Gross/Operating Margin, and Free Cash Flow Conversion side by side.
+- ${
+  directives.excludeGrossMargin
+    ? 'Compare 5Y/10Y Revenue & EPS CAGR, Operating Margin, Net Margin, and Free Cash Flow Conversion side by side. DO NOT mention, compare, or reference Gross Margin.'
+    : 'Compare 5Y/10Y Revenue & EPS CAGR, Gross/Operating Margin, and Free Cash Flow Conversion side by side.'
+}
 - Explicitly test earnings quality for one-off items, CapEx surges, and SBC dilution (applying the So-What rule).
 - End with a contrast bridge into Capital Efficiency & Balance Sheet.
 - Visual beats (9–11 chronological beats rotating across "growth_cagr_parallel", "margins_fcf_parallel", "forensic_quality_check"; focusTargets: "rev_eps_cagr", "margins", "fcf_conversion", "capex_sbc", "anomaly").`,
@@ -378,7 +430,7 @@ ${disc}
 
 INSTRUCTIONS:
 - Present the 100-point scorecard comparison across all 5 pillars without repeating raw tables mechanically, deliver a nuanced verdict ("Choose ${a.ticker} if... vs. Choose ${b.ticker} if..."), state one measurable Thesis Guardrail and Exit Trigger per stock, and close naturally with the ownership disclosure and research-only caveat.
-- Visual beats (7–9 chronological beats transitioning from "dual_scorecard_table" to "investor_fit_guardrails"; focusTargets: "categories", "total_score", "choose_a", "choose_b", "guardrails").`,
+${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- Visual beats (7–9 chronological beats transitioning from "dual_scorecard_table" to "investor_fit_guardrails"; focusTargets: "categories", "total_score", "choose_a", "choose_b", "guardrails").`,
         schema: {
           type: 'object',
           properties: {
@@ -449,8 +501,9 @@ export async function generiereDuelEinzelKapitel(opts: {
 
   const built = buildDuelChapterPrompt(spec, cmp, openLoop)
   const extraParts: string[] = []
-  if (opts.customAngle?.trim()) {
-    extraParts.push(`CUSTOM ANALYTICAL ANGLE REQUESTED BY CREATOR:\n${opts.customAngle.trim()}`)
+  const directivesBlock = buildCreatorDirectivesBlock(cmp, opts.customAngle)
+  if (directivesBlock) {
+    extraParts.push(directivesBlock)
   }
   if (opts.previousChapterEnding?.trim()) {
     extraParts.push(
@@ -496,7 +549,7 @@ export async function generiereDuelEinzelKapitel(opts: {
     faktIds: [...new Set(resp.faktIds ?? [])],
   }
 
-  const check = pruefeDuelKapitel(chapter, cmp.facts)
+  const check = pruefeDuelKapitel(chapter, cmp.facts, cmp.directives)
   chapter.warnings = [...check.errors.map((e) => `[ERR] ${e}`), ...check.warnings]
   return {
     chapter,
@@ -518,16 +571,17 @@ export async function schreibeDuelKapitelPerChatUm(opts: {
     opts.openLoopQuestion?.trim() ||
     `Which business actually converts its past dominance into higher 5-year forward returns from today's multiple?`
   const built = buildDuelChapterPrompt(spec, cmp, openLoop)
+  const directivesBlock = buildCreatorDirectivesBlock(cmp)
 
-  const chatPrompt = `${built.prompt}
-
-CURRENT CHAPTER SCRIPT TO REVISE:
-${opts.chapter.scriptText}
-
-CREATOR REVISION INSTRUCTION (may be in German or English — always output ENGLISH scriptText):
-${opts.instruction.trim()}
-
-Rewrite this single chapter cleanly to apply the creator's instruction while preserving strict fact grounding, the target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), and chronological VisualBeats matching your revised scriptText.`
+  const chatPrompt = [
+    built.prompt,
+    directivesBlock,
+    `CURRENT CHAPTER SCRIPT TO REVISE:\n${opts.chapter.scriptText}`,
+    `CREATOR REVISION INSTRUCTION (may be in German or English — always output ENGLISH scriptText):\n${opts.instruction.trim()}`,
+    `Rewrite this single chapter cleanly to apply the creator's instruction while preserving strict fact grounding, the target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), and chronological VisualBeats matching your revised scriptText.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 
   const resp = await rufeGeminiJson<{
     scriptText: string
@@ -566,7 +620,7 @@ Rewrite this single chapter cleanly to apply the creator's instruction while pre
     faktIds: [...new Set(resp.faktIds ?? opts.chapter.faktIds)],
   }
 
-  const check = pruefeDuelKapitel(revised, cmp.facts)
+  const check = pruefeDuelKapitel(revised, cmp.facts, cmp.directives)
   revised.warnings = [...check.errors.map((e) => `[ERR] ${e}`), ...check.warnings]
   return revised
 }
@@ -598,6 +652,16 @@ export async function generiereDuelVideoPlan(opts: {
   }
 
   const now = new Date().toISOString()
+  const { colorA, colorB } = resolveDuelBrandColors({
+    tickerA: cmp.companyA.ticker,
+    tickerB: cmp.companyB.ticker,
+    companyNameA: cmp.companyA.companyName,
+    companyNameB: cmp.companyB.companyName,
+    sectorA: cmp.companyA.sector,
+    sectorB: cmp.companyB.sector,
+    suggestedA: cmp.companyA.brandColor,
+    suggestedB: cmp.companyB.brandColor,
+  })
   const plan: DuelVideoPlan = {
     schemaVersion: 1,
     mode: 'stock_duel',
@@ -606,13 +670,14 @@ export async function generiereDuelVideoPlan(opts: {
     tickerB: cmp.companyB.ticker,
     companyAName: cmp.companyA.companyName,
     companyBName: cmp.companyB.companyName,
-    colorA: DUEL_COLOR_A,
-    colorB: DUEL_COLOR_B,
+    colorA: colorA || DUEL_COLOR_A,
+    colorB: colorB || DUEL_COLOR_B,
     kanalName: opts.kanalName ?? 'DailyMoat',
     kanalLogoUrl: opts.kanalLogoUrl ?? 'youtube-longform/dailymoat.jpg',
     generatedAt: now,
     updatedAt: now,
     backgroundMusicSrc: opts.backgroundMusicSrc ?? 'youtube-music/brain-trust.mp3',
+    customAngle: opts.customAngle ?? cmp.directives?.userNotes,
     comparison: cmp,
     chapters,
     youtubeChapters: [],

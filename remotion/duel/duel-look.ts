@@ -4,6 +4,12 @@
  *   - Ticker A: Cyan / Blau (#38BDF8)
  *   - Ticker B: Amber / Gold (#F59E0B)
  */
+import type { DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
+import {
+  badgeTextColor,
+  buildColorPalette,
+  resolveDuelBrandColors,
+} from '../../lib/youtube/duel/duel-colors'
 import {
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -26,6 +32,16 @@ export const DUEL_BORDER_STRONG = 'rgba(243, 241, 236, 0.17)'
 export const DUEL_COLOR_A = '#38BDF8'
 export const DUEL_COLOR_B = '#F59E0B'
 export const DUEL_SPY = 'rgba(220, 224, 234, 0.55)'
+
+export function duelColorsOf(plan: Pick<DuelVideoPlan, 'colorA' | 'colorB'>): {
+  colorA: string
+  colorB: string
+} {
+  return {
+    colorA: plan.colorA || DUEL_COLOR_A,
+    colorB: plan.colorB || DUEL_COLOR_B,
+  }
+}
 
 export function fmtMoneyM(n: number | null | undefined, currency = 'USD'): string {
   if (n == null || !Number.isFinite(n)) return '—'
@@ -64,5 +80,8 @@ export {
   LONG_SERIF,
   LONG_SERIF_KURSIV,
   LONG_TEXT,
+  badgeTextColor,
+  buildColorPalette,
   mitAlpha,
+  resolveDuelBrandColors,
 }

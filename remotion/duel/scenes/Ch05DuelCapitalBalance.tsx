@@ -9,8 +9,6 @@ import {
   DUEL_BORDER,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_MONO,
@@ -19,6 +17,7 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  duelColorsOf,
   fmtMoneyM,
   fmtMult,
   fmtPct,
@@ -37,6 +36,7 @@ export function Ch05DuelCapitalBalance({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
   const { beat } = activeDuelBeatAt(beats, frame)
@@ -59,8 +59,8 @@ export function Ch05DuelCapitalBalance({
   ) * 1.12
 
   const panels = [
-    { co: a, color: DUEL_COLOR_A, dim: focus.includes('roic_b') },
-    { co: b, color: DUEL_COLOR_B, dim: focus.includes('roic_a') },
+    { co: a, color: colorA, dim: focus.includes('roic_b') },
+    { co: b, color: colorB, dim: focus.includes('roic_a') },
   ]
 
   return (

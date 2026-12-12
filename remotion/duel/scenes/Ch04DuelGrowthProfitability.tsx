@@ -9,8 +9,6 @@ import {
   DUEL_BORDER,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_LINIE,
@@ -20,6 +18,7 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  duelColorsOf,
   fmtPct,
   mitAlpha,
 } from '../duel-look'
@@ -36,6 +35,8 @@ export function Ch04DuelGrowthProfitability({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
+  const excludeGrossMargin = Boolean(plan.comparison.directives?.excludeGrossMargin)
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
   const ga = a.growthProfitability
@@ -71,7 +72,7 @@ export function Ch04DuelGrowthProfitability({
 
   // Gemeinsame Skala für Margen- & FCF-Conversion-Balken
   const marginRows = [
-    { label: 'Gross Margin', va: ga.grossMarginPct, vb: gb.grossMarginPct },
+    ...(excludeGrossMargin ? [] : [{ label: 'Gross Margin', va: ga.grossMarginPct, vb: gb.grossMarginPct }]),
     { label: 'Operating Margin', va: ga.operatingMarginPct, vb: gb.operatingMarginPct },
     { label: 'Net Margin', va: ga.netMarginPct, vb: gb.netMarginPct },
     { label: 'FCF Margin', va: ga.fcfMarginPct, vb: gb.fcfMarginPct },
@@ -108,11 +109,11 @@ export function Ch04DuelGrowthProfitability({
 
         {/* Legende */}
         <div style={{ display: 'flex', gap: 16 }}>
-          <div style={{ background: DUEL_CARD, border: `1px solid ${mitAlpha(DUEL_COLOR_A, 0.55)}`, borderRadius: 12, padding: '8px 16px' }}>
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: DUEL_COLOR_A }}>● {a.ticker}</span>
+          <div style={{ background: DUEL_CARD, border: `1px solid ${mitAlpha(colorA, 0.55)}`, borderRadius: 12, padding: '8px 16px' }}>
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorA }}>● {a.ticker}</span>
           </div>
-          <div style={{ background: DUEL_CARD, border: `1px solid ${mitAlpha(DUEL_COLOR_B, 0.55)}`, borderRadius: 12, padding: '8px 16px' }}>
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: DUEL_COLOR_B }}>● {b.ticker}</span>
+          <div style={{ background: DUEL_CARD, border: `1px solid ${mitAlpha(colorB, 0.55)}`, borderRadius: 12, padding: '8px 16px' }}>
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorB }}>● {b.ticker}</span>
           </div>
         </div>
       </div>
@@ -127,15 +128,15 @@ export function Ch04DuelGrowthProfitability({
                 <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>{row.label}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ height: 18, borderRadius: 6, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${wA}%`, background: DUEL_COLOR_A, borderRadius: 6 }} />
+                    <div style={{ height: '100%', width: `${wA}%`, background: colorA, borderRadius: 6 }} />
                   </div>
                   <div style={{ height: 18, borderRadius: 6, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${wB}%`, background: DUEL_COLOR_B, borderRadius: 6 }} />
+                    <div style={{ height: '100%', width: `${wB}%`, background: colorB, borderRadius: 6 }} />
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 19, color: DUEL_COLOR_A }}>{fmtPct(row.va)}</span>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 19, color: DUEL_COLOR_B }}>{fmtPct(row.vb)}</span>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 19, color: colorA }}>{fmtPct(row.va)}</span>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 19, color: colorB }}>{fmtPct(row.vb)}</span>
                 </div>
               </div>
             )
@@ -152,17 +153,17 @@ export function Ch04DuelGrowthProfitability({
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                   <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT }}>{row.label}</span>
                   <span style={{ fontFamily: LONG_MONO, fontSize: 16 }}>
-                    <span style={{ color: DUEL_COLOR_A, fontWeight: 800 }}>{fmtPct(row.va)}</span>
+                    <span style={{ color: colorA, fontWeight: 800 }}>{fmtPct(row.va)}</span>
                     <span style={{ color: LONG_MUTED }}> vs </span>
-                    <span style={{ color: DUEL_COLOR_B, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
+                    <span style={{ color: colorB, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
                   </span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)' }}>
-                    <div style={{ height: '100%', width: `${Math.min(100, ((row.va ?? 0) / marginScaleMax) * 100) * anim}%`, background: DUEL_COLOR_A, borderRadius: 5 }} />
+                    <div style={{ height: '100%', width: `${Math.min(100, ((row.va ?? 0) / marginScaleMax) * 100) * anim}%`, background: colorA, borderRadius: 5 }} />
                   </div>
                   <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)' }}>
-                    <div style={{ height: '100%', width: `${Math.min(100, ((row.vb ?? 0) / marginScaleMax) * 100) * anim}%`, background: DUEL_COLOR_B, borderRadius: 5 }} />
+                    <div style={{ height: '100%', width: `${Math.min(100, ((row.vb ?? 0) / marginScaleMax) * 100) * anim}%`, background: colorB, borderRadius: 5 }} />
                   </div>
                 </div>
               </div>
@@ -199,7 +200,7 @@ export function Ch04DuelGrowthProfitability({
                       })
                       .join(' ')}
                     fill="none"
-                    stroke={DUEL_COLOR_A}
+                    stroke={colorA}
                     strokeWidth={4.5}
                   />
                   <path
@@ -212,7 +213,7 @@ export function Ch04DuelGrowthProfitability({
                       })
                       .join(' ')}
                     fill="none"
-                    stroke={DUEL_COLOR_B}
+                    stroke={colorB}
                     strokeWidth={4.5}
                   />
                   {years.map((yr, idx) => (
@@ -238,8 +239,8 @@ export function Ch04DuelGrowthProfitability({
       {mode === 'forensic' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28, flex: 1 }}>
           {[
-            { co: a, gp: ga, color: DUEL_COLOR_A },
-            { co: b, gp: gb, color: DUEL_COLOR_B },
+            { co: a, gp: ga, color: colorA },
+            { co: b, gp: gb, color: colorB },
           ].map(({ co, gp, color }) => (
             <div
               key={co.ticker}

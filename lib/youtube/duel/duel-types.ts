@@ -183,9 +183,15 @@ export type DuelBacktestSummary = {
   } | null
 }
 
+export type DuelAnalysisDirectives = {
+  userNotes?: string
+  excludeGrossMargin?: boolean
+}
+
 export type DuelCompanyData = {
   ticker: string
   companyName: string
+  brandColor?: string
   currency: string
   sector: string
   industry: string
@@ -287,6 +293,7 @@ export type DuelComparisonData = {
   competitiveOverlapNote: string
   scorecardDeltaAminusB: number
   winnerTicker: string | 'TIE'
+  directives?: DuelAnalysisDirectives
   warnings: string[]
   facts: Record<string, DuelFact>
 }

@@ -10,8 +10,6 @@ import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
   DUEL_CARD,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   DUEL_SPY,
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -22,6 +20,7 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  duelColorsOf,
   fmtPct,
   fmtUsd,
   mitAlpha,
@@ -44,6 +43,7 @@ export function Ch01DuelRealityCheck({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
   const cmp = plan.comparison
   const a = cmp.companyA
   const b = cmp.companyB
@@ -121,7 +121,7 @@ export function Ch01DuelRealityCheck({
             10-YEAR REALITY CHECK · $10,000 INVESTED ({cmp.startDate.slice(0, 4)}–{cmp.endDate.slice(0, 4)})
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 54, color: LONG_TEXT, marginTop: 6 }}>
-            <span style={{ color: DUEL_COLOR_A }}>{a.ticker}</span> vs. <span style={{ color: DUEL_COLOR_B }}>{b.ticker}</span>
+            <span style={{ color: colorA }}>{a.ticker}</span> vs. <span style={{ color: colorB }}>{b.ticker}</span>
           </div>
         </div>
 
@@ -130,7 +130,7 @@ export function Ch01DuelRealityCheck({
           <div
             style={{
               background: DUEL_CARD,
-              border: `1.5px solid ${dimA ? DUEL_BORDER : mitAlpha(DUEL_COLOR_A, 0.7)}`,
+              border: `1.5px solid ${dimA ? DUEL_BORDER : mitAlpha(colorA, 0.7)}`,
               borderRadius: 18,
               padding: '16px 24px',
               minWidth: 270,
@@ -138,7 +138,7 @@ export function Ch01DuelRealityCheck({
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: DUEL_COLOR_A }}>{a.ticker}</span>
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorA }}>{a.ticker}</span>
               <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_GRUEN }}>{fmtPct(a.backtest.cagrPct)} CAGR</span>
             </div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: LONG_TEXT, marginTop: 4 }}>
@@ -153,7 +153,7 @@ export function Ch01DuelRealityCheck({
           <div
             style={{
               background: DUEL_CARD,
-              border: `1.5px solid ${dimB ? DUEL_BORDER : mitAlpha(DUEL_COLOR_B, 0.7)}`,
+              border: `1.5px solid ${dimB ? DUEL_BORDER : mitAlpha(colorB, 0.7)}`,
               borderRadius: 18,
               padding: '16px 24px',
               minWidth: 270,
@@ -161,7 +161,7 @@ export function Ch01DuelRealityCheck({
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: DUEL_COLOR_B }}>{b.ticker}</span>
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorB }}>{b.ticker}</span>
               <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_GRUEN }}>{fmtPct(b.backtest.cagrPct)} CAGR</span>
             </div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: LONG_TEXT, marginTop: 4 }}>
@@ -219,7 +219,7 @@ export function Ch01DuelRealityCheck({
           <path
             d={pathA}
             fill="none"
-            stroke={DUEL_COLOR_A}
+            stroke={colorA}
             strokeWidth={dimA ? 2.5 : 5}
             opacity={dimA ? 0.35 : 1}
           />
@@ -228,7 +228,7 @@ export function Ch01DuelRealityCheck({
           <path
             d={pathB}
             fill="none"
-            stroke={DUEL_COLOR_B}
+            stroke={colorB}
             strokeWidth={dimB ? 2.5 : 5}
             opacity={dimB ? 0.35 : 1}
           />
@@ -237,8 +237,8 @@ export function Ch01DuelRealityCheck({
         {/* Endpunkte */}
         {geo && n > 1 && (
           <>
-            <circle cx={geo.x(curIdxFloat)} cy={geo.y(curA)} r={7} fill={DUEL_COLOR_A} opacity={dimA ? 0.35 : 1} />
-            <circle cx={geo.x(curIdxFloat)} cy={geo.y(curB)} r={7} fill={DUEL_COLOR_B} opacity={dimB ? 0.35 : 1} />
+            <circle cx={geo.x(curIdxFloat)} cy={geo.y(curA)} r={7} fill={colorA} opacity={dimA ? 0.35 : 1} />
+            <circle cx={geo.x(curIdxFloat)} cy={geo.y(curB)} r={7} fill={colorB} opacity={dimB ? 0.35 : 1} />
           </>
         )}
       </svg>
@@ -263,8 +263,8 @@ export function Ch01DuelRealityCheck({
           }}
         >
           {[
-            { co: a, color: DUEL_COLOR_A },
-            { co: b, color: DUEL_COLOR_B },
+            { co: a, color: colorA },
+            { co: b, color: colorB },
           ].map(({ co, color }) => (
             <div key={co.ticker} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -307,7 +307,7 @@ export function Ch01DuelRealityCheck({
             right: 160,
             bottom: 42,
             background: DUEL_CARD,
-            border: `1.5px solid ${mitAlpha(DUEL_COLOR_A, 0.55)}`,
+            border: `1.5px solid ${mitAlpha(colorA, 0.55)}`,
             borderRadius: 16,
             padding: '14px 26px',
             display: 'flex',
@@ -315,9 +315,9 @@ export function Ch01DuelRealityCheck({
             justifyContent: 'space-between',
           }}
         >
-          <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: DUEL_COLOR_A }}>CORE QUESTION</span>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: colorA }}>CORE QUESTION</span>
           <span style={{ fontFamily: LONG_SERIF, fontSize: 28, color: LONG_TEXT }}>
-            Which compounder offers the stronger risk-adjusted return from today’s valuation?
+            {plan.openLoopQuestion || 'Which compounder offers the stronger risk-adjusted return from today’s valuation?'}
           </span>
         </div>
       )}

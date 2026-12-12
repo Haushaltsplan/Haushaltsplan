@@ -8,9 +8,8 @@ import {
   recalculateAndGroundDuel,
 } from '../../lib/youtube/duel/duel-math'
 import { formatiereDuelFuerElevenLabs } from '../../lib/youtube/duel/duel-tts'
+import { resolveDuelBrandColors } from '../../lib/youtube/duel/duel-colors'
 import {
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   DUEL_KAPITEL_SPECS,
   type DuelChapterPlan,
   type DuelCompanyData,
@@ -18,6 +17,13 @@ import {
   type DuelVideoPlan,
   type DuelVisualBeat,
 } from '../../lib/youtube/duel/duel-types'
+
+const DEMO_COLORS = resolveDuelBrandColors({
+  tickerA: 'MSFT',
+  tickerB: 'GOOGL',
+  sectorA: 'Technology',
+  sectorB: 'Communication Services',
+})
 import { zaehleDuelWoerter } from '../../lib/youtube/duel/duel-validator'
 
 export const DEMO_CORPUS_A = `
@@ -53,6 +59,7 @@ function makeBacktestPoints() {
 const RAW_COMPANY_A: DuelCompanyData = {
   ticker: 'MSFT',
   companyName: 'Microsoft Corporation',
+  brandColor: DEMO_COLORS.colorA,
   currency: 'USD',
   sector: 'Technology',
   industry: 'Infrastructure Software',
@@ -209,6 +216,7 @@ const RAW_COMPANY_A: DuelCompanyData = {
 const RAW_COMPANY_B: DuelCompanyData = {
   ticker: 'GOOGL',
   companyName: 'Alphabet Inc.',
+  brandColor: DEMO_COLORS.colorB,
   currency: 'USD',
   sector: 'Communication Services',
   industry: 'Interactive Media & Cloud',
@@ -508,8 +516,8 @@ export const DEFAULT_DUEL_PLAN: DuelVideoPlan = {
   tickerB: DEMO_COMPARISON.companyB.ticker,
   companyAName: DEMO_COMPARISON.companyA.companyName,
   companyBName: DEMO_COMPARISON.companyB.companyName,
-  colorA: DUEL_COLOR_A,
-  colorB: DUEL_COLOR_B,
+  colorA: DEMO_COLORS.colorA,
+  colorB: DEMO_COLORS.colorB,
   kanalName: 'DailyMoat',
   kanalLogoUrl: 'youtube-longform/dailymoat.jpg',
   generatedAt: '2026-12-11T21:00:00Z',

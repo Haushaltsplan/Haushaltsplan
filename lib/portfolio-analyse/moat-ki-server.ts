@@ -6,6 +6,8 @@ import 'server-only'
 import { dateiCachePfad } from '@/lib/datei-cache-pfad'
 import {
   geminiFreeTierFlashModelKandidaten,
+  geminiPaidFlashModelKandidaten,
+  resolveCoachProviderFromMode,
   resolveGeminiFreeTierProvider,
   runCoachCompletion,
 } from '@/lib/ki-coach-backend'
@@ -210,10 +212,9 @@ function normalisiereBewertung(
   }
 }
 
-function kennzahlenKontextAusPaket(paket: FundamentaldatenPaket): string {
+function kennzahlenKontextAusPaket(paket: FundamentaldatenPaket, bruttomargeIgnorieren = false): string {
   const ids = [
-    'ltm_brutto',
-    'brutto_std_10y',
+    ...(bruttomargeIgnorieren ? [] : ['ltm_brutto', 'brutto_std_10y']),
     'ltm_roic',
     'roic_5y_avg',
     'incremental_roic',
@@ -230,6 +231,7 @@ function kennzahlenKontextAusPaket(paket: FundamentaldatenPaket): string {
   }
   const watch = paket.mantra?.sellTriggerWatch ?? []
   for (const w of watch) {
+    if (bruttomargeIgnorieren && /brutto|gross\s*margin/i.test(`${w.id} ${w.begruendung}`)) continue
     zeilen.push(`Sell-Trigger ${w.id}: ${w.status} — ${w.begruendung}`)
   }
   if (paket.mantra?.ampel) {
@@ -305,16 +307,26 @@ export async function speichereMoatKiCache(bewertung: MoatKiBewertung): Promise<
   }
 }
 
+export type MoatKiOptionen = {
+  nichtSpeichern?: boolean
+  nutzerHinweise?: string
+  bruttomargeIgnorieren?: boolean
+  allowPaidFallback?: boolean
+}
+
 export async function generiereMoatKiBewertung(
   paket: FundamentaldatenPaket,
   isin?: string | null,
   modelle?: string[],
+  optionen?: MoatKiOptionen,
 ): Promise<MoatKiBewertung> {
-  const provider = resolveGeminiFreeTierProvider()
-  if (!provider) {
+  const freeProvider = resolveGeminiFreeTierProvider()
+  const paidProvider = optionen?.allowPaidFallback ? resolveCoachProviderFromMode('gemini') : null
+  if (!freeProvider && (!paidProvider || paidProvider.provider !== 'gemini')) {
     throw new Error('GEMINI_API_KEY_FREE fehlt — Moat-KI nutzt den Free-Key (kein Billing).')
   }
 
+  const bruttomargeIgnorieren = Boolean(optionen?.bruttomargeIgnorieren)
   const ticker = tickerNorm(paket.symbolYahoo?.split('.')[0] || paket.ticker)
   const system = baueMoatKiSystemPrompt()
   const user = baueMoatKiUserPrompt({
@@ -324,34 +336,62 @@ export async function generiereMoatKiBewertung(
     sektor: paket.sektor,
     branche: paket.branche,
     beschreibung: paket.beschreibung,
-    kennzahlenKontext: kennzahlenKontextAusPaket(paket),
+    kennzahlenKontext: kennzahlenKontextAusPaket(paket, bruttomargeIgnorieren),
+    nutzerHinweise: optionen?.nutzerHinweise,
+    bruttomargeIgnorieren,
   })
 
-  const models = modelle?.length
+  const freeModels = modelle?.length
     ? modelle
     : geminiFreeTierFlashModelKandidaten({
         primaryEnvKeys: ['MOAT_KI_GEMINI_MODEL', 'FINANCE_COACH_GEMINI_MODEL', 'GEMINI_MODEL'],
       })
 
-  const result = await runCoachCompletion(
-    provider.provider,
-    provider.apiKey,
-    system,
-    [{ role: 'user', content: user }],
-    {
-      temperature: 0.2,
-      geminiModels: models,
-      geminiForceFreeApiKey: true,
-      jsonResponse: { schema: MOAT_KI_JSON_SCHEMA },
-      maxOutputTokens: 4096,
-      thinkingMinimal: true,
-      timeoutMs: 90_000,
-      geminiTotalBudgetMs: 120_000,
-    },
-  )
+  let result = freeProvider
+    ? await runCoachCompletion(
+        freeProvider.provider,
+        freeProvider.apiKey,
+        system,
+        [{ role: 'user', content: user }],
+        {
+          temperature: 0.2,
+          geminiModels: freeModels,
+          geminiForceFreeApiKey: true,
+          jsonResponse: { schema: MOAT_KI_JSON_SCHEMA },
+          maxOutputTokens: 4096,
+          thinkingMinimal: true,
+          timeoutMs: 90_000,
+          geminiTotalBudgetMs: 120_000,
+        },
+      )
+    : null
 
-  if (!result.ok) {
-    throw new Error(result.hint || 'Moat-KI fehlgeschlagen')
+  if ((!result || !result.ok) && optionen?.allowPaidFallback && paidProvider && paidProvider.provider === 'gemini') {
+    const paidModels = modelle?.length
+      ? modelle
+      : geminiPaidFlashModelKandidaten({
+          primaryEnvKeys: ['MOAT_KI_GEMINI_MODEL', 'FINANCE_COACH_GEMINI_MODEL', 'GEMINI_MODEL'],
+        })
+    result = await runCoachCompletion(
+      paidProvider.provider,
+      paidProvider.apiKey,
+      system,
+      [{ role: 'user', content: user }],
+      {
+        temperature: 0.2,
+        geminiModels: paidModels,
+        geminiForcePaidApiKey: true,
+        jsonResponse: { schema: MOAT_KI_JSON_SCHEMA },
+        maxOutputTokens: 4096,
+        thinkingMinimal: true,
+        timeoutMs: 90_000,
+        geminiTotalBudgetMs: 120_000,
+      },
+    )
+  }
+
+  if (!result || !result.ok) {
+    throw new Error(result?.hint || 'Moat-KI fehlgeschlagen')
   }
 
   const parsed = parseJsonObject(result.reply)
@@ -363,8 +403,10 @@ export async function generiereMoatKiBewertung(
     ticker,
     isin: isin?.trim().toUpperCase() || null,
     firmenname: paket.firmenname,
-    kiModell: result.model || models[0] || null,
+    kiModell: result.model || freeModels[0] || null,
   })
-  await speichereMoatKiCache(bewertung)
+  if (!optionen?.nichtSpeichern) {
+    await speichereMoatKiCache(bewertung)
+  }
   return bewertung
 }

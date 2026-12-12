@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { loadDuelComparisonData } from '@/lib/youtube/duel/duel-loader-server'
+import type { DuelAnalysisDirectives } from '@/lib/youtube/duel/duel-types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -20,6 +21,9 @@ export async function POST(req: Request) {
       exportJsonB?: unknown
       ownedA?: boolean | null
       ownedB?: boolean | null
+      directives?: DuelAnalysisDirectives
+      userNotes?: string
+      excludeGrossMargin?: boolean
     }
     try {
       body = (await req.json()) as typeof body
@@ -41,6 +45,9 @@ export async function POST(req: Request) {
         exportJsonB: body.exportJsonB,
         ownedA: body.ownedA,
         ownedB: body.ownedB,
+        directives: body.directives,
+        userNotes: body.userNotes,
+        excludeGrossMargin: body.excludeGrossMargin,
       })
       const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
       const projectId = `${comparison.companyA.ticker}-VS-${comparison.companyB.ticker}-${stamp}`

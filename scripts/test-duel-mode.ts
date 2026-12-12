@@ -5,6 +5,13 @@
  */
 import assert from 'node:assert/strict'
 import {
+  badgeTextColor,
+  buildColorPalette,
+  colorsTooClose,
+  ensureDarkBgContrast,
+  resolveDuelBrandColors,
+} from '@/lib/youtube/duel/duel-colors'
+import {
   alignDualBacktestSeries,
   baueLeerenDuelPlan,
   berechneDuelYoutubeChapters,
@@ -13,6 +20,8 @@ import {
   computeMedian,
   computeReturnAttribution,
   computeValuationVsMedian,
+  detectExcludeGrossMarginFromNotes,
+  normalizeDuelDirectives,
   recalculateAndGroundDuel,
   verifyDuelEvidenceQuote,
 } from '@/lib/youtube/duel/duel-math'
@@ -250,6 +259,86 @@ test('baueLeerenDuelPlan & singleChapterPreview-Timeline für den 5-Schritte-Wor
   assert.equal(singleTl.chapters[0]!.durationInFrames, 300) // 10s Fallback für leeres Test-Kapitel
   assert.equal(singleTl.silentBanner.durationInFrames, 0)
   assert.equal(singleTl.disclaimerOutro.durationInFrames, 0)
+})
+
+test('Brand-Farben: passende Unternehmensfarben, Kontrast auf Dark-UI & Kollisionsschutz', () => {
+  const nvdaAmd = resolveDuelBrandColors({ tickerA: 'NVDA', tickerB: 'AMD' })
+  assert.equal(colorsTooClose(nvdaAmd.colorA, nvdaAmd.colorB), false)
+  assert.ok(nvdaAmd.colorA !== '#38BDF8', `NVDA sollte gruene Markenfarbe erhalten, bekam ${nvdaAmd.colorA}`)
+  assert.ok(nvdaAmd.colorB !== '#F59E0B', `AMD sollte rote Markenfarbe erhalten, bekam ${nvdaAmd.colorB}`)
+
+  const koPep = resolveDuelBrandColors({ tickerA: 'KO', tickerB: 'PEP' })
+  assert.equal(colorsTooClose(koPep.colorA, koPep.colorB), false)
+
+  // Zwei rote Marken (KO vs. NFLX) duerfen nicht kollidieren
+  const koNflx = resolveDuelBrandColors({ tickerA: 'KO', tickerB: 'NFLX' })
+  assert.equal(colorsTooClose(koNflx.colorA, koNflx.colorB), false)
+
+  // Silber/Platin (AAPL) vs. Blau (MSFT) soll erlaubt bleiben
+  const aaplMsft = resolveDuelBrandColors({ tickerA: 'AAPL', tickerB: 'MSFT' })
+  assert.equal(colorsTooClose(aaplMsft.colorA, aaplMsft.colorB), false)
+
+  // Dunkle Markenfarbe (#1A1F71) wird fuer #0A0A0C aufgehellt
+  const lightened = ensureDarkBgContrast('#1A1F71')
+  assert.notEqual(lightened, '#1A1F71')
+
+  // WCAG Badge-Textkontrast & 5-stufige Palette
+  assert.equal(badgeTextColor('#FFE600'), '#0A0A0C')
+  assert.equal(badgeTextColor('#2563EB'), '#F8FAFC')
+  const palette = buildColorPalette(nvdaAmd.colorA, 5)
+  assert.equal(palette.length, 5)
+  assert.ok(palette.every((c) => /^#[0-9A-F]{6}$/.test(c)))
+
+  // DEFAULT_DUEL_PLAN traegt MSFT/GOOGL-Markenfarben
+  assert.notEqual(DEFAULT_DUEL_PLAN.colorA, DEFAULT_DUEL_PLAN.colorB)
+  assert.equal(colorsTooClose(DEFAULT_DUEL_PLAN.colorA, DEFAULT_DUEL_PLAN.colorB), false)
+})
+
+test('Directives & Bruttomarge-Ausschluss: Auto-Erkennung, Moat-Scorecard, Fakten & Validator', () => {
+  assert.equal(
+    detectExcludeGrossMarginFromNotes(
+      'Bei diesen beiden Unternehmen nicht auf die Bruttomarge achten und diese dann auch beim Moatscore weglassen.',
+    ),
+    true,
+  )
+  assert.equal(detectExcludeGrossMarginFromNotes('Please omit gross margin in this duel.'), true)
+  assert.equal(detectExcludeGrossMarginFromNotes('Fokus auf Cloud-Wachstum und ROIC.'), false)
+
+  const dir = normalizeDuelDirectives('Nicht auf die Bruttomarge achten')
+  assert.equal(dir.excludeGrossMargin, true)
+  assert.equal(dir.userNotes, 'Nicht auf die Bruttomarge achten')
+
+  const overrideOff = normalizeDuelDirectives({
+    userNotes: 'Nicht auf die Bruttomarge achten',
+    excludeGrossMargin: false,
+  })
+  assert.equal(overrideOff.excludeGrossMargin, false)
+
+  // Niedrige Bruttomarge darf bei excludeGrossMargin=true den Moat-Scorecard-Anteil nicht druecken
+  const lowGmHighMoat = structuredClone(DEFAULT_DUEL_PLAN.comparison.companyA)
+  lowGmHighMoat.growthProfitability.grossMarginPct = 22
+  lowGmHighMoat.moat.averageScore = 9.0
+  const withGm = computeDuel100Scorecard(lowGmHighMoat, { excludeGrossMargin: false })
+  const withoutGm = computeDuel100Scorecard(lowGmHighMoat, { excludeGrossMargin: true })
+  const moatWithGm = withGm.categories.find((c) => c.id === 'moat')!
+  const moatWithoutGm = withoutGm.categories.find((c) => c.id === 'moat')!
+  assert.ok(moatWithoutGm.score > moatWithGm.score)
+  assert.equal(moatWithoutGm.metricSummary.includes('GM'), false)
+
+  // recalculateAndGroundDuel entfernt a.gross_margin / b.gross_margin aus facts bei excludeGrossMargin=true
+  const cmpNoGm = recalculateAndGroundDuel({
+    ...DEFAULT_DUEL_PLAN.comparison,
+    directives: { userNotes: 'Nicht auf die Bruttomarge achten', excludeGrossMargin: true },
+  })
+  assert.equal(cmpNoGm.facts['a.gross_margin'], undefined)
+  assert.equal(cmpNoGm.facts['b.gross_margin'], undefined)
+
+  // Validator warnt, falls Skript trotz Ausschluss "gross margin" erwaehnt
+  const badPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  badPlan.comparison = cmpNoGm
+  badPlan.chapters[3]!.scriptText += ' Gross margin remains high.'
+  const rep = pruefeDuelVideoPlan(badPlan)
+  assert.ok(rep.warnings.some((w) => /Bruttomarge weglassen/i.test(w)))
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

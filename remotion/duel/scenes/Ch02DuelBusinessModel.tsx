@@ -10,8 +10,6 @@ import {
   DUEL_BORDER,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_MONO,
@@ -19,13 +17,13 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  badgeTextColor,
+  buildColorPalette,
+  duelColorsOf,
   fmtPct,
   mitAlpha,
 } from '../duel-look'
 import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
-
-const PALETTE_A = ['#38BDF8', '#0284C7', '#7DD3FC', '#0EA5E9', '#BAE6FD']
-const PALETTE_B = ['#F59E0B', '#D97706', '#FBBF24', '#B45309', '#FDE68A']
 
 function SegmentDonut({
   segments,
@@ -90,6 +88,9 @@ export function Ch02DuelBusinessModel({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
+  const paletteA = buildColorPalette(colorA, 5)
+  const paletteB = buildColorPalette(colorB, 5)
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
   const { beat } = activeDuelBeatAt(beats, frame)
@@ -110,8 +111,8 @@ export function Ch02DuelBusinessModel({
   const dimB = focus.includes('ticker_a') || focus.includes('filing_a')
 
   const panels = [
-    { co: a, color: DUEL_COLOR_A, palette: PALETTE_A, dimmed: dimA },
-    { co: b, color: DUEL_COLOR_B, palette: PALETTE_B, dimmed: dimB },
+    { co: a, color: colorA, palette: paletteA, dimmed: dimA },
+    { co: b, color: colorB, palette: paletteB, dimmed: dimB },
   ]
 
   return (
@@ -150,7 +151,7 @@ export function Ch02DuelBusinessModel({
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
                       fontSize: 16,
-                      color: '#0A0A0C',
+                      color: badgeTextColor(color),
                       background: color,
                       padding: '4px 11px',
                       borderRadius: 8,

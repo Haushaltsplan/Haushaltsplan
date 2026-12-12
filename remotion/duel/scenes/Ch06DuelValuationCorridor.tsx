@@ -9,8 +9,6 @@ import {
   DUEL_BORDER,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_MONO,
@@ -19,6 +17,7 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  duelColorsOf,
   fmtMult,
   fmtPct,
   mitAlpha,
@@ -180,6 +179,7 @@ export function Ch06DuelValuationCorridor({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
   const { beat } = activeDuelBeatAt(beats, frame)
@@ -234,14 +234,14 @@ export function Ch06DuelValuationCorridor({
         <StackedCorridorRow
           ticker={a.ticker}
           companyName={a.companyName}
-          color={DUEL_COLOR_A}
+          color={colorA}
           band={bandA}
           anim={anim}
         />
         <StackedCorridorRow
           ticker={b.ticker}
           companyName={b.companyName}
-          color={DUEL_COLOR_B}
+          color={colorB}
           band={bandB}
           anim={anim}
         />
@@ -258,8 +258,8 @@ export function Ch06DuelValuationCorridor({
         }}
       >
         {[
-          { co: a, color: DUEL_COLOR_A },
-          { co: b, color: DUEL_COLOR_B },
+          { co: a, color: colorA },
+          { co: b, color: colorB },
         ].map(({ co, color }) => {
           const i5 = co.valuation.implied5y
           return (

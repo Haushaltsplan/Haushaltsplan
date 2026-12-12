@@ -6,12 +6,14 @@
  * zum 10Y-Median, Implied 5Y CAGR-Spannen und 100-Punkte-Scorecards werden exakt hier berechnet.
  */
 import { verifiziereSourceEvidence } from '@/lib/youtube/longform/longform-forensic-logik'
+import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   DUEL_CHAPTER_GAP_MS,
   DUEL_COLOR_A,
   DUEL_COLOR_B,
   DUEL_KAPITEL_IDS,
   DUEL_KAPITEL_SPECS,
+  type DuelAnalysisDirectives,
   type DuelBacktestPoint,
   type DuelChapterPlan,
   type DuelCompanyData,
@@ -23,6 +25,38 @@ import {
   type DuelValuationBand,
   type DuelVideoPlan,
 } from '@/lib/youtube/duel/duel-types'
+
+const GROSS_MARGIN_REGEX = /\b(?:brutto\s*-?\s*marge\w*|gross\s+margins?)\b/i
+const OMISSION_CUE_REGEX =
+  /\b(?:nicht|kein\w*|ohne|weglass\w*|ausblend\w*|ignorier\w*|raus\w*|entfern\w*|unwichtig|irrelevant|nebens[äa]chlich|ignore|omit|exclude|skip|without|avoid|don'?t|do\s+not)\b/i
+
+export function detectExcludeGrossMarginFromNotes(notes: string | null | undefined): boolean {
+  const clean = (notes ?? '').trim()
+  if (!clean) return false
+  const clauses = clean.split(/[.;!\n]+/)
+  return clauses.some((clause) => GROSS_MARGIN_REGEX.test(clause) && OMISSION_CUE_REGEX.test(clause))
+}
+
+export function normalizeDuelDirectives(
+  input?: DuelAnalysisDirectives | string | null,
+): DuelAnalysisDirectives {
+  if (typeof input === 'string') {
+    const cleaned = input.trim().slice(0, 1500)
+    return {
+      userNotes: cleaned || undefined,
+      excludeGrossMargin: detectExcludeGrossMarginFromNotes(cleaned),
+    }
+  }
+  const cleaned = (input?.userNotes ?? '').trim().slice(0, 1500)
+  const excludeGrossMargin =
+    typeof input?.excludeGrossMargin === 'boolean'
+      ? input.excludeGrossMargin
+      : detectExcludeGrossMarginFromNotes(cleaned)
+  return {
+    userNotes: cleaned || undefined,
+    excludeGrossMargin,
+  }
+}
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10
@@ -350,19 +384,27 @@ export function computeDuelImplied5yCagr(opts: {
  * Deterministische 100-Punkte-Scorecard (5 Kategorien à max. 20 Punkte = 100 Punkte).
  * Fehlende Teilmetriken werden auf vorhandene Gewichte renormiert, niemals als 0 gestraft.
  */
-export function computeDuel100Scorecard(company: DuelCompanyData): {
+export function computeDuel100Scorecard(
+  company: DuelCompanyData,
+  directives?: DuelAnalysisDirectives,
+): {
   total: number
   categories: DuelScoreCategory[]
 } {
   const gp = company.growthProfitability
   const cb = company.capitalBalance
   const val = company.valuation
+  const excludeGrossMargin = Boolean(directives?.excludeGrossMargin)
 
   // 1. Economic Moat & Pricing Power (0–20)
-  const moatScore = renormScore20([
-    { pos: linear(company.moat.averageScore, 3, 9.5), weight: 0.65 },
-    { pos: gp.grossMarginPct != null ? linear(gp.grossMarginPct, 25, 75) : null, weight: 0.35 },
-  ])
+  const moatScore = renormScore20(
+    excludeGrossMargin
+      ? [{ pos: linear(company.moat.averageScore, 3, 9.5), weight: 1 }]
+      : [
+          { pos: linear(company.moat.averageScore, 3, 9.5), weight: 0.65 },
+          { pos: gp.grossMarginPct != null ? linear(gp.grossMarginPct, 25, 75) : null, weight: 0.35 },
+        ],
+  )
 
   // 2. Growth Durability (0–20)
   const revG = gp.revCagr5yPct ?? gp.revCagr10yPct
@@ -413,7 +455,9 @@ export function computeDuel100Scorecard(company: DuelCompanyData): {
       label: 'Economic Moat & Pricing Power',
       score: moatScore,
       maxScore: 20,
-      metricSummary: `Moat ${company.moat.averageScore.toFixed(1)}/10 · GM ${gp.grossMarginPct != null ? `${gp.grossMarginPct.toFixed(1)}%` : 'N/A'}`,
+      metricSummary: excludeGrossMargin
+        ? `Moat ${company.moat.averageScore.toFixed(1)}/10`
+        : `Moat ${company.moat.averageScore.toFixed(1)}/10 · GM ${gp.grossMarginPct != null ? `${gp.grossMarginPct.toFixed(1)}%` : 'N/A'}`,
     },
     {
       id: 'growth',
@@ -483,7 +527,12 @@ function fmtMoneyM(n: number | null, currency = 'USD'): string {
   return `${sign}${sym}${Math.round(abs)}M`
 }
 
-function buildCompanyFacts(prefix: 'a' | 'b', c: DuelCompanyData, years: number): Record<string, DuelFact> {
+function buildCompanyFacts(
+  prefix: 'a' | 'b',
+  c: DuelCompanyData,
+  years: number,
+  directives?: DuelAnalysisDirectives,
+): Record<string, DuelFact> {
   const facts: Record<string, DuelFact> = {}
   const put = (key: string, label: string, value: number | null, text: string, unit: string) => {
     facts[`${prefix}.${key}`] = { id: `${prefix}.${key}`, label: `${c.ticker} ${label}`, value, text, unit }
@@ -535,7 +584,9 @@ function buildCompanyFacts(prefix: 'a' | 'b', c: DuelCompanyData, years: number)
   if (gp.epsCagr5yPct != null) put('eps_cagr_5y', '5Y EPS CAGR', gp.epsCagr5yPct, `${gp.epsCagr5yPct.toFixed(1)}%`, 'pct')
   if (gp.epsCagr10yPct != null) put('eps_cagr_10y', '10Y EPS CAGR', gp.epsCagr10yPct, `${gp.epsCagr10yPct.toFixed(1)}%`, 'pct')
   if (gp.consensusGrowth2yPct != null) put('consensus_growth', '2Y Consensus growth', gp.consensusGrowth2yPct, `${gp.consensusGrowth2yPct.toFixed(1)}%`, 'pct')
-  if (gp.grossMarginPct != null) put('gross_margin', 'Gross margin', gp.grossMarginPct, `${gp.grossMarginPct.toFixed(1)}%`, 'pct')
+  if (!directives?.excludeGrossMargin && gp.grossMarginPct != null) {
+    put('gross_margin', 'Gross margin', gp.grossMarginPct, `${gp.grossMarginPct.toFixed(1)}%`, 'pct')
+  }
   if (gp.operatingMarginPct != null) put('op_margin', 'Operating margin', gp.operatingMarginPct, `${gp.operatingMarginPct.toFixed(1)}%`, 'pct')
   if (gp.netMarginPct != null) put('net_margin', 'Net margin', gp.netMarginPct, `${gp.netMarginPct.toFixed(1)}%`, 'pct')
   if (gp.fcfMarginPct != null) put('fcf_margin', 'FCF margin', gp.fcfMarginPct, `${gp.fcfMarginPct.toFixed(1)}%`, 'pct')
@@ -596,6 +647,7 @@ function buildCompanyFacts(prefix: 'a' | 'b', c: DuelCompanyData, years: number)
 function recalculateCompany(
   raw: DuelCompanyData,
   sourceCorpus?: string | null,
+  directives?: DuelAnalysisDirectives,
 ): DuelCompanyData {
   const c = structuredClone(raw)
 
@@ -682,7 +734,7 @@ function recalculateCompany(
   }
 
   // 7. 100-Point Scorecard
-  c.scorecard100 = computeDuel100Scorecard(c)
+  c.scorecard100 = computeDuel100Scorecard(c, directives)
   return c
 }
 
@@ -695,16 +747,17 @@ export function recalculateAndGroundDuel(
   corpusA?: string | null,
   corpusB?: string | null,
 ): DuelComparisonData {
-  const companyA = recalculateCompany(raw.companyA, corpusA)
-  const companyB = recalculateCompany(raw.companyB, corpusB)
+  const directives = normalizeDuelDirectives(raw.directives)
+  const companyA = recalculateCompany(raw.companyA, corpusA, directives)
+  const companyB = recalculateCompany(raw.companyB, corpusB, directives)
 
   const delta = companyA.scorecard100.total - companyB.scorecard100.total
   const winnerTicker =
     delta > 0 ? companyA.ticker : delta < 0 ? companyB.ticker : 'TIE'
 
   const facts: Record<string, DuelFact> = {
-    ...buildCompanyFacts('a', companyA, raw.years),
-    ...buildCompanyFacts('b', companyB, raw.years),
+    ...buildCompanyFacts('a', companyA, raw.years, directives),
+    ...buildCompanyFacts('b', companyB, raw.years, directives),
   }
 
   facts['cmp.initial_investment'] = {
@@ -764,6 +817,7 @@ export function recalculateAndGroundDuel(
     companyB,
     scorecardDeltaAminusB: delta,
     winnerTicker,
+    directives,
     warnings,
     facts,
   }
@@ -821,6 +875,16 @@ export function baueLeerenDuelPlan(opts: {
 }): DuelVideoPlan {
   const cmp = opts.comparison
   const now = new Date().toISOString()
+  const { colorA, colorB } = resolveDuelBrandColors({
+    tickerA: cmp.companyA.ticker,
+    tickerB: cmp.companyB.ticker,
+    companyNameA: cmp.companyA.companyName,
+    companyNameB: cmp.companyB.companyName,
+    sectorA: cmp.companyA.sector,
+    sectorB: cmp.companyB.sector,
+    suggestedA: cmp.companyA.brandColor,
+    suggestedB: cmp.companyB.brandColor,
+  })
   const chapters: DuelChapterPlan[] = DUEL_KAPITEL_SPECS.map((spec) => ({
     id: spec.id,
     nummer: spec.nummer,
@@ -845,15 +909,15 @@ export function baueLeerenDuelPlan(opts: {
     tickerB: cmp.companyB.ticker,
     companyAName: cmp.companyA.companyName,
     companyBName: cmp.companyB.companyName,
-    colorA: DUEL_COLOR_A,
-    colorB: DUEL_COLOR_B,
+    colorA: colorA || DUEL_COLOR_A,
+    colorB: colorB || DUEL_COLOR_B,
     kanalName: opts.kanalName ?? 'DailyMoat',
     kanalLogoUrl: opts.kanalLogoUrl ?? 'youtube-longform/dailymoat.jpg',
     generatedAt: now,
     updatedAt: now,
     backgroundMusicSrc: opts.backgroundMusicSrc ?? 'youtube-music/brain-trust.mp3',
     openLoopQuestion: opts.openLoopQuestion,
-    customAngle: opts.customAngle,
+    customAngle: opts.customAngle ?? cmp.directives?.userNotes,
     approvedChapters: [],
     activeChapterId: 'ch01_reality_check',
     musicEnabled: true,

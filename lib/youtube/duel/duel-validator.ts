@@ -8,6 +8,7 @@ import { pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storyte
 import { pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
 import {
   DUEL_WORT_BUDGET,
+  type DuelAnalysisDirectives,
   type DuelChapterPlan,
   type DuelFact,
   type DuelVideoPlan,
@@ -99,6 +100,7 @@ export function pruefeDuelAntiMonotonie(beats: DuelVisualBeat[], scriptText: str
 export function pruefeDuelKapitel(
   ch: DuelChapterPlan,
   facts: Record<string, DuelFact>,
+  directives?: DuelAnalysisDirectives,
 ): { errors: string[]; warnings: string[] } {
   const errors: string[] = []
   const warnings: string[] = []
@@ -145,6 +147,10 @@ export function pruefeDuelKapitel(
     warnings.push(`${prefix} [TTS]: ${issue.reason} ("${issue.token}")`)
   }
 
+  if (directives?.excludeGrossMargin && /\bgross\s+margins?\b/i.test(ch.scriptText)) {
+    warnings.push(`${prefix}: Gross Margin wurde im Skript erwähnt, obwohl „Bruttomarge weglassen“ aktiv ist.`)
+  }
+
   return { errors, warnings }
 }
 
@@ -178,7 +184,7 @@ export function pruefeDuelVideoPlan(plan: DuelVideoPlan): DuelValidationReport {
 
   for (const ch of plan.chapters) {
     totalWords += zaehleDuelWoerter(ch.scriptText)
-    const r = pruefeDuelKapitel(ch, enrichedFacts)
+    const r = pruefeDuelKapitel(ch, enrichedFacts, plan.comparison.directives)
     errors.push(...r.errors)
     warnings.push(...r.warnings)
   }

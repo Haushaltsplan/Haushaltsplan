@@ -9,8 +9,6 @@ import {
   DUEL_BORDER,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_MONO,
@@ -18,6 +16,7 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  duelColorsOf,
   mitAlpha,
 } from '../duel-look'
 import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
@@ -32,6 +31,7 @@ export function Ch03DuelMoatEdge({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
   const cmp = plan.comparison
   const a = cmp.companyA
   const b = cmp.companyB
@@ -39,8 +39,8 @@ export function Ch03DuelMoatEdge({
   const focus = beat?.focusTarget ?? ''
 
   const cols = [
-    { co: a, color: DUEL_COLOR_A },
-    { co: b, color: DUEL_COLOR_B },
+    { co: a, color: colorA },
+    { co: b, color: colorB },
   ]
 
   return (

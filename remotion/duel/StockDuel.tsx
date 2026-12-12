@@ -12,7 +12,7 @@ import { oeffentlichSrc } from '../longform/long-bausteine'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
 import { DuelDisclaimerOutro } from './components/DuelDisclaimerOutro'
-import { DUEL_BG, DUEL_COLOR_A, DUEL_COLOR_B, LONG_MONO, LONG_MUTED, mitAlpha } from './duel-look'
+import { DUEL_BG, LONG_MONO, LONG_MUTED, badgeTextColor, duelColorsOf, mitAlpha } from './duel-look'
 import { computeDuelTimeline, type TimedDuelChapter } from './duel-timeline'
 import { Ch01DuelRealityCheck } from './scenes/Ch01DuelRealityCheck'
 import { Ch02DuelBusinessModel } from './scenes/Ch02DuelBusinessModel'
@@ -59,6 +59,7 @@ function DuelTopStatusBar({
   totalFrames: number
 }) {
   const frame = useCurrentFrame()
+  const { colorA, colorB } = duelColorsOf(plan)
   const isOutro = frame >= outroFrom
   const active =
     chapters.find((c) => frame >= c.from && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
@@ -71,7 +72,7 @@ function DuelTopStatusBar({
           style={{
             height: '100%',
             width: `${pct}%`,
-            background: `linear-gradient(90deg, ${DUEL_COLOR_A}, ${DUEL_COLOR_B})`,
+            background: `linear-gradient(90deg, ${colorA}, ${colorB})`,
           }}
         />
       </div>
@@ -91,8 +92,8 @@ function DuelTopStatusBar({
               fontFamily: LONG_MONO,
               fontWeight: 800,
               fontSize: 13,
-              color: '#0A0A0C',
-              background: DUEL_COLOR_A,
+              color: badgeTextColor(colorA),
+              background: colorA,
               padding: '3px 9px',
               borderRadius: 6,
             }}
@@ -105,8 +106,8 @@ function DuelTopStatusBar({
               fontFamily: LONG_MONO,
               fontWeight: 800,
               fontSize: 13,
-              color: '#0A0A0C',
-              background: DUEL_COLOR_B,
+              color: badgeTextColor(colorB),
+              background: colorB,
               padding: '3px 9px',
               borderRadius: 6,
             }}
@@ -123,7 +124,7 @@ function DuelTopStatusBar({
           </div>
         ) : active ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: DUEL_COLOR_A, letterSpacing: 1.5 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: colorA, letterSpacing: 1.5 }}>
               0{active.nummer} / 07
             </span>
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
@@ -138,6 +139,7 @@ function DuelTopStatusBar({
 
 export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
   const timeline = useMemo(() => computeDuelTimeline(plan), [plan])
+  const { colorA, colorB } = duelColorsOf(plan)
 
   const speechIntervals = useMemo<[number, number][]>(
     () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
@@ -161,10 +163,10 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
 
   return (
     <AbsoluteFill style={{ background: DUEL_BG }}>
-      {/* Zweifarbiger dezenter Dark-UI Glow (Cyan links / Amber rechts) */}
+      {/* Zweifarbiger dezenter Dark-UI Glow (Firmenfarbe A links / Firmenfarbe B rechts) */}
       <AbsoluteFill
         style={{
-          background: `radial-gradient(ellipse 52% 48% at 24% 25%, ${mitAlpha(DUEL_COLOR_A, 0.055)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 48% at 76% 25%, ${mitAlpha(DUEL_COLOR_B, 0.055)} 0%, rgba(10,10,12,0) 70%)`,
+          background: `radial-gradient(ellipse 52% 48% at 24% 25%, ${mitAlpha(colorA, 0.055)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 48% at 76% 25%, ${mitAlpha(colorB, 0.055)} 0%, rgba(10,10,12,0) 70%)`,
         }}
       />
 
@@ -205,6 +207,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
           <DuelDisclaimerOutro
             tickerA={plan.tickerA}
             tickerB={plan.tickerB}
+            colorA={colorA}
+            colorB={colorB}
             ownedA={plan.comparison.companyA.owned}
             ownedB={plan.comparison.companyB.owned}
             kanalName={plan.kanalName || 'DailyMoat'}
@@ -225,7 +229,7 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
             durationInFrames={timeline.silentBanner.durationInFrames}
             kanalName={plan.kanalName || 'DailyMoat'}
             kanalLogoUrl={plan.kanalLogoUrl}
-            accentColor={DUEL_COLOR_A}
+            accentColor={colorA}
           />
         </Sequence>
       )}

@@ -9,8 +9,6 @@ import {
   DUEL_BORDER,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
-  DUEL_COLOR_A,
-  DUEL_COLOR_B,
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_MONO,
@@ -19,6 +17,7 @@ import {
   LONG_SANS,
   LONG_SERIF,
   LONG_TEXT,
+  duelColorsOf,
   mitAlpha,
 } from '../duel-look'
 import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
@@ -34,6 +33,7 @@ export function Ch07DuelScorecardVerdict({
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
+  const { colorA, colorB } = duelColorsOf(plan)
   const cmp = plan.comparison
   const a = cmp.companyA
   const b = cmp.companyB
@@ -62,14 +62,14 @@ export function Ch07DuelScorecardVerdict({
           </div>
 
           <div style={{ display: 'flex', gap: 18 }}>
-            <div style={{ background: DUEL_CARD, border: `1.5px solid ${mitAlpha(DUEL_COLOR_A, 0.7)}`, borderRadius: 18, padding: '12px 24px', textAlign: 'center' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: DUEL_COLOR_A }}>{a.ticker}</div>
+            <div style={{ background: DUEL_CARD, border: `1.5px solid ${mitAlpha(colorA, 0.7)}`, borderRadius: 18, padding: '12px 24px', textAlign: 'center' }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: colorA }}>{a.ticker}</div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 42, color: LONG_TEXT }}>
                 {a.scorecard100.total}<span style={{ fontSize: 20, color: LONG_MUTED }}>/100</span>
               </div>
             </div>
-            <div style={{ background: DUEL_CARD, border: `1.5px solid ${mitAlpha(DUEL_COLOR_B, 0.7)}`, borderRadius: 18, padding: '12px 24px', textAlign: 'center' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: DUEL_COLOR_B }}>{b.ticker}</div>
+            <div style={{ background: DUEL_CARD, border: `1.5px solid ${mitAlpha(colorB, 0.7)}`, borderRadius: 18, padding: '12px 24px', textAlign: 'center' }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: colorB }}>{b.ticker}</div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 42, color: LONG_TEXT }}>
                 {b.scorecard100.total}<span style={{ fontSize: 20, color: LONG_MUTED }}>/100</span>
               </div>
@@ -114,19 +114,19 @@ export function Ch07DuelScorecardVerdict({
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ height: 14, borderRadius: 6, background: 'rgba(243,241,236,0.06)' }}>
-                    <div style={{ height: '100%', width: `${(catA.score / 20) * 100 * anim}%`, background: DUEL_COLOR_A, borderRadius: 6 }} />
+                    <div style={{ height: '100%', width: `${(catA.score / 20) * 100 * anim}%`, background: colorA, borderRadius: 6 }} />
                   </div>
                   <div style={{ height: 14, borderRadius: 6, background: 'rgba(243,241,236,0.06)' }}>
-                    <div style={{ height: '100%', width: `${(catB.score / 20) * 100 * anim}%`, background: DUEL_COLOR_B, borderRadius: 6 }} />
+                    <div style={{ height: '100%', width: `${(catB.score / 20) * 100 * anim}%`, background: colorB, borderRadius: 6 }} />
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 14 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: edgeA ? DUEL_COLOR_A : LONG_TEXT }}>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: edgeA ? colorA : LONG_TEXT }}>
                     {catA.score}
                   </span>
                   <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>vs</span>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: edgeB ? DUEL_COLOR_B : LONG_TEXT }}>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: edgeB ? colorB : LONG_TEXT }}>
                     {catB.score}
                   </span>
                 </div>
@@ -161,16 +161,16 @@ export function Ch07DuelScorecardVerdict({
             fontSize: 16,
           }}
         >
-          <span style={{ color: DUEL_COLOR_A, fontWeight: 800 }}>{a.ticker} {a.scorecard100.total}/100</span>
+          <span style={{ color: colorA, fontWeight: 800 }}>{a.ticker} {a.scorecard100.total}/100</span>
           <span style={{ color: LONG_MUTED }}> · </span>
-          <span style={{ color: DUEL_COLOR_B, fontWeight: 800 }}>{b.ticker} {b.scorecard100.total}/100</span>
+          <span style={{ color: colorB, fontWeight: 800 }}>{b.ticker} {b.scorecard100.total}/100</span>
         </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28, flex: 1 }}>
         {[
-          { co: a, color: DUEL_COLOR_A, dimmed: focus.includes('choose_b') },
-          { co: b, color: DUEL_COLOR_B, dimmed: focus.includes('choose_a') },
+          { co: a, color: colorA, dimmed: focus.includes('choose_b') },
+          { co: b, color: colorB, dimmed: focus.includes('choose_a') },
         ].map(({ co, color, dimmed }) => (
           <div
             key={co.ticker}

@@ -80,6 +80,8 @@ export function baueMoatKiUserPrompt(opts: {
   branche?: string | null
   beschreibung?: string | null
   kennzahlenKontext: string
+  nutzerHinweise?: string
+  bruttomargeIgnorieren?: boolean
 }): string {
   return [
     `Ticker: ${opts.ticker}`,
@@ -93,6 +95,19 @@ export function baueMoatKiUserPrompt(opts: {
     '',
     'Kennzahlen-/Mantra-Kontext (nur zur Einordnung, nicht blind übernehmen):',
     opts.kennzahlenKontext,
+    opts.bruttomargeIgnorieren
+      ? [
+          '',
+          'WICHTIGE REGEL: Die Bruttomarge (Gross Margin) darf für dieses Unternehmen NICHT als Kriterium für Preissetzungsmacht oder den Moat-Score herangezogen und nicht erwähnt werden. Bewerte Preissetzungsmacht und Burggraben stattdessen über strukturelle Marktstellung, Wechselkosten, Skaleneffekte, ROIC, operative Marge und Cashflow.',
+        ].join('\n')
+      : null,
+    opts.nutzerHinweise?.trim()
+      ? [
+          '',
+          'VERBINDLICHE HINWEISE DES NUTZERS (bei der Bewertung aller 4 Pfeiler berücksichtigen):',
+          opts.nutzerHinweise.trim(),
+        ].join('\n')
+      : null,
     '',
     'Bewerte jetzt die vier Moat-Pfeiler und die Kaufwürdigkeit für einen strengen Quality-Investor.',
   ]

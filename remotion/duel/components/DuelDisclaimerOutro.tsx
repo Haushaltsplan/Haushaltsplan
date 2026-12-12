@@ -19,12 +19,16 @@ import {
 export function DuelDisclaimerOutro({
   tickerA,
   tickerB,
+  colorA = DUEL_COLOR_A,
+  colorB = DUEL_COLOR_B,
   ownedA,
   ownedB,
   kanalName,
 }: {
   tickerA: string
   tickerB: string
+  colorA?: string
+  colorB?: string
   ownedA: boolean | null
   ownedB: boolean | null
   kanalName: string
@@ -46,11 +50,11 @@ export function DuelDisclaimerOutro({
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: titleOpacity }}>
-        <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3.5, color: DUEL_COLOR_A }}>
+        <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3.5, color: colorA }}>
           {tickerA}
         </span>
         <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>VS</span>
-        <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3.5, color: DUEL_COLOR_B }}>
+        <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3.5, color: colorB }}>
           {tickerB}
         </span>
         <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
@@ -99,8 +103,8 @@ export function DuelDisclaimerOutro({
           opacity: ein(frame, 14, 14),
         }}
       >
-        <span style={{ color: mitAlpha(DUEL_COLOR_A, 0.92) }}>{statusText(tickerA, ownedA)}</span>
-        <span style={{ color: mitAlpha(DUEL_COLOR_B, 0.92) }}>{statusText(tickerB, ownedB)}</span>
+        <span style={{ color: mitAlpha(colorA, 0.92) }}>{statusText(tickerA, ownedA)}</span>
+        <span style={{ color: mitAlpha(colorB, 0.92) }}>{statusText(tickerB, ownedB)}</span>
       </div>
     </AbsoluteFill>
   )

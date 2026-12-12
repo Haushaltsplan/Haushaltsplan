@@ -4,9 +4,12 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER } from '@/components/youtube/longform/longform-api'
+import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   aktualisiereDuelBeschreibung,
   baueLeerenDuelPlan,
+  detectExcludeGrossMarginFromNotes,
+  normalizeDuelDirectives,
   recalculateAndGroundDuel,
 } from '@/lib/youtube/duel/duel-math'
 import {
@@ -219,6 +222,19 @@ export function DuelStudio() {
   const [exportNameB, setExportNameB] = useState<string | null>(null)
   const [ownedA, setOwnedA] = useState<'auto' | 'yes' | 'no'>('auto')
   const [ownedB, setOwnedB] = useState<'auto' | 'yes' | 'no'>('auto')
+  const [userNotes, setUserNotes] = useState('')
+  const [excludeGrossMarginOverride, setExcludeGrossMarginOverride] = useState<boolean | null>(null)
+
+  const autoDetectedNoGm = useMemo(() => detectExcludeGrossMarginFromNotes(userNotes), [userNotes])
+  const effectiveExcludeGm = excludeGrossMarginOverride ?? autoDetectedNoGm
+  const previewBrandColors = useMemo(
+    () =>
+      resolveDuelBrandColors({
+        tickerA: tickerA.trim() || 'MSFT',
+        tickerB: tickerB.trim() || 'GOOGL',
+      }),
+    [tickerA, tickerB],
+  )
 
   // Zentraler Projektzustand
   const [plan, setPlan] = useState<DuelVideoPlan | null>(null)
@@ -293,7 +309,7 @@ export function DuelStudio() {
 
   const activeChapterCheck = useMemo(() => {
     if (!plan || !activeChapter || !activeChapter.scriptText.trim()) return null
-    return pruefeDuelKapitel(activeChapter, plan.comparison.facts)
+    return pruefeDuelKapitel(activeChapter, plan.comparison.facts, plan.comparison.directives)
   }, [plan, activeChapter])
 
   const planValidation = useMemo(() => (plan ? pruefeDuelVideoPlan(plan) : null), [plan])
@@ -402,8 +418,12 @@ export function DuelStudio() {
       }
     }
 
-    setBusyLabel(`Lade Fundamentaldaten, 10Y-Kurse & Filings für ${a} vs. ${b}…`)
+    setBusyLabel(`Lade Fundamentaldaten, 10Y-Kurse, Filings & frischen Moat-Score für ${a} vs. ${b}…`)
     try {
+      const directives = normalizeDuelDirectives({
+        userNotes,
+        excludeGrossMargin: effectiveExcludeGm,
+      })
       const res = await fetch('/api/youtube/duel/load', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -414,6 +434,7 @@ export function DuelStudio() {
           exportJsonB,
           ownedA: ownedParam(ownedA),
           ownedB: ownedParam(ownedB),
+          directives,
         }),
       })
       const j = (await res.json()) as {
@@ -429,6 +450,7 @@ export function DuelStudio() {
       const emptyPlan = baueLeerenDuelPlan({
         projectId: j.projectId || `${j.comparison.companyA.ticker}-VS-${j.comparison.companyB.ticker}`,
         comparison: j.comparison,
+        customAngle: directives.userNotes,
       })
       setPlan(emptyPlan)
       setChapterBlobUrls({})
@@ -465,8 +487,22 @@ export function DuelStudio() {
 
   function oeffneGespeichertes(item: SavedDuelSummary) {
     const loaded = structuredClone(item.plan)
+    const fallbackColors = resolveDuelBrandColors({
+      tickerA: loaded.tickerA,
+      tickerB: loaded.tickerB,
+      companyNameA: loaded.companyAName,
+      companyNameB: loaded.companyBName,
+      sectorA: loaded.comparison.companyA.sector,
+      sectorB: loaded.comparison.companyB.sector,
+      suggestedA: loaded.comparison.companyA.brandColor ?? loaded.colorA,
+      suggestedB: loaded.comparison.companyB.brandColor ?? loaded.colorB,
+    })
+    if (!loaded.colorA) loaded.colorA = fallbackColors.colorA
+    if (!loaded.colorB) loaded.colorB = fallbackColors.colorB
     setTickerA(loaded.tickerA)
     setTickerB(loaded.tickerB)
+    setUserNotes(loaded.comparison.directives?.userNotes ?? loaded.customAngle ?? '')
+    setExcludeGrossMarginOverride(loaded.comparison.directives?.excludeGrossMargin ?? null)
     setPlan(loaded)
     setChapterBlobUrls({})
     setUploadTitle(loaded.youtubeMeta.title)
@@ -519,7 +555,7 @@ export function DuelStudio() {
           comparison: plan.comparison,
           chapterId,
           openLoopQuestion: plan.openLoopQuestion,
-          customAngle: plan.customAngle,
+          customAngle: plan.comparison.directives?.userNotes || plan.customAngle,
           previousChapterEnding: prevEnding,
         }),
       })
@@ -567,7 +603,7 @@ export function DuelStudio() {
             comparison: current.comparison,
             chapterId: ch.id,
             openLoopQuestion: current.openLoopQuestion,
-            customAngle: current.customAngle,
+            customAngle: current.comparison.directives?.userNotes || current.customAngle,
             previousChapterEnding: prevEnding,
           }),
         })
@@ -932,7 +968,7 @@ export function DuelStudio() {
       {plan && schritt !== 'export' && (
         <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-2.5 text-sm">
           <span className="font-semibold text-[var(--app-text)]">
-            <span className="text-sky-400">{plan.tickerA}</span> vs. <span className="text-amber-400">{plan.tickerB}</span>
+            <span style={{ color: plan.colorA }}>{plan.tickerA}</span> vs. <span style={{ color: plan.colorB }}>{plan.tickerB}</span>
             <span className="ml-2 font-mono text-xs text-[var(--app-text-muted)]">
               ({plan.comparison.companyA.scorecard100.total}/100 vs. {plan.comparison.companyB.scorecard100.total}/100)
             </span>
@@ -1032,13 +1068,24 @@ export function DuelStudio() {
           </div>
           <div className="space-y-4 p-5">
             <p className="text-sm text-[var(--app-text-muted)]">
-              Wähle Ticker A (Cyan) und Ticker B (Amber). Optional kannst du je Unternehmen einen Fundamentaldaten-Export (JSON) einfügen oder hochladen — ohne JSON werden Live-Daten, 10Y-Kurse und SEC/Earnings-Berichte automatisch geladen.
+              Wähle Ticker A und Ticker B. Die Video-Farben passen sich automatisch an die Markenfarben beider Unternehmen an, und der Moat-Score wird bei jedem Projektstart frisch neu errechnet (nie aus dem Cache). Optional kannst du vorab Hinweise &amp; Metrik-Ausschlüsse vorgeben oder ein Export-JSON laden.
             </p>
 
             <div className="grid gap-5 md:grid-cols-2">
               {/* Ticker A */}
-              <div className="space-y-3 rounded-xl border border-sky-500/40 bg-sky-500/5 p-4">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-400">Ticker A (Cyan #38BDF8)</div>
+              <div
+                className="space-y-3 rounded-xl border p-4"
+                style={{
+                  borderColor: `${previewBrandColors.colorA}66`,
+                  backgroundColor: `${previewBrandColors.colorA}0D`,
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: previewBrandColors.colorA }}>
+                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: previewBrandColors.colorA }} />
+                    Ticker A ({previewBrandColors.colorA})
+                  </div>
+                </div>
                 <input
                   value={tickerA}
                   onChange={(e) => setTickerA(e.target.value.toUpperCase())}
@@ -1052,7 +1099,8 @@ export function DuelStudio() {
                       key={opt}
                       type="button"
                       onClick={() => setOwnedA(opt)}
-                      className={`rounded-lg px-2.5 py-1 ${ownedA === opt ? 'bg-sky-500 text-slate-950 font-semibold' : 'border border-[var(--app-border)]'}`}
+                      style={ownedA === opt ? { backgroundColor: previewBrandColors.colorA, color: '#0A0A0C' } : undefined}
+                      className={`rounded-lg px-2.5 py-1 ${ownedA === opt ? 'font-semibold' : 'border border-[var(--app-border)]'}`}
                     >
                       {opt === 'auto' ? 'Auto' : opt === 'yes' ? 'Ja' : 'Nein'}
                     </button>
@@ -1081,8 +1129,19 @@ export function DuelStudio() {
               </div>
 
               {/* Ticker B */}
-              <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
-                <div className="text-xs font-bold uppercase tracking-wider text-amber-400">Ticker B (Amber #F59E0B)</div>
+              <div
+                className="space-y-3 rounded-xl border p-4"
+                style={{
+                  borderColor: `${previewBrandColors.colorB}66`,
+                  backgroundColor: `${previewBrandColors.colorB}0D`,
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: previewBrandColors.colorB }}>
+                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: previewBrandColors.colorB }} />
+                    Ticker B ({previewBrandColors.colorB})
+                  </div>
+                </div>
                 <input
                   value={tickerB}
                   onChange={(e) => setTickerB(e.target.value.toUpperCase())}
@@ -1096,7 +1155,8 @@ export function DuelStudio() {
                       key={opt}
                       type="button"
                       onClick={() => setOwnedB(opt)}
-                      className={`rounded-lg px-2.5 py-1 ${ownedB === opt ? 'bg-amber-500 text-slate-950 font-semibold' : 'border border-[var(--app-border)]'}`}
+                      style={ownedB === opt ? { backgroundColor: previewBrandColors.colorB, color: '#0A0A0C' } : undefined}
+                      className={`rounded-lg px-2.5 py-1 ${ownedB === opt ? 'font-semibold' : 'border border-[var(--app-border)]'}`}
                     >
                       {opt === 'auto' ? 'Auto' : opt === 'yes' ? 'Ja' : 'Nein'}
                     </button>
@@ -1122,6 +1182,40 @@ export function DuelStudio() {
                     }}
                   />
                 </label>
+              </div>
+            </div>
+
+            {/* Hinweise vor der Generierung */}
+            <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/35 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--app-text)]">
+                  Hinweise für Moat-Berechnung &amp; Video-Generierung (optional)
+                </span>
+                {autoDetectedNoGm && effectiveExcludeGm && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                    Auto-erkannt: Bruttomarge wird weggelassen
+                  </span>
+                )}
+              </div>
+              <textarea
+                rows={3}
+                value={userNotes}
+                onChange={(e) => setUserNotes(e.target.value.slice(0, 1500))}
+                placeholder="z. B. Bei diesen beiden Unternehmen nicht auf die Bruttomarge achten und diese auch beim Moat-Score weglassen; Fokus auf Net Revenue Retention und Free Cashflow."
+                className={LF_FELD}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="flex cursor-pointer items-center gap-2 text-[var(--app-text)]">
+                  <input
+                    type="checkbox"
+                    checked={effectiveExcludeGm}
+                    onChange={(e) => setExcludeGrossMarginOverride(e.target.checked)}
+                  />
+                  <span>Bruttomarge weglassen (Moat-Score, 100-Pkt.-Scorecard, Charts &amp; Skript)</span>
+                </label>
+                <span className="text-[var(--app-text-muted)]">
+                  Moat-Score wird beim Laden immer frisch neu errechnet.
+                </span>
               </div>
             </div>
 
@@ -1215,18 +1309,100 @@ export function DuelStudio() {
               </div>
             )}
 
+            {/* Video-Farben (Unternehmensfarben) */}
+            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/30 px-4 py-2.5 text-xs">
+              <span className="font-semibold text-[var(--app-text)]">Video-Farben:</span>
+              <label className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={plan.colorA}
+                  onChange={(e) => {
+                    const hex = e.target.value.toUpperCase()
+                    updatePlanState((p) => {
+                      const next = structuredClone(p)
+                      next.colorA = hex
+                      next.comparison.companyA.brandColor = hex
+                      return next
+                    })
+                  }}
+                  className="h-6 w-8 cursor-pointer rounded border border-[var(--app-border)] bg-transparent"
+                />
+                <span className="font-mono font-semibold" style={{ color: plan.colorA }}>
+                  {plan.tickerA} ({plan.colorA})
+                </span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={plan.colorB}
+                  onChange={(e) => {
+                    const hex = e.target.value.toUpperCase()
+                    updatePlanState((p) => {
+                      const next = structuredClone(p)
+                      next.colorB = hex
+                      next.comparison.companyB.brandColor = hex
+                      return next
+                    })
+                  }}
+                  className="h-6 w-8 cursor-pointer rounded border border-[var(--app-border)] bg-transparent"
+                />
+                <span className="font-mono font-semibold" style={{ color: plan.colorB }}>
+                  {plan.tickerB} ({plan.colorB})
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const auto = resolveDuelBrandColors({
+                    tickerA: plan.tickerA,
+                    tickerB: plan.tickerB,
+                    companyNameA: plan.companyAName,
+                    companyNameB: plan.companyBName,
+                    sectorA: plan.comparison.companyA.sector,
+                    sectorB: plan.comparison.companyB.sector,
+                  })
+                  updatePlanState((p) => {
+                    const next = structuredClone(p)
+                    next.colorA = auto.colorA
+                    next.colorB = auto.colorB
+                    next.comparison.companyA.brandColor = auto.colorA
+                    next.comparison.companyB.brandColor = auto.colorB
+                    return next
+                  })
+                }}
+                className={`${LF_KNOPF} ml-auto`}
+              >
+                Auto-Brand
+              </button>
+            </div>
+
             {/* Editierbare Grounding- & Guardrail-Karten */}
             <div className="grid gap-4 md:grid-cols-2">
               {(
                 [
-                  ['companyA', plan.comparison.companyA, 'border-sky-500/40', 'text-sky-400'],
-                  ['companyB', plan.comparison.companyB, 'border-amber-500/40', 'text-amber-400'],
+                  ['companyA', plan.comparison.companyA, plan.colorA],
+                  ['companyB', plan.comparison.companyB, plan.colorB],
                 ] as const
-              ).map(([sideKey, co, borderCls, textCls]) => (
-                <div key={co.ticker} className={`space-y-3 rounded-xl border ${borderCls} bg-[var(--app-surface-muted)]/30 p-4 text-xs`}>
+              ).map(([sideKey, co, brandHex]) => (
+                <div
+                  key={co.ticker}
+                  className="space-y-3 rounded-xl border bg-[var(--app-surface-muted)]/30 p-4 text-xs"
+                  style={{ borderColor: `${brandHex}66` }}
+                >
                   <div className="flex items-center justify-between">
-                    <span className={`text-sm font-bold ${textCls}`}>{co.ticker} · {co.companyName}</span>
-                    <span className="font-mono">{co.scorecard100.total}/100 Pkt.</span>
+                    <span className="text-sm font-bold" style={{ color: brandHex }}>{co.ticker} · {co.companyName}</span>
+                    <span className="font-mono">
+                      {co.scorecard100.total}/100 Pkt. · Moat {co.moat.averageScore.toFixed(1)}/10
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--app-border)] bg-black/20 p-2 text-[11px]">
+                    {co.moat.pillars.map((pil) => (
+                      <div key={pil.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[var(--app-text-muted)]">{pil.label}</span>
+                        <span className="font-mono font-bold" style={{ color: brandHex }}>{pil.score}/10</span>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="space-y-1.5">
@@ -1326,17 +1502,60 @@ export function DuelStudio() {
               ))}
             </div>
 
-            {/* Winkel / Fokus (optional) */}
-            <label className="block text-sm text-[var(--app-text-muted)]">
-              Winkel / Fokus für das Skript (optional)
+            {/* Hinweise & Metrik-Filter (Moat-Score, Charts & Skript) */}
+            <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/25 p-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[var(--app-text)]">
+                  Hinweise &amp; Metrik-Filter für Skript &amp; Visuals (optional)
+                </span>
+                {Boolean(plan.comparison.directives?.excludeGrossMargin) && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                    Bruttomarge ausgeblendet
+                  </span>
+                )}
+              </div>
               <textarea
                 rows={2}
-                value={plan.customAngle ?? ''}
-                onChange={(e) => updatePlanState((p) => ({ ...p, customAngle: e.target.value.slice(0, 1200) }))}
-                placeholder="z. B. Fokus auf AI-CapEx-ROI vs. Bewertungsabschlag und Cloud-Marge."
-                className={`${LF_FELD} mt-1`}
+                value={plan.comparison.directives?.userNotes ?? plan.customAngle ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value.slice(0, 1500)
+                  updatePlanState((p) => {
+                    const next = structuredClone(p)
+                    next.customAngle = val
+                    next.comparison.directives = {
+                      userNotes: val.trim() || undefined,
+                      excludeGrossMargin:
+                        p.comparison.directives?.excludeGrossMargin ?? detectExcludeGrossMarginFromNotes(val),
+                    }
+                    return next
+                  })
+                }}
+                placeholder="z. B. Nicht auf die Bruttomarge achten und diese beim Moat-Score weglassen; Fokus auf AI-CapEx-ROI und Cloud-Marge."
+                className={LF_FELD}
               />
-            </label>
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--app-text)]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(plan.comparison.directives?.excludeGrossMargin)}
+                  onChange={(e) => {
+                    const checked = e.target.checked
+                    updatePlanState((p) => {
+                      const next = structuredClone(p)
+                      next.comparison = recalculateAndGroundDuel({
+                        ...next.comparison,
+                        directives: {
+                          userNotes: (next.comparison.directives?.userNotes ?? next.customAngle ?? '').trim() || undefined,
+                          excludeGrossMargin: checked,
+                        },
+                      })
+                      next.youtubeMeta.description = aktualisiereDuelBeschreibung(next)
+                      return next
+                    })
+                  }}
+                />
+                <span>Bruttomarge weglassen (Moat-Score, 100-Pkt.-Scorecard, Charts &amp; Skript)</span>
+              </label>
+            </div>
 
             {/* Gruppierte Fakten-Tabellen */}
             <div className="space-y-4">
@@ -1734,6 +1953,44 @@ export function DuelStudio() {
                   <option value="nein">Nicht im Depot</option>
                 </select>
               </label>
+
+              {/* Farben A & B direkt anpassbar */}
+              <div className="flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
+                <label className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={plan.colorA}
+                    onChange={(e) => {
+                      const hex = e.target.value.toUpperCase()
+                      updatePlanState((p) => {
+                        const next = structuredClone(p)
+                        next.colorA = hex
+                        next.comparison.companyA.brandColor = hex
+                        return next
+                      })
+                    }}
+                    className="h-5 w-6 cursor-pointer rounded border border-[var(--app-border)] bg-transparent"
+                  />
+                  <span className="font-mono" style={{ color: plan.colorA }}>{plan.tickerA}</span>
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={plan.colorB}
+                    onChange={(e) => {
+                      const hex = e.target.value.toUpperCase()
+                      updatePlanState((p) => {
+                        const next = structuredClone(p)
+                        next.colorB = hex
+                        next.comparison.companyB.brandColor = hex
+                        return next
+                      })
+                    }}
+                    className="h-5 w-6 cursor-pointer rounded border border-[var(--app-border)] bg-transparent"
+                  />
+                  <span className="font-mono" style={{ color: plan.colorB }}>{plan.tickerB}</span>
+                </label>
+              </div>
 
               {/* Musik */}
               <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
