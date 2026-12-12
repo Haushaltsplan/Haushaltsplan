@@ -1,6 +1,5 @@
 /**
- * Nur lokal: POST startet den Remotion-Render, GET fragt den Stand ab bzw. liefert die MP4.
- * Auf Vercel gibt es keinen Browser/FFmpeg für Remotion — dort 501.
+ * POST startet lokal den Remotion-Render; GET fragt den Stand ab (lokal & Remotion Lambda) bzw. liefert die MP4.
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
@@ -10,6 +9,12 @@ import {
   leseRenderStatus,
   starteMoatShortRender,
 } from '@/lib/youtube/moat-short-render-server'
+import {
+  holeLambdaDownloadUrl,
+  istRemotionLambdaBereit,
+  leseLambdaRenderStatus,
+  parseLambdaRenderToken,
+} from '@/lib/youtube/remotion-lambda-server'
 import type { MoatShortProps } from '@/remotion/moat-short-types'
 
 export const runtime = 'nodejs'
@@ -50,16 +55,42 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  const url = new URL(req.url)
+  const dateiname = url.searchParams.get('datei') ?? ''
+  const download = url.searchParams.get('download') === '1'
+  const env = process.env.VERCEL_ENV
+  const istVercel = env === 'production' || env === 'preview'
+
+  if (!dateiname) {
+    const out = await jsonMitOwner(req, async () =>
+      NextResponse.json({ ok: true, lokal: !istVercel, cloud: istRemotionLambdaBereit({ longform: true }) }),
+    )
+    return out instanceof NextResponse ? out : NextResponse.json(out)
+  }
+
+  if (parseLambdaRenderToken(dateiname)) {
+    const out = await jsonMitOwner(req, async () => {
+      try {
+        if (download) {
+          const { url: dlUrl } = await holeLambdaDownloadUrl(dateiname)
+          return NextResponse.redirect(dlUrl, 302)
+        }
+        const stand = await leseLambdaRenderStatus(dateiname)
+        return NextResponse.json(stand, { status: stand.ok ? 200 : 500 })
+      } catch (e) {
+        return NextResponse.json(
+          { ok: false, status: 'fehler', fehler: e instanceof Error ? e.message : 'Lambda-Abfrage fehlgeschlagen.' },
+          { status: 500 },
+        )
+      }
+    })
+    return out instanceof NextResponse ? out : NextResponse.json(out)
+  }
+
   const gesperrt = nurLokal()
   if (gesperrt) return gesperrt
 
   const out = await jsonMitOwner(req, async () => {
-    const url = new URL(req.url)
-    const dateiname = url.searchParams.get('datei') ?? ''
-    const download = url.searchParams.get('download') === '1'
-    if (!dateiname) {
-      return NextResponse.json({ ok: true, lokal: true })
-    }
     if (!istMoatShortDateiname(dateiname)) {
       return NextResponse.json({ ok: false, status: 'fehler', fehler: 'Ungültiger Dateiname.' }, { status: 400 })
     }

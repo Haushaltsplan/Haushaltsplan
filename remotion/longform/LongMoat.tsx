@@ -105,9 +105,13 @@ function Ueberschrift({ titel, unter, frame }: { titel: string; unter?: string |
 function kundenUeberschrift(triggerText: string, branche: string | null | undefined): string {
   const low = `${triggerText} ${branche ?? ''}`.toLowerCase()
   if (/\badvertis/i.test(low)) return 'Advertiser & User Demand'
-  if (/\b(merchant|cardholder|payment|transaction)\b/i.test(low)) return 'Merchant & Cardholder Flows'
+  if (/\b(merchant|cardholder|card network|payment network|acquirer|interchange|payment processing)\b/i.test(low)) {
+    return 'Merchant & Cardholder Flows'
+  }
   if (/\b(patient|hospital|clinic|physician|diagnos|health)\b/i.test(low)) return 'Healthcare Provider Demand'
-  if (/\b(developer|enterprise|cloud|software|saas|license)\b/i.test(low)) return 'Enterprise & Client Demand'
+  if (/\b(developer|enterprise|cloud|software|saas|license|cybersecurity|semiconductor)\b/i.test(low)) {
+    return 'Enterprise & Cloud Demand'
+  }
   if (/\b(shopper|retail|store|subscriber|consumer|member)\b/i.test(low)) return 'Consumer & Member Demand'
   return 'Customer Demand'
 }

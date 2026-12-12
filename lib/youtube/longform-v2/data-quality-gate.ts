@@ -161,14 +161,8 @@ function baueKandidat(
     if (seen.has(key)) continue
     seen.add(key)
 
-    let growth: number | null =
+    const growth: number | null =
       item.wachstumPct != null && Number.isFinite(Number(item.wachstumPct)) ? Math.round(Number(item.wachstumPct) * 10) / 10 : null
-    if (growth == null && umsatz != null && Array.isArray(vorjahr)) {
-      const prev = vorjahr.find((p) => typeof p?.name === 'string' && bereinigeSegmentLabel(p.name).toLowerCase() === key)
-      if (prev?.umsatzMio && Number(prev.umsatzMio) > 0) {
-        growth = Math.round(((umsatz - Number(prev.umsatzMio)) / Number(prev.umsatzMio)) * 1000) / 10
-      }
-    }
 
     sauber.push({
       name,
@@ -177,6 +171,49 @@ function baueKandidat(
       margePct: berechneMarge(item),
       wachstumPct: growth,
     })
+  }
+
+  // Vorjahr-YoY nur verwenden, wenn Periodenskalen zusammenpassen (verhindert Quartal-vs.-Jahr-Ausreißer)
+  if (Array.isArray(vorjahr) && vorjahr.length > 0) {
+    let currMatchedSum = 0
+    let prevMatchedSum = 0
+    const prevMap = new Map<string, number>()
+    for (const p of vorjahr) {
+      if (typeof p?.name !== 'string') continue
+      const pUmsatz = Number(p.umsatzMio)
+      if (!Number.isFinite(pUmsatz) || pUmsatz <= 0) continue
+      const pKey = bereinigeSegmentLabel(p.name).toLowerCase()
+      prevMap.set(pKey, pUmsatz)
+    }
+    for (const s of sauber) {
+      const pUmsatz = prevMap.get(s.name.toLowerCase())
+      if (s.umsatzMio != null && s.umsatzMio > 0 && pUmsatz != null && pUmsatz > 0) {
+        currMatchedSum += s.umsatzMio
+        prevMatchedSum += pUmsatz
+      }
+    }
+    const ratio = currMatchedSum > 0 ? prevMatchedSum / currMatchedSum : 0
+    if (currMatchedSum > 0 && ratio >= 0.55 && ratio <= 1.75) {
+      for (const s of sauber) {
+        if (s.wachstumPct != null || s.umsatzMio == null) continue
+        const pUmsatz = prevMap.get(s.name.toLowerCase())
+        if (pUmsatz != null && pUmsatz > 0) {
+          s.wachstumPct = Math.round(((s.umsatzMio - pUmsatz) / pUmsatz) * 1000) / 10
+        }
+      }
+    }
+  }
+
+  // Plausibilitäts-Filter für Segment-YoY: erst Spread prüfen (Reorg-Sprünge blenden alle YoYs der Tabelle aus), danach Einzel-Bounds
+  const rawGrowths = sauber.map((s) => s.wachstumPct).filter((g): g is number => g != null)
+  if (rawGrowths.length >= 2 && Math.max(...rawGrowths) - Math.min(...rawGrowths) > 150) {
+    for (const s of sauber) s.wachstumPct = null
+  } else {
+    for (const s of sauber) {
+      if (s.wachstumPct != null && (s.wachstumPct < -50 || s.wachstumPct > 120)) {
+        s.wachstumPct = null
+      }
+    }
   }
 
   // Wenn >= 40 % der Tabelle aus Header-/Kosten-/SBC-Müll bestand, gesamte Tabelle verwerfen!

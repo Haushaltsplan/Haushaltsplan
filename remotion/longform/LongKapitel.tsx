@@ -602,7 +602,7 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   return (
     <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: 96, paddingRight: 96, opacity: rein }}>
       <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED }}>
-        SCORECARD &amp; ACCUMULATION ZONE
+        VALUATION &amp; ACCUMULATION ZONE
       </div>
       <div style={{ position: 'absolute', right: LONG_RAND_X, top: 58, display: 'flex', alignItems: 'center', gap: 16 }}>
         {urteil && ton ? (
@@ -643,6 +643,48 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       </div>
 
       <div>
+        {scoreCols.length > 0 ? (
+          <div
+            style={{
+              maxWidth: 1320,
+              margin: '0 auto 18px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            {scoreCols.map((col, idx) => (
+              <div
+                key={`${col.titel}-${idx}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 14px',
+                  borderRadius: 12,
+                  background: 'rgba(20,20,24,0.88)',
+                  border: '1px solid rgba(243,241,236,0.12)',
+                }}
+              >
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: LONG_MUTED }}>
+                  {col.titel.toUpperCase()}
+                </span>
+                <span
+                  style={{
+                    fontFamily: LONG_MONO,
+                    fontWeight: 800,
+                    fontSize: 14,
+                    color: (col.score ?? 0) >= 7 ? LONG_GRUEN : akzent,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {col.score ?? '–'}/10
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {/* Saubere Forward-Valuation-Callout-Card mit Trailing-Referenz */}
         {bewertung ? (
           <div

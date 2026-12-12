@@ -642,11 +642,69 @@ export function LongformStudio() {
       }
       setProjekt({ ...frisch.projekt, zustand: stand })
       const ticker = frisch.projekt.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'LF'
+      const dateiname = `${ticker}-LF.mp4`
       setRenderProzent(0)
+
+      const startRes = await fetch('/api/youtube/longform/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: projekt.id }),
+      })
+
+      if (startRes.status !== 501) {
+        const startJson = (await startRes.json().catch(() => ({}))) as {
+          ok?: boolean
+          dateiname?: string
+          fehler?: string
+        }
+        if (!startRes.ok || !startJson.ok || !startJson.dateiname) {
+          throw new Error(startJson.fehler || 'Cloud-/Server-Render konnte nicht gestartet werden.')
+        }
+        const renderToken = startJson.dateiname
+        for (;;) {
+          const stRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(renderToken)}`, {
+            cache: 'no-store',
+          })
+          const st = (await stRes.json().catch(() => ({}))) as {
+            status?: 'laeuft' | 'fertig' | 'fehler'
+            prozent?: number
+            fehler?: string
+          }
+          if (st.status === 'fehler') {
+            throw new Error(st.fehler || 'Cloud-/Server-Render fehlgeschlagen.')
+          }
+          if (typeof st.prozent === 'number' && Number.isFinite(st.prozent)) {
+            setRenderProzent(Math.max(0, Math.min(99, Math.round(st.prozent))))
+          }
+          if (st.status === 'fertig') break
+          await new Promise((r) => setTimeout(r, 2500))
+        }
+
+        const dlUrl = `/api/youtube/render?datei=${encodeURIComponent(renderToken)}&download=1`
+        try {
+          const dlRes = await fetch(dlUrl)
+          if (!dlRes.ok) throw new Error(`Download fehlgeschlagen (HTTP ${dlRes.status}).`)
+          const blob = await dlRes.blob()
+          speichereDatei(blob, dateiname)
+          setFilmBlob({ projektId: projekt.id, blob, dateiname })
+          setRenderProzent(100)
+          toast.success(`${dateiname} heruntergeladen — bereit für den direkten YouTube-Upload.`)
+        } catch {
+          const a = document.createElement('a')
+          a.href = dlUrl
+          a.download = dateiname
+          a.target = '_blank'
+          a.rel = 'noreferrer'
+          a.click()
+          setRenderProzent(100)
+          toast.success(`${dateiname} wird heruntergeladen.`)
+        }
+        return
+      }
+
       const blob = await rendereAktienAnalyseImBrowser({ ...props, filmStartFrame: null }, (p) => {
         if (Number.isFinite(p)) setRenderProzent(Math.max(0, Math.min(100, Math.round(p * 100))))
       })
-      const dateiname = `${ticker}-LF.mp4`
       speichereDatei(blob, dateiname)
       setFilmBlob({ projektId: projekt.id, blob, dateiname })
       setRenderProzent(100)

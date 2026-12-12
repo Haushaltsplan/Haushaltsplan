@@ -888,7 +888,7 @@ export function LongJahresChart(sp: SzeneProps) {
                         : farbe
                     return (
                       <g key={`${linie.id}-punkt-${p.jahr}`} opacity={punktAlpha(p.jahr, linie.id)}>
-                        {an ? <line x1={geo.x(p.jahr)} x2={geo.x(p.jahr)} y1={geo.y(p.wert)} y2={Y1} stroke={farbe} strokeWidth={1.5} opacity={0.45} /> : null}
+                        {an ? <line x1={geo.x(p.jahr)} x2={geo.x(p.jahr)} y1={geo.y(p.wert) + 8} y2={Y1} stroke={farbe} strokeWidth={1.5} strokeDasharray="4 4" opacity={0.28} /> : null}
                         {istLetzterPunkt && zeichnen >= 0.99 ? (
                           <circle cx={geo.x(p.jahr)} cy={geo.y(p.wert)} r={11 + pulse * 8} fill={mitAlpha(dotColor, 0.28 * (1 - pulse * 0.5))} />
                         ) : null}
@@ -933,21 +933,31 @@ export function LongJahresChart(sp: SzeneProps) {
           </g>
         ) : null}
         {etiketten.map((e) => (
-          <text
-            key={e.key}
-            x={e.cx}
-            y={e.baselineY}
-            textAnchor="middle"
-            fill={e.farbe}
-            fontFamily={LONG_MONO}
-            fontSize={e.aktiv ? 20 : 17}
-            stroke="#0C0C0E"
-            strokeWidth={6}
-            paintOrder="stroke"
-            opacity={labelEin * (e.aktiv ? 1 : 0.8)}
-          >
-            {e.text}
-          </text>
+          <g key={e.key}>
+            <rect
+              x={e.cx - e.w / 2}
+              y={e.baselineY - 19}
+              width={e.w}
+              height={24}
+              rx={6}
+              fill="rgba(12, 12, 14, 0.92)"
+              opacity={labelEin * (e.aktiv ? 0.96 : 0.82)}
+            />
+            <text
+              x={e.cx}
+              y={e.baselineY}
+              textAnchor="middle"
+              fill={e.farbe}
+              fontFamily={LONG_MONO}
+              fontSize={e.aktiv ? 20 : 17}
+              stroke="#0C0C0E"
+              strokeWidth={6}
+              paintOrder="stroke"
+              opacity={labelEin * (e.aktiv ? 1 : 0.8)}
+            >
+              {e.text}
+            </text>
+          </g>
         ))}
       </svg>
       {(hero || schuldenOverride || introHero) && (reihe.linien.length > 1 || fcfComboLinie) ? (

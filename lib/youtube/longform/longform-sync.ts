@@ -2199,13 +2199,18 @@ export function ermittleFazitBewertung(opts: {
   const schnittJahre = (reiheId: string) => opts.reihen.find((r) => r.id === reiheId)?.schnitt?.jahre ?? 10
 
   // 1) Forward-Basis direkt aus der Bewertungsreihe (FY26e Estimate vs. historischer Durchschnitt + FY25 Trailing)
+  const wunschEvEbitda = opts.fazitFaktIds.some(
+    (id) => id.startsWith('reihe.ev_ebitda') || id.startsWith('val.fwd_ev_ebitda') || id.startsWith('val.ev_ebitda'),
+  )
   const wunschKgv = opts.fazitFaktIds.some((id) => id.startsWith('reihe.kgv'))
   const wunschEvRev = opts.fazitFaktIds.some((id) => id.startsWith('reihe.ev_rev'))
-  const reihePrio = wunschKgv
-    ? ['kgv', 'ev_ebitda', 'ev_rev']
-    : wunschEvRev
-      ? ['ev_rev', 'ev_ebitda', 'kgv']
-      : ['ev_ebitda', 'kgv', 'ev_rev']
+  const reihePrio = wunschEvEbitda
+    ? ['ev_ebitda', 'kgv', 'ev_rev']
+    : wunschKgv
+      ? ['kgv', 'ev_ebitda', 'ev_rev']
+      : wunschEvRev
+        ? ['ev_rev', 'ev_ebitda', 'kgv']
+        : ['ev_ebitda', 'kgv', 'ev_rev']
   const multiLabelMap: Record<string, string> = {
     ev_ebitda: 'EV / EBITDA',
     kgv: 'P / E',

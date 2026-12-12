@@ -8,7 +8,9 @@ import os from 'node:os'
 import path from 'node:path'
 import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { stelleTracksSicher } from '@/lib/youtube/moat-short-musik-server'
+import { hatLokaleUrlsInProps, istRemotionLambdaBereit, rendereAufRemotionLambda } from '@/lib/youtube/remotion-lambda-server'
 import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
 import type { MoatShortProps } from '@/remotion/moat-short-types'
@@ -314,16 +316,92 @@ async function starteEarningsAudioServer(projectDir: string): Promise<{ baseUrl:
   }
 }
 
-export async function starteQuarterlyEarningsRender(
-  plan: EarningsVideoPlan,
-  projectDir: string,
-  opts?: RenderProgressOpts,
-): Promise<{ dateiname: string }> {
-  const srv = await starteEarningsAudioServer(projectDir)
-  const renderPlan: EarningsVideoPlan = {
-    ...plan,
-    backgroundMusicSrc: musikPfadOk(plan.backgroundMusicSrc),
-    chapters: plan.chapters.map((ch) => ({
+async function ladeKapitelAudioFuerLambdaHoch<
+  T extends { ticker?: string; tickerA?: string; tickerB?: string; chapters: { audioPath?: string | null }[] },
+>(plan: T, projectDir: string): Promise<{ chapters: T['chapters']; cleanup: () => Promise<void> }> {
+  const sb = createSupabaseAdmin()
+  const bucket = 'youtube-longform'
+  const stempel = Date.now()
+  const tag = (plan.ticker || `${plan.tickerA ?? ''}vs${plan.tickerB ?? ''}` || 'video').replace(/[^A-Z0-9]/gi, '').toUpperCase()
+  const hochgeladenePfade: string[] = []
+
+  const chapters = await Promise.all(
+    plan.chapters.map(async (ch) => {
+      const roh = ch.audioPath
+      if (!roh || /^(https?:|blob:|data:)/i.test(roh)) return ch
+      const rel = roh.replace(/^\/+/, '').replace(/\\/g, '/')
+      if (rel.includes('..') || !rel.startsWith('audio/')) return ch
+      const abs = path.join(projectDir, rel)
+      const buf = await fs.readFile(abs)
+      const storagePath = `lambda-tmp/${stempel}-${tag}/${rel}`
+      const { error: upErr } = await sb.storage.from(bucket).upload(storagePath, buf, {
+        contentType: 'audio/mpeg',
+        upsert: true,
+      })
+      if (upErr) throw new Error(`Lambda-Audio-Upload fehlgeschlagen (${rel}): ${upErr.message}`)
+      hochgeladenePfade.push(storagePath)
+      const { data: signed, error: signErr } = await sb.storage.from(bucket).createSignedUrl(storagePath, 7200)
+      if (signErr || !signed?.signedUrl) {
+        throw new Error(`Lambda-Audio-URL fehlgeschlagen (${rel}): ${signErr?.message || 'keine URL'}`)
+      }
+      return { ...ch, audioPath: signed.signedUrl }
+    }),
+  )
+
+  return {
+    chapters,
+    cleanup: async () => {
+      if (!hochgeladenePfade.length) return
+      await sb.storage.from(bucket).remove(hochgeladenePfade).catch(() => undefined)
+    },
+  }
+}
+
+async function starteKapitelPlanRender<
+  T extends {
+    ticker?: string
+    tickerA?: string
+    tickerB?: string
+    backgroundMusicSrc?: string | null
+    chapters: { audioPath?: string | null }[]
+  },
+>(opts: {
+  plan: T
+  projectDir: string
+  composition: string
+  ticker: string
+  suffix: 'QE' | 'DL'
+  onProgress?: (p: RenderFortschritt) => void
+}): Promise<{ dateiname: string }> {
+  const nutzeLambda = istRemotionLambdaBereit({ longform: true })
+  if (nutzeLambda) {
+    const uploaded = await ladeKapitelAudioFuerLambdaHoch(opts.plan, opts.projectDir)
+    const renderPlan = {
+      ...opts.plan,
+      backgroundMusicSrc: musikPfadOk(opts.plan.backgroundMusicSrc),
+      chapters: uploaded.chapters,
+    }
+    try {
+      return await starteRender({
+        composition: opts.composition,
+        props: renderPlan,
+        ticker: opts.ticker,
+        longform: true,
+        suffix: opts.suffix,
+        onProgress: opts.onProgress,
+        onFinish: uploaded.cleanup,
+      })
+    } catch (err) {
+      await uploaded.cleanup().catch(() => undefined)
+      throw err
+    }
+  }
+
+  const srv = await starteEarningsAudioServer(opts.projectDir)
+  const renderPlan = {
+    ...opts.plan,
+    backgroundMusicSrc: musikPfadOk(opts.plan.backgroundMusicSrc),
+    chapters: opts.plan.chapters.map((ch) => ({
       ...ch,
       audioPath:
         ch.audioPath && !/^(https?:|blob:|data:)/i.test(ch.audioPath)
@@ -334,12 +412,12 @@ export async function starteQuarterlyEarningsRender(
 
   try {
     return await starteRender({
-      composition: 'QuarterlyEarnings',
+      composition: opts.composition,
       props: renderPlan,
-      ticker: plan.ticker,
+      ticker: opts.ticker,
       longform: true,
-      suffix: 'QE',
-      onProgress: opts?.onProgress,
+      suffix: opts.suffix,
+      onProgress: opts.onProgress,
       onFinish: srv.close,
     })
   } catch (err) {
@@ -348,38 +426,34 @@ export async function starteQuarterlyEarningsRender(
   }
 }
 
+export async function starteQuarterlyEarningsRender(
+  plan: EarningsVideoPlan,
+  projectDir: string,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
+  return starteKapitelPlanRender({
+    plan,
+    projectDir,
+    composition: 'QuarterlyEarnings',
+    ticker: plan.ticker,
+    suffix: 'QE',
+    onProgress: opts?.onProgress,
+  })
+}
+
 export async function starteStockDuelRender(
   plan: DuelVideoPlan,
   projectDir: string,
   opts?: RenderProgressOpts,
 ): Promise<{ dateiname: string }> {
-  const srv = await starteEarningsAudioServer(projectDir)
-  const renderPlan: DuelVideoPlan = {
-    ...plan,
-    backgroundMusicSrc: musikPfadOk(plan.backgroundMusicSrc),
-    chapters: plan.chapters.map((ch) => ({
-      ...ch,
-      audioPath:
-        ch.audioPath && !/^(https?:|blob:|data:)/i.test(ch.audioPath)
-          ? `${srv.baseUrl}/${ch.audioPath.replace(/^\/+/, '')}`
-          : ch.audioPath,
-    })),
-  }
-
-  try {
-    return await starteRender({
-      composition: 'StockDuel',
-      props: renderPlan,
-      ticker: `${plan.tickerA}VS${plan.tickerB}`,
-      longform: true,
-      suffix: 'DL',
-      onProgress: opts?.onProgress,
-      onFinish: srv.close,
-    })
-  } catch (err) {
-    await srv.close().catch(() => undefined)
-    throw err
-  }
+  return starteKapitelPlanRender({
+    plan,
+    projectDir,
+    composition: 'StockDuel',
+    ticker: `${plan.tickerA}VS${plan.tickerB}`,
+    suffix: 'DL',
+    onProgress: opts?.onProgress,
+  })
 }
 
 async function starteRender(opts: {
@@ -401,9 +475,77 @@ async function starteRender(opts: {
   const gestartet = Date.now()
 
   await fs.mkdir(MOAT_SHORT_OUT_ORDNER, { recursive: true })
-  await fs.writeFile(propsDatei, JSON.stringify(opts.props), 'utf8')
   await schreibeJob({ status: 'laeuft', dateiname, gestartet })
+
+  const nutzeLambda = istRemotionLambdaBereit({ longform: opts.longform }) && !hatLokaleUrlsInProps(opts.props)
+  if (nutzeLambda) {
+    void (async () => {
+      let letzterProgress: RenderFortschritt | null = null
+      let letzterJobWriteMs = 0
+      try {
+        const res = await rendereAufRemotionLambda({
+          composition: opts.composition,
+          props: opts.props as Record<string, unknown>,
+          zielPfad: ziel,
+          onProgress: (p) => {
+            const phasenWechsel =
+              letzterProgress?.phase !== p.phase || (p.prozent === 100 && letzterProgress?.prozent !== 100)
+            letzterProgress = p
+            try {
+              opts.onProgress?.(p)
+            } catch {
+              /* Callback darf Render nie abbrechen */
+            }
+            const jetzt = Date.now()
+            if (phasenWechsel || jetzt - letzterJobWriteMs >= 2000) {
+              letzterJobWriteMs = jetzt
+              void schreibeJob({
+                status: 'laeuft',
+                dateiname,
+                gestartet,
+                phase: p.phase,
+                prozent: p.prozent,
+                gerendertFrames: p.gerendertFrames,
+                gesamtFrames: p.gesamtFrames,
+                restSekunden: p.restSekunden,
+              }).catch(() => undefined)
+            }
+          },
+        })
+        await fs
+          .writeFile(
+            logDatei,
+            `Remotion Lambda Render abgeschlossen: ${res.renderId}${res.costDisplay ? ` (${res.costDisplay})` : ''}\n`,
+            'utf8',
+          )
+          .catch(() => undefined)
+        if (existsSync(ziel)) {
+          await schreibeJob({ status: 'fertig', dateiname, gestartet })
+        } else {
+          await schreibeJob({
+            status: 'fehler',
+            dateiname,
+            gestartet,
+            fehler: 'Remotion Lambda Download lieferte keine MP4-Datei.',
+          })
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        await fs.writeFile(logDatei, msg, 'utf8').catch(() => undefined)
+        await schreibeJob({ status: 'fehler', dateiname, gestartet, fehler: msg })
+      } finally {
+        await opts.onFinish?.().catch(() => undefined)
+        schreibKetten.delete(dateiname)
+      }
+    })()
+    return { dateiname }
+  }
+
+  await fs.writeFile(propsDatei, JSON.stringify(opts.props), 'utf8')
   const port = await freierPort()
+
+  const ramGb = os.totalmem() / 1024 ** 3
+  const concurrencyFlag = ramGb <= 10 ? '--concurrency=3' : '--concurrency=50%'
 
   const kind = spawn(
     process.execPath,
@@ -416,7 +558,11 @@ async function starteRender(opts: {
       `--props=${propsDatei}`,
       `--port=${port}`,
       '--overwrite',
-      ...(opts.longform ? ['--concurrency=50%', '--timeout=120000'] : []),
+      '--image-format=jpeg',
+      '--jpeg-quality=92',
+      '--x264-preset=veryfast',
+      '--hardware-acceleration=if-possible',
+      ...(opts.longform ? [concurrencyFlag, '--timeout=120000'] : []),
     ],
     { cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
   )

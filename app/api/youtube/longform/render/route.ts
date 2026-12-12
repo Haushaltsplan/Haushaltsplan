@@ -1,11 +1,12 @@
 /**
- * Nur lokal. GET = Musik-Katalog für die Vorschau.
+ * Cloud- (Remotion Lambda) oder lokaler Longform-Render. GET = Musik-Katalog für die Vorschau.
  * POST { id } = Props serverseitig bauen (frische signierte URLs) und Render starten.
  * Status und Download laufen über /api/youtube/render?datei=…
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { starteAktienAnalyseRender } from '@/lib/youtube/moat-short-render-server'
+import { istRemotionLambdaBereit, starteLambdaRenderJob } from '@/lib/youtube/remotion-lambda-server'
 import { ladeProjekt, mitUrls } from '@/lib/youtube/longform/longform-db-server'
 import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
 import { baueAnalyseProps, bildCredits } from '@/lib/youtube/longform/longform-props'
@@ -22,9 +23,11 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const env = process.env.VERCEL_ENV
-  if (env === 'production' || env === 'preview') {
+  const istVercel = env === 'production' || env === 'preview'
+  const nutzeLambda = istRemotionLambdaBereit({ longform: true })
+  if (istVercel && !nutzeLambda) {
     return NextResponse.json(
-      { ok: false, fehler: 'MP4-Export geht nur lokal: „npm run dev“ und http://localhost:3000/youtube?modus=analyse öffnen.' },
+      { ok: false, fehler: 'MP4-Export geht nur lokal oder mit konfiguriertem Remotion Lambda: „npm run dev“ und http://localhost:3000/youtube?modus=analyse öffnen.' },
       { status: 501 },
     )
   }
@@ -42,6 +45,17 @@ export async function POST(req: Request) {
     if (!props) return { ok: false as const, fehler: 'Noch kein Skript.' }
     const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
     if (ohneStimme) return { ok: false as const, fehler: `${ohneStimme} Sätze haben noch keine Stimme.` }
+    if (nutzeLambda) {
+      const ticker = props.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'LF'
+      const stempel = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
+      const dateiname = `${ticker}-LF-${stempel}.mp4`
+      const { token } = await starteLambdaRenderJob({
+        composition: 'AktienAnalyseStudio',
+        props: props as unknown as Record<string, unknown>,
+        dateiname,
+      })
+      return { ok: true as const, dateiname: token, cloud: true as const, credits: bildCredits(zustand) }
+    }
     const { dateiname } = await starteAktienAnalyseRender(props)
     return { ok: true as const, dateiname, credits: bildCredits(zustand) }
   })

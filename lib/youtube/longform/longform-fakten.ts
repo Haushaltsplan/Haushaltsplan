@@ -539,7 +539,15 @@ function wachstumYoY(historie: SecSegmentHistorie | null | undefined, name: stri
   const n = neu.segmente.find(gleich)
   const a = alt.segmente.find(gleich)
   if (n?.umsatzMio == null || a?.umsatzMio == null || !(a.umsatzMio > 0)) return null
-  return Math.round(((n.umsatzMio - a.umsatzMio) / a.umsatzMio) * 1000) / 10
+  const neuSum = neu.segmente.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
+  const altSum = alt.segmente.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
+  if (neuSum > 0 && altSum > 0) {
+    const ratio = altSum / neuSum
+    if (ratio < 0.55 || ratio > 1.75) return null
+  }
+  const yoy = Math.round(((n.umsatzMio - a.umsatzMio) / a.umsatzMio) * 1000) / 10
+  if (yoy < -50 || yoy > 120) return null
+  return yoy
 }
 
 function normSegmentListe(

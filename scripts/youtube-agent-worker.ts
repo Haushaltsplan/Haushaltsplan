@@ -41,7 +41,7 @@ import type {
   AgentVideoTyp,
   AgentVisionQaBericht,
 } from '@/lib/youtube/agent/types'
-import { pruefeVideoVisuell } from '@/lib/youtube/agent/vision-qa-server'
+import { pruefeCompositionVorabVisuell, pruefeVideoVisuell } from '@/lib/youtube/agent/vision-qa-server'
 import { pruefeDatenQualitaetFaktenblatt } from '@/lib/youtube/longform-v2/data-quality-gate'
 import {
   ladeLongformVideoAufYoutubeHoch,
@@ -541,6 +541,59 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
   const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
   if (ohneStimme > 0) contentKritisch.push(`${ohneStimme} Sätze haben keine Audio-URL.`)
 
+  const zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
+  let vorabVisionQa: AgentVisionQaBericht | null = null
+  if (!params.skipVision) {
+    await schrittUpdate(aid, 'Vorab Vision-QA (Keyframes ohne Voll-Render)…', 67)
+    vorabVisionQa = await pruefeCompositionVorabVisuell({
+      composition: 'AktienAnalyseStudio',
+      inputProps: props as unknown as Record<string, unknown>,
+      typ: 'longform',
+      zeitpunkte,
+      ticker: z.faktenblatt.ticker || params.ticker,
+      firmenname: z.faktenblatt.firmenname,
+    })
+    if (!vorabVisionQa.ok && !params.forceUpload) {
+      const contentQaVorab: AgentContentQaBericht = {
+        ok: contentKritisch.length === 0,
+        kritischeFehler: contentKritisch,
+        warnungen: contentWarnungen,
+      }
+      const qaVorab: AgentQaBericht = fasseQaBerichtZusammen({
+        content: contentQaVorab,
+        audio: {
+          ok: true,
+          messung: {
+            dauerSek: 0,
+            hatAudio: true,
+            hatVideo: true,
+            meanVolumeDb: null,
+            maxVolumeDb: null,
+            stilleLuecken: [],
+          },
+          kritischeFehler: [],
+          warnungen: ['Vorab-Check gestoppt vor Voll-Render.'],
+        },
+        vision: vorabVisionQa,
+        datenStand,
+      })
+      if (aid) {
+        await aktualisiereAgentAuftrag(aid, {
+          status: 'qa_fehler',
+          schritt: `Vorab-QA blockiert Render (Score ${vorabVisionQa.score}/100)`,
+          fortschritt: 67,
+          qa_bericht: qaVorab,
+          fehler: vorabVisionQa.befunde
+            .filter((b) => b.status === 'fehler')
+            .map((b) => b.beschreibung)
+            .join(' | '),
+          beendet_am: new Date().toISOString(),
+        })
+      }
+      throw new Error(`QA vorab gestoppt (${qaVorab.gesamtStatus}, Score ${vorabVisionQa.score}/100): Voll-Render gespart.`)
+    }
+  }
+
   await schrittUpdate(aid, 'Rendere Longform-MP4 (AktienAnalyseStudio, 1,1× Export) headless…', 68)
   const rendered = await rendereAktienAnalyse(props, {
     onProgress: erstelleRenderProgressHandler(aid, 'Rendere Longform-MP4 (1,1×)', 68, 86),
@@ -548,15 +601,16 @@ async function verarbeiteLongform(auftrag: AgentAuftrag | null, params: {
 
   await schrittUpdate(aid, 'Führe Audio- & Vision-Gegenchecks durch…', 86)
   const audioQa = await pruefeVideoAudio(rendered.ziel, 'longform')
-  const zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
-  const visionQa = await visionOderSkip({
-    skipVision: params.skipVision,
-    mp4Pfad: rendered.ziel,
-    typ: 'longform',
-    zeitpunkte,
-    ticker: z.faktenblatt.ticker || params.ticker,
-    firmenname: z.faktenblatt.firmenname,
-  })
+  const visionQa =
+    vorabVisionQa ??
+    (await visionOderSkip({
+      skipVision: params.skipVision,
+      mp4Pfad: rendered.ziel,
+      typ: 'longform',
+      zeitpunkte,
+      ticker: z.faktenblatt.ticker || params.ticker,
+      firmenname: z.faktenblatt.firmenname,
+    }))
 
   const contentQa: AgentContentQaBericht = {
     ok: contentKritisch.length === 0,

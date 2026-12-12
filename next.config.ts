@@ -16,9 +16,24 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   transpilePackages: ['@remotion/web-renderer', '@remotion/media', 'mediabunny'],
-  serverExternalPackages: ['jsdom', 'playwright', 'pdf-parse'],
+  serverExternalPackages: [
+    'jsdom',
+    'playwright',
+    'pdf-parse',
+    '@remotion/lambda',
+    '@remotion/lambda-client',
+    '@remotion/bundler',
+    '@remotion/renderer',
+  ],
   outputFileTracingExcludes: {
-    '*': ['node_modules/playwright/**', 'node_modules/playwright-core/**'],
+    '*': [
+      'node_modules/playwright/**',
+      'node_modules/playwright-core/**',
+      'node_modules/@remotion/compositor-*/**',
+      'node_modules/@remotion/bundler/**',
+      'node_modules/@remotion/renderer/**',
+      'node_modules/esbuild/**',
+    ],
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
