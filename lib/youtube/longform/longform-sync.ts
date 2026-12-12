@@ -927,8 +927,8 @@ function minNullable(a: number | null, b: number | null): number | null {
 
 /**
  * Berechnet sanftes 15-Frame Auto-Ducking für Hintergrundmusik:
- * - Unter Sprache (und Mikro-Pausen < `fadeFrames` zwischen Sätzen): konstantes `unterStimme` (z. B. 0.07)
- * - In echten Kapitelübergängen / Pausen >= `fadeFrames`: weicher 15-Frame-Anstieg auf `frei` (z. B. 0.14)
+ * - Unter Sprache (und Mikro-Pausen < `fadeFrames` zwischen Sätzen): konstantes `unterStimme` (z. B. 0.045)
+ * - In echten Kapitelübergängen / Pausen >= `fadeFrames`: weicher 15-Frame-Anstieg auf `frei` (z. B. 0.09)
  *   und weiches 15-Frame-Abblenden vor dem nächsten Sprachbeginn.
  */
 export function berechneMusikDuckingVolumen(opts: {
@@ -941,7 +941,7 @@ export function berechneMusikDuckingVolumen(opts: {
   frei?: number
   fadeFrames?: number
 }): number {
-  const { frame, sprechen, von, bis, basis = 1, unterStimme = 0.07, frei = 0.14, fadeFrames = 15 } = opts
+  const { frame, sprechen, von, bis, basis = 1, unterStimme = 0.045, frei = 0.09, fadeFrames = 15 } = opts
   const fade = Math.max(1, fadeFrames)
 
   // Benachbarte Sprachintervalle mit kleiner Lücke (< fade) verschmelzen, um nervöses Pumpen zu verhindern
@@ -1061,7 +1061,7 @@ export function planeMusikSegmente(opts: {
     for (let k = 0; k < pts.length - 1; k++) {
       const sVon = k === 0 ? pts[k]! : Math.max(0, pts[k]! - crossfadeFrames)
       const sBis = pts[k + 1]!
-      const src = k % 2 === 0 ? seg.src : komplementaerAmbientTrack(seg.src)
+      const src = k % 2 === 0 || /^blob:/i.test(seg.src) ? seg.src : komplementaerAmbientTrack(seg.src)
       out.push({ src, von: sVon, bis: sBis, start: k === 0 ? seg.start : 0 })
     }
   }
@@ -2124,33 +2124,37 @@ export function bewertungsFazitAusForward(
   forwardAbstandPct: number | null | undefined,
 ): ForwardFazitUrteil {
   if (moatScore != null && Number.isFinite(moatScore) && moatScore < 7) {
-    return { badge: 'PASS · WEAK MOAT', text: 'The business does not carry it.', ton: 'rot' }
+    return { badge: 'PASS · WEAK MOAT', text: 'Is it a high-quality business? Not strong enough — the moat does not carry the thesis.', ton: 'rot' }
   }
   if (forwardAbstandPct != null && Number.isFinite(forwardAbstandPct)) {
     if (forwardAbstandPct <= -10) {
       return {
         badge: 'ATTRACTIVE · ACCUMULATE',
-        text: 'The business yes — and at a clear forward discount, the price is attractive.',
+        text: 'Is it a high-quality business? Yes — and at a clear forward discount, the price is attractive.',
         ton: 'gruen',
       }
     }
     if (forwardAbstandPct <= 0) {
       return {
         badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS',
-        text: 'The business yes — and at a forward discount, the price is starting to make sense.',
+        text: 'Is it a high-quality business? Yes — and at a forward discount, the price is starting to make sense.',
         ton: 'akzent',
       }
     }
     if (forwardAbstandPct <= 15) {
       return {
         badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS',
-        text: 'The business yes — fairly valued on forward earnings, accumulate on dips.',
+        text: 'Is it a high-quality business? Yes — fairly valued on forward earnings, so accumulate on dips.',
         ton: 'akzent',
       }
     }
-    return { badge: 'EXPENSIVE · WAIT FOR PULLBACK', text: 'The business yes, the forward price no.', ton: 'rot' }
+    return {
+      badge: 'EXPENSIVE · WAIT FOR PULLBACK',
+      text: 'Is it a high-quality business? Yes — but at this forward premium, the price is not attractive yet.',
+      ton: 'rot',
+    }
   }
-  return { badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS', text: 'Strong business — accumulate on dips.', ton: 'akzent' }
+  return { badge: 'FAIRLY VALUED · ACCUMULATE ON DIPS', text: 'Is it a high-quality business? Yes — accumulate gradually on dips.', ton: 'akzent' }
 }
 
 export type FazitBewertung = {

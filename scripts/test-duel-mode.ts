@@ -28,7 +28,14 @@ import {
 } from '@/lib/youtube/duel/duel-math'
 import { computeDuelRemotionYoutubeChapters, formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
 import { formatiereDuelFuerElevenLabs, pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
-import { DUEL_STANDARD_TEMPO, DUEL_WORT_BUDGET } from '@/lib/youtube/duel/duel-types'
+import {
+  DUEL_KAPITEL_STIMMUNG,
+  duelMusicSeed,
+  planeBibliothekFuerDuel,
+  resolveDuelChapterMusicSrc,
+  waehleDuelFallbackMusik,
+} from '@/lib/youtube/duel/duel-music'
+import { DUEL_KAPITEL_IDS, DUEL_STANDARD_TEMPO, DUEL_WORT_BUDGET } from '@/lib/youtube/duel/duel-types'
 import { pruefeDuelAntiMonotonie, pruefeDuelVideoPlan, zaehleDuelWoerter } from '@/lib/youtube/duel/duel-validator'
 import {
   pruefeYppAntiSchablonen,
@@ -39,6 +46,7 @@ import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
 import { computeCleanDollarScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
 import { computeDuelTimeline } from '@/remotion/duel/duel-timeline'
+import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '@/remotion/longform/long-look'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -437,6 +445,80 @@ test('TTS .0-Normalisierung & glatte Chart-Achsen ($10k–$70k, Jahresleiste 201
   assert.equal(years[0]?.year, '2016')
   assert.equal(years[years.length - 1]?.year, '2026')
   assert.equal(years.length, 11)
+})
+
+test('Stock-Duel Musikbibliothek (7 Kapitel ohne Wiederholung, Fallback & reduzierte Pegel 0.045 / 0.09)', () => {
+  const seed = duelMusicSeed('MSFT', 'GOOGL')
+  assert.ok(seed > 0)
+
+  const libPlan = planeBibliothekFuerDuel(seed)
+  assert.equal(Object.keys(libPlan).length, 7)
+  for (let i = 0; i < DUEL_KAPITEL_IDS.length; i++) {
+    const id = DUEL_KAPITEL_IDS[i]!
+    const tr = libPlan[id]
+    assert.ok(tr, `Track für ${id} fehlt`)
+    const erlaubte = DUEL_KAPITEL_STIMMUNG[id]
+    assert.ok(erlaubte.includes(tr.stimmung), `Stimmung ${tr.stimmung} passt nicht zu ${id}`)
+    if (i > 0) {
+      const prev = libPlan[DUEL_KAPITEL_IDS[i - 1]!]
+      assert.notEqual(tr.id, prev.id, `Direkte Wiederholung bei ${id}: ${tr.id}`)
+    }
+  }
+
+  const fbPlan = waehleDuelFallbackMusik(seed)
+  assert.equal(Object.keys(fbPlan).length, 7)
+  for (let i = 0; i < DUEL_KAPITEL_IDS.length; i++) {
+    const id = DUEL_KAPITEL_IDS[i]!
+    assert.ok(fbPlan[id].startsWith('youtube-music/') && fbPlan[id].endsWith('.mp3'), fbPlan[id])
+    if (i > 0) {
+      assert.notEqual(fbPlan[id], fbPlan[DUEL_KAPITEL_IDS[i - 1]!], `Fallback-Wiederholung bei ${id}`)
+    }
+  }
+
+  assert.equal(
+    resolveDuelChapterMusicSrc(
+      {
+        tickerA: 'MSFT',
+        tickerB: 'GOOGL',
+        backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
+        musicTracks: {
+          ch01_reality_check: {
+            trackId: 'lib-spannung-1',
+            stimmung: 'spannung',
+            pfad: 'owner/musik-bibliothek/lib-spannung-1.mp3',
+            url: 'https://cdn.example/lib-spannung-1.mp3',
+          },
+        },
+      },
+      'ch01_reality_check',
+    ),
+    'https://cdn.example/lib-spannung-1.mp3',
+  )
+  assert.equal(
+    resolveDuelChapterMusicSrc(
+      {
+        tickerA: 'MSFT',
+        tickerB: 'GOOGL',
+        backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
+      },
+      'ch02_business_model',
+    ),
+    fbPlan.ch02_business_model,
+  )
+  assert.equal(
+    resolveDuelChapterMusicSrc(
+      {
+        tickerA: 'MSFT',
+        tickerB: 'GOOGL',
+        backgroundMusicSrc: 'blob:http://localhost/custom-music',
+      },
+      'ch02_business_model',
+    ),
+    'blob:http://localhost/custom-music',
+  )
+
+  assert.equal(LONG_MUSIK_UNTER_STIMME, 0.045)
+  assert.equal(LONG_MUSIK_FREI, 0.09)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

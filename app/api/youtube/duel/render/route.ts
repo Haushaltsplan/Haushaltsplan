@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
+import { ladeOderErzeugeDuelMusik } from '@/lib/youtube/duel/duel-music-server'
 import { formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
 import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import { safeDuelProjectDir } from '@/lib/youtube/duel/duel-voice-server'
@@ -40,9 +41,23 @@ export async function POST(req: Request) {
     }
 
     try {
-      const projectDir = safeDuelProjectDir(body.projectId || body.plan.projectId)
-      const { dateiname } = await starteStockDuelRender(body.plan, projectDir)
-      const youtubeMetaTxt = formatDuelYoutubeMetaTxt(body.plan)
+      let renderPlan = body.plan
+      if (renderPlan.musicEnabled !== false) {
+        try {
+          const musikRes = await ladeOderErzeugeDuelMusik({
+            tickerA: renderPlan.tickerA,
+            tickerB: renderPlan.tickerB,
+            existing: renderPlan.musicTracks,
+            generateMissing: false,
+          })
+          renderPlan = { ...renderPlan, musicTracks: musikRes.musicTracks }
+        } catch {
+          /* Bei fehlender Supabase-Bibliothek greift automatisch der lokale Ambient-Fallback pro Kapitel */
+        }
+      }
+      const projectDir = safeDuelProjectDir(body.projectId || renderPlan.projectId)
+      const { dateiname } = await starteStockDuelRender(renderPlan, projectDir)
+      const youtubeMetaTxt = formatDuelYoutubeMetaTxt(renderPlan)
       const metaBaseName = dateiname.replace(/\.mp4$/i, '.youtube_meta.txt')
       await Promise.all([
         fs.mkdir(projectDir, { recursive: true }).then(() => fs.writeFile(path.join(projectDir, 'youtube_meta.txt'), youtubeMetaTxt, 'utf8')),

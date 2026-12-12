@@ -149,7 +149,7 @@ export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
         )
       })}
 
-      {/* Ruhiges Ambient-Bett mit 15-Frame Auto-Ducking (0.07 -> 0.14) & Track-Variation über 15 Min */}
+      {/* Ruhiges Ambient-Bett mit 15-Frame Auto-Ducking (0.045 -> 0.09) & Track-Variation über 15 Min */}
       {musikTeile.map((m, k) => (
         <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
           <Audio

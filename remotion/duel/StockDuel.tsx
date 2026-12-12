@@ -6,6 +6,7 @@
 import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
+import { resolveDuelChapterMusicSrc } from '../../lib/youtube/duel/duel-music'
 import { resolveDuelTempo, type DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
 import { berechneMusikDuckingVolumen, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
 import { oeffentlichSrc } from '../longform/long-bausteine'
@@ -148,18 +149,18 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
   )
 
   const musikTeile = useMemo(() => {
-    if (plan.musicEnabled === false || !plan.backgroundMusicSrc) return []
+    if (plan.musicEnabled === false) return []
+    const abschnitte = timeline.chapters.flatMap((c) => {
+      const src = resolveDuelChapterMusicSrc(plan, c.id)
+      return src ? [{ from: c.from, bis: c.from + c.durationInFrames, src }] : []
+    })
     return planeMusikSegmente({
-      abschnitte: timeline.chapters.map((c) => ({
-        from: c.from,
-        bis: c.from + c.durationInFrames,
-        src: plan.backgroundMusicSrc!,
-      })),
+      abschnitte,
       totalFrames: timeline.durationInFrames,
       maxDauerFrames: 5400,
       crossfadeFrames: 15,
     })
-  }, [plan.musicEnabled, plan.backgroundMusicSrc, timeline.chapters, timeline.durationInFrames])
+  }, [plan, timeline.chapters, timeline.durationInFrames])
   const musicBasis = Math.max(0, Math.min(2, (plan.musicVolume ?? 50) / 50))
 
   return (

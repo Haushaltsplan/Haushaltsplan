@@ -23,9 +23,9 @@ export const LONG_RAND_X = 120
 export const LONG_RAND_Y = 96
 
 export const LONG_STIMME_PEGEL = 1
-/** Leises Ambient-Bett unter der Stimme (0.07) mit sanftem 15-Frame Auto-Ducking hoch auf 0.14 in Übergängen. */
-export const LONG_MUSIK_UNTER_STIMME = 0.07
-export const LONG_MUSIK_FREI = 0.14
+/** Sehr dezentes Ambient-Bett unter der Stimme (0.045) mit sanftem 15-Frame Auto-Ducking hoch auf 0.09 in Übergängen. */
+export const LONG_MUSIK_UNTER_STIMME = 0.045
+export const LONG_MUSIK_FREI = 0.09
 export const LONG_SFX_PEGEL = 0.18
 
 export function mitAlpha(hex: string, a: number): string {

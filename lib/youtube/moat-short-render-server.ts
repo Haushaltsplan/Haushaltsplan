@@ -108,6 +108,12 @@ function musikPfadOk(rel: string | null | undefined): string | null {
   return existsSync(abs) ? norm : null
 }
 
+function musikQuelleOk(rel: string | null | undefined): string | null {
+  if (!rel) return null
+  if (/^https?:\/\//i.test(rel)) return rel
+  return musikPfadOk(rel)
+}
+
 export function normalisiereRenderProps(props: MoatShortProps): MoatShortProps {
   return {
     ...props,
@@ -182,7 +188,10 @@ export async function leseRenderStatus(dateiname: string): Promise<MoatShortRend
     return { ok: false, status: 'fehler', fehler: job.fehler || 'Render fehlgeschlagen.' }
   }
   if (job?.status === 'laeuft') {
-    const timeout = dateiname.includes('-LF-') || dateiname.includes('-QE-') ? LONGFORM_TIMEOUT_MS : RENDER_TIMEOUT_MS
+    const timeout =
+      dateiname.includes('-LF-') || dateiname.includes('-QE-') || dateiname.includes('-DL-')
+        ? LONGFORM_TIMEOUT_MS
+        : RENDER_TIMEOUT_MS
     if (Date.now() - job.gestartet > timeout) {
       return { ok: false, status: 'fehler', fehler: `Render hat länger als ${Math.round(timeout / 60000)} Minuten gedauert.` }
     }
@@ -363,6 +372,7 @@ async function starteKapitelPlanRender<
     tickerA?: string
     tickerB?: string
     backgroundMusicSrc?: string | null
+    musicTracks?: Partial<Record<string, { trackId: string; stimmung: string; pfad: string; url?: string }>>
     chapters: { audioPath?: string | null }[]
   },
 >(opts: {
@@ -373,12 +383,22 @@ async function starteKapitelPlanRender<
   suffix: 'QE' | 'DL'
   onProgress?: (p: RenderFortschritt) => void
 }): Promise<{ dateiname: string }> {
+  const normalisierteMusicTracks = opts.plan.musicTracks
+    ? Object.fromEntries(
+        Object.entries(opts.plan.musicTracks).map(([k, entry]) => [
+          k,
+          entry ? { ...entry, url: musikQuelleOk(entry.url) ?? undefined } : entry,
+        ]),
+      )
+    : undefined
+
   const nutzeLambda = istRemotionLambdaBereit({ longform: true })
   if (nutzeLambda) {
     const uploaded = await ladeKapitelAudioFuerLambdaHoch(opts.plan, opts.projectDir)
     const renderPlan = {
       ...opts.plan,
-      backgroundMusicSrc: musikPfadOk(opts.plan.backgroundMusicSrc),
+      backgroundMusicSrc: musikQuelleOk(opts.plan.backgroundMusicSrc),
+      ...(normalisierteMusicTracks ? { musicTracks: normalisierteMusicTracks } : {}),
       chapters: uploaded.chapters,
     }
     try {
@@ -400,7 +420,8 @@ async function starteKapitelPlanRender<
   const srv = await starteEarningsAudioServer(opts.projectDir)
   const renderPlan = {
     ...opts.plan,
-    backgroundMusicSrc: musikPfadOk(opts.plan.backgroundMusicSrc),
+    backgroundMusicSrc: musikQuelleOk(opts.plan.backgroundMusicSrc),
+    ...(normalisierteMusicTracks ? { musicTracks: normalisierteMusicTracks } : {}),
     chapters: opts.plan.chapters.map((ch) => ({
       ...ch,
       audioPath:

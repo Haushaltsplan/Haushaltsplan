@@ -4,6 +4,7 @@
  * Aufruf: npm run test:longform-v2
  */
 import assert from 'node:assert/strict'
+import { entdeckeSegmentTextBlockTags } from '@/lib/portfolio-analyse/sec-edgar-dynamic-blocks'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import {
   berechnePcmLautstaerkeAusWav,
@@ -150,16 +151,17 @@ test('TTS Sanitizer formatiert Währungen, Suffixe, Vorzeichen und Prozent saube
 })
 
 test('TTS Sanitizer formatiert nackte M/B/T, Multiples, Scores und Finanz-Kürzel', () => {
-  const input = '906M shares trade at 28.4x Forward P/E and 24.1x EV/EBITDA vs 10Y Avg, scoring 34/40 on ROIC and FCF.'
+  const input = '906M shares trade at 28.4x Forward P/E and 24.1x EV/EBITDA vs 10Y Avg, scoring 34/40 on ROIC, FCF, and Rule 10b5-1.'
   const out = formatiereFuerElevenLabs(input)
   assert.ok(out.includes('906 million'), out)
   assert.ok(out.includes('28.4 times'), out)
-  assert.ok(out.includes('forward P to E'), out)
+  assert.ok(out.includes('forward P E'), out)
   assert.ok(out.includes('E V to EBITDA'), out)
   assert.ok(out.includes('ten year average'), out)
   assert.ok(out.includes('34 out of 40'), out)
   assert.ok(out.includes('R O I C'), out)
   assert.ok(out.includes('free cash flow'), out)
+  assert.ok(out.includes('ten b five one'), out)
   assert.equal(pruefeTtsSanity(out).length, 0, `Sanity-Issues: ${JSON.stringify(pruefeTtsSanity(out))}`)
 })
 
@@ -578,26 +580,26 @@ test('Doppelte Artikel ("a another", "the the") werden im Skript und TTS-Sanitiz
   assert.equal(pruefeTtsSanity(tts).length, 0)
 })
 
-test('Hintergrundmusik Auto-Ducking (0.07 -> 0.14 über 15 Frames) und 15-Minuten Track-Variation', () => {
+test('Hintergrundmusik Auto-Ducking (0.045 -> 0.09 über 15 Frames) und 15-Minuten Track-Variation', () => {
   const sprechen: [number, number][] = [
     [20, 100],
     [106, 150], // nur 6 Frames Lücke -> kein Pumpen!
-    [195, 400], // 45 Frames Lücke [150..195] -> sanfter Anstieg auf 0.14 und Abblenden
+    [195, 400], // 45 Frames Lücke [150..195] -> sanfter Anstieg auf 0.09 und Abblenden
   ]
   const eps = 1e-4
 
-  // Im gesprochenen Block konstant 0.07
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 60, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
-  // Kleine 6-Frame-Lücke zwischen Sätzen bleibt bei 0.07 (kein Pumpen)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 103, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+  // Im gesprochenen Block konstant 0.045
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 60, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
+  // Kleine 6-Frame-Lücke zwischen Sätzen bleibt bei 0.045 (kein Pumpen)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 103, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
 
-  // Echte 45-Frame Übergangspause [150..195]: steigt über 15 Frames auf 0.14 und fällt 15 Frames vorher wieder auf 0.07
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 150, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+  // Echte 45-Frame Übergangspause [150..195]: steigt über 15 Frames auf 0.09 und fällt 15 Frames vorher wieder auf 0.045
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 150, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
   const mid = berechneMusikDuckingVolumen({ frame: 157.5, sprechen, von: 0, bis: 1000 })
-  assert.ok(Math.abs(mid - 0.105) < 0.005, `Erwartet ~0.105 zur Halbzeit, erhalten: ${mid}`)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 165, sprechen, von: 0, bis: 1000 }) - 0.14) < eps)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 180, sprechen, von: 0, bis: 1000 }) - 0.14) < eps)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 195, sprechen, von: 0, bis: 1000 }) - 0.07) < eps)
+  assert.ok(Math.abs(mid - 0.0675) < 0.005, `Erwartet ~0.0675 zur Halbzeit, erhalten: ${mid}`)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 165, sprechen, von: 0, bis: 1000 }) - 0.09) < eps)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 180, sprechen, von: 0, bis: 1000 }) - 0.09) < eps)
+  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 195, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
 
   // 15-Minuten Video (27.000 Frames, 7 Kapitel) wechselt automatisch zwischen zwei Ambient-Tracks
   const chapters = Array.from({ length: 7 }, (_, k) => ({
@@ -612,6 +614,15 @@ test('Hintergrundmusik Auto-Ducking (0.07 -> 0.14 über 15 Frames) und 15-Minute
   assert.equal(plan[2]!.src, 'youtube-music/brain-trust.mp3')
   // 15-Frame Crossfade-Überlapp an jeder Übergangsstelle
   assert.equal(plan[1]!.von, plan[0]!.bis - 15)
+
+  // blob:-URLs (Web-Renderer) bleiben bei langen Videos erhalten und werden nicht durch un-dekodierte MP3-Pfade ersetzt
+  const blobChapters = Array.from({ length: 7 }, (_, k) => ({
+    from: k * 3850,
+    bis: (k + 1) * 3850,
+    src: 'blob:http://localhost/audio-wav',
+  }))
+  const blobPlan = planeMusikSegmente({ abschnitte: blobChapters, totalFrames: 26_950, maxDauerFrames: 5400, crossfadeFrames: 15 })
+  assert.ok(blobPlan.every((seg) => seg.src === 'blob:http://localhost/audio-wav'))
 })
 
 test('Bugfix Kap.2: Google Cloud wird nie durch "platforms" übersprungen, kein 0.0%-Reset, sofortiger Geo-Wechsel', () => {
@@ -1527,7 +1538,7 @@ test('Bugfix Kap.7 Finale: Kein Rücksprung auf Bull/Bear, -9% Forward-Fazit kon
   // 2) -9% Forward-Discount erzeugt differenziertes Fazit konsistent zu FAIRLY VALUED · ACCUMULATE ON DIPS
   const fwd9 = bewertungsFazitAusForward(7, -9)
   assert.equal(fwd9.badge, 'FAIRLY VALUED · ACCUMULATE ON DIPS')
-  assert.equal(fwd9.text, 'The business yes — and at a forward discount, the price is starting to make sense.')
+  assert.equal(fwd9.text, 'Is it a high-quality business? Yes — and at a forward discount, the price is starting to make sense.')
 
   // 3) haengeRisikoUndFazit rüstet FY26e Forward-Daten nach und aktualisiert veraltetes "price no"-Fazit
   const blatt = {
@@ -1582,7 +1593,7 @@ test('Bugfix Kap.7 Finale: Kein Rücksprung auf Bull/Bear, -9% Forward-Fazit kon
   assert.equal(blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert, -9.1)
   assert.equal(
     blatt.fakten.find((f) => f.id === 'fazit.urteil')?.text,
-    'The business yes — and at a forward discount, the price is starting to make sense.',
+    'Is it a high-quality business? Yes — and at a forward discount, the price is starting to make sense.',
   )
 
   // 4) Wortstamm-Doppelung "earning. earnings growth" wird sauber entfernt
@@ -2928,6 +2939,149 @@ test('YPP Anti-Schablonen-Regeln: Zero Boilerplate, Einstiegsvariation, >=2 Abw�
   variedPlan.chapters[0]!.scriptText = 'Back in 2016 a ten thousand dollar position in this compounder looked expensive. Does the multiple make sense today?'
   const repVaried = pruefeVideoPlan(variedPlan)
   assert.ok(!repVaried.warnings.some((w) => w.includes('Imagine investing $10,000 into [Company]')))
+})
+
+test('MSFT Segment-Cross-Source-Guard, Large-Cap Sanity Check, Guardrails-WACC & SEC-Tag-Filter', () => {
+  // 1) Dynamic SEC block filter skips balance-sheet liability / deferred revenue tables
+  const html = `
+    <ix:nonNumeric name="msft:ContractWithCustomerLiabilityBySegmentTableTextBlock" />
+    <ix:nonNumeric name="us-gaap:DisaggregationOfRevenueTableTextBlock" />
+  `
+  const discovered = entdeckeSegmentTextBlockTags(html)
+  assert.ok(!discovered.includes('ContractWithCustomerLiabilityBySegmentTableTextBlock'))
+  assert.ok(discovered.includes('DisaggregationOfRevenueTableTextBlock'))
+
+  // 2) Cross-source mismatch (e.g. secStruktur 42/41/16 vs ContractLiability 75/21/4) refuses YoY & warns
+  const msftCurr = [
+    { name: 'Productivity and Business Processes', umsatzMio: 139996, anteilPct: 42.2 },
+    { name: 'Intelligent Cloud', umsatzMio: 137791, anteilPct: 41.5 },
+    { name: 'More Personal Computing', umsatzMio: 54052, anteilPct: 16.3 },
+  ]
+  const corruptedHist2025 = [
+    { name: 'Productivity and Business Processes', umsatzMio: 211788.3, anteilPct: 75.2 },
+    { name: 'Intelligent Cloud', umsatzMio: 58727.9, anteilPct: 20.8 },
+    { name: 'More Personal Computing', umsatzMio: 11207.8, anteilPct: 4.0 },
+  ]
+  const corruptedHist2026 = [
+    { name: 'Productivity and Business Processes', umsatzMio: 253928.3, anteilPct: 76.5 },
+    { name: 'Intelligent Cloud', umsatzMio: 65489.5, anteilPct: 19.7 },
+    { name: 'More Personal Computing', umsatzMio: 12421.2, anteilPct: 3.7 },
+  ]
+  const mismatch = waehleVerifizierteSegmente({
+    kandidaten: [
+      {
+        quelle: 'secStruktur.segmente',
+        liste: msftCurr,
+        vorjahr: corruptedHist2025,
+        aktuellJahr: 2026,
+        vorjahrJahr: 2025,
+        vorjahrReferenzAktuell: corruptedHist2026,
+      },
+    ],
+    totalUmsatzMio: 331839,
+    art: 'produkt',
+  })
+  assert.equal(mismatch.status, 'verified')
+  assert.ok(mismatch.eintraege.every((e) => e.growthPct === null))
+  assert.ok(mismatch.warnungen.some((w) => w.includes('Sanity-Check')))
+
+  // 3) Valid FY2026 vs FY2025 Microsoft segment figures compute +15.9%, +29.7%, -1.1%
+  const valid2025 = [
+    { name: 'Productivity and Business Processes', umsatzMio: 120810, anteilPct: 42.9 },
+    { name: 'Intelligent Cloud', umsatzMio: 106265, anteilPct: 37.7 },
+    { name: 'More Personal Computing', umsatzMio: 54649, anteilPct: 19.4 },
+  ]
+  const validRes = waehleVerifizierteSegmente({
+    kandidaten: [
+      {
+        quelle: 'secStruktur.segmente',
+        liste: msftCurr,
+        vorjahr: valid2025,
+        aktuellJahr: 2026,
+        vorjahrJahr: 2025,
+        vorjahrReferenzAktuell: msftCurr,
+      },
+    ],
+    totalUmsatzMio: 331839,
+    art: 'produkt',
+  })
+  assert.equal(validRes.eintraege[0]!.growthPct, 15.9)
+  assert.equal(validRes.eintraege[1]!.growthPct, 29.7)
+  assert.equal(validRes.eintraege[2]!.growthPct, -1.1)
+  assert.equal(validRes.warnungen.length, 0)
+
+  // 4) Non-consecutive years & Large-Cap YoY sanity check (< -25% or > +80%)
+  const nonConsec = waehleVerifizierteSegmente({
+    kandidaten: [{ quelle: 'gap', liste: msftCurr, vorjahr: valid2025, aktuellJahr: 2026, vorjahrJahr: 2024 }],
+    totalUmsatzMio: 331839,
+    art: 'produkt',
+  })
+  assert.ok(nonConsec.eintraege.every((e) => e.growthPct === null))
+  assert.ok(nonConsec.warnungen.some((w) => w.includes('Perioden-Abstand')))
+
+  const extremeLargeCap = waehleVerifizierteSegmente({
+    kandidaten: [
+      {
+        quelle: 'outlier',
+        liste: [
+          { name: 'Cloud', umsatzMio: 90000, wachstumPct: 95 },
+          { name: 'Legacy', umsatzMio: 30000, wachstumPct: -32 },
+        ],
+      },
+    ],
+    totalUmsatzMio: 120000,
+    art: 'produkt',
+  })
+  assert.ok(extremeLargeCap.warnungen.some((w) => w.includes('Sanity-Check')))
+
+  // 5) baueDeterministischeGuardrails uses full English verbs & identical WACC (10%, never 11%)
+  const gFb = {
+    ticker: 'MSFT',
+    firmenname: 'Microsoft',
+    isin: null,
+    symbolYahoo: 'MSFT',
+    sektor: 'Technology',
+    branche: 'Software',
+    beschreibung: '',
+    website: null,
+    exportDatum: '2026-12-12',
+    kursDatum: null,
+    fakten: [{ id: 'km.roic', label: 'ROIC', wert: 27.2, text: '27.2%', einheit: 'pct' as const, stichtag: '2026-12-12', quelle: 't' }],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    scorecard: [],
+    segmente: { art: 'produkt' as const, jahr: 2026, eintraege: [{ name: 'Productivity and Business Processes', anteilPct: 42.2, margePct: null, wachstumPct: 15.9 }] },
+    geografien: null,
+    reihen: [
+      { id: 'umsatz' as const, label: 'Revenue', einheit: 'usd' as const, art: 'balken' as const, linien: [{ id: 'u', label: 'Rev', punkte: [{ jahr: 2025, wert: 281724, schaetzung: false }, { jahr: 2026, wert: 331839, schaetzung: false }] }], wacc: null, schnitt: null, quelle: 't', gross: null },
+      { id: 'roic' as const, label: 'ROIC', einheit: 'pct' as const, art: 'roic' as const, linien: [{ id: 'r', label: 'ROIC', punkte: [{ jahr: 2026, wert: 27.2, schaetzung: false }] }], wacc: 10, schnitt: null, quelle: 't', gross: null },
+    ],
+    logoUrl: null,
+    waehrung: 'USD',
+    imDepot: true,
+    hinweise: [],
+  }
+  const guard = baueDeterministischeGuardrails(gFb)
+  assert.ok(guard.holdsVoiceover.includes('remains above 8%'))
+  assert.ok(guard.exitVoiceover.includes('drops below 8%'))
+  assert.ok(!/[<>]/.test(guard.holdsVoiceover))
+  assert.ok(!/[<>]/.test(guard.exitVoiceover))
+  assert.ok(guard.holdsVoiceover.includes('10% WACC'))
+  assert.ok(guard.exitVoiceover.includes('10% cost of capital'))
+  assert.ok(!guard.exitVoiceover.includes('11%'))
+
+  // 6) pruefeSatz ignores 10b5-1 and Office 365 proper names
+  const s10b5 = pruefeSatz(
+    {
+      id: 's1',
+      text: 'Insiders sold shares under routine 10b5-1 plans while Office 365 subscriptions grew.',
+      faktIds: [],
+      visual: { szene: 'inhaber_anteile', fokus: null, betonung: null, bildWunsch: null, konkurrenten: [], konkurrentLogos: [] },
+    },
+    { faktenblatt: gFb, frueher: [] },
+  )
+  assert.equal(s10b5.hinweise?.filter((h) => h.art === 'zahl_ohne_fakt').length ?? 0, 0)
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

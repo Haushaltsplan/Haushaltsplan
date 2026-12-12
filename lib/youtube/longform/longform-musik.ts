@@ -1,5 +1,5 @@
 /** Musik-Bibliothek fürs Long-Form: Stimmung pro Abschnitt, Auswahl per Seed. Client und Server. */
-import type { LongformAbschnittId } from '@/lib/youtube/longform/longform-types'
+import type { LongformAbschnittId } from './longform-types'
 
 export const LONGFORM_MUSIK_STIMMUNGEN = ['spannung', 'treibend', 'nachdenklich', 'warm', 'ernst'] as const
 export type LongformMusikStimmung = (typeof LONGFORM_MUSIK_STIMMUNGEN)[number]

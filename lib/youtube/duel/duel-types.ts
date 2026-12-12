@@ -329,6 +329,13 @@ export type DuelChapterPlan = {
   warnings?: string[]
 }
 
+export type DuelMusicTrackEntry = {
+  trackId: string
+  stimmung: 'spannung' | 'treibend' | 'nachdenklich' | 'warm' | 'ernst'
+  pfad: string
+  url?: string
+}
+
 export type DuelVideoPlan = {
   schemaVersion: 1
   mode: 'stock_duel'
@@ -344,6 +351,8 @@ export type DuelVideoPlan = {
   generatedAt: string
   updatedAt: string
   backgroundMusicSrc?: string | null
+  /** Per-Kapitel-Musikbetten aus der geteilten ElevenLabs-Bibliothek (wie bei Aktienanalyse). */
+  musicTracks?: Partial<Record<DuelKapitelId, DuelMusicTrackEntry>>
   openLoopQuestion?: string
   customAngle?: string
   approvedChapters?: DuelKapitelId[]

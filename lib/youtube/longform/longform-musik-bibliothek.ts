@@ -3,8 +3,8 @@
  * 8 kuratierte Finance-Documentary-Tracks, die einmalig erzeugt und dauerhaft
  * projektübergreifend im Supabase-Bucket (`<owner>/musik-bibliothek/<id>.mp3`) wiederverwendet werden.
  */
-import { ABSCHNITT_STIMMUNG, type LongformMusikStimmung } from '@/lib/youtube/longform/longform-musik'
-import type { LongformAbschnittId } from '@/lib/youtube/longform/longform-types'
+import { ABSCHNITT_STIMMUNG, type LongformMusikStimmung } from './longform-musik'
+import type { LongformAbschnittId } from './longform-types'
 
 export type LongformBibliothekTrack = {
   id: string
