@@ -53,12 +53,16 @@ export function bereinigeDoppelteArtikel(text: string): string {
       (_, first: string) => first,
     )
   }
-  // Abgehackte Wortstamm-Doppelung über Punkt entfernen (z. B. "earning. earnings growth" -> "earnings growth")
+  // Abgehackte Wortstamm-Doppelung über Punkt entfernen (z. B. "earning. earnings growth" -> "earnings growth", "national. national borders" -> "national borders")
   t = t.replace(/(^|[.!?]\s+)([a-z]{4,})s?\.\s+(\2(?:s|es|ing)?\b)/gi, (_, prefix: string, first: string, second: string) => {
     const startsUpper = first[0] === first[0]?.toUpperCase() && first[0] !== first[0]?.toLowerCase()
     const normSecond = startsUpper ? `${second[0]!.toUpperCase()}${second.slice(1)}` : second
     return `${prefix}${normSecond}`
   })
+  t = t.replace(/\b([a-z]{4,})\.\s+\1\b/gi, '$1')
+  // Quartals-Schreibweisen mit Schrägstrich bereinigen (z. B. "Q1/2026" -> "Q1 2026")
+  t = t.replace(/\bQ([1-4])\s*\/\s*(\d{4})\b/gi, 'Q$1 $2')
+  t = t.replace(/\b(\d{4})\s*\/\s*Q([1-4])\b/gi, 'Q$2 $1')
   // Abgehacktes Einzelwort-Fragment "valuation." nach Satzende entfernen (z. B. "...depreciation. valuation.")
   t = t.replace(/([.!?])\s+valuation[.!?]?(?=\s|$)/gi, '$1')
   // Konsistenz zu Kapitel 3: Score >= 7.0 ist immer "wide moat", niemals "narrow moat"

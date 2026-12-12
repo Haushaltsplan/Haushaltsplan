@@ -38,8 +38,14 @@ export function formatiereDuelFuerElevenLabs(raw: string): string {
   }
 
   t = t
+    .replace(/\bQ([1-4])\s*[/\-]\s*(\d{4})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} ${yr}`)
+    .replace(/\b(\d{4})\s*[/\-]\s*Q([1-4])\b/gi, (_, yr: string, q: string) => `${QUARTER_ORD[q]!} ${yr}`)
+    .replace(/\bQ([1-4])\s+(?:per|\/)\s+(\d{4})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} ${yr}`)
+    .replace(/\bQ([1-4])\s*[/\-]\s*['’]?(\d{2})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} 20${yr}`)
     .replace(/\bQ([1-4])\s*['’](\d{2})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} 20${yr}`)
+    .replace(/\bQ([1-4])\s+FY\s?(\d{4})\b/gi, (_, q: string, yr: string) => `${QUARTER_ORD[q]!} fiscal year ${yr}`)
     .replace(/\bQ([1-4])\b/gi, (_, q: string) => QUARTER_ORD[q]!)
+    .replace(/\b((?:first|second|third|fourth)\s+quarter)\s+(?:per|\/)\s+(\d{4})\b/gi, '$1 $2')
     .replace(/\bFY\s?(\d{4})E\b/gi, 'estimated fiscal year $1')
     .replace(/\bFY\s?(\d{4})\b/gi, 'fiscal year $1')
     .replace(/\bFY\s?(\d{2})E\b/gi, 'estimated fiscal year 20$1')
@@ -167,6 +173,8 @@ export function pruefeDuelTtsSanity(ttsText: string): DuelTtsIssue[] {
     { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
     { re: /\bbps\b/gi, reason: 'Unformatiertes "bps" gefunden' },
     { re: /\bQ[1-4]\b/gi, reason: 'Unformatiertes Quartalskürzel (Q1–Q4) gefunden' },
+    { re: /\b(?:quarter|Q[1-4])\s*(?:\/|per)\s*\d{2,4}\b/gi, reason: 'Unformatiertes Quartal/Jahr (z. B. Q1/2026 oder quarter per 2026) gefunden' },
+    { re: /\b([a-z]{4,})\.\s+\1\b/gi, reason: 'Wortwiederholung über Satzpunkt gefunden (z. B. national. national)' },
     { re: /\bYoY\b/gi, reason: 'Unformatiertes "YoY" gefunden' },
     { re: /\bQoQ\b/gi, reason: 'Unformatiertes "QoQ" gefunden' },
     { re: /\b\d+\/\d+\b/g, reason: 'Unformatierter Schrägstrich-Score gefunden' },

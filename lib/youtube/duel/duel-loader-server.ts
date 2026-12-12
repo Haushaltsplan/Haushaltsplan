@@ -24,6 +24,7 @@ import {
   ladeSecEdgarBerichtVolltext,
 } from '@/lib/portfolio-analyse/sec-edgar-filings-server'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
+import { resolveSegmentDisplayMetrics } from '@/lib/youtube/duel/duel-ch02-sync'
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   alignDualBacktestSeries,
@@ -432,6 +433,7 @@ function buildCompanyData(opts: {
   moatSourceLabel: string | null
   anomalyNote: string | null
   anomalyQuote: string | null
+  corpus?: string
   chooseIf: string
   thesisHoldsIf: string
   exitTriggerIf: string
@@ -517,13 +519,24 @@ function buildCompanyData(opts: {
   const roicPct = kmNum(paket, 'ltm_roic') ?? kmNum(paket, 'roic') ?? lastActual(roicPts)
   const waccPct = fb.reihen.find((r) => r.id === 'roic')?.wacc ?? kmNum(paket, 'wacc') ?? 8.5
 
-  // Segments
-  const segments: DuelSegmentSlice[] = (fb.segmente?.eintraege ?? []).slice(0, 5).map((s) => ({
+  // Segments (inkl. Corpus-YoY-Fallback falls SEC-Historie ohne Vorjahr geliefert wurde)
+  const rawSegments: DuelSegmentSlice[] = (fb.segmente?.eintraege ?? []).slice(0, 5).map((s) => ({
     name: s.name,
     sharePct: s.anteilPct,
     revenueUsdM: revTtm != null ? Math.round((revTtm * s.anteilPct) / 100) : null,
     growthPct: s.wachstumPct,
     operatingMarginPct: s.margePct,
+  }))
+  const resolvedSegs = opts.corpus
+    ? resolveSegmentDisplayMetrics(
+        rawSegments,
+        opts.corpus,
+        opts.filingInsight ? { ...opts.filingInsight, groundingStatus: 'unverified' } : null,
+      )
+    : null
+  const segments: DuelSegmentSlice[] = rawSegments.map((s, idx) => ({
+    ...s,
+    growthPct: s.growthPct ?? resolvedSegs?.[idx]?.resolvedGrowthPct ?? null,
   }))
 
   // Moat pillars
@@ -736,6 +749,7 @@ export async function loadDuelComparisonData(opts: {
     moatSourceLabel: extracted?.moatSourceLabelA ?? null,
     anomalyNote: extracted?.anomalyNoteA ?? null,
     anomalyQuote: extracted?.anomalyQuoteA ?? null,
+    corpus: sideA.corpus,
     chooseIf: extracted?.chooseAIf ?? '',
     thesisHoldsIf: extracted?.thesisHoldsA ?? '',
     exitTriggerIf: extracted?.exitTriggerA ?? '',
@@ -754,6 +768,7 @@ export async function loadDuelComparisonData(opts: {
     moatSourceLabel: extracted?.moatSourceLabelB ?? null,
     anomalyNote: extracted?.anomalyNoteB ?? null,
     anomalyQuote: extracted?.anomalyQuoteB ?? null,
+    corpus: sideB.corpus,
     chooseIf: extracted?.chooseBIf ?? '',
     thesisHoldsIf: extracted?.thesisHoldsB ?? '',
     exitTriggerIf: extracted?.exitTriggerB ?? '',

@@ -211,9 +211,10 @@ FACT SHEET:
 ${factLines(cmp, ['a.seg.', 'b.seg.'])}
 
 INSTRUCTIONS:
-- Contrast how each company makes money (Recurring vs. Transactional/Hybrid economics), walk cleanly through their revenue segments once without repeating percentages, and highlight BOTH verified Filing Insights.
-- End with a crisp contrast bridge into Competitive Moat.
-- Visual beats (8–10 chronological beats alternating "segment_donuts_split" and "filing_insight_footer"; focusTargets: "split_overview", "ticker_a_segments", "ticker_b_segments", "filing_a", "filing_b").`,
+- Open with the shared business model mechanics connecting ${nameA} and ${nameB} (e.g., Recurring vs. Transactional/Hybrid economics) before walking cleanly through ${a.ticker}'s segments and Filing Insight, then contrasting ${b.ticker}'s segments and Filing Insight.
+- Include verified segment YoY growth rates when present in the fact sheet, and write quarter references cleanly as "Q1 2026" (NEVER "Q1/2026").
+- End with ONE crisp contrast bridge question into Competitive Moat.
+- Visual beats (8–10 chronological beats alternating "segment_donuts_split" and "filing_insight_footer"; focusTargets: "shared_flow", "ticker_a_seg_0", "ticker_a_seg_1", "filing_a", "tradeoff_a", "ticker_b_seg_0", "ticker_b_seg_1", "filing_b", "bridge_question").`,
         schema: {
           type: 'object',
           properties: {

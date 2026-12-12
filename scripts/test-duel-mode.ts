@@ -5,6 +5,14 @@
  */
 import assert from 'node:assert/strict'
 import {
+  buildSharedBusinessFlow,
+  computeCh02PhasePlan,
+  extractCh02TransitionQuestion,
+  extractFilingCalloutBanner,
+  extractStrategicTradeoff,
+  resolveSegmentDisplayMetrics,
+} from '@/lib/youtube/duel/duel-ch02-sync'
+import {
   badgeTextColor,
   buildColorPalette,
   colorsTooClose,
@@ -45,7 +53,7 @@ import {
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
 import { computeCleanDollarScale, createTimeXScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
-import { computeDuelTimeline } from '@/remotion/duel/duel-timeline'
+import { computeDuelTimeline, resolveDuelChapterBeats } from '@/remotion/duel/duel-timeline'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '@/remotion/longform/long-look'
 
 let passed = 0
@@ -530,6 +538,93 @@ test('Stock-Duel Musikbibliothek (7 Kapitel ohne Wiederholung, Fallback & reduzi
 
   assert.equal(LONG_MUSIK_UNTER_STIMME, 0.045)
   assert.equal(LONG_MUSIK_FREI, 0.09)
+})
+
+test('Kapitel 2: Q1/2026 TTS-Fix, Wortwiederholung, 4-Phasen-Sync, Trade-Off & Segment-YoY-Extraktion', () => {
+  // 1. TTS-Fix für Q1/2026 & Wortwiederholung über Satzpunkt
+  const ttsQ = formatiereDuelFuerElevenLabs(
+    'Per the Q1/2026 earnings call, Visa expanded 28%, while crossing national. national borders stays asset-light in 2026-Q1.',
+  )
+  assert.ok(ttsQ.includes('first quarter 2026 earnings call'), ttsQ)
+  assert.equal(/per\s+2026/i.test(ttsQ), false, ttsQ)
+  assert.ok(ttsQ.includes('crossing national borders'), ttsQ)
+  assert.equal(/national\.\s+national/i.test(ttsQ), false, ttsQ)
+  assert.equal(pruefeDuelTtsSanity(ttsQ).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsQ)))
+
+  // 2. Dynamic Shared Business Flow (Payment Rail vs Cloud Platform)
+  const cloudFlow = buildSharedBusinessFlow(DEFAULT_DUEL_PLAN)
+  assert.equal(cloudFlow.archetype, 'cloud_platform')
+
+  const payPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  payPlan.tickerA = 'MA'
+  payPlan.tickerB = 'V'
+  payPlan.comparison.companyA.industry = 'Transaction & Payment Processing Services'
+  payPlan.comparison.companyB.industry = 'Transaction & Payment Processing Services'
+  payPlan.comparison.companyA.businessModel.segments = [
+    { name: 'Payment network', sharePct: 59.4, revenueUsdM: 17000, growthPct: 12.1, operatingMarginPct: null },
+    { name: 'Value-Added Services', sharePct: 40.6, revenueUsdM: 11600, growthPct: 18.0, operatingMarginPct: null },
+  ]
+  payPlan.comparison.companyB.businessModel.segments = [
+    { name: 'Service', sharePct: 38.2, revenueUsdM: 15000, growthPct: null, operatingMarginPct: null },
+    { name: 'International transaction', sharePct: 31.5, revenueUsdM: 12300, growthPct: null, operatingMarginPct: null },
+    { name: 'Other', sharePct: 30.3, revenueUsdM: 11900, growthPct: null, operatingMarginPct: null },
+  ]
+  payPlan.comparison.companyB.businessModel.filingInsight = {
+    headline: 'VAS Surges 28%, Driving Half of Growth',
+    detail: 'Value-Added Services expanded 28% in Q1 2026, contributing roughly 50% of overall quarterly revenue growth.',
+    evidenceQuote: 'Value-Added Services grew 28% in Q1 2026.',
+    sourceLabel: 'EARNINGS CALL 2026-Q1',
+    groundingStatus: 'verified',
+  }
+  const ch02Idx = payPlan.chapters.findIndex((c) => c.id === 'ch02_business_model')
+  payPlan.chapters[ch02Idx]!.scriptText =
+    'Both networks collect a toll between cardholder, merchant, and issuing bank with zero consumer credit risk. ' +
+    'On the Mastercard side, Payment network contributes 59.4% and Value-Added Services makes up 40.6%. ' +
+    'On one hand, pricing scales cleanly with volume, on the other hand, cross-border regulation remains a constant watch item. ' +
+    'Contrast that with Visa, where Service revenues rose 9.4%, International transaction revenues grew 14.2%, and Other revenues climbed 21.5% alongside Q1 2026 VAS strength. ' +
+    'So whose competitive moat actually protects these tollbooths best?'
+
+  const payFlow = buildSharedBusinessFlow(payPlan)
+  assert.equal(payFlow.archetype, 'payment_rail')
+  assert.equal(payFlow.primaryBadge, 'ZERO CONSUMER CREDIT RISK')
+
+  // 3. Fehlende Segment-YoY-Raten werden sauber aus Text ermittelt ohne Share-% zu verwechseln
+  const resolvedB = resolveSegmentDisplayMetrics(
+    payPlan.comparison.companyB.businessModel.segments,
+    payPlan.chapters[ch02Idx]!.scriptText,
+    payPlan.comparison.companyB.businessModel.filingInsight,
+  )
+  assert.equal(resolvedB[0]!.resolvedGrowthPct, 9.4)
+  assert.equal(resolvedB[1]!.resolvedGrowthPct, 14.2)
+  assert.equal(resolvedB[2]!.resolvedGrowthPct, 21.5)
+
+  // 4. Filing Hero Callout Banner, Strategic Trade-Off & Transition Question
+  assert.equal(
+    extractFilingCalloutBanner(payPlan.comparison.companyB.businessModel.filingInsight),
+    '+28% VAS GROWTH · ~50% OF TOTAL GROWTH',
+  )
+  const tradeoff = extractStrategicTradeoff(payPlan.chapters[ch02Idx]!.scriptText)
+  assert.ok(tradeoff)
+  assert.ok(tradeoff.pro.toLowerCase().includes('pricing scales cleanly'))
+  assert.ok(tradeoff.con.toLowerCase().includes('cross-border regulation'))
+  assert.equal(
+    extractCh02TransitionQuestion(payPlan.chapters[ch02Idx]!.scriptText),
+    'Whose competitive moat actually protects these tollbooths best?',
+  )
+
+  // 5. Chronologische 4-Phasen-Timeline & Segment-Sync
+  const dur = 4200
+  const timedBeats = resolveDuelChapterBeats(payPlan.chapters[ch02Idx]!, dur, 1.1)
+  const phasePlan = computeCh02PhasePlan({ plan: payPlan, beats: timedBeats, durationInFrames: dur })
+  assert.ok(phasePlan.phase1End > 0 && phasePlan.phase1End < phasePlan.phase2End)
+  assert.ok(phasePlan.phase2End < phasePlan.phase3End && phasePlan.phase3End < dur)
+  assert.equal(phasePlan.activePhaseAt(0), 1)
+  assert.equal(phasePlan.activePhaseAt(phasePlan.phase2Start), 2)
+  assert.equal(phasePlan.activePhaseAt(phasePlan.phase3Start), 3)
+  assert.equal(phasePlan.activePhaseAt(phasePlan.phase4Start), 4)
+  assert.equal(phasePlan.segTimelineB.length, 3)
+  assert.ok(phasePlan.segTimelineB[0]!.startFrame < phasePlan.segTimelineB[1]!.startFrame)
+  assert.ok(phasePlan.segTimelineB[1]!.startFrame < phasePlan.segTimelineB[2]!.startFrame)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

@@ -1595,6 +1595,49 @@ export function DuelStudio() {
                     ))}
                   </div>
 
+                  {/* Segmente & editierbare YoY-Wachstumsraten für Kapitel 2 */}
+                  {co.businessModel.segments.length > 0 && (
+                    <div className="space-y-1.5 rounded-lg border border-[var(--app-border)] bg-black/20 p-2.5 text-[11px]">
+                      <div className="flex items-center justify-between font-semibold text-[var(--app-text)]">
+                        <span>Kap. 2 Segmente &amp; YoY (%)</span>
+                        <span className="font-mono text-[10px] text-[var(--app-text-muted)]">Anteil · YoY</span>
+                      </div>
+                      <div className="space-y-1">
+                        {co.businessModel.segments.map((seg, idx) => (
+                          <div key={seg.name} className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[var(--app-text-muted)]">
+                              {seg.name} <span className="font-mono text-[var(--app-text)]">({seg.sharePct.toFixed(1)}%)</span>
+                            </span>
+                            <label className="flex shrink-0 items-center gap-1">
+                              <span className="text-[10px] text-[var(--app-text-muted)]">YoY</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                placeholder="—"
+                                value={seg.growthPct ?? ''}
+                                onChange={(e) => {
+                                  const rawVal = e.target.value.trim()
+                                  const parsed = rawVal === '' ? null : Number(rawVal)
+                                  if (parsed != null && !Number.isFinite(parsed)) return
+                                  updatePlanState((p) => {
+                                    const next = structuredClone(p)
+                                    const targetSeg = next.comparison[sideKey].businessModel.segments[idx]
+                                    if (targetSeg) targetSeg.growthPct = parsed
+                                    next.comparison = recalculateAndGroundDuel(next.comparison)
+                                    next.youtubeMeta.description = aktualisiereDuelBeschreibung(next)
+                                    return next
+                                  })
+                                }}
+                                className="w-16 rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-1.5 py-0.5 text-right font-mono text-[11px] text-[var(--app-text)]"
+                              />
+                              <span className="font-mono text-[10px] text-[var(--app-text-muted)]">%</span>
+                            </label>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold">Kap. 2 Filing Insight ({co.businessModel.filingInsight.sourceLabel})</span>
