@@ -43,11 +43,14 @@ export function formatiereFuerElevenLabs(raw: string): string {
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/\(([^()]{1,80})\)/g, ', $1,')
+    .replace(/([$€£¥]\s*\d[\d,]*)\.0+(?=\s*(?:[KMBT]\b|thousand\b|million\b|billion\b|trillion\b|[\s,.;!?]|$))/gi, '$1')
+    .replace(/\b(\d+)\.0+(?=\s*(?:%|x\b|years?\b|months?\b|quarters?\b|days?\b|times\b|percent\b|percentage\s+points?\b|basis\s+points?\b|bps\b|pp\b|points?\b|out\s+of\b|\/\s*(?:10|20|40|100)\b|[KMBT]\b|thousand\b|million\b|billion\b|trillion\b|dollars?\b|euros?\b|pounds?\b))/gi, '$1')
 
   // 2. Indizes & feste Begriffe vor Zahlen-Regeln
   t = t
     .replace(/\bS&P\s*500\b/gi, 'S and P 500')
     .replace(/\bNasdaq[-\s]*100\b/gi, 'Nasdaq 100')
+    .replace(/\b10b5-1\b/gi, 'ten b five one')
     .replace(/\b10Y\s+Avg\b/gi, 'ten year average')
     .replace(/\b10Y\b/gi, 'ten year')
     .replace(/\b5Y\b/gi, 'five year')
@@ -63,8 +66,8 @@ export function formatiereFuerElevenLabs(raw: string): string {
     .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
     .replace(/\bPrice\s*\/\s*Book\b/gi, 'price to book')
     .replace(/\bP\s*\/\s*B\b/gi, 'price to book')
-    .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
-    .replace(/\bP\s*\/\s*E\b/gi, 'P to E')
+    .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P E')
+    .replace(/\bP\s*\/\s*E\b/gi, 'P E')
     .replace(/\bNet\s+Debt\s*\/\s*EBITDA\b/gi, 'net debt to EBITDA')
     .replace(/\bFCF\s+Yield\b/gi, 'free cash flow yield')
     .replace(/\bFCF\b/g, 'free cash flow')
@@ -133,12 +136,13 @@ export function formatiereFuerElevenLabs(raw: string): string {
   // "-2.1%" -> "minus 2 point 1 percent", "7.4%" -> "7 point 4 percent", "10%" -> "10 percent"
   t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+    return dec && !/^0+$/.test(dec) ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
   })
   // Bereits ausgeschriebene Dezimalprozente wie "7.4 percent" ebenfalls mit "point" normalisieren
   t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, sign, whole, dec, unit) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return `${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
+    const cleanUnit = String(unit).toLowerCase()
+    return /^0+$/.test(dec) ? `${prefix}${whole} ${cleanUnit}` : `${prefix}${whole} point ${dec} ${cleanUnit}`
   })
 
   // 9. Vorzeichen vor "percentage points": "+18.4 percentage points"
@@ -185,6 +189,7 @@ export function pruefeTtsSanity(ttsText: string): TtsSanityIssue[] {
     { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
     { re: /\b\d+\/\d+\b/g, reason: 'Schrägstrich-Score (z. B. 8/10) gefunden' },
     { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
+    { re: /\b\d+\.0+\b|\bpoint\s+0+\b/gi, reason: 'Unnötige ".0"- bzw. "point 0"-Aussprache gefunden' },
   ]
   for (const { re, reason } of checks) {
     for (const m of ttsText.matchAll(re)) {

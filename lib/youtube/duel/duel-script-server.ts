@@ -18,6 +18,7 @@ import {
   DUEL_COLOR_A,
   DUEL_COLOR_B,
   DUEL_KAPITEL_SPECS,
+  DUEL_STANDARD_TEMPO,
   DUEL_WORT_BUDGET,
   type DuelChapterPlan,
   type DuelComparisonData,
@@ -161,6 +162,7 @@ TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spo
   switch (spec.id) {
     case 'ch01_reality_check': {
       const p = waehleEinstiegsPerspektive('duel', `${a.ticker}-${b.ticker}`)
+      const cleanYears = Number.isInteger(cmp.years) ? String(cmp.years) : cmp.years.toFixed(1).replace(/\.0$/, '')
       return {
         allowedVisuals: ['backtest_10y_overlay', 'return_attribution'],
         prompt: `${header}
@@ -172,10 +174,12 @@ VERIFIED BACKTEST & ATTRIBUTION FACTS:
 ${factLines(cmp, ['a.years', 'a.end_usd', 'a.total_return', 'a.cagr_10y', 'a.attr_', 'a.max_dd', 'b.end_usd', 'b.total_return', 'b.cagr_10y', 'b.attr_', 'b.max_dd', 'cmp.'])}
 
 INSTRUCTIONS:
-- Start immediately at 00:00 comparing $10,000 invested over ${cmp.years.toFixed(1)} years in ${nameA} vs. ${nameB} alongside the S&P 500 benchmark.
-- Explicitly separate how much of each stock's 10-year return came from fundamental earnings growth vs. multiple expansion (and dividends if applicable), plus each stock's worst drawdown as a reality check.
+- RETENTION HOOK (FIRST 2 SENTENCES): Open immediately at 00:00 with the core tension contrast between ${nameA} and ${nameB} (e.g., how closely their earnings growth tracked versus how widely their ${cleanYears}-year returns diverged through multiple expansion), BEFORE resolving the exact $10,000 ending balances and S&P 500 benchmark.
+- Explicitly separate how much of each stock's ${cleanYears}-year return came from fundamental earnings growth vs. multiple expansion (and dividends if applicable), plus each stock's worst drawdown as a reality check.
+- Never write unnecessary ".0" decimals on whole years or whole numbers (write "10 years", never "10.0 years").
+- Proofread every sentence for clean, typo-free spoken English flow — especially the closing question.
 - End the chapter with EXACTLY ONE sharp open comparison question (ending with "?").
-- Visual beats (6–8 chronological beats alternating "backtest_10y_overlay" and "return_attribution"; focusTargets: "ticker_a", "ticker_b", "spy_benchmark", "drawdown", "attribution", "open_loop"): ${p.visualFokusHinweis}`,
+- Visual beats (6–8 chronological beats alternating "backtest_10y_overlay" and "return_attribution"; focusTargets: "overview", "ticker_a", "ticker_b", "spy_benchmark", "attribution", "drawdown", "open_loop"): ${p.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -678,6 +682,7 @@ export async function generiereDuelVideoPlan(opts: {
     updatedAt: now,
     backgroundMusicSrc: opts.backgroundMusicSrc ?? 'youtube-music/brain-trust.mp3',
     customAngle: opts.customAngle ?? cmp.directives?.userNotes,
+    wiedergabeTempo: DUEL_STANDARD_TEMPO,
     comparison: cmp,
     chapters,
     youtubeChapters: [],

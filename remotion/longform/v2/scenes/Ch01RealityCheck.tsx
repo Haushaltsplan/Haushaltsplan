@@ -10,6 +10,11 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
+  computeCleanDollarScale,
+  extractCleanYearTicks,
+  fmtUsdAxis,
+} from '../../../duel/duel-look'
+import {
   LONG_DISPLAY,
   LONG_GRUEN,
   LONG_LINIE,
@@ -55,17 +60,25 @@ export function Ch01RealityCheck({
   const geo = useMemo(() => {
     if (n < 2) return null
     const vals = pts.flatMap((p) => [p.stockUsd, p.spyUsd].filter((v): v is number => v != null && v > 0))
-    const max = Math.max(...vals, 12000) * 1.08
-    const min = Math.max(2000, Math.min(...vals, 10000) * 0.85)
+    const rawMin = Math.min(...vals, 10_000)
+    const rawMax = Math.max(...vals, 12_000)
+    const scale = computeCleanDollarScale(rawMin, rawMax)
     const x = (i: number) => X0 + ((X1 - X0) * i) / (n - 1)
-    const y = (v: number) => Y1 - ((Y1 - Y0) * (v - min)) / Math.max(1, max - min)
+    const y = (v: number) => Y1 - ((Y1 - Y0) * (v - scale.yMin)) / Math.max(1, scale.yMax - scale.yMin)
+    const yearTicks = extractCleanYearTicks(
+      pts.map((p) => p.date),
+      x,
+      95,
+    )
 
-    const gridTicks = [min, min + (max - min) * 0.33, min + (max - min) * 0.66, max]
-    return { x, y, min, max, gridTicks }
+    return { x, y, min: scale.yMin, max: scale.yMax, gridTicks: scale.ticks, yearTicks }
   }, [pts, n])
 
-  // Split-Race Fortschritt mit exakter 0,5s Pause beim größten historischen Drawdown
-  const raceEndFrame = Math.max(90, Math.round(durationInFrames * 0.78))
+  // Schneller 18–22-Sekunden-Aufbau (~20s) mit kurzer 0,5s Pause beim historischen Drawdown
+  const raceEndFrame = Math.min(
+    Math.round(20 * fps),
+    Math.max(Math.round(8 * fps), Math.round(durationInFrames * 0.35)),
+  )
   const dd = d.maxDrawdown
   const ddFraction = dd && n > 1 ? Math.max(0.12, Math.min(0.82, dd.troughIndex / (n - 1))) : 0.45
   const pauseStart = Math.round(raceEndFrame * ddFraction)
@@ -99,9 +112,11 @@ export function Ch01RealityCheck({
       : null
 
   const curDate = pts[curIdx]?.date ?? d.startDate
+  const raceFinished = frame >= raceEndFrame
   const inDrawdownFocus = (frame >= pauseStart - 6 && frame <= pauseEnd + 75) || beat?.visualType === 'drawdown_pause'
   const showOpenLoop = beat?.focusTarget === 'open_loop' || frame >= durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2))
   const spyHighlighted = beat?.focusTarget === 'spy_compare'
+  const pulse = 0.5 + 0.5 * Math.sin(frame * 0.18)
 
   const stockPath = useMemo(() => {
     if (!geo || n < 2) return ''
@@ -154,18 +169,18 @@ export function Ch01RealityCheck({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: LONG_MUTED }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>
               $10,000 INVESTED · {curDate.slice(0, 7)}
             </span>
             {d.stockCagrPct != null && (
               <span
                 style={{
                   fontFamily: LONG_MONO,
-                  fontSize: 14,
+                  fontSize: 17,
                   fontWeight: 700,
                   color: LONG_GRUEN,
                   background: mitAlpha(LONG_GRUEN, 0.14),
-                  padding: '4px 10px',
+                  padding: '4px 12px',
                   borderRadius: 999,
                 }}
               >
@@ -203,7 +218,7 @@ export function Ch01RealityCheck({
               minWidth: 360,
             }}
           >
-            <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: LONG_SPY }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_SPY }}>
               S&amp;P 500 BENCHMARK (SPY)
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 18, marginTop: 10 }}>
@@ -211,7 +226,7 @@ export function Ch01RealityCheck({
                 {fmtUsdLive(curSpyUsd)}
               </span>
               {d.spyCagrPct != null && (
-                <span style={{ fontFamily: LONG_MONO, fontSize: 18, color: LONG_MUTED }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 21, color: LONG_MUTED }}>
                   {d.spyCagrPct.toFixed(1)}% / yr
                 </span>
               )}
@@ -251,14 +266,14 @@ export function Ch01RealityCheck({
             </linearGradient>
           </defs>
 
-          {/* Horizontale Gitterlinien */}
+          {/* Horizontale Gitterlinien (glatte Dollarstufen) */}
           {geo.gridTicks.map((tv, idx) => {
             const yy = geo.y(tv)
             return (
               <g key={idx}>
                 <line x1={X0} y1={yy} x2={X1} y2={yy} stroke={LONG_LINIE} strokeWidth={1.5} />
-                <text x={X0 - 18} y={yy + 6} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={18}>
-                  {fmtUsdLive(tv)}
+                <text x={X0 - 18} y={yy + 7} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontWeight={600} fontSize={21}>
+                  {fmtUsdAxis(tv)}
                 </text>
               </g>
             )
@@ -363,6 +378,9 @@ export function Ch01RealityCheck({
                   opacity={inDrawdownFocus ? 0.3 : 1}
                 />
               )}
+              {raceFinished && (
+                <circle cx={geo.x(curIdxFloat)} cy={geo.y(curStockUsd)} r={15 + pulse * 8} fill={mitAlpha(accent, 0.24)} />
+              )}
               <circle cx={geo.x(curIdxFloat)} cy={geo.y(curStockUsd)} r={10} fill={accent} stroke="#0C0C0E" strokeWidth={3} />
               <text
                 x={Math.min(X1 + 14, geo.x(curIdxFloat) + 18)}
@@ -377,13 +395,22 @@ export function Ch01RealityCheck({
             </>
           )}
 
-          {/* X-Achse Start / Ende */}
-          <text x={X0} y={Y1 + 38} fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={18}>
-            {d.startDate.slice(0, 4)}
-          </text>
-          <text x={X1} y={Y1 + 38} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={18}>
-            {d.endDate.slice(0, 4)}
-          </text>
+          {/* X-Achse Jahres-Leiste */}
+          <line x1={X0} y1={Y1} x2={X1} y2={Y1} stroke="rgba(243,241,236,0.18)" strokeWidth={1.4} />
+          {geo.yearTicks.map((yt) => (
+            <text
+              key={yt.year}
+              x={yt.x}
+              y={Y1 + 38}
+              textAnchor="middle"
+              fill={LONG_MUTED}
+              fontFamily={LONG_MONO}
+              fontWeight={600}
+              fontSize={21}
+            >
+              {yt.year}
+            </text>
+          ))}
         </svg>
       )}
 

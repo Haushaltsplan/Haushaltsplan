@@ -25,7 +25,9 @@ import {
 import { formatiereDuelFuerElevenLabs, pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
 import {
   DUEL_KAPITEL_IDS,
+  DUEL_STANDARD_TEMPO,
   DUEL_WORT_BUDGET,
+  resolveDuelTempo,
   type DuelChapterPlan,
   type DuelComparisonData,
   type DuelFact,
@@ -473,6 +475,7 @@ export function DuelStudio() {
     demo.approvedChapters = []
     demo.musicEnabled = true
     demo.musicVolume = 50
+    demo.wiedergabeTempo = resolveDuelTempo(demo.wiedergabeTempo)
     setTickerA(demo.tickerA)
     setTickerB(demo.tickerB)
     setPlan(demo)
@@ -499,6 +502,9 @@ export function DuelStudio() {
     })
     if (!loaded.colorA) loaded.colorA = fallbackColors.colorA
     if (!loaded.colorB) loaded.colorB = fallbackColors.colorB
+    loaded.wiedergabeTempo = resolveDuelTempo(loaded.wiedergabeTempo)
+    loaded.youtubeChapters = computeDuelRemotionYoutubeChapters(loaded)
+    loaded.youtubeMeta.description = aktualisiereDuelBeschreibung(loaded)
     setTickerA(loaded.tickerA)
     setTickerB(loaded.tickerB)
     setUserNotes(loaded.comparison.directives?.userNotes ?? loaded.customAngle ?? '')
@@ -1071,6 +1077,28 @@ export function DuelStudio() {
               </button>
             </>
           ) : null}
+
+          <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
+            Export
+            <select
+              value={resolveDuelTempo(plan.wiedergabeTempo) === 1.1 ? '1.1' : '1'}
+              onChange={(e) => {
+                const wiedergabeTempo = e.target.value === '1.1' ? DUEL_STANDARD_TEMPO : (1 as const)
+                const next = structuredClone(plan)
+                next.wiedergabeTempo = wiedergabeTempo
+                next.youtubeChapters = computeDuelRemotionYoutubeChapters(next)
+                next.youtubeMeta.description = aktualisiereDuelBeschreibung(next)
+                setPlan(next)
+                setUploadDesc(next.youtubeMeta.description)
+                setDirty(true)
+              }}
+              className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[var(--app-text)]"
+              title="Nur beim Rendern/Vorschau. ElevenLabs-Takes bleiben bei 1,0."
+            >
+              <option value="1">1,0×</option>
+              <option value="1.1">1,1×</option>
+            </select>
+          </label>
 
           <button
             type="button"

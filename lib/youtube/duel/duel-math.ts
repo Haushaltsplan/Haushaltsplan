@@ -13,6 +13,8 @@ import {
   DUEL_COLOR_B,
   DUEL_KAPITEL_IDS,
   DUEL_KAPITEL_SPECS,
+  DUEL_STANDARD_TEMPO,
+  resolveDuelTempo,
   type DuelAnalysisDirectives,
   type DuelBacktestPoint,
   type DuelChapterPlan,
@@ -615,6 +617,10 @@ function fmtUsdShort(n: number): string {
   return `$${Math.round(n).toLocaleString('en-US')}`
 }
 
+function fmtCleanNum(n: number, digits = 1): string {
+  return n.toFixed(digits).replace(/\.0+$/, '')
+}
+
 function fmtMoneyM(n: number | null, currency = 'USD'): string {
   if (n == null || !Number.isFinite(n)) return 'N/A'
   const sym = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$'
@@ -638,7 +644,7 @@ function buildCompanyFacts(
 
   put('price', 'Current price', c.currentPrice, `$${c.currentPrice.toFixed(2)}`, 'usd')
   if (c.marketCapUsdM != null) put('market_cap', 'Market cap', c.marketCapUsdM, fmtMoneyM(c.marketCapUsdM, 'USD'), 'money')
-  put('years', 'Backtest years', years, `${years.toFixed(1)} years`, 'years')
+  put('years', 'Backtest years', years, `${fmtCleanNum(years)} years`, 'years')
   put('end_usd', '10Y $10,000 ending value', c.backtest.endUsd, fmtUsdShort(c.backtest.endUsd), 'usd')
   put('total_return', '10Y total return', c.backtest.totalReturnPct, `${c.backtest.totalReturnPct.toFixed(1)}%`, 'pct')
   put('cagr_10y', '10Y CAGR', c.backtest.cagrPct, `${c.backtest.cagrPct.toFixed(1)}%`, 'pct')
@@ -671,7 +677,7 @@ function buildCompanyFacts(
     }
   })
 
-  put('moat.score', 'Moat average score', c.moat.averageScore, `${c.moat.averageScore.toFixed(1)} out of 10`, 'score')
+  put('moat.score', 'Moat average score', c.moat.averageScore, `${fmtCleanNum(c.moat.averageScore)} out of 10`, 'score')
   for (const p of c.moat.pillars) {
     put(`moat.${p.id}`, p.label, p.score, `${p.score} out of 10`, 'score')
   }
@@ -928,13 +934,16 @@ function formatTs(seconds: number): string {
 
 export function berechneDuelYoutubeChapters(
   chapters: DuelChapterPlan[],
+  wiedergabeTempo?: 1 | 1.1,
 ): { timestamp: string; title: string }[] {
+  const tempo = resolveDuelTempo(wiedergabeTempo)
   let cursorMs = 0
   return chapters.map((ch, idx) => {
     const ts = idx === 0 ? '00:00' : formatTs(cursorMs / 1000)
-    const durMs = ch.durationMs && ch.durationMs > 500
+    const rawMs = ch.durationMs && ch.durationMs > 500
       ? ch.durationMs
       : Math.round(((ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length) / 2.53) * 1000)
+    const durMs = Math.max(1000, Math.round(rawMs / tempo))
     cursorMs += durMs + DUEL_CHAPTER_GAP_MS
     return { timestamp: ts, title: ch.titel }
   })
@@ -943,7 +952,7 @@ export function berechneDuelYoutubeChapters(
 export function aktualisiereDuelBeschreibung(plan: DuelVideoPlan): string {
   const chapters = plan.youtubeChapters.length
     ? plan.youtubeChapters
-    : berechneDuelYoutubeChapters(plan.chapters)
+    : berechneDuelYoutubeChapters(plan.chapters, plan.wiedergabeTempo)
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
 
@@ -1020,9 +1029,10 @@ export function baueLeerenDuelPlan(opts: {
     activeChapterId: 'ch01_reality_check',
     musicEnabled: true,
     musicVolume: 50,
+    wiedergabeTempo: DUEL_STANDARD_TEMPO,
     comparison: cmp,
     chapters,
-    youtubeChapters: berechneDuelYoutubeChapters(chapters),
+    youtubeChapters: berechneDuelYoutubeChapters(chapters, DUEL_STANDARD_TEMPO),
     youtubeMeta: {
       title: `${cmp.companyA.companyName} (${cmp.companyA.ticker}) vs ${cmp.companyB.companyName} (${cmp.companyB.ticker}): Which Stock Wins Today?`,
       titleOptions: [

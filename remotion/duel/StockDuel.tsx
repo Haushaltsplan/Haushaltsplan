@@ -6,7 +6,7 @@
 import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
-import type { DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
+import { resolveDuelTempo, type DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
 import { berechneMusikDuckingVolumen, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
 import { oeffentlichSrc } from '../longform/long-bausteine'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
@@ -140,6 +140,7 @@ function DuelTopStatusBar({
 export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
   const timeline = useMemo(() => computeDuelTimeline(plan), [plan])
   const { colorA, colorB } = duelColorsOf(plan)
+  const tempo = resolveDuelTempo(plan.wiedergabeTempo)
 
   const speechIntervals = useMemo<[number, number][]>(
     () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
@@ -175,7 +176,14 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         return (
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <DuelChapterScene plan={plan} chapter={ch} />
-            {audioUrl && <Audio src={audioUrl} volume={1} />}
+            {audioUrl && (
+              <Audio
+                src={audioUrl}
+                volume={1}
+                playbackRate={tempo}
+                preservePitch={tempo !== 1}
+              />
+            )}
           </Sequence>
         )
       })}
@@ -186,6 +194,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
           <Audio
             src={oeffentlichSrc(m.src)}
             loop
+            playbackRate={tempo}
+            preservePitch={tempo !== 1}
             volume={(f) =>
               berechneMusikDuckingVolumen({
                 frame: f + m.von,

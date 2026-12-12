@@ -28,7 +28,7 @@ import {
 } from '@/lib/youtube/duel/duel-math'
 import { computeDuelRemotionYoutubeChapters, formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
 import { formatiereDuelFuerElevenLabs, pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
-import { DUEL_WORT_BUDGET } from '@/lib/youtube/duel/duel-types'
+import { DUEL_STANDARD_TEMPO, DUEL_WORT_BUDGET } from '@/lib/youtube/duel/duel-types'
 import { pruefeDuelAntiMonotonie, pruefeDuelVideoPlan, zaehleDuelWoerter } from '@/lib/youtube/duel/duel-validator'
 import {
   pruefeYppAntiSchablonen,
@@ -37,6 +37,7 @@ import {
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
+import { computeCleanDollarScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
 import { computeDuelTimeline } from '@/remotion/duel/duel-timeline'
 
 let passed = 0
@@ -200,8 +201,8 @@ test('Duel-Validator blockt verbotene Like/Subscribe-Phrasen, Deutsch & Anti-Mon
 
   const mono = pruefeDuelAntiMonotonie(
     [
-      { id: 'a', anchorPhrase: 'Ten years ago', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a' },
-      { id: 'b', anchorPhrase: 'Microsoft grew to', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a' },
+      { id: 'a', anchorPhrase: 'Over the past decade', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a' },
+      { id: 'b', anchorPhrase: 'Microsoft compounded', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a' },
     ],
     DEFAULT_DUEL_PLAN.chapters[0]!.scriptText,
   )
@@ -371,6 +372,71 @@ test('Comparative Moat Calibration: Anti-10/10-Inflation & Duopol-Konsistenz (z.
     peerSimilarity: 'different_models',
   })
   assert.ok(avg(diff.pillarsA) - avg(diff.pillarsB) >= 3.5)
+})
+
+test('Export-Tempo: Standard 1,1x wie bei Aktienanalyse, verkürzte Timeline & skalierte Word-Timings', () => {
+  assert.equal(DUEL_STANDARD_TEMPO, 1.1)
+  assert.equal(DEFAULT_DUEL_PLAN.wiedergabeTempo, 1.1)
+
+  const empty = baueLeerenDuelPlan({
+    projectId: 'tempo-test',
+    comparison: DEFAULT_DUEL_PLAN.comparison,
+  })
+  assert.equal(empty.wiedergabeTempo, 1.1)
+
+  const singleEmptyTl = computeDuelTimeline({
+    ...empty,
+    singleChapterPreview: true,
+    chapters: [empty.chapters[0]!],
+  })
+  assert.equal(singleEmptyTl.chapters[0]!.durationInFrames, 300)
+
+  const plan10 = structuredClone(DEFAULT_DUEL_PLAN)
+  plan10.wiedergabeTempo = 1
+  plan10.chapters[0]!.durationMs = 66_000
+  plan10.chapters[0]!.wordTimings = [
+    { text: 'Ten', startMs: 0, endMs: 400 },
+    { text: 'years', startMs: 400, endMs: 900 },
+    { text: 'Microsoft', startMs: 11_000, endMs: 11_600 },
+  ]
+  plan10.chapters[0]!.beats = [
+    { id: 'b1', anchorPhrase: 'Ten years', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a' },
+    { id: 'b2', anchorPhrase: 'Microsoft', visualType: 'return_attribution', focusTarget: 'ticker_b' },
+  ]
+  const plan11 = structuredClone(plan10)
+  plan11.wiedergabeTempo = 1.1
+
+  const tl10 = computeDuelTimeline(plan10)
+  const tl11 = computeDuelTimeline(plan11)
+  assert.ok(tl11.durationInFrames < tl10.durationInFrames)
+  assert.equal(tl11.chapters[0]!.durationInFrames, Math.ceil((60_000 / 1000) * 30))
+  assert.equal(tl10.chapters[0]!.beats[1]!.localFrom, 330)
+  assert.equal(tl11.chapters[0]!.beats[1]!.localFrom, 300)
+})
+
+test('TTS .0-Normalisierung & glatte Chart-Achsen ($10k–$70k, Jahresleiste 2016–2026)', () => {
+  assert.equal(DEFAULT_DUEL_PLAN.comparison.facts['a.years']?.text, '10 years')
+
+  const ttsClean = formatiereDuelFuerElevenLabs(
+    'Over 10.0 years, margin stayed at 20.0% while CapEx hit $75.0B and MSFT earned 25.8% ($88.2B, 9.0/10).',
+  )
+  assert.ok(ttsClean.includes('10 years'), ttsClean)
+  assert.ok(ttsClean.includes('20 percent'), ttsClean)
+  assert.ok(ttsClean.includes('75 billion dollars'), ttsClean)
+  assert.ok(ttsClean.includes('9 out of 10'), ttsClean)
+  assert.ok(ttsClean.includes('25 point 8 percent'), ttsClean)
+  assert.ok(ttsClean.includes('88.2 billion dollars'), ttsClean)
+  assert.equal(ttsClean.includes('point 0'), false, ttsClean)
+  assert.equal(pruefeDuelTtsSanity(ttsClean).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsClean)))
+
+  const scale = computeCleanDollarScale(10_000, 69_700)
+  assert.deepEqual(scale.ticks.map(fmtUsdAxis), ['$10k', '$30k', '$50k', '$70k'])
+
+  const dates = Array.from({ length: 11 }, (_, i) => `${2016 + i}-01-15`)
+  const years = extractCleanYearTicks(dates, (idx) => 152 + (1644 * idx) / 10, 95)
+  assert.equal(years[0]?.year, '2016')
+  assert.equal(years[years.length - 1]?.year, '2026')
+  assert.equal(years.length, 11)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

@@ -11,6 +11,7 @@ import { formatiereDuelFuerElevenLabs } from '../../lib/youtube/duel/duel-tts'
 import { resolveDuelBrandColors } from '../../lib/youtube/duel/duel-colors'
 import {
   DUEL_KAPITEL_SPECS,
+  DUEL_STANDARD_TEMPO,
   type DuelChapterPlan,
   type DuelCompanyData,
   type DuelComparisonData,
@@ -393,15 +394,15 @@ const DEMO_COMPARISON = recalculateAndGroundDuel(RAW_COMPARISON, DEMO_CORPUS_A, 
 const CHAPTER_TEXTS: Record<DuelChapterPlan['id'], { text: string; beats: DuelVisualBeat[]; faktIds: string[] }> = {
   ch01_reality_check: {
     faktIds: ['a.end_usd', 'a.cagr_10y', 'a.attr_earnings', 'a.attr_multiple', 'a.max_dd', 'b.end_usd', 'b.cagr_10y', 'b.attr_earnings', 'b.attr_multiple', 'b.max_dd', 'cmp.spy_end', 'cmp.spy_cagr'],
-    text: `Ten years ago, placing $10,000 into Microsoft versus Alphabet produced two extraordinary compounding journeys, yet the gap between their final balances hides a critical structural lesson for investors today. Over that full decade, a $10,000 stake in Microsoft grew to $99,300 with dividends reinvested, delivering a 25.8% annual return. Alphabet turned that same $10,000 into $69,700 at a 21.4% annualized pace. Both crushed the S&P 500 benchmark, which reached $34,500 at 13.2% annually, meaning either rival rewarded long-term patience handsomely. Yet looking beneath the headline figure reveals why Microsoft pulled ahead by nearly $30,000 over that span. Alphabet generated 19.6% annual earnings growth over ten years, so almost its entire shareholder gain came from fundamental profit expansion with only 1.5 percentage points of multiple expansion and 0.3 percentage points from dividends. Microsoft posted 18.2% annual earnings growth, meaning an extra 6.2 percentage points of its annual gain came from valuation expansion plus 1.4 percentage points from reinvested dividends. That distinction matters directly to new buyers right now, because valuation multiple expansion cannot repeat indefinitely. Both paths also demanded real nerve during the 2022 drawdown, when Microsoft fell 37.2% from peak to trough while Alphabet suffered a steeper 44.3% slide before recovering. When past winners separate through valuation tailwinds rather than faster earnings growth, which business actually offers the superior risk-adjusted return over the next five years?`,
+    text: `Over the past decade, Microsoft and Alphabet compounded underlying earnings at almost the exact same annual pace, yet one delivered nearly $30,000 more wealth on a $10,000 investment. The reason sits in how much valuation expansion versus real profit growth powered those two curves. A $10,000 stake in Microsoft compounded with reinvested dividends to $99,300 at a 25.8% annual return. Alphabet turned that same $10,000 into $69,700 at 21.4% annually, while both crushed the S&P 500 benchmark at $34,500 and 13.2% per year. That gap already separates the two narratives before you even read a single income statement. Now pull apart the engine behind those gains. Alphabet delivered 19.6% annual earnings growth over 10 years, meaning almost every dollar of shareholder return came from core profits, with just 1.5 percentage points from multiple expansion and 0.3 percentage points from dividends. Microsoft posted slightly slower 18.2% annual earnings growth, so an extra 6.2 percentage points of its annual gain relied on valuation expansion alongside 1.4 percentage points from dividends. That distinction matters directly to new buyers right now, because multiple expansion rarely repeats on command. Holding either winner also demanded real discipline during the 2022 drawdown, when Microsoft fell 37.2% from peak to trough and Alphabet dropped 44.3% before rebounding. When two compounders grow profits at nearly the same clip, does Microsoft's valuation premium still justify its richer price tag over the next five years?`,
     beats: [
-      { id: 'c1_b1', anchorPhrase: 'Ten years ago, placing', visualType: 'backtest_10y_overlay', focusTarget: 'overview', highlightBadge: '10Y $10,000 RACE' },
-      { id: 'c1_b2', anchorPhrase: 'Microsoft grew to $99,300', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a', highlightBadge: 'MSFT $99,300' },
+      { id: 'c1_b1', anchorPhrase: 'Over the past decade', visualType: 'backtest_10y_overlay', focusTarget: 'overview', highlightBadge: '10Y $10,000 RACE' },
+      { id: 'c1_b2', anchorPhrase: 'Microsoft compounded with reinvested', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_a', highlightBadge: 'MSFT $99,300' },
       { id: 'c1_b3', anchorPhrase: 'Alphabet turned that same', visualType: 'backtest_10y_overlay', focusTarget: 'ticker_b', highlightBadge: 'GOOGL $69,700' },
       { id: 'c1_b4', anchorPhrase: 'crushed the S&P 500', visualType: 'backtest_10y_overlay', focusTarget: 'spy_benchmark', highlightBadge: 'SPY $34,500' },
-      { id: 'c1_b5', anchorPhrase: 'Alphabet generated 19.6% annual', visualType: 'return_attribution', focusTarget: 'attribution', highlightBadge: 'EARNINGS VS MULTIPLE' },
+      { id: 'c1_b5', anchorPhrase: 'Alphabet delivered 19.6% annual', visualType: 'return_attribution', focusTarget: 'attribution', highlightBadge: 'EARNINGS VS MULTIPLE' },
       { id: 'c1_b6', anchorPhrase: 'during the 2022 drawdown', visualType: 'backtest_10y_overlay', focusTarget: 'drawdown', highlightBadge: '-37.2% VS -44.3%' },
-      { id: 'c1_b7', anchorPhrase: 'superior risk-adjusted return', visualType: 'return_attribution', focusTarget: 'open_loop', highlightBadge: 'NEXT 5 YEARS?' },
+      { id: 'c1_b7', anchorPhrase: 'justify its richer price', visualType: 'return_attribution', focusTarget: 'open_loop', highlightBadge: 'NEXT 5 YEARS?' },
     ],
   },
   ch02_business_model: {
@@ -523,9 +524,11 @@ export const DEFAULT_DUEL_PLAN: DuelVideoPlan = {
   generatedAt: '2026-12-11T21:00:00Z',
   updatedAt: '2026-12-11T21:00:00Z',
   backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
+  openLoopQuestion: "Does Microsoft's valuation premium still justify its richer price tag over the next five years?",
+  wiedergabeTempo: DUEL_STANDARD_TEMPO,
   comparison: DEMO_COMPARISON,
   chapters,
-  youtubeChapters: berechneDuelYoutubeChapters(chapters),
+  youtubeChapters: berechneDuelYoutubeChapters(chapters, DUEL_STANDARD_TEMPO),
   youtubeMeta: {
     title: 'Microsoft (MSFT) vs Alphabet (GOOGL): Which Stock Wins Today?',
     titleOptions: [

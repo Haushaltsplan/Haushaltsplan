@@ -27,6 +27,8 @@ export function formatiereDuelFuerElevenLabs(raw: string): string {
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/\(([^()]{1,80})\)/g, ', $1,')
+    .replace(/([$€£¥]\s*\d[\d,]*)\.0+(?=\s*(?:[KMBT]\b|thousand\b|million\b|billion\b|trillion\b|[\s,.;!?]|$))/gi, '$1')
+    .replace(/\b(\d+)\.0+(?=\s*(?:%|x\b|years?\b|months?\b|quarters?\b|days?\b|times\b|percent\b|percentage\s+points?\b|basis\s+points?\b|bps\b|pp\b|points?\b|out\s+of\b|\/\s*(?:10|20|40|100)\b|[KMBT]\b|thousand\b|million\b|billion\b|trillion\b|dollars?\b|euros?\b|pounds?\b))/gi, '$1')
 
   const QUARTER_ORD: Record<string, string> = {
     '1': 'first quarter',
@@ -125,11 +127,12 @@ export function formatiereDuelFuerElevenLabs(raw: string): string {
 
   t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+    return dec && !/^0+$/.test(dec) ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
   })
   t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points?|percent)\b/gi, (_, sign, whole, dec, unit) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return `${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
+    const cleanUnit = String(unit).toLowerCase()
+    return /^0+$/.test(dec) ? `${prefix}${whole} ${cleanUnit}` : `${prefix}${whole} point ${dec} ${cleanUnit}`
   })
 
   t = t.replace(/(?<![A-Za-z0-9])([+-])(\d+(?:\.\d+)?)\s+(percentage points?|percent)\b/gi, (_, sign, num, unit) => {
@@ -169,6 +172,7 @@ export function pruefeDuelTtsSanity(ttsText: string): DuelTtsIssue[] {
     { re: /\b\d+\/\d+\b/g, reason: 'Unformatierter Schrägstrich-Score gefunden' },
     { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
     { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
+    { re: /\b\d+\.0+\b|\bpoint\s+0+\b/gi, reason: 'Unnötige ".0"- bzw. "point 0"-Aussprache gefunden' },
   ]
   for (const { re, reason } of checks) {
     for (const m of ttsText.matchAll(re)) {

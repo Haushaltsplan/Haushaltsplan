@@ -106,7 +106,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'drawdown_realitaetscheck',
     titel: 'Drawdown Pain Before the Reward',
     promptAnweisung:
-      'Lead right into the emotional reality check of holding a $10,000 position through the worst peak-to-trough drop in the window, then contrast that pain with the final reinvested portfolio outcome and CAGR (do NOT start with "Imagine investing $10,000").',
+      'Lead right into the emotional reality check of holding a $10,000 position through the worst peak-to-trough drop in the window, ALWAYS naming the reached peak dollar value BEFORE stating the trough value it compressed down to (never say "$10,000 compressed down to $64,326" — e.g. "After growing from $10,000 to a peak of over $95,000, the position compressed down to $64,326..."), then contrast that pain with the final reinvested portfolio outcome and CAGR (do NOT start with "Imagine investing $10,000").',
     visualFokusHinweis:
       'Trigger the drawdown_pause beat early while narrating the gut-check drop, then rebound visually into the S&P 500 comparison and closing open-loop badge.',
   },
@@ -160,41 +160,41 @@ export const EINSTIEGS_PERSPEKTIVEN_DUEL: readonly EinstiegsPerspektive[] = [
     id: 'compounding_gap',
     titel: 'Compounding Gap vs. Today’s Trade-Off',
     promptAnweisung:
-      'Open directly on the 10-year $10,000 dollar gap between Ticker A and Ticker B alongside the S and P 500, immediately asking whether past dominance came from durable earnings power or valuation expansion — strictly avoid "Imagine investing $10,000".',
+      'Open in the FIRST TWO SENTENCES with the sharpest tension contrast between Ticker A and Ticker B (for example, how closely their fundamental earnings growth tracked each other versus how widely their 10-year $10,000 returns diverged through multiple expansion), BEFORE resolving the exact $10,000 ending values and S and P 500 numbers — strictly avoid "Imagine investing $10,000".',
     visualFokusHinweis:
-      'Lead with backtest_10y_overlay highlighting the spread between both curves, then shift into return_attribution before ending on the closing comparison question.',
+      'Let the 10-year curves race to completion in the first 20 seconds, then spotlight the ending dollar badges, return attribution, worst historical drawdowns, and the closing comparison question.',
   },
   {
     id: 'multiple_vs_earnings',
     titel: 'Earnings Engine vs. Multiple Expansion',
     promptAnweisung:
-      'Open by separating fundamental EPS compounding from multiple expansion across the 10-year $10,000 race between both businesses, framing why the past winner may not automatically win the next decade.',
+      'Lead the FIRST TWO SENTENCES with the surprise gap between fundamental EPS compounding and valuation multiple expansion across both rivals over the past decade, then resolve the exact $10,000 ending balances and benchmark spread cleanly.',
     visualFokusHinweis:
-      'Trigger return_attribution right after revealing the final $10,000 balances, contrasting earnings CAGR against valuation expansion for both stocks.',
+      'Build the 3-line backtest race briskly inside 20 seconds, then transition into return_attribution, drawdown reality check, and the open valuation question.',
   },
   {
     id: 'moat_clash',
     titel: 'Two Giants, Diverging Economics',
     promptAnweisung:
-      'Open with a crisp head-to-head contrast of how $10,000 compounded in both rivals over the past decade, highlighting the drawdown reality check and setting up the core question of which moat delivers better forward returns today.',
+      'Open in the FIRST TWO SENTENCES with a razor-sharp contrast framing why two businesses with comparable scale produced meaningfully different 10-year compounding paths and risk profiles, before unpacking the exact $10,000 figures and worst drawdowns.',
     visualFokusHinweis:
-      'Alternate focus cleanly between Ticker A and Ticker B final badges, S and P 500 benchmark line, and the worst historical drawdown comparison.',
+      'Alternate focus after the 20-second chart build-up between Ticker A and Ticker B ending balances, S and P 500 benchmark, drawdown markers, and return attribution.',
   },
   {
     id: 'capital_efficiency_contrast',
     titel: 'Drawdown Pain & Compounding Efficiency',
     promptAnweisung:
-      'Lead with the gut-check drawdown both stocks forced shareholders to endure along their 10-year $10,000 compounding paths, then contrast those recoveries against fundamentals vs. valuation tailwinds.',
+      'Start the FIRST TWO SENTENCES by framing the tension between multi-year compounding rewards and the gut-check drawdowns shareholders had to survive along the way, then reveal the exact $10,000 outcomes, earnings vs. multiple split, and trough drops.',
     visualFokusHinweis:
-      'Highlight max drawdown early on backtest_10y_overlay, then transition into return_attribution and the open valuation loop.',
+      'Complete the 10-year chart build-up inside 20 seconds, then trigger drawdown markers when narrating peak-to-trough pain and keep return attribution visible into the closing question.',
   },
   {
     id: 'valuation_paradox',
     titel: 'Winner’s Premium vs. Runner-Up Opportunity',
     promptAnweisung:
-      'Open directly on the paradox between which stock won the past 10-year $10,000 race and what each business demands in valuation today, setting up an objective head-to-head test with zero boilerplate.',
+      'Open in the FIRST TWO SENTENCES with the paradox between which rival won the past decade and which one demands the steeper valuation today, before walking through the verified $10,000 ending values, S and P 500 benchmark, and attribution split.',
     visualFokusHinweis:
-      'Start on the 10-year race overlay, call out CAGR and benchmark spread badges, and isolate earnings vs. multiple expansion before the open question.',
+      'Run the 20-second backtest race first, then spotlight CAGR/end values, worst drawdowns, and earnings vs. multiple attribution before the closing question.',
   },
 ] as const
 

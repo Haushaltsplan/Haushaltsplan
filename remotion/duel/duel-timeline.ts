@@ -8,6 +8,7 @@
 import {
   DUEL_CHAPTER_GAP_MS,
   DUEL_FPS,
+  resolveDuelTempo,
   type DuelChapterPlan,
   type DuelKapitelId,
   type DuelVideoPlan,
@@ -45,11 +46,16 @@ function normWord(w: string): string {
   return w.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-function estimateChapterMs(ch: DuelChapterPlan, allowEmptyPreview = false): number {
-  if (ch.durationMs && ch.durationMs > 500) return ch.durationMs
+function estimateChapterMs(ch: DuelChapterPlan, tempo: 1 | 1.1, allowEmptyPreview = false): number {
   const words = ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length
-  if (allowEmptyPreview && words === 0) return 10_000
-  return Math.round((Math.max(10, words) / 2.5) * 1000)
+  if (allowEmptyPreview && words === 0 && !(ch.durationMs && ch.durationMs > 500)) {
+    return 10_000
+  }
+  const rawMs =
+    ch.durationMs && ch.durationMs > 500
+      ? ch.durationMs
+      : Math.round((Math.max(10, words) / 2.5) * 1000)
+  return Math.max(1000, Math.round(rawMs / tempo))
 }
 
 function findAnchorFrame(
@@ -57,6 +63,7 @@ function findAnchorFrame(
   anchorPhrase: string,
   totalFrames: number,
   fallbackRatio: number,
+  tempo: 1 | 1.1,
 ): number {
   const words = anchorPhrase.split(/\s+/).map(normWord).filter(Boolean)
 
@@ -70,7 +77,7 @@ function findAnchorFrame(
         const w1 = normWord(ch.wordTimings[i + 1]?.text ?? '')
         if (w1 && !w1.startsWith(second) && !second.startsWith(w1)) continue
       }
-      const f = Math.round((ch.wordTimings[i]!.startMs / 1000) * DUEL_FPS)
+      const f = Math.round(((ch.wordTimings[i]!.startMs / tempo) / 1000) * DUEL_FPS)
       return Math.max(0, Math.min(totalFrames - 15, f))
     }
   }
@@ -84,10 +91,14 @@ function findAnchorFrame(
   return Math.max(0, Math.min(totalFrames - 15, Math.round(fallbackRatio * totalFrames)))
 }
 
-export function resolveDuelChapterBeats(ch: DuelChapterPlan, totalFrames: number): TimedDuelBeat[] {
+export function resolveDuelChapterBeats(
+  ch: DuelChapterPlan,
+  totalFrames: number,
+  tempo: 1 | 1.1 = 1,
+): TimedDuelBeat[] {
   if (!ch.beats.length) return []
   const rawStarts = ch.beats.map((b, i) =>
-    i === 0 ? 0 : findAnchorFrame(ch, b.anchorPhrase, totalFrames, i / ch.beats.length),
+    i === 0 ? 0 : findAnchorFrame(ch, b.anchorPhrase, totalFrames, i / ch.beats.length, tempo),
   )
 
   const starts: number[] = []
@@ -108,11 +119,12 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
   const chapters: TimedDuelChapter[] = []
   let cursor = 0
   const isSinglePreview = plan.singleChapterPreview === true
+  const tempo = resolveDuelTempo(plan.wiedergabeTempo)
 
   for (const ch of plan.chapters) {
-    const ms = estimateChapterMs(ch, isSinglePreview)
+    const ms = estimateChapterMs(ch, tempo, isSinglePreview)
     const durFrames = Math.max(DUEL_FPS * 3, Math.ceil((ms / 1000) * DUEL_FPS))
-    const beats = resolveDuelChapterBeats(ch, durFrames)
+    const beats = resolveDuelChapterBeats(ch, durFrames, tempo)
     chapters.push({
       id: ch.id,
       nummer: ch.nummer,
