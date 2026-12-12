@@ -324,6 +324,13 @@ export type DuelVideoPlan = {
   generatedAt: string
   updatedAt: string
   backgroundMusicSrc?: string | null
+  openLoopQuestion?: string
+  customAngle?: string
+  approvedChapters?: DuelKapitelId[]
+  activeChapterId?: DuelKapitelId
+  musicEnabled?: boolean
+  musicVolume?: number
+  singleChapterPreview?: boolean
   comparison: DuelComparisonData
   chapters: DuelChapterPlan[]
   youtubeChapters: { timestamp: string; title: string }[]

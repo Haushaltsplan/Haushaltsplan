@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "byTicker": {
+    "CTAS": {
+      "ticker": "CTAS",
+      "isin": "US1729081059",
+      "firmenname": "Cintas",
+      "geschaeftsmodell": "Cintas vermietet und verkauft Berufsbekleidung, Hygieneartikel und Sicherheitsdienstleistungen an Unternehmen. Das Geschäftsmodell basiert auf Routinedienstleistungen mit hoher Kundenbindung und einer eng getakteten Logistikinfrastruktur.",
+      "pfeiler": [
+        {
+          "id": "preissetzungsmacht",
+          "score": 6,
+          "begruendung": "Das Produkt ist für den Kunden betrieblich wichtig, aber die Bruttomargen-Standardabweichung liegt über 2 Prozentpunkten, was auf zyklischen Druck und begrenzte absolute Preissetzungsmacht hinweist.",
+          "risiko": "Inflationäre Kostensteigerungen können nicht immer vollständig an die Kunden weitergereicht werden, ohne das Volumenwachstum zu belasten."
+        },
+        {
+          "id": "replikationsbarriere",
+          "score": 7,
+          "begruendung": "Das dichte lokale Service-Netzwerk und die flächendeckende Logistikinfrastruktur erfordern immense Vorabinvestitionen und jahrelanger Aufbauarbeit.",
+          "risiko": "Lokale Wettbewerber oder gut finanzierte Aggregatoren könnten versuchen, regional Marktanteile abzugraben."
+        },
+        {
+          "id": "wechselkosten",
+          "score": 7,
+          "begruendung": "Vertragliche Bindungen, regelmäßige Lieferzyklen und die Bequemlichkeit des Rundum-Sorglos-Pakets sorgen für solide niedrige Abwanderungsraten.",
+          "risiko": "Der Wechsel zu einem anderen Uniform-Lieferanten ist rein physisch machbar, sofern der Vertrag ausläuft."
+        },
+        {
+          "id": "marktdichte",
+          "score": 7,
+          "begruendung": "Cintas teilt sich den US-Markt mit wenigen großen Playern wie Aramark und Unifirst, wodurch ein funktionierendes Oligopol entsteht.",
+          "risiko": "Preiskämpfe unter den wenigen Großanbietern können die Margen erodieren lassen."
+        }
+      ],
+      "score": 6.8,
+      "urteil": "moderat",
+      "kaufwuerdig": false,
+      "kaufHinweis": "Kein Kauf für strengen Moat-Investor: Gesamt 6.8 < 7.",
+      "zerstoerungsszenarien": [
+        "Struktureller Wandel hin zur Heimarbeit oder Wegfall von Uniformpflichten in großen Branchen",
+        "Aggressiver Preiskampf der verbleibenden Oligopol-Wettbewerber zur Marktdurchdringung",
+        "Stark steigende Logistik- und Arbeitskosten, die die Margen nachhaltig komprimieren"
+      ],
+      "stand": "2026-12-05T17:24:16.926Z",
+      "kiModell": "gemini-3.5-flash-lite"
+    },
+    "FDS": {
+      "ticker": "FDS",
+      "isin": "US3030751057",
+      "firmenname": "FDS",
+      "geschaeftsmodell": "FactSet bietet integrierte Finanzdaten, Analyse-Workstations und Software-Lösungen für professionelle Marktteilnehmer wie Asset Manager, Investmentbanken und Wealth Manager an. Das Geschäftsmodell basiert auf stabilen, wiederkehrenden Abonnementerlösen (Subsciption Model) mit traditionell hoher Kundenbindung.",
+      "pfeiler": [
+        {
+          "id": "preissetzungsmacht",
+          "score": 6,
+          "begruendung": "FactSet liefert mission-kritische Daten für den Investmentprozess, jedoch stehen sie in einem harten oligopolistischen Wettbewerb mit Bloomberg und S&P Global (Capital IQ). Preiserhöhungen sind möglich, aber durch den ständigen Vergleichsdruck der Kunden limitiert.",
+          "risiko": "Intreffen von Preiskämpfen mit Bloomberg oder Refinitiv/LSEG, was die Margen erodieren lässt."
+        },
+        {
+          "id": "replikationsbarriere",
+          "score": 7,
+          "begruendung": "Der Aufbau historischer Finanzdatenbanken, globaler Schnittstellen und Echtzeit-Feeds erfordert jahrzehntelange Investitionen und tiefe Branchenintegration. Der Nachbau ist kapitalintensiv und langwierig.",
+          "risiko": "Neue generative KI-Modelle könnten strukturierte Daten für Newcomer leichter zugänglich machen und die Barrieren für Nischenplayer senken."
+        },
+        {
+          "id": "wechselkosten",
+          "score": 8,
+          "begruendung": "Analysten und Portfolio-Manager nutzen FactSet täglich in ihren Workflows. Die Einbettung in interne Excel-Modelle, Portfoliomanagement-Systeme und Reporting-Tools führt zu hohen operativen Reibungsverlusten bei einem Wechsel.",
+          "risiko": "Standardisierung von APIs und Multi-Vendor-Plattformen könnten die Wechselkosten mittelbar senken."
+        },
+        {
+          "id": "marktdichte",
+          "score": 7,
+          "begruendung": "Der Markt für Finanzterminal- und Datenplattformen ist ein festgefahrenes Oligopol (Bloomberg, FactSet, LSEG, S&P). Die Dichte schützt die Etablierten vor fragmentierten Neueinsteigern.",
+          "risiko": "Konsolidierung bei Kunden (Bankensterben, M&A) reduziert die Gesamtzahl potenzieller Abonnenten."
+        }
+      ],
+      "score": 7,
+      "urteil": "moderat",
+      "kaufwuerdig": true,
+      "kaufHinweis": "Solides Moat (Score 7/10) — Quality-Kauf ok; CapEx/Investitionsphasen allein sind kein KO.",
+      "zerstoerungsszenarien": [
+        "Disruption des traditionellen Terminal-Modells durch spezialisierte, KI-gestützte Daten-Agenten mit signifikant niedrigeren Kostenstrukturen.",
+        "Aggressiver Preiskampf der kapitalstärkeren Konkurrenten Bloomberg oder S&P Global zur Verdrängung von Marktanteilen.",
+        "Anhaltender Druck auf die EBIT-Marge durch steigende Kosten für Datenbeschaffung und technologische Upgrades."
+      ],
+      "stand": "2026-12-05T19:52:31.801Z",
+      "kiModell": "gemini-3.5-flash-lite"
+    },
+    "MCO": {
+      "ticker": "MCO",
+      "isin": "US6153691059",
+      "firmenname": "MCO",
+      "geschaeftsmodell": "Moody's Corporation operiert als dominanter Anbieter von Kreditratings (MIS) sowie Risiko- und Datenanalytik (MA). Das Kreditrating-Duopol (zusammen mit S&P) ist regulatorisch verankert und fungiert als unerlässlicher Vertrauensanker für globale Schuldenmärkte.",
+      "pfeiler": [
+        {
+          "id": "preissetzungsmacht",
+          "score": 9,
+          "begruendung": "Ratings machen einen Bruchteil der Emissionskosten aus, sind aber für den Marktzugang und die regulatorische Compliance von Anleihen absolut kritisch. Preiserhöhungen werden vom Markt ohne spürbaren Kundenverlust akzeptiert.",
+          "risiko": "Politischer oder regulatorischer Druck auf die Oligopol-Gebührenstrukturen."
+        },
+        {
+          "id": "replikationsbarriere",
+          "score": 8,
+          "begruendung": "Jahrzehnteweise aufgebaute Reputations-Historie und globale Anerkennung lassen sich nicht kurzfristig kopieren. Investoren und Regulatoren verlangen etablierte Rating-Historien.",
+          "risiko": "Aufkommende KI-basierte Kreditscoring-Modelle oder neue regulatorisch zugelassene Agenturen."
+        },
+        {
+          "id": "wechselkosten",
+          "score": 8,
+          "begruendung": "Die Integration in globale Portfoliomanagement-Systeme und regulatorische Rahmenwerke sorgt dafür, dass einmal etablierte Ratings und Analytics selten gewechselt werden.",
+          "risiko": "Fragmentierung der Finanzmärkte oder alternative direkte Kreditvergabe-Plattformen."
+        },
+        {
+          "id": "marktdichte",
+          "score": 9,
+          "begruendung": "Das Rating-Duopol (Moody's & S&P) kontrolliert den globalen De-facto-Standard für Kreditbewertungen. Einem dritten Player fehlt die Akzeptanz bei institutionellen Investoren.",
+          "risiko": "Staatliche Eingriffe oder Zerschlagungstendenzen gegen das Rating-Oligopol."
+        }
+      ],
+      "score": 8.5,
+      "urteil": "tief",
+      "kaufwuerdig": true,
+      "kaufHinweis": "Tiefes Moat (Score 8.5/10) — für Quality-Kauf geeignet, sofern Bewertung passt.",
+      "zerstoerungsszenarien": [
+        "Dauerhafte Verluste des Vertrauens in die Rating-Integrität durch massive Fehlbewertungen wie in der Finanzkrise 2008.",
+        "Radikale regulatorische Reformen, die das Oligopol aufbrechen oder staatliche Rating-Agenturen etablieren.",
+        "Vollständige Disintermediation des traditionellen Anleihemarktes durch tokenisierte, dezentrale Kreditmärkte."
+      ],
+      "stand": "2026-12-05T20:08:57.806Z",
+      "kiModell": "gemini-3.5-flash-lite"
+    },
+    "SPGI": {
+      "ticker": "SPGI",
+      "isin": "US78409V1044",
+      "firmenname": "S&P Global",
+      "geschaeftsmodell": "S&P Global ist ein weltweit führender Anbieter von Finanzmarkt-Ratings, Indizes (S&P 500) und kritischen Rohstoff- sowie Marktdaten (Platts). Das Geschäftsmodell basiert auf regulatorisch verankerten Monopolstrukturen (Ratings) und Netzwerkeffekten bei Indizes, die als universelle Benchmarks für Billionen an Anlagevermögen dienen.",
+      "pfeiler": [
+        {
+          "id": "preissetzungsmacht",
+          "score": 9,
+          "begruendung": "Ratings sind für Emitenzen regulatorisch vorgeschrieben, um Kapital an den Märkten aufzunehmen. Die Kosten für ein Rating sind im Vergleich zum Gesamtvolumen einer Anleiheemission vernachlässigbar, was hohe Preiserhöhungen ohne signifikante Abwanderung erlaubt.",
+          "risiko": "Strengere staatliche Regulierung von Rating-Gebühren oder politische Eingriffe in die Oligopolstruktur."
+        },
+        {
+          "id": "replikationsbarriere",
+          "score": 9,
+          "begruendung": "Die jahrzehntelange Historie und Reputation von S&P als Standardgeber für Ratings und Indizes lässt sich nicht einfach kopieren. Investoren und Emittenten vertrauen weltweit auf etablierte Track Records, die über Generationen aufgebaut wurden.",
+          "risiko": "Aufkommen alternativer Bewertungssysteme (z. B. durch KI-gestützte oder dezentrale Protokolle), die jedoch mangels regulatorischer Akzeptanz unwahrscheinlich sind."
+        },
+        {
+          "id": "wechselkosten",
+          "score": 8,
+          "begruendung": "Finanzmarktakteure und Fondsmanager, die S&P-Indizes als Benchmark nutzen oder in ihren Mandaten festgeschrieben haben, können nicht ohne enormen administrativen und rechtlichen Aufwand zu einem anderen Anbieter wechseln.",
+          "risiko": "Passiver Kapitalabfluss in Konkurrenzprodukte von MSCI oder FTSE Russell, sofern diese signifikant günstiger werden."
+        },
+        {
+          "id": "marktdichte",
+          "score": 9,
+          "begruendung": "Das weltweite Rating-Oligopol (zusammen mit Moody's) und die Dominanz bei Indizes schaffen eine extreme Marktdichte. Neue Marktteilnehmer erhalten kaum die notwendige Akzeptanz bei institutionellen Investoren und Regulatoren.",
+          "risiko": "Kartellrechtliche Untersuchungen des oligopolistischen Marktes und erzwungene Öffnungen für Neueinsteiger."
+        }
+      ],
+      "score": 8.8,
+      "urteil": "tief",
+      "kaufwuerdig": true,
+      "kaufHinweis": "Tiefes Moat (Score 8.8/10) — für Quality-Kauf geeignet, sofern Bewertung passt.",
+      "zerstoerungsszenarien": [
+        "Radikale regulatorische Abschaffung oder Verstaatlichung der verpflichtenden Rating-Agenturen durch globale Gesetzgeber.",
+        "Kompletter Paradigmenwechsel bei globalen institutionellen Investoren weg von etablierten Benchmarks (S&P 500) hin zu völlig dezentralen, algorithmischen Portfolios.",
+        "Katastrophaler Reputationsverlust durch systematische Fehlbewertungen, die das Vertrauen in die Marke unwiederbringlich zerstören."
+      ],
+      "stand": "2026-12-05T20:23:13.028Z",
+      "kiModell": "gemini-3.5-flash-lite"
+    },
+    "ISRG": {
+      "ticker": "ISRG",
+      "isin": "US46120E6023",
+      "firmenname": "ISRG",
+      "geschaeftsmodell": "Intuitive Surgical dominiert den Weltmarkt für roboterassistierte minimalinvasive Chirurgie mit dem da Vinci-System. Das Geschäftsmodell kombiniert den hochpreisigen Verkauf von Systemen mit margenstarken, wiederkehrenden Einnahmen aus Instrumenten, Verbrauchsmaterialien und Serviceverträgen pro Eingriff.",
+      "pfeiler": [
+        {
+          "id": "preissetzungsmacht",
+          "score": 7,
+          "begruendung": "Das System ist klinisch etabliert und macht nur einen Bruchteil der Gesamtkosten eines Krankenhauses aus, während es die Patientenversorgung verbessert. Dennoch drängen Krankenhäuser zunehmend auf Preisdisziplin.",
+          "risiko": "Kliniken blicken verstärkt auf CAPEX und OPEX, was Preiserhöhungen bei Konsumgütern begrenzen könnte."
+        },
+        {
+          "id": "replikationsbarriere",
+          "score": 8,
+          "begruendung": "Jahrzehntelange klinische Daten, regulatorische Zulassungen weltweit und die chirurgische Erfahrung auf Basis von Millionen Eingriffen sind für Neueinsteiger kaum ökonomisch einholbar.",
+          "risiko": "Gut finanzierte Medizintechnik-Giganten und Tech-Konzerne versuchen mit Milliardenaufwand, eigene Plattformen zu etablieren."
+        },
+        {
+          "id": "wechselkosten",
+          "score": 9,
+          "begruendung": "Die Ausbildung von Chirurgen an da Vinci, die Integration in den OP-Workflow und die extremen Risiken eines Plattformwechsels erzeugen extrem hohe organische und psychologische Wechselkosten.",
+          "risiko": "Langfristiger Generationswechsel bei Chirurgen, die potenziell auf offenen, plattformunabhängigen Systemen ausgebildet werden."
+        },
+        {
+          "id": "marktdichte",
+          "score": 8,
+          "begruendung": "Krankenhäuser verfügen meist nur über Kapazitäten für eine dominierende chirurgische Roboterplattform, wodurch sich Intuitive in vielen führenden Kliniken als Standard festgesetzt hat.",
+          "risiko": "Aufkommender Wettbewerb in bestimmten Indikationen durch spezialisierte Roboter, der die Monopolstellung in der Nische angreift."
+        }
+      ],
+      "score": 8,
+      "urteil": "tief",
+      "kaufwuerdig": true,
+      "kaufHinweis": "Tiefes Moat (Score 8/10) — für Quality-Kauf geeignet, sofern Bewertung passt.",
+      "zerstoerungsszenarien": [
+        "Disruption durch universelle, offene Softwareplattformen für chirurgische Robotik, die Instrumente austauschbar machen.",
+        "Aggressiver Preiskampf durch kapitalstarke Konkurrenten (Medtronic, Johnson & Johnson), der die extrem hohen Bruttomargen erodieren lässt."
+      ],
+      "stand": "2026-12-05T22:07:25.370Z",
+      "kiModell": "gemini-3.5-flash-lite"
+    },
+    "MSFT": {
+      "ticker": "MSFT",
+      "isin": "US5949181045",
+      "firmenname": "Microsoft",
+      "geschaeftsmodell": "Microsoft agiert als diversifizierter Software- und Cloud-Gigant mit starkem Fokus auf Unternehmenskunden durch Office 365, das Betriebssystem Windows, Entwicklertools (GitHub) und die Cloud-Plattform Azure.",
+      "pfeiler": [
+        {
+          "id": "preissetzungsmacht",
+          "score": 9,
+          "begruendung": "Mission-Critical Software in Unternehmen (Office, Cloud, Security). Preiserhöhungen für Copilot und M365 wurden problemlos vom Markt absorbiert.",
+          "risiko": "Preissensibilität bei KMUs im Falle globaler Rezessionen."
+        },
+        {
+          "id": "replikationsbarriere",
+          "score": 8,
+          "begruendung": "Massive Rechenzentrums-Infrastruktur von Azure und jahrzehntelang gewachsene Codebasen erfordern Billioneninvestments.",
+          "risiko": "Disruptive KI-Architekturen könnten traditionelle Cloud-Schichten umgehen."
+        },
+        {
+          "id": "wechselkosten",
+          "score": 9,
+          "begruendung": "Tiefe Verzahnung von Windows, Active Directory, Office 365 und Azure in Unternehmens-IT. Ein Wechsel bedeutet monatelange Projektrisiken.",
+          "risiko": "Langfristige Migration von Workloads zu Linux-only oder alternativen Cloud-Anbietern."
+        },
+        {
+          "id": "marktdichte",
+          "score": 8,
+          "begruendung": "Duopolistischer Cloud-Markt (AWS/Azure) und Quasi-Monopol bei Desktop-Bürosoftware schaffen extrem hohe Konsumkonzentration.",
+          "risiko": "Staatliche Regulierung und Kartellrechtsverfahren (Cloud-Bündelung)."
+        }
+      ],
+      "score": 8.5,
+      "urteil": "tief",
+      "kaufwuerdig": true,
+      "kaufHinweis": "Tiefes Moat (Score 8.5/10) — für Quality-Kauf geeignet, sofern Bewertung passt.",
+      "zerstoerungsszenarien": [
+        "Vollständige Ersetzung traditioneller Software-Suiten durch autonome, generative KI-Agenten kleinerer Disruptoren",
+        "Drastische geopolitische Entkopplung (z.B. China), die globale Skaleneffekte bricht",
+        "Eskalierender regulatorischer Druck, der die Bündelung von Enterprise-Produkten zerschlägt"
+      ],
+      "stand": "2026-12-12T14:29:23.202Z",
+      "kiModell": "gemini-3.5-flash-lite"
+    }
+  }
+}

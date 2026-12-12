@@ -45,10 +45,11 @@ function normWord(w: string): string {
   return w.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-function estimateChapterMs(ch: DuelChapterPlan): number {
+function estimateChapterMs(ch: DuelChapterPlan, allowEmptyPreview = false): number {
   if (ch.durationMs && ch.durationMs > 500) return ch.durationMs
-  const words = Math.max(10, ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length)
-  return Math.round((words / 2.5) * 1000)
+  const words = ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length
+  if (allowEmptyPreview && words === 0) return 10_000
+  return Math.round((Math.max(10, words) / 2.5) * 1000)
 }
 
 function findAnchorFrame(
@@ -106,9 +107,10 @@ export function resolveDuelChapterBeats(ch: DuelChapterPlan, totalFrames: number
 export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
   const chapters: TimedDuelChapter[] = []
   let cursor = 0
+  const isSinglePreview = plan.singleChapterPreview === true
 
   for (const ch of plan.chapters) {
-    const ms = estimateChapterMs(ch)
+    const ms = estimateChapterMs(ch, isSinglePreview)
     const durFrames = Math.max(DUEL_FPS * 3, Math.ceil((ms / 1000) * DUEL_FPS))
     const beats = resolveDuelChapterBeats(ch, durFrames)
     chapters.push({
@@ -120,7 +122,17 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
       audioPath: ch.audioPath,
       beats,
     })
-    cursor += durFrames + GAP_FRAMES
+    cursor += durFrames + (isSinglePreview ? 0 : GAP_FRAMES)
+  }
+
+  if (isSinglePreview) {
+    const durationInFrames = Math.max(DUEL_FPS * 3, cursor)
+    return {
+      durationInFrames,
+      chapters,
+      silentBanner: { from: 0, durationInFrames: 0 },
+      disclaimerOutro: { from: durationInFrames, durationInFrames: 0 },
+    }
   }
 
   const outroFrom = Math.max(DUEL_FPS * 3, cursor)

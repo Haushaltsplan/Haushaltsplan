@@ -2,7 +2,7 @@
  * Client-seitiger MP4-Fallback via `@remotion/web-renderer` (Chrome/Edge) für `StockDuel`,
  * falls kein lokaler Remotion-CLI-Server verfügbar ist (z. B. Vercel).
  */
-import { DUEL_FPS, DUEL_HEIGHT, DUEL_WIDTH, type DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
+import { DUEL_FPS, DUEL_HEIGHT, DUEL_WIDTH, type DuelKapitelId, type DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import { musikPlaySrc } from '@/lib/youtube/moat-short-media-src'
 import { StockDuel } from '@/remotion/duel/StockDuel'
 import { DEFAULT_DUEL_PLAN } from '@/remotion/duel/demo-duel-plan'
@@ -135,4 +135,24 @@ export async function rendereStockDuelImBrowser(
     await ctx.close().catch(() => undefined)
     for (const u of createdUrls) URL.revokeObjectURL(u)
   }
+}
+
+export async function rendereDuelEinzelKapitelImBrowser(
+  plan: DuelVideoPlan,
+  chapterId: DuelKapitelId,
+  chapterBlobUrl: string | null,
+  onProgress?: (fortschritt: number) => void,
+): Promise<Blob> {
+  const ch = plan.chapters.find((c) => c.id === chapterId)
+  if (!ch) throw new Error(`Kapitel ${chapterId} nicht gefunden.`)
+  const src = chapterBlobUrl ?? ch.audioPath
+  if (!src) throw new Error(`Kapitel ${ch.nummer} (${ch.titel}) hat noch keine Stimme.`)
+
+  const singlePlan: DuelVideoPlan = {
+    ...plan,
+    singleChapterPreview: chapterId !== 'ch07_scorecard_verdict',
+    chapters: [{ ...ch, audioPath: src }],
+  }
+  const urls: Record<string, string> = chapterBlobUrl ? { [chapterId]: chapterBlobUrl } : {}
+  return rendereStockDuelImBrowser(singlePlan, urls, onProgress)
 }

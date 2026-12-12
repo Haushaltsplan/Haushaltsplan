@@ -145,7 +145,7 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
   )
 
   const musikTeile = useMemo(() => {
-    if (!plan.backgroundMusicSrc) return []
+    if (plan.musicEnabled === false || !plan.backgroundMusicSrc) return []
     return planeMusikSegmente({
       abschnitte: timeline.chapters.map((c) => ({
         from: c.from,
@@ -156,7 +156,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
       maxDauerFrames: 5400,
       crossfadeFrames: 15,
     })
-  }, [plan.backgroundMusicSrc, timeline.chapters, timeline.durationInFrames])
+  }, [plan.musicEnabled, plan.backgroundMusicSrc, timeline.chapters, timeline.durationInFrames])
+  const musicBasis = Math.max(0, Math.min(2, (plan.musicVolume ?? 50) / 50))
 
   return (
     <AbsoluteFill style={{ background: DUEL_BG }}>
@@ -189,7 +190,7 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
                 sprechen: speechIntervals,
                 von: m.von,
                 bis: m.bis,
-                basis: 1,
+                basis: musicBasis,
                 unterStimme: LONG_MUSIK_UNTER_STIMME,
                 frei: LONG_MUSIK_FREI,
                 fadeFrames: 15,
@@ -199,15 +200,17 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         </Sequence>
       ))}
 
-      <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>
-        <DuelDisclaimerOutro
-          tickerA={plan.tickerA}
-          tickerB={plan.tickerB}
-          ownedA={plan.comparison.companyA.owned}
-          ownedB={plan.comparison.companyB.owned}
-          kanalName={plan.kanalName || 'DailyMoat'}
-        />
-      </Sequence>
+      {timeline.disclaimerOutro.durationInFrames > 0 && (
+        <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>
+          <DuelDisclaimerOutro
+            tickerA={plan.tickerA}
+            tickerB={plan.tickerB}
+            ownedA={plan.comparison.companyA.owned}
+            ownedB={plan.comparison.companyB.owned}
+            kanalName={plan.kanalName || 'DailyMoat'}
+          />
+        </Sequence>
+      )}
 
       <DuelTopStatusBar
         plan={plan}
@@ -216,14 +219,16 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         totalFrames={timeline.durationInFrames}
       />
 
-      <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
-        <SilentSubscribeBanner
-          durationInFrames={timeline.silentBanner.durationInFrames}
-          kanalName={plan.kanalName || 'DailyMoat'}
-          kanalLogoUrl={plan.kanalLogoUrl}
-          accentColor={DUEL_COLOR_A}
-        />
-      </Sequence>
+      {timeline.silentBanner.durationInFrames > 0 && (
+        <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
+          <SilentSubscribeBanner
+            durationInFrames={timeline.silentBanner.durationInFrames}
+            kanalName={plan.kanalName || 'DailyMoat'}
+            kanalLogoUrl={plan.kanalLogoUrl}
+            accentColor={DUEL_COLOR_A}
+          />
+        </Sequence>
+      )}
     </AbsoluteFill>
   )
 }

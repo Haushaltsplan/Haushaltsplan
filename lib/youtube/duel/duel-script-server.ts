@@ -432,9 +432,149 @@ function normalizeBeats(
   return out
 }
 
+export async function generiereDuelEinzelKapitel(opts: {
+  comparison: DuelComparisonData
+  chapterId: DuelKapitelId
+  openLoopQuestion?: string
+  customAngle?: string
+  previousChapterEnding?: string
+}): Promise<{ chapter: DuelChapterPlan; openLoopQuestion?: string }> {
+  const spec = DUEL_KAPITEL_SPECS.find((s) => s.id === opts.chapterId)
+  if (!spec) throw new Error(`Unbekanntes Duel-Kapitel: ${opts.chapterId}`)
+
+  const cmp = opts.comparison
+  let openLoop =
+    opts.openLoopQuestion?.trim() ||
+    `Which business actually converts its past dominance into higher 5-year forward returns from today's multiple?`
+
+  const built = buildDuelChapterPrompt(spec, cmp, openLoop)
+  const extraParts: string[] = []
+  if (opts.customAngle?.trim()) {
+    extraParts.push(`CUSTOM ANALYTICAL ANGLE REQUESTED BY CREATOR:\n${opts.customAngle.trim()}`)
+  }
+  if (opts.previousChapterEnding?.trim()) {
+    extraParts.push(
+      `PREVIOUS CHAPTER CLOSING LINE (pick up its contrast bridge smoothly without repeating numbers):\n"${opts.previousChapterEnding.trim()}"`,
+    )
+  }
+  const fullPrompt = extraParts.length ? `${built.prompt}\n\n${extraParts.join('\n\n')}` : built.prompt
+
+  const resp = await rufeGeminiJson<{
+    scriptText: string
+    openLoopQuestion?: string
+    faktIds?: string[]
+    beats?: DuelVisualBeat[]
+  }>({
+    system: DUEL_SYSTEM_PROMPT,
+    prompt: fullPrompt,
+    schema: built.schema,
+  })
+
+  if (spec.id === 'ch01_reality_check' && resp.openLoopQuestion?.trim()) {
+    openLoop = resp.openLoopQuestion.trim()
+  }
+
+  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
+    .replace(/\s+/g, ' ')
+    .trim()
+  const ttsText = formatiereDuelFuerElevenLabs(scriptText)
+  const beats = normalizeBeats(resp.beats ?? [], built.allowedVisuals, scriptText, spec.id)
+
+  const chapter: DuelChapterPlan = {
+    id: spec.id,
+    nummer: spec.nummer,
+    titel: spec.titel,
+    targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
+    wordCount: zaehleDuelWoerter(scriptText),
+    scriptText,
+    ttsText,
+    textHash: null,
+    audioPath: null,
+    durationMs: null,
+    wordTimings: [],
+    beats,
+    faktIds: [...new Set(resp.faktIds ?? [])],
+  }
+
+  const check = pruefeDuelKapitel(chapter, cmp.facts)
+  chapter.warnings = [...check.errors.map((e) => `[ERR] ${e}`), ...check.warnings]
+  return {
+    chapter,
+    openLoopQuestion: spec.id === 'ch01_reality_check' ? openLoop : undefined,
+  }
+}
+
+export async function schreibeDuelKapitelPerChatUm(opts: {
+  comparison: DuelComparisonData
+  chapter: DuelChapterPlan
+  instruction: string
+  openLoopQuestion?: string
+}): Promise<DuelChapterPlan> {
+  const spec = DUEL_KAPITEL_SPECS.find((s) => s.id === opts.chapter.id)
+  if (!spec) throw new Error(`Unbekanntes Duel-Kapitel: ${opts.chapter.id}`)
+
+  const cmp = opts.comparison
+  const openLoop =
+    opts.openLoopQuestion?.trim() ||
+    `Which business actually converts its past dominance into higher 5-year forward returns from today's multiple?`
+  const built = buildDuelChapterPrompt(spec, cmp, openLoop)
+
+  const chatPrompt = `${built.prompt}
+
+CURRENT CHAPTER SCRIPT TO REVISE:
+${opts.chapter.scriptText}
+
+CREATOR REVISION INSTRUCTION (may be in German or English — always output ENGLISH scriptText):
+${opts.instruction.trim()}
+
+Rewrite this single chapter cleanly to apply the creator's instruction while preserving strict fact grounding, the target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), and chronological VisualBeats matching your revised scriptText.`
+
+  const resp = await rufeGeminiJson<{
+    scriptText: string
+    faktIds?: string[]
+    beats?: DuelVisualBeat[]
+  }>({
+    system: DUEL_SYSTEM_PROMPT,
+    prompt: chatPrompt,
+    schema: {
+      type: 'object',
+      properties: {
+        scriptText: { type: 'string' },
+        faktIds: { type: 'array', items: { type: 'string' } },
+        beats: { type: 'array', items: BEAT_SCHEMA },
+      },
+      required: ['scriptText', 'faktIds', 'beats'],
+    },
+  })
+
+  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
+    .replace(/\s+/g, ' ')
+    .trim()
+  const ttsText = formatiereDuelFuerElevenLabs(scriptText)
+  const beats = normalizeBeats(resp.beats ?? [], built.allowedVisuals, scriptText, spec.id)
+
+  const revised: DuelChapterPlan = {
+    ...opts.chapter,
+    wordCount: zaehleDuelWoerter(scriptText),
+    scriptText,
+    ttsText,
+    textHash: null,
+    audioPath: null,
+    durationMs: null,
+    wordTimings: [],
+    beats,
+    faktIds: [...new Set(resp.faktIds ?? opts.chapter.faktIds)],
+  }
+
+  const check = pruefeDuelKapitel(revised, cmp.facts)
+  revised.warnings = [...check.errors.map((e) => `[ERR] ${e}`), ...check.warnings]
+  return revised
+}
+
 export async function generiereDuelVideoPlan(opts: {
   projectId: string
   comparison: DuelComparisonData
+  customAngle?: string
   kanalName?: string
   kanalLogoUrl?: string | null
   backgroundMusicSrc?: string | null
@@ -444,47 +584,17 @@ export async function generiereDuelVideoPlan(opts: {
   let openLoopQuestion = `Which business actually converts its past dominance into higher 5-year forward returns from today's multiple?`
 
   for (const spec of DUEL_KAPITEL_SPECS) {
-    const { prompt, schema, allowedVisuals } = buildDuelChapterPrompt(spec, cmp, openLoopQuestion)
-    const resp = await rufeGeminiJson<{
-      scriptText: string
-      openLoopQuestion?: string
-      faktIds?: string[]
-      beats?: DuelVisualBeat[]
-    }>({
-      system: DUEL_SYSTEM_PROMPT,
-      prompt,
-      schema,
+    const prevText = chapters[chapters.length - 1]?.scriptText
+    const prevEnding = prevText ? prevText.split(/(?<=[.!?])\s+/).slice(-1)[0] : undefined
+    const res = await generiereDuelEinzelKapitel({
+      comparison: cmp,
+      chapterId: spec.id,
+      openLoopQuestion,
+      customAngle: opts.customAngle,
+      previousChapterEnding: prevEnding,
     })
-
-    if (spec.id === 'ch01_reality_check' && resp.openLoopQuestion?.trim()) {
-      openLoopQuestion = resp.openLoopQuestion.trim()
-    }
-
-    const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
-      .replace(/\s+/g, ' ')
-      .trim()
-    const ttsText = formatiereDuelFuerElevenLabs(scriptText)
-    const beats = normalizeBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id)
-
-    const kapitel: DuelChapterPlan = {
-      id: spec.id,
-      nummer: spec.nummer,
-      titel: spec.titel,
-      targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
-      wordCount: zaehleDuelWoerter(scriptText),
-      scriptText,
-      ttsText,
-      textHash: null,
-      audioPath: null,
-      durationMs: null,
-      wordTimings: [],
-      beats,
-      faktIds: [...new Set(resp.faktIds ?? [])],
-    }
-
-    const check = pruefeDuelKapitel(kapitel, cmp.facts)
-    kapitel.warnings = [...check.errors.map((e) => `[ERR] ${e}`), ...check.warnings]
-    chapters.push(kapitel)
+    if (res.openLoopQuestion) openLoopQuestion = res.openLoopQuestion
+    chapters.push(res.chapter)
   }
 
   const now = new Date().toISOString()

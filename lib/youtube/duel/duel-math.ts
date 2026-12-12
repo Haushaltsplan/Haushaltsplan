@@ -8,7 +8,10 @@
 import { verifiziereSourceEvidence } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
   DUEL_CHAPTER_GAP_MS,
+  DUEL_COLOR_A,
+  DUEL_COLOR_B,
   DUEL_KAPITEL_IDS,
+  DUEL_KAPITEL_SPECS,
   type DuelBacktestPoint,
   type DuelChapterPlan,
   type DuelCompanyData,
@@ -805,6 +808,79 @@ export function aktualisiereDuelBeschreibung(plan: DuelVideoPlan): string {
     `Sources: SEC 10-K / 10-Q filings, Earnings Call transcripts, and historical market data.`,
     `Disclaimer: Independent research for educational purposes only — not financial advice.`,
   ].join('\n')
+}
+
+export function baueLeerenDuelPlan(opts: {
+  projectId: string
+  comparison: DuelComparisonData
+  customAngle?: string
+  openLoopQuestion?: string
+  kanalName?: string
+  kanalLogoUrl?: string | null
+  backgroundMusicSrc?: string | null
+}): DuelVideoPlan {
+  const cmp = opts.comparison
+  const now = new Date().toISOString()
+  const chapters: DuelChapterPlan[] = DUEL_KAPITEL_SPECS.map((spec) => ({
+    id: spec.id,
+    nummer: spec.nummer,
+    titel: spec.titel,
+    targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
+    wordCount: 0,
+    scriptText: '',
+    ttsText: '',
+    textHash: null,
+    audioPath: null,
+    durationMs: null,
+    wordTimings: [],
+    beats: [],
+    faktIds: [],
+  }))
+
+  const plan: DuelVideoPlan = {
+    schemaVersion: 1,
+    mode: 'stock_duel',
+    projectId: opts.projectId,
+    tickerA: cmp.companyA.ticker,
+    tickerB: cmp.companyB.ticker,
+    companyAName: cmp.companyA.companyName,
+    companyBName: cmp.companyB.companyName,
+    colorA: DUEL_COLOR_A,
+    colorB: DUEL_COLOR_B,
+    kanalName: opts.kanalName ?? 'DailyMoat',
+    kanalLogoUrl: opts.kanalLogoUrl ?? 'youtube-longform/dailymoat.jpg',
+    generatedAt: now,
+    updatedAt: now,
+    backgroundMusicSrc: opts.backgroundMusicSrc ?? 'youtube-music/brain-trust.mp3',
+    openLoopQuestion: opts.openLoopQuestion,
+    customAngle: opts.customAngle,
+    approvedChapters: [],
+    activeChapterId: 'ch01_reality_check',
+    musicEnabled: true,
+    musicVolume: 50,
+    comparison: cmp,
+    chapters,
+    youtubeChapters: berechneDuelYoutubeChapters(chapters),
+    youtubeMeta: {
+      title: `${cmp.companyA.companyName} (${cmp.companyA.ticker}) vs ${cmp.companyB.companyName} (${cmp.companyB.ticker}): Which Stock Wins Today?`,
+      titleOptions: [
+        `${cmp.companyA.companyName} (${cmp.companyA.ticker}) vs ${cmp.companyB.companyName} (${cmp.companyB.ticker}): Which Stock Wins Today?`,
+        `${cmp.companyA.ticker} vs ${cmp.companyB.ticker}: 10-Year Returns, Moat & 5-Year Valuation`,
+        `${cmp.companyA.ticker} vs ${cmp.companyB.ticker}: 100-Point Scorecard Showdown`,
+      ],
+      description: '',
+      pinnedComment: `${cmp.companyA.ticker} vs. ${cmp.companyB.ticker} — which business fits your portfolio over the next 5 years?`,
+      tags: [
+        `${cmp.companyA.ticker} vs ${cmp.companyB.ticker}`,
+        `${cmp.companyA.companyName} vs ${cmp.companyB.companyName}`,
+        'stock duel',
+        'fundamental investing',
+      ],
+      privacy: 'private',
+    },
+  }
+  plan.youtubeMeta.description = aktualisiereDuelBeschreibung(plan)
+  return plan
 }
 
 export { DUEL_KAPITEL_IDS }

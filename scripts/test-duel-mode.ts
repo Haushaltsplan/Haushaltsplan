@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import {
   alignDualBacktestSeries,
+  baueLeerenDuelPlan,
   berechneDuelYoutubeChapters,
   computeDuel100Scorecard,
   computeDuelImplied5yCagr,
@@ -225,6 +226,30 @@ test('Timeline, YouTube-Timestamps, 3s-Disclaimer-Outro, Packaging & YPP Anti-Sc
 
   const ypp = pruefeYppAntiSchablonen(DEFAULT_DUEL_PLAN.chapters.map((c) => c.scriptText).join(' '))
   assert.equal(ypp.warnings.length, 0, JSON.stringify(ypp.warnings))
+})
+
+test('baueLeerenDuelPlan & singleChapterPreview-Timeline für den 5-Schritte-Workflow', () => {
+  const empty = baueLeerenDuelPlan({
+    projectId: 'step-by-step-test',
+    comparison: DEFAULT_DUEL_PLAN.comparison,
+    customAngle: 'Focus on AI CapEx',
+  })
+  assert.equal(empty.chapters.length, 7)
+  assert.equal(empty.activeChapterId, 'ch01_reality_check')
+  assert.deepEqual(empty.approvedChapters, [])
+  assert.equal(empty.chapters[0]!.scriptText, '')
+  assert.equal(empty.musicEnabled, true)
+
+  const singleTl = computeDuelTimeline({
+    ...empty,
+    singleChapterPreview: true,
+    chapters: [empty.chapters[0]!],
+  })
+  assert.equal(singleTl.chapters.length, 1)
+  assert.equal(singleTl.chapters[0]!.from, 0)
+  assert.equal(singleTl.chapters[0]!.durationInFrames, 300) // 10s Fallback für leeres Test-Kapitel
+  assert.equal(singleTl.silentBanner.durationInFrames, 0)
+  assert.equal(singleTl.disclaimerOutro.durationInFrames, 0)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

@@ -1,16 +1,21 @@
 /**
- * POST JSON { projectId?, comparison }
- * Re-berechnet alle abgeleiteten Werte deterministisch, generiert das 7-Kapitel-Duel-Skript
- * (1.950–2.150 Wörter) und validiert es.
+ * POST JSON:
+ *  - aktion = 'kapitel': generiert genau ein Duel-Kapitel (`chapterId`)
+ *  - aktion = 'chat':    schreibt genau ein Kapitel nach Anweisung (`chapter`, `instruction`) um
+ *  - aktion = 'alle' (Standard): generiert alle 7 Kapitel auf einmal
  */
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { recalculateAndGroundDuel } from '@/lib/youtube/duel/duel-math'
-import { generiereDuelVideoPlan } from '@/lib/youtube/duel/duel-script-server'
-import type { DuelComparisonData } from '@/lib/youtube/duel/duel-types'
-import { pruefeDuelVideoPlan } from '@/lib/youtube/duel/duel-validator'
+import {
+  generiereDuelEinzelKapitel,
+  generiereDuelVideoPlan,
+  schreibeDuelKapitelPerChatUm,
+} from '@/lib/youtube/duel/duel-script-server'
+import type { DuelChapterPlan, DuelComparisonData, DuelKapitelId } from '@/lib/youtube/duel/duel-types'
+import { pruefeDuelKapitel, pruefeDuelVideoPlan } from '@/lib/youtube/duel/duel-validator'
 import { safeDuelProjectDir } from '@/lib/youtube/duel/duel-voice-server'
 
 export const runtime = 'nodejs'
@@ -19,7 +24,17 @@ export const maxDuration = 240
 
 export async function POST(req: Request) {
   const out = await jsonMitOwner(req, async () => {
-    let body: { projectId?: string; comparison?: DuelComparisonData }
+    let body: {
+      aktion?: 'kapitel' | 'chat' | 'alle'
+      projectId?: string
+      comparison?: DuelComparisonData
+      chapterId?: DuelKapitelId
+      chapter?: DuelChapterPlan
+      instruction?: string
+      openLoopQuestion?: string
+      customAngle?: string
+      previousChapterEnding?: string
+    }
     try {
       body = (await req.json()) as typeof body
     } catch {
@@ -31,6 +46,37 @@ export async function POST(req: Request) {
 
     try {
       const cleanComparison = recalculateAndGroundDuel(body.comparison)
+      const aktion = body.aktion ?? 'alle'
+
+      if (aktion === 'kapitel') {
+        if (!body.chapterId) {
+          return { ok: false as const, fehler: 'chapterId fehlt.' }
+        }
+        const res = await generiereDuelEinzelKapitel({
+          comparison: cleanComparison,
+          chapterId: body.chapterId,
+          openLoopQuestion: body.openLoopQuestion,
+          customAngle: body.customAngle,
+          previousChapterEnding: body.previousChapterEnding,
+        })
+        const validation = pruefeDuelKapitel(res.chapter, cleanComparison.facts)
+        return { ok: true as const, chapter: res.chapter, openLoopQuestion: res.openLoopQuestion, validation }
+      }
+
+      if (aktion === 'chat') {
+        if (!body.chapter?.id || !body.instruction?.trim()) {
+          return { ok: false as const, fehler: 'chapter oder instruction fehlt.' }
+        }
+        const chapter = await schreibeDuelKapitelPerChatUm({
+          comparison: cleanComparison,
+          chapter: body.chapter,
+          instruction: body.instruction,
+          openLoopQuestion: body.openLoopQuestion,
+        })
+        const validation = pruefeDuelKapitel(chapter, cleanComparison.facts)
+        return { ok: true as const, chapter, validation }
+      }
+
       const projectId =
         body.projectId?.trim() ||
         `${cleanComparison.companyA.ticker}-VS-${cleanComparison.companyB.ticker}-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
@@ -38,6 +84,7 @@ export async function POST(req: Request) {
       const plan = await generiereDuelVideoPlan({
         projectId,
         comparison: cleanComparison,
+        customAngle: body.customAngle,
       })
       const validation = pruefeDuelVideoPlan(plan)
 
