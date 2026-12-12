@@ -15,6 +15,23 @@ export function originaleLogoQuelle(url: string): string {
   return cur
 }
 
+export function istBrowserAudioUrl(src: string | null | undefined): boolean {
+  if (!src) return false
+  return /^(https?:|blob:|data:|\/)/i.test(src.trim())
+}
+
+export function absolutWebMediaUrl(src: string | null | undefined, originOverride?: string): string | null {
+  if (!src) return null
+  if (/^(https?:|blob:|data:)/i.test(src)) return src
+  const origin = originOverride ?? (typeof window !== 'undefined' ? window.location.origin : '')
+  if (src.startsWith('/')) return origin ? `${origin}${src}` : src
+  const clean = src.replace(/^\/+/, '')
+  if (clean.startsWith('youtube-music/')) {
+    return musikPlaySrc(clean) ?? (origin ? `${origin}/${clean}` : `/${clean}`)
+  }
+  return origin ? `${origin}/${clean}` : `/${clean}`
+}
+
 export function musikPlaySrc(rel: string | null): string | null {
   if (!rel) return null
   if (/^(https?:|blob:|data:)/i.test(rel) || rel.startsWith('/youtube-music/') || rel.startsWith('/api/')) return rel

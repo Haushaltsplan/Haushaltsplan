@@ -259,6 +259,10 @@ export function DuelStudio() {
   const [musikFehler, setMusikFehler] = useState<string | null>(null)
   const autoMusicLoadedRef = useRef<string | null>(null)
 
+  // Cloud-Stimmen-Wiederherstellung nach Reload / Redeploy
+  const [voiceRestoreRunning, setVoiceRestoreRunning] = useState(false)
+  const autoVoiceRestoredRef = useRef<string | null>(null)
+
   // Vorschau & Render States
   const [previewMode, setPreviewMode] = useState<'chapter' | 'full'>('chapter')
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
@@ -297,7 +301,9 @@ export function DuelStudio() {
       .catch(() => setYtConnected(false))
 
     return () => {
-      for (const u of Object.values(blobUrlsRef.current)) URL.revokeObjectURL(u)
+      for (const u of Object.values(blobUrlsRef.current)) {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u)
+      }
     }
   }, [])
 
@@ -338,7 +344,7 @@ export function DuelStudio() {
   )
 
   const allVoicesPresent = useMemo(
-    () => Boolean(plan && plan.chapters.every((c) => Boolean(chapterBlobUrls[c.id] || (c.audioPath && !c.audioPath.startsWith('blob:'))))),
+    () => Boolean(plan && plan.chapters.every((c) => Boolean(chapterBlobUrls[c.id]))),
     [plan, chapterBlobUrls],
   )
 
@@ -436,6 +442,77 @@ export function DuelStudio() {
     void sichereDuelMusik(plan, false).catch(() => undefined)
   }, [plan, sichereDuelMusik])
 
+  const stelleGecachteStimmenWiederHer = useCallback(
+    async (targetPlan: DuelVideoPlan): Promise<Record<string, string>> => {
+      const brauchtCheck = targetPlan.chapters.some(
+        (c) => Boolean(c.audioStoragePath || c.audioPath || c.textHash),
+      )
+      if (!brauchtCheck) return {}
+      setVoiceRestoreRunning(true)
+      try {
+        const res = await fetch('/api/youtube/duel/voice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            aktion: 'restore',
+            projectId: targetPlan.projectId,
+            chapters: targetPlan.chapters,
+          }),
+        })
+        const j = (await res.json()) as {
+          ok?: boolean
+          restored?: Record<
+            string,
+            { available: boolean; url?: string; audioBase64?: string; audioStoragePath?: string }
+          >
+        }
+        if (!res.ok || !j.ok || !j.restored) return {}
+
+        const newUrls: Record<string, string> = {}
+        const updatedPaths: Partial<Record<DuelKapitelId, string>> = {}
+        for (const ch of targetPlan.chapters) {
+          const hit = j.restored[ch.id]
+          if (!hit?.available) continue
+          if (hit.url) {
+            newUrls[ch.id] = hit.url
+          } else if (hit.audioBase64) {
+            newUrls[ch.id] = base64ZuMp3Url(hit.audioBase64)
+          }
+          if (hit.audioStoragePath && hit.audioStoragePath !== ch.audioStoragePath) {
+            updatedPaths[ch.id] = hit.audioStoragePath
+          }
+        }
+
+        if (Object.keys(newUrls).length > 0) {
+          setChapterBlobUrls((prev) => ({ ...prev, ...newUrls }))
+        }
+        if (Object.keys(updatedPaths).length > 0) {
+          const synced: DuelVideoPlan = {
+            ...targetPlan,
+            chapters: targetPlan.chapters.map((ch) =>
+              updatedPaths[ch.id] ? { ...ch, audioStoragePath: updatedPaths[ch.id] } : ch,
+            ),
+          }
+          setPlan((prev) => (prev && prev.projectId === synced.projectId ? synced : prev))
+          persistPlan(synced)
+        }
+        return newUrls
+      } catch {
+        return {}
+      } finally {
+        setVoiceRestoreRunning(false)
+      }
+    },
+    [persistPlan],
+  )
+
+  useEffect(() => {
+    if (!plan) return
+    if (autoVoiceRestoredRef.current === plan.projectId) return
+    autoVoiceRestoredRef.current = plan.projectId
+    void stelleGecachteStimmenWiederHer(plan)
+  }, [plan, stelleGecachteStimmenWiederHer])
+
   function updatePlanState(updater: (prev: DuelVideoPlan) => DuelVideoPlan, markDirty = true) {
     setPlan((prev) => {
       if (!prev) return prev
@@ -528,6 +605,7 @@ export function DuelStudio() {
         customAngle: directives.userNotes,
       })
       autoMusicLoadedRef.current = null
+      autoVoiceRestoredRef.current = null
       setPlan(emptyPlan)
       setChapterBlobUrls({})
       setUploadTitle(emptyPlan.youtubeMeta.title)
@@ -553,6 +631,7 @@ export function DuelStudio() {
     setTickerA(demo.tickerA)
     setTickerB(demo.tickerB)
     autoMusicLoadedRef.current = null
+    autoVoiceRestoredRef.current = null
     setPlan(demo)
     setChapterBlobUrls({})
     setUploadTitle(demo.youtubeMeta.title)
@@ -585,6 +664,7 @@ export function DuelStudio() {
     setUserNotes(loaded.comparison.directives?.userNotes ?? loaded.customAngle ?? '')
     setExcludeGrossMarginOverride(loaded.comparison.directives?.excludeGrossMargin ?? null)
     autoMusicLoadedRef.current = null
+    autoVoiceRestoredRef.current = null
     setPlan(loaded)
     setChapterBlobUrls({})
     setUploadTitle(loaded.youtubeMeta.title)
@@ -868,14 +948,15 @@ export function DuelStudio() {
         fehler?: string
         chapter?: DuelChapterPlan
         audioBase64?: string
+        audioUrl?: string | null
         cacheHit?: boolean
       }
-      if (!res.ok || !j.ok || !j.chapter || !j.audioBase64) {
+      if (!res.ok || !j.ok || !j.chapter || (!j.audioBase64 && !j.audioUrl)) {
         throw new Error(j.fehler || `Stimme für Kapitel ${ch.nummer} fehlgeschlagen.`)
       }
       nextPlan.chapters[i] = j.chapter
-      if (nextUrls[id]) URL.revokeObjectURL(nextUrls[id]!)
-      nextUrls[id] = base64ZuMp3Url(j.audioBase64)
+      if (nextUrls[id]?.startsWith('blob:')) URL.revokeObjectURL(nextUrls[id]!)
+      nextUrls[id] = j.audioBase64 ? base64ZuMp3Url(j.audioBase64) : j.audioUrl!
       nextFlags[id] = Boolean(j.cacheHit)
     }
 
@@ -904,6 +985,11 @@ export function DuelStudio() {
     setRenderStatus({ running: true, prozent: 2, phase: `Rendere Kapitel ${ch.nummer} (${ch.titel})…` })
     try {
       let renderPlan = plan
+      let activeUrls = chapterBlobUrls
+      if (!activeUrls[chapterId]) {
+        const restored = await stelleGecachteStimmenWiederHer(renderPlan)
+        if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
+      }
       if (renderPlan.musicEnabled !== false && !renderPlan.musicTracks?.[chapterId]?.url) {
         const refreshed = await sichereDuelMusik(renderPlan, false).catch(() => null)
         if (refreshed) renderPlan = refreshed
@@ -911,7 +997,7 @@ export function DuelStudio() {
       const blob = await rendereDuelEinzelKapitelImBrowser(
         renderPlan,
         chapterId,
-        chapterBlobUrls[chapterId] ?? null,
+        activeUrls[chapterId] ?? null,
         (p) => {
           setRenderStatus({
             running: true,
@@ -940,6 +1026,11 @@ export function DuelStudio() {
     setRenderStatus({ running: true, prozent: 2, phase: 'Starte Gesamt-Render…' })
     try {
       let renderPlan = plan
+      let activeUrls = chapterBlobUrls
+      if (renderPlan.chapters.some((c) => !activeUrls[c.id])) {
+        const restored = await stelleGecachteStimmenWiederHer(renderPlan)
+        if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
+      }
       const hatAlleUrls =
         renderPlan.musicEnabled === false ||
         DUEL_KAPITEL_IDS.every((id) => Boolean(renderPlan.musicTracks?.[id]?.url))
@@ -956,7 +1047,7 @@ export function DuelStudio() {
 
       if (res.status === 501) {
         toast('Kein lokaler CLI-Server — rendere Gesamt-MP4 im Browser…')
-        const blob = await rendereStockDuelImBrowser(renderPlan, chapterBlobUrls, (p) => {
+        const blob = await rendereStockDuelImBrowser(renderPlan, activeUrls, (p) => {
           setRenderStatus({
             running: true,
             prozent: Math.round(p * 100),
@@ -2120,7 +2211,8 @@ export function DuelStudio() {
             {/* Übersicht aller 7 Kapitel-Stimmen */}
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {plan.chapters.map((ch) => {
-                const voiced = Boolean(chapterBlobUrls[ch.id] || (ch.audioPath && !ch.audioPath.startsWith('blob:')))
+                const voiced = Boolean(chapterBlobUrls[ch.id])
+                const needsRevoice = !voiced && Boolean(ch.audioPath)
                 return (
                   <button
                     key={ch.id}
@@ -2131,8 +2223,16 @@ export function DuelStudio() {
                     }`}
                   >
                     <div className="font-semibold text-[var(--app-text)]">{ch.nummer}. {ch.titel}</div>
-                    <div className={voiced ? 'text-emerald-400' : 'text-[var(--app-text-muted)]'}>
-                      {voiced ? `✓ Vertont (${formatDauerMs(ch.durationMs)})` : ch.scriptText ? 'Offen (Skript bereit)' : 'Kein Skript'}
+                    <div className={voiced ? 'text-emerald-400' : needsRevoice ? 'text-amber-300' : 'text-[var(--app-text-muted)]'}>
+                      {voiced
+                        ? `✓ Vertont (${formatDauerMs(ch.durationMs)})`
+                        : voiceRestoreRunning && ch.audioPath
+                          ? 'Lade Stimme aus Cloud…'
+                          : needsRevoice
+                            ? 'Stimme fehlt (neu sprechen nötig)'
+                            : ch.scriptText
+                              ? 'Offen (Skript bereit)'
+                              : 'Kein Skript'}
                     </div>
                   </button>
                 )
@@ -2345,7 +2445,8 @@ export function DuelStudio() {
                   Einzelne Kapitel prüfen &amp; Test-MP4 laden
                 </div>
                 {plan.chapters.map((ch) => {
-                  const stimmeDa = Boolean(chapterBlobUrls[ch.id] || (ch.audioPath && !ch.audioPath.startsWith('blob:')))
+                  const stimmeDa = Boolean(chapterBlobUrls[ch.id])
+                  const stimmeFehltNachReload = !stimmeDa && Boolean(ch.audioPath)
                   const dran = ch.id === activeChapterId
                   return (
                     <div
@@ -2365,8 +2466,16 @@ export function DuelStudio() {
                         {ch.nummer}. {ch.titel}
                         {dran && <span className="ml-2 text-xs text-red-400">dran</span>}
                       </button>
-                      <span className="text-[var(--app-text-muted)]">
-                        {stimmeDa ? `✓ Vertont (${formatDauerMs(ch.durationMs)})` : ch.scriptText ? 'Skript da · noch keine Stimme' : 'Kein Skript'}
+                      <span className={stimmeFehltNachReload && !voiceRestoreRunning ? 'text-amber-300' : 'text-[var(--app-text-muted)]'}>
+                        {stimmeDa
+                          ? `✓ Vertont (${formatDauerMs(ch.durationMs)})`
+                          : voiceRestoreRunning && ch.audioPath
+                            ? 'Lade Stimme aus Cloud…'
+                            : stimmeFehltNachReload
+                              ? 'Stimme fehlt nach Redeploy · in Schritt 4 sprechen'
+                              : ch.scriptText
+                                ? 'Skript da · noch keine Stimme'
+                                : 'Kein Skript'}
                       </span>
                       <button
                         type="button"

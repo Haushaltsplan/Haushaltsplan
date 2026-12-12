@@ -36,6 +36,7 @@ import {
 } from '@/lib/youtube/duel/duel-math'
 import { computeDuelRemotionYoutubeChapters, formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
 import { formatiereDuelFuerElevenLabs, pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
+import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
 import {
   DUEL_KAPITEL_STIMMUNG,
   duelMusicSeed,
@@ -625,6 +626,23 @@ test('Kapitel 2: Q1/2026 TTS-Fix, Wortwiederholung, 4-Phasen-Sync, Trade-Off & S
   assert.equal(phasePlan.segTimelineB.length, 3)
   assert.ok(phasePlan.segTimelineB[0]!.startFrame < phasePlan.segTimelineB[1]!.startFrame)
   assert.ok(phasePlan.segTimelineB[1]!.startFrame < phasePlan.segTimelineB[2]!.startFrame)
+})
+
+test('Audio URL Guard verhindert 404 auf /youtube-music/ch0X-*.mp3 & erlaubt Cloud/Blob-Audio', () => {
+  // Relativer lokaler Cache-Pfad darf NIEMALS über /youtube-music/ umgebogen werden und wird als nicht direkt abrufbar erkannt
+  assert.equal(istBrowserAudioUrl('audio/ch02-abc123.mp3'), false)
+  assert.equal(absolutWebMediaUrl('audio/ch02-abc123.mp3', 'https://app.example'), 'https://app.example/audio/ch02-abc123.mp3')
+
+  // Echte Musik-Assets werden weiterhin nach /youtube-music/ aufgelöst
+  assert.equal(absolutWebMediaUrl('youtube-music/brain-trust.mp3', 'https://app.example'), '/youtube-music/brain-trust.mp3')
+
+  // Signierte Supabase-URLs und Blob-URLs sind gültige Browser-Audio-Quellen
+  assert.equal(istBrowserAudioUrl('https://xyz.supabase.co/storage/v1/object/sign/ch01.mp3'), true)
+  assert.equal(istBrowserAudioUrl('blob:https://app.example/1234-5678'), true)
+  assert.equal(
+    absolutWebMediaUrl('https://xyz.supabase.co/storage/v1/object/sign/ch01.mp3', 'https://app.example'),
+    'https://xyz.supabase.co/storage/v1/object/sign/ch01.mp3',
+  )
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

@@ -9,7 +9,7 @@ import { jsonMitOwner } from '@/lib/request-owner'
 import { ladeOderErzeugeDuelMusik } from '@/lib/youtube/duel/duel-music-server'
 import { formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
 import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
-import { safeDuelProjectDir } from '@/lib/youtube/duel/duel-voice-server'
+import { ladeGecachteDuelStimmen, safeDuelProjectDir } from '@/lib/youtube/duel/duel-voice-server'
 import { MOAT_SHORT_OUT_ORDNER, starteStockDuelRender } from '@/lib/youtube/moat-short-render-server'
 
 export const runtime = 'nodejs'
@@ -35,13 +35,32 @@ export async function POST(req: Request) {
     if (!body.plan?.tickerA || !body.plan?.tickerB || !Array.isArray(body.plan.chapters) || body.plan.chapters.length !== 7) {
       return { ok: false as const, fehler: 'Ungültiger DuelVideoPlan (erwartet 7 Kapitel).' }
     }
-    const ohneAudio = body.plan.chapters.filter((ch) => !ch.audioPath || ch.audioPath.startsWith('blob:')).length
+    let renderPlan = body.plan
+    try {
+      const restored = await ladeGecachteDuelStimmen({
+        projectId: body.projectId || renderPlan.projectId,
+        chapters: renderPlan.chapters,
+      })
+      renderPlan = {
+        ...renderPlan,
+        chapters: renderPlan.chapters.map((ch) => {
+          const hit = restored[ch.id]
+          if (hit?.available && hit.url) {
+            return { ...ch, audioPath: hit.url, audioStoragePath: hit.audioStoragePath ?? ch.audioStoragePath }
+          }
+          return ch
+        }),
+      }
+    } catch {
+      /* Lokaler Fallback */
+    }
+
+    const ohneAudio = renderPlan.chapters.filter((ch) => !ch.audioPath || ch.audioPath.startsWith('blob:')).length
     if (ohneAudio > 0) {
       return { ok: false as const, fehler: `${ohneAudio} Kapitel haben noch keine gecachte Server-MP3. Bitte zuerst Stimme erzeugen.` }
     }
 
     try {
-      let renderPlan = body.plan
       if (renderPlan.musicEnabled !== false) {
         try {
           const musikRes = await ladeOderErzeugeDuelMusik({

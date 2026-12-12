@@ -322,6 +322,8 @@ export type DuelChapterPlan = {
   textHash: string | null
   /** Relativer Pfad zur gecachten MP3 (z. B. audio/ch01-<hash>.mp3) oder blob:-URL im Browser. */
   audioPath: string | null
+  /** Dauerhafter Supabase-Storage-Pfad (damit Stimmen nach Reload/Redeploy erhalten bleiben). */
+  audioStoragePath?: string | null
   durationMs: number | null
   wordTimings: DuelWordTiming[]
   beats: DuelVisualBeat[]

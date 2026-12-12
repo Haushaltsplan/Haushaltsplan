@@ -4,17 +4,13 @@
  */
 import { resolveDuelChapterMusicSrc } from '@/lib/youtube/duel/duel-music'
 import { DUEL_FPS, DUEL_HEIGHT, DUEL_WIDTH, type DuelKapitelId, type DuelMusicTrackEntry, type DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
-import { musikPlaySrc } from '@/lib/youtube/moat-short-media-src'
+import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
 import { StockDuel } from '@/remotion/duel/StockDuel'
 import { DEFAULT_DUEL_PLAN } from '@/remotion/duel/demo-duel-plan'
 import { computeDuelTimeline } from '@/remotion/duel/duel-timeline'
 
 function absolut(src: string | null | undefined): string | null {
-  if (!src) return null
-  if (/^(https?:|blob:|data:)/i.test(src)) return src
-  const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  if (src.startsWith('/')) return origin ? `${origin}${src}` : src
-  return musikPlaySrc(src) ?? (origin ? `${origin}/${src.replace(/^\/+/, '')}` : src)
+  return absolutWebMediaUrl(src)
 }
 
 function pcmWav(audio: AudioBuffer): ArrayBuffer {
@@ -53,11 +49,11 @@ function pcmWav(audio: AudioBuffer): ArrayBuffer {
   return buffer
 }
 
-async function alsWavUrl(src: string | null, ctx: AudioContext): Promise<string | null> {
+async function alsWavUrl(src: string | null, ctx: AudioContext, label?: string): Promise<string | null> {
   const url = absolut(src)
   if (!url) return null
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
-  if (!res.ok) throw new Error(`Audio HTTP ${res.status}`)
+  if (!res.ok) throw new Error(`${label ? `${label}: ` : ''}Audio HTTP ${res.status}`)
   const buf = await res.arrayBuffer()
   const audio = await ctx.decodeAudioData(buf.slice(0))
   return URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
@@ -120,7 +116,12 @@ export async function rendereStockDuelImBrowser(
       plan.chapters.map(async (ch) => {
         const src = chapterBlobUrls[ch.id] ?? ch.audioPath
         if (!src) throw new Error(`Kapitel ${ch.nummer} hat noch keine Stimme.`)
-        const wav = await alsWavUrl(src, ctx)
+        if (!istBrowserAudioUrl(src)) {
+          throw new Error(
+            `Kapitel ${ch.nummer} (${ch.titel}): Audiodatei nach dem Neuladen nicht im Cloud-Speicher gefunden. Bitte Kapitel ${ch.nummer} einmal in Schritt 4 (Stimme) sprechen — ab sofort bleibt die Stimme dauerhaft in der Cloud gespeichert.`,
+          )
+        }
+        const wav = await alsWavUrl(src, ctx, `Kapitel ${ch.nummer}`)
         if (!wav) throw new Error(`Audio für Kapitel ${ch.nummer} konnte nicht dekodiert werden.`)
         createdUrls.push(wav)
         return { ...ch, audioPath: wav }

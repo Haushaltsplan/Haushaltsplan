@@ -1,17 +1,26 @@
 /**
  * Kapitelweise ElevenLabs-Vertonung mit SHA-256 Hash-Caching (`server-only`) für Head-to-Head Stock Duels.
- * Speichert MP3 + Word-Timing-Metadaten lokal unter `out/duel/<projectId>/audio/`.
+ * Speichert MP3 + Word-Timing-Metadaten dauerhaft in Supabase Storage (`<owner>/duel/<projectId>/audio/`)
+ * sowie als lokalen Cache unter `out/duel/<projectId>/audio/`, damit Stimmen nach Reload & Redeploy erhalten bleiben.
  */
 import 'server-only'
 
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { requireOwnerUserId } from '@/lib/request-owner'
+import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { formatiereDuelFuerElevenLabs } from '@/lib/youtube/duel/duel-tts'
 import type { DuelChapterPlan, DuelWordTiming } from '@/lib/youtube/duel/duel-types'
 import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
 import { teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { berechneKapitelHash } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import {
+  ladeHerunter,
+  ladeHoch,
+  LONGFORM_BUCKET,
+  signiereUrls,
+} from '@/lib/youtube/longform/longform-db-server'
 import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
@@ -53,9 +62,32 @@ function ohneId3Header(buf: Buffer): Buffer {
   return buf
 }
 
+export function safeDuelProjectSlug(projectId: string): string {
+  return projectId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'duel-default'
+}
+
 export function safeDuelProjectDir(projectId: string): string {
-  const safe = projectId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'duel-default'
-  return path.join(process.cwd(), 'out', 'duel', safe)
+  return path.join(process.cwd(), 'out', 'duel', safeDuelProjectSlug(projectId))
+}
+
+function safeOwnerId(): string | null {
+  try {
+    return requireOwnerUserId()
+  } catch {
+    return null
+  }
+}
+
+function duelCloudFolder(owner: string, projectId: string): string {
+  return `${owner}/duel/${safeDuelProjectSlug(projectId)}/audio`
+}
+
+function duelCloudPaths(owner: string, projectId: string, nummer: number, hash: string) {
+  const dir = duelCloudFolder(owner, projectId)
+  return {
+    audioPath: `${dir}/ch0${nummer}-${hash}.mp3`,
+    metaPath: `${dir}/ch0${nummer}-${hash}.meta.json`,
+  }
 }
 
 async function rufeElevenLabsChunk(opts: {
@@ -112,6 +144,16 @@ async function rufeElevenLabsChunk(opts: {
   return { mp3, durationMs: Math.max(alignMs, fileMs ?? 0), wordTimings }
 }
 
+async function signiereSingleAudio(pfad: string | null): Promise<string | null> {
+  if (!pfad) return null
+  try {
+    const urls = await signiereUrls([pfad])
+    return urls[pfad] ?? null
+  } catch {
+    return null
+  }
+}
+
 export async function vertoneDuelKapitelMitCache(opts: {
   projectId: string
   chapter: DuelChapterPlan
@@ -123,6 +165,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
 }): Promise<{
   chapter: DuelChapterPlan
   audioBase64: string
+  audioUrl?: string | null
   cacheHit: boolean
 }> {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim()
@@ -142,26 +185,82 @@ export async function vertoneDuelKapitelMitCache(opts: {
   const absAudio = path.join(projectDir, relAudio)
   const absMeta = path.join(projectDir, `audio/ch0${opts.chapter.nummer}-${hash}.meta.json`)
 
+  const owner = safeOwnerId()
+  const cloud = owner ? duelCloudPaths(owner, opts.projectId, opts.chapter.nummer, hash) : null
+
   if (!opts.force && existsSync(absAudio) && existsSync(absMeta)) {
     try {
       const [mp3Buf, metaRaw] = await Promise.all([fs.readFile(absAudio), fs.readFile(absMeta, 'utf8')])
       const meta = JSON.parse(metaRaw) as { durationMs: number; wordTimings: DuelWordTiming[] }
       if (mp3Buf.length > 500 && meta.durationMs > 500) {
+        let storagePath: string | null = opts.chapter.audioStoragePath ?? null
+        if (cloud) {
+          try {
+            const existingCloud = await ladeHerunter(cloud.audioPath)
+            if (!existingCloud || existingCloud.length < 500) {
+              await Promise.all([
+                ladeHoch(cloud.audioPath, mp3Buf, 'audio/mpeg'),
+                ladeHoch(cloud.metaPath, metaRaw, 'application/json'),
+              ])
+            }
+            storagePath = cloud.audioPath
+          } catch {
+            /* Offline-Fallback */
+          }
+        }
+        const audioUrl = await signiereSingleAudio(storagePath)
         return {
           chapter: {
             ...opts.chapter,
             ttsText,
             textHash: hash,
             audioPath: relAudio,
+            audioStoragePath: storagePath,
             durationMs: meta.durationMs,
             wordTimings: meta.wordTimings ?? [],
           },
           audioBase64: mp3Buf.toString('base64'),
+          audioUrl,
           cacheHit: true,
         }
       }
     } catch {
-      /* Cache defekt -> neu generieren */
+      /* Cache defekt -> Cloud oder ElevenLabs nutzen */
+    }
+  }
+
+  // Supabase-Cloud-Cache ($0, überlebt Reload & Vercel-Redeploy)
+  if (!opts.force && cloud) {
+    try {
+      const [mp3Buf, metaBuf] = await Promise.all([ladeHerunter(cloud.audioPath), ladeHerunter(cloud.metaPath)])
+      if (mp3Buf && mp3Buf.length > 500 && metaBuf && metaBuf.length > 2) {
+        const meta = JSON.parse(metaBuf.toString('utf8')) as { durationMs: number; wordTimings: DuelWordTiming[] }
+        if (meta.durationMs > 500) {
+          await fs
+            .mkdir(path.dirname(absAudio), { recursive: true })
+            .then(() =>
+              Promise.all([fs.writeFile(absAudio, mp3Buf), fs.writeFile(absMeta, metaBuf)]),
+            )
+            .catch(() => undefined)
+          const audioUrl = await signiereSingleAudio(cloud.audioPath)
+          return {
+            chapter: {
+              ...opts.chapter,
+              ttsText,
+              textHash: hash,
+              audioPath: relAudio,
+              audioStoragePath: cloud.audioPath,
+              durationMs: meta.durationMs,
+              wordTimings: meta.wordTimings ?? [],
+            },
+            audioBase64: mp3Buf.toString('base64'),
+            audioUrl,
+            cacheHit: true,
+          }
+        }
+      }
+    } catch {
+      /* Cloud-Cache nicht gefunden -> neu vertonen */
     }
   }
 
@@ -196,14 +295,29 @@ export async function vertoneDuelKapitelMitCache(opts: {
   }
 
   const combined = Buffer.concat(buffers)
+  const metaJson = JSON.stringify({ durationMs: offsetMs, wordTimings: allWords })
 
   try {
     await fs.mkdir(path.dirname(absAudio), { recursive: true })
     await fs.writeFile(absAudio, combined)
-    await fs.writeFile(absMeta, JSON.stringify({ durationMs: offsetMs, wordTimings: allWords }), 'utf8')
+    await fs.writeFile(absMeta, metaJson, 'utf8')
   } catch (e) {
     console.warn('[duel-voice] Lokaler Audio-Cache nicht beschreibbar:', e)
   }
+
+  let storedCloudPath: string | null = null
+  if (cloud) {
+    try {
+      await Promise.all([
+        ladeHoch(cloud.audioPath, combined, 'audio/mpeg'),
+        ladeHoch(cloud.metaPath, metaJson, 'application/json'),
+      ])
+      storedCloudPath = cloud.audioPath
+    } catch (e) {
+      console.warn('[duel-voice] Supabase Cloud-Upload fehlgeschlagen:', e)
+    }
+  }
+  const audioUrl = await signiereSingleAudio(storedCloudPath)
 
   return {
     chapter: {
@@ -211,10 +325,109 @@ export async function vertoneDuelKapitelMitCache(opts: {
       ttsText,
       textHash: hash,
       audioPath: relAudio,
+      audioStoragePath: storedCloudPath,
       durationMs: offsetMs,
       wordTimings: allWords,
     },
     audioBase64: combined.toString('base64'),
+    audioUrl,
     cacheHit: false,
   }
+}
+
+export type RestoredDuelVoice = {
+  available: boolean
+  url?: string
+  audioBase64?: string
+  audioStoragePath?: string
+}
+
+/**
+ * Stellt vorhandene Kapitel-Stimmen nach Page-Reload oder Vercel-Redeploy aus Supabase Storage
+ * (oder lokalem Disk-Cache) ohne ElevenLabs-Kosten wieder her.
+ */
+export async function ladeGecachteDuelStimmen(opts: {
+  projectId: string
+  chapters: DuelChapterPlan[]
+}): Promise<Record<string, RestoredDuelVoice>> {
+  const out: Record<string, RestoredDuelVoice> = {}
+  const owner = safeOwnerId()
+  const cloudFolder = owner ? duelCloudFolder(owner, opts.projectId) : null
+
+  const availableCloudFiles = new Set<string>()
+  if (cloudFolder) {
+    try {
+      const { data } = await createSupabaseAdmin()
+        .storage.from(LONGFORM_BUCKET)
+        .list(cloudFolder, { limit: 200 })
+      for (const item of (data ?? []) as { name: string; metadata?: { size?: number } | null }[]) {
+        if (!item.name.endsWith('.mp3')) continue
+        if (item.metadata?.size != null && item.metadata.size < 500) continue
+        availableCloudFiles.add(`${cloudFolder}/${item.name}`)
+      }
+    } catch {
+      /* Cloud-Liste nicht verfügbar */
+    }
+  }
+
+  const matchedCloudPaths: Record<string, string> = {}
+  for (const ch of opts.chapters) {
+    const candidates: string[] = []
+    if (owner && ch.audioStoragePath && ch.audioStoragePath.startsWith(`${owner}/`)) {
+      candidates.push(ch.audioStoragePath)
+    }
+    if (owner && ch.textHash) {
+      candidates.push(duelCloudPaths(owner, opts.projectId, ch.nummer, ch.textHash).audioPath)
+    }
+    if (cloudFolder && ch.audioPath && /^audio\/[A-Za-z0-9._-]+\.mp3$/i.test(ch.audioPath)) {
+      const file = ch.audioPath.replace(/^audio\//i, '')
+      candidates.push(`${cloudFolder}/${file}`)
+    }
+
+    const hit = candidates.find((c) => availableCloudFiles.has(c))
+    if (hit) {
+      matchedCloudPaths[ch.id] = hit
+    }
+  }
+
+  const pathsToSign = [...new Set(Object.values(matchedCloudPaths))]
+  let signed: Record<string, string> = {}
+  if (pathsToSign.length) {
+    try {
+      signed = await signiereUrls(pathsToSign)
+    } catch {
+      signed = {}
+    }
+  }
+
+  const projectDir = safeDuelProjectDir(opts.projectId)
+  for (const ch of opts.chapters) {
+    const cloudPath = matchedCloudPaths[ch.id]
+    const url = cloudPath ? signed[cloudPath] : undefined
+    if (cloudPath && url) {
+      out[ch.id] = { available: true, url, audioStoragePath: cloudPath }
+      continue
+    }
+
+    // Lokaler Fallback (nur falls im Dev-Server lokal gecached)
+    const rel = ch.audioPath
+    if (rel && !/^(https?:|blob:|data:)/i.test(rel) && !rel.includes('..')) {
+      const abs = path.join(projectDir, rel.replace(/^\/+/, ''))
+      if (existsSync(abs)) {
+        try {
+          const buf = await fs.readFile(abs)
+          if (buf.length > 500) {
+            out[ch.id] = { available: true, audioBase64: buf.toString('base64') }
+            continue
+          }
+        } catch {
+          /* ignorieren */
+        }
+      }
+    }
+
+    out[ch.id] = { available: false }
+  }
+
+  return out
 }
