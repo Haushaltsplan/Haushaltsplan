@@ -35,6 +35,7 @@
     "db:youtube-longform": "node scripts/apply-youtube-longform.cjs",
     "db:youtube-kommentare": "node scripts/apply-youtube-kommentare.cjs",
     "db:youtube-agent": "node scripts/apply-youtube-agent.cjs",
+    "db:shop-ueberwachung": "node scripts/apply-shop-ueberwachung.cjs",
     "youtube:agent": "node scripts/run-with-server-only-stub.cjs scripts/youtube-agent-worker.ts",
     "youtube:agent:watch": "node scripts/run-with-server-only-stub.cjs scripts/youtube-agent-worker.ts --watch",
     "youtube:musik": "tsx scripts/youtube-musik-bibliothek.ts",

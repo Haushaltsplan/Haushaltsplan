@@ -23,6 +23,14 @@ export const NAV_LINK_DEFS = [
     ring: 'focus-visible:ring-indigo-500/50',
   },
   { href: '/investments', label: 'Markt & Prompts', shortLabel: 'Markt', emoji: '📈', color: 'text-violet-400', ring: 'focus-visible:ring-violet-500/50' },
+  {
+    href: '/shop-ueberwachung',
+    label: 'Shopüberwachung',
+    shortLabel: 'Shops',
+    emoji: '📡',
+    color: 'text-emerald-400',
+    ring: 'focus-visible:ring-emerald-500/50',
+  },
   { href: '/einstellungen', label: 'Einstellungen', shortLabel: 'Einst.', emoji: '⚙️', color: 'text-[var(--app-text)]', ring: 'focus-visible:ring-[var(--app-border-strong)]/50' },
 ] as const
 
