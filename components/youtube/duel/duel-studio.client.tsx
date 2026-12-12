@@ -538,6 +538,41 @@ export function DuelStudio() {
     toast.success('Kennzahlen, 100-Punkte-Scorecard & Faktenblatt neu berechnet.')
   }
 
+  async function moatNeuKalibrieren() {
+    if (!plan) return
+    setBusyLabel(`Kalibriere Moat-Säulen Head-to-Head für ${plan.tickerA} vs. ${plan.tickerB}…`)
+    try {
+      const res = await fetch('/api/youtube/duel/moat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comparison: plan.comparison }),
+      })
+      const j = (await res.json()) as {
+        ok?: boolean
+        fehler?: string
+        comparison?: DuelComparisonData
+      }
+      if (!res.ok || !j.ok || !j.comparison) {
+        throw new Error(j.fehler || 'Moat-Kalibrierung fehlgeschlagen.')
+      }
+      const nextPlan: DuelVideoPlan = {
+        ...plan,
+        comparison: j.comparison,
+      }
+      nextPlan.youtubeMeta.description = aktualisiereDuelBeschreibung(nextPlan)
+      setPlan(nextPlan)
+      setUploadDesc(nextPlan.youtubeMeta.description)
+      persistPlan(nextPlan)
+      toast.success(
+        `Moat neu kalibriert: ${j.comparison.companyA.ticker} ${j.comparison.companyA.moat.averageScore.toFixed(1)}/10 vs. ${j.comparison.companyB.ticker} ${j.comparison.companyB.moat.averageScore.toFixed(1)}/10`,
+      )
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Moat-Kalibrierung fehlgeschlagen.')
+    } finally {
+      setBusyLabel(null)
+    }
+  }
+
   async function schreibeKapitel(chapterId: DuelKapitelId) {
     if (!plan) return
     const idx = plan.chapters.findIndex((c) => c.id === chapterId)
@@ -1268,7 +1303,15 @@ export function DuelStudio() {
         <section className="app-section-shell">
           <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-5 py-3">
             <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">2 · Faktenblatt &amp; Strict Grounding</h2>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={Boolean(busyLabel)}
+                onClick={() => void moatNeuKalibrieren()}
+                className={LF_KNOPF}
+              >
+                Moat neu kalibrieren
+              </button>
               <button type="button" onClick={faktenNeuBerechnen} className={LF_KNOPF}>
                 Neu berechnen
               </button>
@@ -1377,6 +1420,13 @@ export function DuelStudio() {
             </div>
 
             {/* Editierbare Grounding- & Guardrail-Karten */}
+            {plan.comparison.moatCalibrationNote && (
+              <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/30 px-4 py-2.5 text-xs text-[var(--app-text-muted)]">
+                <span className="font-semibold text-[var(--app-text)]">Moat-Kalibrierung: </span>
+                {plan.comparison.moatCalibrationNote}
+              </div>
+            )}
+
             <div className="grid gap-4 md:grid-cols-2">
               {(
                 [
@@ -1397,10 +1447,32 @@ export function DuelStudio() {
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--app-border)] bg-black/20 p-2 text-[11px]">
-                    {co.moat.pillars.map((pil) => (
+                    {co.moat.pillars.map((pil, idx) => (
                       <div key={pil.id} className="flex items-center justify-between gap-2">
                         <span className="truncate text-[var(--app-text-muted)]">{pil.label}</span>
-                        <span className="font-mono font-bold" style={{ color: brandHex }}>{pil.score}/10</span>
+                        <select
+                          aria-label={`${co.ticker} ${pil.label}`}
+                          value={pil.score}
+                          onChange={(e) => {
+                            const nextScore = Number(e.target.value)
+                            updatePlanState((p) => {
+                              const next = structuredClone(p)
+                              const targetPillar = next.comparison[sideKey].moat.pillars[idx]
+                              if (targetPillar) targetPillar.score = nextScore
+                              next.comparison = recalculateAndGroundDuel(next.comparison)
+                              next.youtubeMeta.description = aktualisiereDuelBeschreibung(next)
+                              return next
+                            })
+                          }}
+                          style={{ color: brandHex }}
+                          className="rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-1.5 py-0.5 font-mono font-bold"
+                        >
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => (
+                            <option key={val} value={val}>
+                              {val}/10
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     ))}
                   </div>

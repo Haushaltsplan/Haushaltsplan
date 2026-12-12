@@ -183,6 +183,12 @@ export type DuelBacktestSummary = {
   } | null
 }
 
+export type DuelPeerSimilarity =
+  | 'near_identical_duopoly'
+  | 'direct_peers'
+  | 'adjacent_competitors'
+  | 'different_models'
+
 export type DuelAnalysisDirectives = {
   userNotes?: string
   excludeGrossMargin?: boolean
@@ -294,6 +300,7 @@ export type DuelComparisonData = {
   scorecardDeltaAminusB: number
   winnerTicker: string | 'TIE'
   directives?: DuelAnalysisDirectives
+  moatCalibrationNote?: string
   warnings: string[]
   facts: Record<string, DuelFact>
 }

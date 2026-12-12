@@ -18,7 +18,6 @@ import {
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-anreichern-server'
 import { ladeFundamentalNews } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
-import { generiereMoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-server'
 import {
   baueSecBerichtEintrag,
   ladeSecEdgarBerichteHistorie,
@@ -34,6 +33,7 @@ import {
   normalizeDuelDirectives,
   recalculateAndGroundDuel,
 } from '@/lib/youtube/duel/duel-math'
+import { evaluateComparativeDuelMoat } from '@/lib/youtube/duel/duel-moat-server'
 import type {
   DuelAnalysisDirectives,
   DuelAnnualPoint,
@@ -43,6 +43,7 @@ import type {
   DuelMoatPillarId,
   DuelSegmentSlice,
 } from '@/lib/youtube/duel/duel-types'
+import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { baueFaktenblatt } from '@/lib/youtube/longform/longform-fakten'
 import {
   baueDeterministischeGuardrails,
@@ -169,13 +170,11 @@ async function loadSingleSide(opts: {
   ticker: string
   exportJson?: unknown
   ownedOverride?: boolean | null
-  directives?: DuelAnalysisDirectives
 }): Promise<{
   exportEingabe: LongformExportEingabe
   fb: LongformFaktenblatt
   chart: Awaited<ReturnType<typeof ladeChart10k>>
   corpus: string
-  moatError: string | null
 }> {
   let exportEingabe: LongformExportEingabe
   if (opts.exportJson) {
@@ -193,18 +192,8 @@ async function loadSingleSide(opts: {
   const ticker = (paket.symbolYahoo?.split('.')[0] || paket.ticker || opts.ticker).trim().toUpperCase()
   const symYahoo = paket.symbolYahoo || ticker
 
-  let moatError: string | null = null
-  const [chart, moatKi, logoUrl, depotOwned, anreicherung, news] = await Promise.all([
+  const [chart, logoUrl, depotOwned, anreicherung, news] = await Promise.all([
     ladeChart10k(symYahoo, 10, paket.sektor).catch(() => null),
-    generiereMoatKiBewertung(paket, isin, undefined, {
-      nichtSpeichern: true,
-      nutzerHinweise: opts.directives?.userNotes,
-      bruttomargeIgnorieren: Boolean(opts.directives?.excludeGrossMargin),
-      allowPaidFallback: true,
-    }).catch((e) => {
-      moatError = e instanceof Error ? e.message : String(e)
-      return null
-    }),
     findeMoatShortLogo({
       ticker,
       firmenname: paket.firmenname,
@@ -244,7 +233,7 @@ async function loadSingleSide(opts: {
     isin,
     exportDatum: exportEingabe.exportDatum,
     chart,
-    moatKi,
+    moatKi: null,
     logoUrl,
     imDepot: depotOwned,
   })
@@ -257,7 +246,7 @@ async function loadSingleSide(opts: {
     newsTitles: news.map((n) => n.titel),
   })
 
-  return { exportEingabe, fb, chart, corpus, moatError }
+  return { exportEingabe, fb, chart, corpus }
 }
 
 type GroundedExtractionResult = {
@@ -272,14 +261,18 @@ type GroundedExtractionResult = {
   competitiveOverlapNote: string
   moatEdgeSummaryA: string
   moatEvidenceQuoteA: string | null
+  moatEvidenceQuoteEnA?: string | null
   moatSourceLabelA: string | null
   moatEdgeSummaryB: string
   moatEvidenceQuoteB: string | null
+  moatEvidenceQuoteEnB?: string | null
   moatSourceLabelB: string | null
   anomalyNoteA: string | null
   anomalyQuoteA: string | null
+  anomalyQuoteEnA?: string | null
   anomalyNoteB: string | null
   anomalyQuoteB: string | null
+  anomalyQuoteEnB?: string | null
   chooseAIf: string
   chooseBIf: string
   thesisHoldsA: string
@@ -313,10 +306,11 @@ async function extractGroundedDuelInsights(opts: {
   const system = `You are a Forensic Equity Analyst preparing a strictly grounded Head-to-Head Stock Duel (${opts.fbA.ticker} vs. ${opts.fbB.ticker}).
 STRICT GROUNDING RULES:
 1. NEVER invent numbers, margins, or facts. Only cite facts from the VERIFIED SUMMARIES or verbatim substrings from the SCRAPED SOURCES.
-2. Whenever you populate an "evidenceQuote" or "Quote" field, you MUST copy an exact verbatim substring (>= 20 chars) from that company's SCRAPED SOURCES. If no exact quote exists, return null for that quote field.
-3. All viewer-facing text must be crisp, plain ENGLISH (translate German summaries cleanly without changing numbers).
-4. Keep "headline" <= 8 words, "detail" <= 20 words, "chooseIf" <= 16 words, "thesisHolds" / "exitTrigger" <= 12 words.
-5. For brandColorA / brandColorB, provide each company's authentic, recognizable corporate brand hex color (#RRGGBB) that reads crisply on a dark #0A0A0C background (avoid near-black). Also provide brandColorAltA / brandColorAltB as a distinct secondary corporate accent (#RRGGBB).`
+2. Whenever you populate an "evidenceQuote" or "Quote" field, you MUST copy an exact verbatim substring (>= 20 chars) from that company's SCRAPED SOURCES. Prefer English 10-K/10-Q or English transcript excerpts whenever present. If no exact quote exists, return null for that quote field.
+3. For moatEvidenceQuoteEnA / moatEvidenceQuoteEnB / anomalyQuoteEnA / anomalyQuoteEnB: if the verbatim quote you picked from SCRAPED SOURCES is in German, provide its clean, faithful ENGLISH translation (without changing numbers); if it is already English, copy it verbatim.
+4. All viewer-facing text must be crisp, plain ENGLISH (translate German summaries cleanly without changing numbers).
+5. Keep "headline" <= 8 words, "detail" <= 20 words, "chooseIf" <= 16 words, "thesisHolds" / "exitTrigger" <= 12 words.
+6. For brandColorA / brandColorB, provide each company's authentic, recognizable corporate brand hex color (#RRGGBB) that reads crisply on a dark #0A0A0C background (avoid near-black). Also provide brandColorAltA / brandColorAltB as a distinct secondary corporate accent (#RRGGBB).`
 
   const prompt = [
     `COMPANY A: ${opts.fbA.firmenname} (${opts.fbA.ticker}) | Sector: ${opts.fbA.sektor ?? 'N/A'} | Segments: ${(opts.fbA.segmente?.eintraege ?? []).map((s) => `${s.name} ${s.anteilPct}%`).join(', ') || 'N/A'}`,
@@ -361,14 +355,18 @@ STRICT GROUNDING RULES:
       competitiveOverlapNote: { type: 'string' },
       moatEdgeSummaryA: { type: 'string' },
       moatEvidenceQuoteA: { type: 'string', nullable: true },
+      moatEvidenceQuoteEnA: { type: 'string', nullable: true },
       moatSourceLabelA: { type: 'string', nullable: true },
       moatEdgeSummaryB: { type: 'string' },
       moatEvidenceQuoteB: { type: 'string', nullable: true },
+      moatEvidenceQuoteEnB: { type: 'string', nullable: true },
       moatSourceLabelB: { type: 'string', nullable: true },
       anomalyNoteA: { type: 'string', nullable: true },
       anomalyQuoteA: { type: 'string', nullable: true },
+      anomalyQuoteEnA: { type: 'string', nullable: true },
       anomalyNoteB: { type: 'string', nullable: true },
       anomalyQuoteB: { type: 'string', nullable: true },
+      anomalyQuoteEnB: { type: 'string', nullable: true },
       chooseAIf: { type: 'string' },
       chooseBIf: { type: 'string' },
       thesisHoldsA: { type: 'string' },
@@ -692,8 +690,8 @@ export async function loadDuelComparisonData(opts: {
   )
 
   const [sideA, sideB] = await Promise.all([
-    loadSingleSide({ ticker: tickerA, exportJson: opts.exportJsonA, ownedOverride: opts.ownedA, directives }),
-    loadSingleSide({ ticker: tickerB, exportJson: opts.exportJsonB, ownedOverride: opts.ownedB, directives }),
+    loadSingleSide({ ticker: tickerA, exportJson: opts.exportJsonA, ownedOverride: opts.ownedA }),
+    loadSingleSide({ ticker: tickerB, exportJson: opts.exportJsonB, ownedOverride: opts.ownedB }),
   ])
 
   if (!sideA.chart?.punkte.length || !sideB.chart?.punkte.length) {
@@ -762,6 +760,24 @@ export async function loadDuelComparisonData(opts: {
     guardrailQuote: extracted?.guardrailQuoteB ?? null,
   })
 
+  // Vergleichende, kalibrierte Head-to-Head-Moat-Bewertung (immer frisch, auf identischem Maßstab)
+  let moatCalibrationNote: string | undefined
+  let comparativeMoatError: string | null = null
+  try {
+    const moatCmp = await evaluateComparativeDuelMoat({
+      companyA,
+      companyB,
+      directives,
+      corpusA: sideA.corpus,
+      corpusB: sideB.corpus,
+    })
+    companyA.moat.pillars = moatCmp.pillarsA
+    companyB.moat.pillars = moatCmp.pillarsB
+    moatCalibrationNote = moatCmp.calibrationNote
+  } catch (e) {
+    comparativeMoatError = e instanceof Error ? e.message : String(e)
+  }
+
   const raw: DuelComparisonData = {
     schemaVersion: 1,
     loadedAt: new Date().toISOString(),
@@ -779,20 +795,42 @@ export async function loadDuelComparisonData(opts: {
     scorecardDeltaAminusB: 0,
     winnerTicker: 'TIE',
     directives,
+    moatCalibrationNote,
     warnings: [],
     facts: {},
   }
 
   const grounded = recalculateAndGroundDuel(raw, sideA.corpus, sideB.corpus)
-  const moatWarnings: string[] = []
-  if (sideA.moatError) {
-    moatWarnings.push(`${companyA.ticker}: Moat-KI konnte nicht frisch berechnet werden (${sideA.moatError}) — Fallback-Werte aktiv.`)
+
+  // Wenn das verifizierte Zitat aus einem deutschen Summary stammt, für die englische Video-UI sauber übersetzen (Grounding-Status bleibt erhalten)
+  const swapEnglishQuote = (current: string | null | undefined, enCandidate: string | null | undefined): string | null => {
+    const cur = (current ?? '').trim()
+    const en = (enCandidate ?? '').trim()
+    if (!cur || !en) return current ?? null
+    const looksGerman = klingtNachDeutsch(cur) || /[äöüÄÖÜß]/.test(cur)
+    const enLooksGerman = klingtNachDeutsch(en) || /[äöüÄÖÜß]/.test(en)
+    return looksGerman && !enLooksGerman ? en : cur
   }
-  if (sideB.moatError) {
-    moatWarnings.push(`${companyB.ticker}: Moat-KI konnte nicht frisch berechnet werden (${sideB.moatError}) — Fallback-Werte aktiv.`)
-  }
-  if (moatWarnings.length) {
-    grounded.warnings = [...moatWarnings, ...grounded.warnings]
+  grounded.companyA.moat.evidenceQuote =
+    swapEnglishQuote(grounded.companyA.moat.evidenceQuote, extracted?.moatEvidenceQuoteEnA) ??
+    grounded.companyA.moat.evidenceQuote
+  grounded.companyB.moat.evidenceQuote =
+    swapEnglishQuote(grounded.companyB.moat.evidenceQuote, extracted?.moatEvidenceQuoteEnB) ??
+    grounded.companyB.moat.evidenceQuote
+  grounded.companyA.growthProfitability.anomalyEvidenceQuote = swapEnglishQuote(
+    grounded.companyA.growthProfitability.anomalyEvidenceQuote,
+    extracted?.anomalyQuoteEnA,
+  )
+  grounded.companyB.growthProfitability.anomalyEvidenceQuote = swapEnglishQuote(
+    grounded.companyB.growthProfitability.anomalyEvidenceQuote,
+    extracted?.anomalyQuoteEnB,
+  )
+
+  if (comparativeMoatError) {
+    grounded.warnings = [
+      `Vergleichende Moat-Kalibrierung fehlgeschlagen (${comparativeMoatError}) — bitte in Schritt 2 „Moat neu kalibrieren“ prüfen.`,
+      ...grounded.warnings,
+    ]
   }
   return grounded
 }

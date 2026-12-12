@@ -21,10 +21,108 @@ import {
   type DuelFact,
   type DuelGroundingStatus,
   type DuelImplied5y,
+  type DuelMoatPillar,
+  type DuelMoatPillarId,
+  type DuelPeerSimilarity,
   type DuelScoreCategory,
   type DuelValuationBand,
   type DuelVideoPlan,
 } from '@/lib/youtube/duel/duel-types'
+
+const MOAT_TEN_PRIORITY: readonly DuelMoatPillarId[] = [
+  'barriers_to_replication',
+  'switching_costs',
+  'market_control',
+  'pricing_power',
+]
+
+function clampMoatScore(s: number): number {
+  if (!Number.isFinite(s)) return 6
+  return Math.max(1, Math.min(10, Math.round(s)))
+}
+
+function capMultipleTens(pillars: DuelMoatPillar[]): DuelMoatPillar[] {
+  const out = pillars.map((p) => ({ ...p, score: clampMoatScore(p.score) }))
+  const tenIndices = out.map((p, i) => (p.score >= 10 ? i : -1)).filter((i) => i >= 0)
+  if (tenIndices.length <= 1) return out
+
+  let keepIdx = tenIndices[0]!
+  for (const pid of MOAT_TEN_PRIORITY) {
+    const found = tenIndices.find((i) => out[i]!.id === pid)
+    if (found !== undefined) {
+      keepIdx = found
+      break
+    }
+  }
+  for (const idx of tenIndices) {
+    if (idx !== keepIdx) out[idx]!.score = 9
+  }
+  return out
+}
+
+/**
+ * Deterministische Kalibrierungs-Leitplanken für den vergleichenden Moat-Check:
+ * 1. Anti-10/10-Inflation: Maximal EIN Pfeiler pro Unternehmen darf 10/10 erhalten (kein 10.0/10-Durchschnitt).
+ * 2. Duopol-Konsistenz: Bei `near_identical_duopoly` (z. B. V vs. MA, SPGI vs. MCO) darf kein Pfeiler
+ *    um > 2 Punkte und kein Gesamtschnitt um > 1.25 Punkte auseinanderklaffen.
+ */
+export function calibrateDuelMoatPillars(opts: {
+  pillarsA: DuelMoatPillar[]
+  pillarsB: DuelMoatPillar[]
+  peerSimilarity?: DuelPeerSimilarity
+}): { pillarsA: DuelMoatPillar[]; pillarsB: DuelMoatPillar[] } {
+  const a = capMultipleTens(opts.pillarsA)
+  const b = capMultipleTens(opts.pillarsB)
+
+  if (opts.peerSimilarity !== 'near_identical_duopoly') {
+    return { pillarsA: a, pillarsB: b }
+  }
+
+  const len = Math.min(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const sa = a[i]!.score
+    const sb = b[i]!.score
+    const diff = sa - sb
+    if (Math.abs(diff) > 2) {
+      const mid = (sa + sb) / 2
+      if (diff > 0) {
+        a[i]!.score = clampMoatScore(Math.ceil(mid + 1))
+        b[i]!.score = clampMoatScore(Math.floor(mid - 1))
+      } else {
+        a[i]!.score = clampMoatScore(Math.floor(mid - 1))
+        b[i]!.score = clampMoatScore(Math.ceil(mid + 1))
+      }
+    }
+  }
+
+  const avg = (arr: DuelMoatPillar[]) =>
+    arr.length ? arr.reduce((s, p) => s + p.score, 0) / arr.length : 0
+
+  let guard = 0
+  while (len > 0 && Math.abs(avg(a) - avg(b)) > 1.25 && guard < 12) {
+    guard += 1
+    const aHigher = avg(a) > avg(b)
+    let bestIdx = -1
+    let bestAbsGap = -1
+    for (let i = 0; i < len; i++) {
+      const gap = aHigher ? a[i]!.score - b[i]!.score : b[i]!.score - a[i]!.score
+      if (gap > bestAbsGap) {
+        bestAbsGap = gap
+        bestIdx = i
+      }
+    }
+    if (bestIdx < 0 || bestAbsGap <= 0) break
+    if (aHigher) {
+      if (b[bestIdx]!.score < 10) b[bestIdx]!.score += 1
+      else if (a[bestIdx]!.score > 1) a[bestIdx]!.score -= 1
+    } else {
+      if (a[bestIdx]!.score < 10) a[bestIdx]!.score += 1
+      else if (b[bestIdx]!.score > 1) b[bestIdx]!.score -= 1
+    }
+  }
+
+  return { pillarsA: capMultipleTens(a), pillarsB: capMultipleTens(b) }
+}
 
 const GROSS_MARGIN_REGEX = /\b(?:brutto\s*-?\s*marge\w*|gross\s+margins?)\b/i
 const OMISSION_CUE_REGEX =

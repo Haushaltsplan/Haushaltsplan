@@ -15,6 +15,7 @@ import {
   alignDualBacktestSeries,
   baueLeerenDuelPlan,
   berechneDuelYoutubeChapters,
+  calibrateDuelMoatPillars,
   computeDuel100Scorecard,
   computeDuelImplied5yCagr,
   computeMedian,
@@ -339,6 +340,37 @@ test('Directives & Bruttomarge-Ausschluss: Auto-Erkennung, Moat-Scorecard, Fakte
   badPlan.chapters[3]!.scriptText += ' Gross margin remains high.'
   const rep = pruefeDuelVideoPlan(badPlan)
   assert.ok(rep.warnings.some((w) => /Bruttomarge weglassen/i.test(w)))
+})
+
+test('Comparative Moat Calibration: Anti-10/10-Inflation & Duopol-Konsistenz (z. B. MA vs. V)', () => {
+  const mkPillars = (scores: [number, number, number, number]) => [
+    { id: 'pricing_power' as const, label: 'Pricing Power', score: scores[0], note: 'n1' },
+    { id: 'barriers_to_replication' as const, label: 'Barriers to Replication', score: scores[1], note: 'n2' },
+    { id: 'switching_costs' as const, label: 'Switching Costs', score: scores[2], note: 'n3' },
+    { id: 'market_control' as const, label: 'Market Control / Network', score: scores[3], note: 'n4' },
+  ]
+  const avg = (arr: { score: number }[]) => arr.reduce((s, p) => s + p.score, 0) / arr.length
+
+  // 1. Anti-10/10-Inflation + Duopol-Konsistenz (MA 10/10/10/10 vs V 7/8/6/7)
+  const duo = calibrateDuelMoatPillars({
+    pillarsA: mkPillars([10, 10, 10, 10]),
+    pillarsB: mkPillars([7, 8, 6, 7]),
+    peerSimilarity: 'near_identical_duopoly',
+  })
+  assert.ok(duo.pillarsA.filter((p) => p.score === 10).length <= 1, 'Maximal ein Pfeiler darf 10/10 sein')
+  assert.ok(avg(duo.pillarsA) <= 9.3, `Kein 10.0-Schnitt erlaubt, war ${avg(duo.pillarsA)}`)
+  assert.ok(Math.abs(avg(duo.pillarsA) - avg(duo.pillarsB)) <= 1.25, 'Duopol-Schnitt darf max. 1.25 auseinanderliegen')
+  for (let i = 0; i < 4; i++) {
+    assert.ok(Math.abs(duo.pillarsA[i]!.score - duo.pillarsB[i]!.score) <= 2, 'Einzelpfeiler im Duopol max. 2 Punkte Differenz')
+  }
+
+  // 2. Unterschiedliche Geschaeftsmodelle behalten echten Abstand
+  const diff = calibrateDuelMoatPillars({
+    pillarsA: mkPillars([9, 9, 9, 8]),
+    pillarsB: mkPillars([5, 5, 4, 5]),
+    peerSimilarity: 'different_models',
+  })
+  assert.ok(avg(diff.pillarsA) - avg(diff.pillarsB) >= 3.5)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
