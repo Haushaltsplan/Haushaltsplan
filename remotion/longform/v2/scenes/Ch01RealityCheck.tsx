@@ -11,6 +11,7 @@ import { activeBeatAt, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
   computeCleanDollarScale,
+  createTimeXScale,
   extractCleanYearTicks,
   fmtUsdAxis,
 } from '../../../duel/duel-look'
@@ -31,8 +32,8 @@ import {
 
 const X0 = 140
 const X1 = 1760
-const Y0 = 330
-const Y1 = 910
+const Y0 = 266
+const Y1_BASE = 984
 const DRAWDOWN_PAUSE_FRAMES = 15 // 0,5s Pause bei 30 FPS
 
 function fmtUsdLive(v: number): string {
@@ -57,21 +58,17 @@ export function Ch01RealityCheck({
   const pts = d.points
   const n = pts.length
 
-  const geo = useMemo(() => {
+  const baseGeo = useMemo(() => {
     if (n < 2) return null
     const vals = pts.flatMap((p) => [p.stockUsd, p.spyUsd].filter((v): v is number => v != null && v > 0))
     const rawMin = Math.min(...vals, 10_000)
     const rawMax = Math.max(...vals, 12_000)
     const scale = computeCleanDollarScale(rawMin, rawMax)
-    const x = (i: number) => X0 + ((X1 - X0) * i) / (n - 1)
-    const y = (v: number) => Y1 - ((Y1 - Y0) * (v - scale.yMin)) / Math.max(1, scale.yMax - scale.yMin)
-    const yearTicks = extractCleanYearTicks(
-      pts.map((p) => p.date),
-      x,
-      95,
-    )
+    const dates = pts.map((p) => p.date)
+    const x = createTimeXScale(dates, X0, X1)
+    const yearTicks = extractCleanYearTicks(dates, x, 95)
 
-    return { x, y, min: scale.yMin, max: scale.yMax, gridTicks: scale.ticks, yearTicks }
+    return { scale, x, min: scale.yMin, max: scale.yMax, gridTicks: scale.ticks, yearTicks }
   }, [pts, n])
 
   // Schneller 18–22-Sekunden-Aufbau (~20s) mit kurzer 0,5s Pause beim historischen Drawdown
@@ -112,11 +109,28 @@ export function Ch01RealityCheck({
       : null
 
   const curDate = pts[curIdx]?.date ?? d.startDate
+  const axisStartYear = pts[0]?.date?.slice(0, 4) || d.startDate.slice(0, 4)
+  const axisEndYear = pts[n - 1]?.date?.slice(0, 4) || d.endDate.slice(0, 4)
   const raceFinished = frame >= raceEndFrame
   const inDrawdownFocus = (frame >= pauseStart - 6 && frame <= pauseEnd + 75) || beat?.visualType === 'drawdown_pause'
   const showOpenLoop = beat?.focusTarget === 'open_loop' || frame >= durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2))
   const spyHighlighted = beat?.focusTarget === 'spy_compare'
   const pulse = 0.5 + 0.5 * Math.sin(frame * 0.18)
+
+  const openLoopSpring = spring({
+    frame: Math.max(0, frame - (durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2)))),
+    fps,
+    config: { damping: 16, mass: 0.8 },
+  })
+
+  // Dynamische Chart-Unterkante: nutzt den gesamten Raum bis unten und macht für die Abschlussfrage sauber Platz
+  const y1 = Y1_BASE - 160 * (showOpenLoop ? openLoopSpring : 0)
+
+  const geo = useMemo(() => {
+    if (!baseGeo) return null
+    const y = (v: number) => y1 - ((y1 - Y0) * (v - baseGeo.scale.yMin)) / Math.max(1, baseGeo.scale.yMax - baseGeo.scale.yMin)
+    return { ...baseGeo, y }
+  }, [baseGeo, y1])
 
   const stockPath = useMemo(() => {
     if (!geo || n < 2) return ''
@@ -146,17 +160,11 @@ export function Ch01RealityCheck({
   const stockAreaPath = useMemo(() => {
     if (!geo || !stockPath) return ''
     const endX = geo.x(curIdxFloat).toFixed(1)
-    return `${stockPath} L ${endX} ${Y1} L ${X0} ${Y1} Z`
-  }, [geo, stockPath, curIdxFloat])
-
-  const openLoopSpring = spring({
-    frame: Math.max(0, frame - (durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2)))),
-    fps,
-    config: { damping: 16, mass: 0.8 },
-  })
+    return `${stockPath} L ${endX} ${y1} L ${X0} ${y1} Z`
+  }, [geo, stockPath, curIdxFloat, y1])
 
   return (
-    <AbsoluteFill style={{ padding: '78px 100px 64px' }}>
+    <AbsoluteFill style={{ padding: '64px 100px 36px' }}>
       {/* Live Portfolio Counter oben links ($10,000 -> $XX,XXX) */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div
@@ -170,7 +178,7 @@ export function Ch01RealityCheck({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <span style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>
-              $10,000 INVESTED · {curDate.slice(0, 7)}
+              $10,000 INVESTED ({axisStartYear}–{axisEndYear}) · {curDate.slice(0, 7)}
             </span>
             {d.stockCagrPct != null && (
               <span
@@ -297,7 +305,7 @@ export function Ch01RealityCheck({
                 x={geo.x(dd.peakIndex)}
                 y={Y0}
                 width={Math.max(12, geo.x(dd.troughIndex) - geo.x(dd.peakIndex))}
-                height={Y1 - Y0}
+                height={y1 - Y0}
                 fill={mitAlpha(LONG_ROT, 0.16)}
               />
               <line
@@ -313,7 +321,7 @@ export function Ch01RealityCheck({
                 x1={geo.x(dd.troughIndex)}
                 y1={Y0}
                 x2={geo.x(dd.troughIndex)}
-                y2={Y1}
+                y2={y1}
                 stroke={LONG_ROT}
                 strokeWidth={2}
                 strokeDasharray="6 4"
@@ -327,7 +335,7 @@ export function Ch01RealityCheck({
                 strokeWidth={3}
               />
               {/* Drawdown Badge */}
-              <g transform={`translate(${Math.min(X1 - 290, Math.max(X0 + 16, geo.x(dd.troughIndex) + 26))}, ${Math.min(Y1 - 76, geo.y(pts[dd.troughIndex]!.stockUsd) - 24)})`}>
+              <g transform={`translate(${Math.min(X1 - 290, Math.max(X0 + 16, geo.x(dd.troughIndex) + 26))}, ${Math.min(y1 - 76, geo.y(pts[dd.troughIndex]!.stockUsd) - 24)})`}>
                 <rect width={280} height={70} rx={12} fill="rgba(29, 14, 12, 0.96)" stroke={LONG_ROT} strokeWidth={1.8} />
                 <text x={18} y={27} fill={LONG_ROT} fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
                   MAX DRAWDOWN · {dd.troughDate.slice(0, 7)}
@@ -396,12 +404,12 @@ export function Ch01RealityCheck({
           )}
 
           {/* X-Achse Jahres-Leiste */}
-          <line x1={X0} y1={Y1} x2={X1} y2={Y1} stroke="rgba(243,241,236,0.18)" strokeWidth={1.4} />
+          <line x1={X0} y1={y1} x2={X1} y2={y1} stroke="rgba(243,241,236,0.18)" strokeWidth={1.4} />
           {geo.yearTicks.map((yt) => (
             <text
               key={yt.year}
               x={yt.x}
-              y={Y1 + 38}
+              y={y1 + 32}
               textAnchor="middle"
               fill={LONG_MUTED}
               fontFamily={LONG_MONO}
@@ -421,17 +429,17 @@ export function Ch01RealityCheck({
             position: 'absolute',
             left: 140,
             right: 140,
-            bottom: 76,
+            bottom: 36,
             background: 'rgba(12, 12, 14, 0.94)',
             border: `1.5px solid ${mitAlpha(accent, 0.65)}`,
-            borderRadius: 22,
-            padding: '28px 38px',
+            borderRadius: 20,
+            padding: '20px 32px',
             boxShadow: '0 26px 70px rgba(0, 0, 0, 0.72)',
-            transform: `translateY(${(1 - openLoopSpring) * 36}px)`,
+            transform: `translateY(${(1 - openLoopSpring) * 32}px)`,
             opacity: openLoopSpring,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: accent }}>
               THE CORE QUESTION
             </div>
@@ -440,13 +448,13 @@ export function Ch01RealityCheck({
                 <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED }}>
                   FUTURE COMPOUNDING?
                 </span>
-                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 32, color: accent }}>
+                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color: accent }}>
                   {d.stockCagrPct.toFixed(1)}% ?
                 </span>
               </div>
             )}
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 44, lineHeight: 1.18, color: LONG_TEXT }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.18, color: LONG_TEXT }}>
             {plan.openLoopQuestion}
           </div>
         </div>

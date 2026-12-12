@@ -104,7 +104,7 @@ export function computeCleanDollarScale(
         const ticks: number[] = []
         for (let i = 0; i < count; i++) ticks.push(firstTick + i * step)
         return {
-          yMin: Math.min(ticks[0]!, Math.max(0, lo * 0.94)),
+          yMin: lo >= ticks[0]! ? ticks[0]! : Math.min(ticks[0]!, Math.max(0, lo * 0.95)),
           yMax: Math.max(ticks[ticks.length - 1]!, hi * 1.04),
           ticks,
         }
@@ -115,44 +115,77 @@ export function computeCleanDollarScale(
   return { yMin: lo, yMax: hi, ticks: [10_000, 30_000, 50_000, 70_000] }
 }
 
+function parseDateMs(d: string): number {
+  const s = (d || '').trim()
+  if (/^\d{4}$/.test(s)) return Date.UTC(Number(s), 0, 1)
+  if (/^\d{4}-\d{2}$/.test(s)) {
+    const [yr, mo] = s.split('-').map(Number)
+    return Date.UTC(yr!, (mo || 1) - 1, 1)
+  }
+  const t = Date.parse(s)
+  return Number.isFinite(t) ? t : Number.NaN
+}
+
+/** Zeitproportionale X-Skala über Kalenderdaten (mit Index-Fallback bei fehlenden Daten). */
+export function createTimeXScale(dates: string[], x0: number, x1: number): (idxFloat: number) => number {
+  const n = dates.length
+  if (n < 2) return () => x0
+  const ts = dates.map(parseDateMs)
+  const t0 = ts[0]!
+  const t1 = ts[n - 1]!
+  const span = t1 - t0
+  const valid = Number.isFinite(t0) && Number.isFinite(t1) && span > 0 && ts.every((t) => Number.isFinite(t))
+  if (!valid) {
+    return (idxFloat: number) => {
+      const clamped = Math.max(0, Math.min(n - 1, idxFloat))
+      return x0 + ((x1 - x0) * clamped) / Math.max(1, n - 1)
+    }
+  }
+  return (idxFloat: number) => {
+    const clamped = Math.max(0, Math.min(n - 1, idxFloat))
+    const lo = Math.floor(clamped)
+    const hi = Math.min(n - 1, Math.ceil(clamped))
+    const frac = clamped - lo
+    const t = ts[lo]! + (ts[hi]! - ts[lo]!) * frac
+    const norm = Math.max(0, Math.min(1, (t - t0) / span))
+    return x0 + (x1 - x0) * norm
+  }
+}
+
 export function extractCleanYearTicks(
   dates: string[],
   xOfIndex: (idx: number) => number,
   minPixelGap = 95,
 ): { x: number; year: string }[] {
   if (dates.length < 2) return []
-  const byYear: { idx: number; year: string }[] = []
-  let prevYear = ''
-  for (let i = 0; i < dates.length; i++) {
-    const yr = dates[i]!.slice(0, 4)
-    if (yr && yr !== prevYear) {
-      byYear.push({ idx: i, year: yr })
-      prevYear = yr
-    }
-  }
-  if (!byYear.length) return []
+  const startYear = Number(dates[0]?.slice(0, 4))
+  const endYear = Number(dates[dates.length - 1]?.slice(0, 4))
+  const x0 = xOfIndex(0)
+  const x1 = xOfIndex(dates.length - 1)
+  if (!Number.isFinite(startYear) || !Number.isFinite(endYear)) return []
+  if (endYear <= startYear) return [{ x: x0, year: String(startYear) }]
 
-  const lastIdx = dates.length - 1
-  const lastX = xOfIndex(lastIdx)
+  const span = endYear - startYear
+  const width = Math.max(1, x1 - x0)
+
+  let step: number
+  if (span >= 8 && span % 2 === 0 && width / (span / 2) >= minPixelGap) {
+    step = 2
+  } else if (span >= 9 && span % 3 === 0 && width / (span / 3) >= minPixelGap) {
+    step = 3
+  } else if (width / span >= minPixelGap) {
+    step = 1
+  } else {
+    const maxSlots = Math.max(2, Math.floor(width / minPixelGap))
+    step = Math.max(2, Math.ceil(span / maxSlots))
+  }
+
   const out: { x: number; year: string }[] = []
-  for (let i = 0; i < byYear.length; i++) {
-    const item = byYear[i]!
-    const xPos = xOfIndex(item.idx)
-    const isLast = i === byYear.length - 1
-    if (out.length === 0) {
-      out.push({ x: xPos, year: item.year })
-      continue
-    }
-    const prevX = out[out.length - 1]!.x
-    if (isLast) {
-      if (lastX - prevX >= minPixelGap * 0.65) {
-        out.push({ x: Math.max(xPos, lastX - 18), year: item.year })
-      }
-      continue
-    }
-    if (xPos - prevX >= minPixelGap && lastX - xPos >= minPixelGap * 0.85) {
-      out.push({ x: xPos, year: item.year })
-    }
+  for (let yr = startYear; yr <= endYear; yr += step) {
+    out.push({
+      x: x0 + (width * (yr - startYear)) / span,
+      year: String(yr),
+    })
   }
   return out
 }

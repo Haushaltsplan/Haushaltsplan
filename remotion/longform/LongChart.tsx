@@ -5,6 +5,7 @@ import { fitText } from '@remotion/layout-utils'
 import { monatJahr, pct, usd } from '../../lib/youtube/longform/longform-format'
 import { bereinigeFirmenname, ermittleChart10kHud, findeDrawdownIndizes } from '../../lib/youtube/longform/longform-sync'
 import { LONGFORM_INVEST_USD } from '../../lib/youtube/longform/longform-types'
+import { createTimeXScale, extractCleanYearTicks } from '../duel/duel-look'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
 import {
   LONG_DISPLAY,
@@ -23,8 +24,8 @@ import {
 
 const X0 = LONG_RAND_X + 90
 const X1 = 1920 - LONG_RAND_X - 260
-const Y0 = 300
-const Y1 = 900
+const Y0 = 292
+const Y1 = 980
 const LONG_SEKTOR = 'rgba(120, 200, 180, 0.9)'
 const LONG_PRICE = 'rgba(243, 241, 236, 0.55)'
 
@@ -73,8 +74,8 @@ export function LongChart(sp: SzeneProps) {
     const kleinst = Math.min(...werte, LONGFORM_INVEST_USD)
     const boden = Math.max(100, kleinst * 0.72)
     const log = (v: number) => Math.log(Math.max(v, boden))
-    const n = c.punkte.length
-    const x = (i: number) => X0 + ((X1 - X0) * i) / (n - 1)
+    const dates = c.punkte.map((q) => q.d)
+    const x = createTimeXScale(dates, X0, X1)
     const y = (v: number) => Y1 - ((Y1 - Y0) * (log(v) - log(boden))) / (log(max) - log(boden))
     const pfad = (wert: (i: number) => number | null) => {
       let d = ''
@@ -85,13 +86,7 @@ export function LongChart(sp: SzeneProps) {
       })
       return d
     }
-    const jahre: { x: number; label: string }[] = []
-    let letztesJahr = ''
-    c.punkte.forEach((q, i) => {
-      const j = q.d.slice(0, 4)
-      if (j !== letztesJahr && i > 0) jahre.push({ x: x(i), label: j })
-      letztesJahr = j
-    })
+    const jahre = extractCleanYearTicks(dates, x, 95).map((yt) => ({ x: yt.x, label: yt.year }))
     const ddRaw = c.drawdown ? findeDrawdownIndizes(c.punkte, c.drawdown.hochDatum, c.drawdown.tiefDatum) : null
     return {
       max,
@@ -101,7 +96,7 @@ export function LongChart(sp: SzeneProps) {
       kursOhneDiv: c.punkte.some((q) => q.kursOhneDiv != null) ? pfad((i) => c.punkte[i]!.kursOhneDiv) : null,
       spy: c.punkte.some((q) => q.spy != null) ? pfad((i) => c.punkte[i]!.spy) : null,
       sektor: c.punkte.some((q) => q.sektor != null) ? pfad((i) => c.punkte[i]!.sektor) : null,
-      jahre: jahre.filter((_, k) => jahre.length <= 12 || k % 2 === 0),
+      jahre,
       schritte: logSchritte(boden, max),
       dd: ddRaw ? { a: ddRaw.peakIdx, b: ddRaw.troughIdx, troughWert: ddRaw.troughWert } : null,
     }
@@ -222,7 +217,7 @@ export function LongChart(sp: SzeneProps) {
           {geo.spy ? <span style={{ color: LONG_MUTED, fontSize: 40 }}> vs S&amp;P 500{geo.sektor ? ` · ${sektLabel}` : ''}</span> : null}
         </div>
         <div style={{ fontFamily: LONG_MONO, fontSize: 19, color: LONG_MUTED, marginTop: 8, letterSpacing: 1, opacity: ein(frame, 8, 18) }}>
-          {monatJahr(c.startDatum).toUpperCase()} – {monatJahr(c.endDatum).toUpperCase()} · USD
+          {monatJahr(c.punkte[0]?.d || c.startDatum).toUpperCase()} – {monatJahr(c.punkte[c.punkte.length - 1]?.d || c.endDatum).toUpperCase()} · USD
         </div>
       </div>
 
@@ -345,7 +340,7 @@ export function LongChart(sp: SzeneProps) {
             </g>
           ))}
           {geo.jahre.map((j) => (
-            <text key={j.label} x={j.x} y={Y1 + 40} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={20} opacity={ein(frame, 6, 20)}>
+            <text key={j.label} x={j.x} y={Y1 + 34} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={20} opacity={ein(frame, 6, 20)}>
               {j.label}
             </text>
           ))}

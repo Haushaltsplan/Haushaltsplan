@@ -44,7 +44,7 @@ import {
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
-import { computeCleanDollarScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
+import { computeCleanDollarScale, createTimeXScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
 import { computeDuelTimeline } from '@/remotion/duel/duel-timeline'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '@/remotion/longform/long-look'
 
@@ -441,10 +441,21 @@ test('TTS .0-Normalisierung & glatte Chart-Achsen ($10k–$70k, Jahresleiste 201
   assert.deepEqual(scale.ticks.map(fmtUsdAxis), ['$10k', '$30k', '$50k', '$70k'])
 
   const dates = Array.from({ length: 11 }, (_, i) => `${2016 + i}-01-15`)
-  const years = extractCleanYearTicks(dates, (idx) => 152 + (1644 * idx) / 10, 95)
-  assert.equal(years[0]?.year, '2016')
-  assert.equal(years[years.length - 1]?.year, '2026')
-  assert.equal(years.length, 11)
+  const xFn = createTimeXScale(dates, 152, 1796)
+  const years = extractCleanYearTicks(dates, xFn, 95)
+  assert.deepEqual(
+    years.map((y) => y.year),
+    ['2016', '2018', '2020', '2022', '2024', '2026'],
+  )
+  const expectedGap = (1796 - 152) / 5
+  for (let i = 1; i < years.length; i++) {
+    assert.ok(Math.abs(years[i]!.x - years[i - 1]!.x - expectedGap) < 0.01)
+  }
+
+  // Zeitproportionale X-Skala selbst bei ungleichmäßigen Datenpunkten exakt in der Mitte für 2021-01-15
+  const unevenDates = ['2016-01-15', '2017-01-15', '2021-01-15', '2026-01-15']
+  const xUneven = createTimeXScale(unevenDates, 100, 1100)
+  assert.ok(Math.abs(xUneven(2) - 600) < 2, `Erwartet Mitte ~600, erhalten: ${xUneven(2)}`)
 })
 
 test('Stock-Duel Musikbibliothek (7 Kapitel ohne Wiederholung, Fallback & reduzierte Pegel 0.045 / 0.09)', () => {

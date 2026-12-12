@@ -21,6 +21,7 @@ import {
   LONG_SERIF,
   LONG_TEXT,
   computeCleanDollarScale,
+  createTimeXScale,
   duelColorsOf,
   extractCleanYearTicks,
   fmtPct,
@@ -32,8 +33,8 @@ import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
 
 const X0 = 152
 const X1 = 1796
-const Y0 = 266
-const Y1 = 706
+const Y0 = 224
+const Y1_BASE = 984
 
 export function Ch01DuelRealityCheck({
   plan,
@@ -56,7 +57,7 @@ export function Ch01DuelRealityCheck({
   const pts = cmp.backtestPoints
   const n = pts.length
 
-  const geo = useMemo(() => {
+  const baseGeo = useMemo(() => {
     if (n < 2) return null
     const vals = pts
       .flatMap((p) => [p.stockAUsd, p.stockBUsd, p.spyUsd])
@@ -64,15 +65,10 @@ export function Ch01DuelRealityCheck({
     const rawMin = Math.min(...vals, 10_000)
     const rawMax = Math.max(...vals, 12_000)
     const scale = computeCleanDollarScale(rawMin, rawMax)
-    const x = (i: number) => X0 + ((X1 - X0) * i) / (n - 1)
-    const y = (v: number) =>
-      Y1 - ((Y1 - Y0) * (v - scale.yMin)) / Math.max(1, scale.yMax - scale.yMin)
-    const yearTicks = extractCleanYearTicks(
-      pts.map((p) => p.date),
-      x,
-      95,
-    )
-    return { x, y, gridTicks: scale.ticks, yearTicks }
+    const dates = pts.map((p) => p.date)
+    const x = createTimeXScale(dates, X0, X1)
+    const yearTicks = extractCleanYearTicks(dates, x, 95)
+    return { scale, x, gridTicks: scale.ticks, yearTicks }
   }, [pts, n])
 
   // Knackiger 18–22-Sekunden-Aufbau (~20s bei 30fps)
@@ -98,25 +94,6 @@ export function Ch01DuelRealityCheck({
     n > 0 && pts[curIdx]!.spyUsd != null
       ? pts[curIdx]!.spyUsd! + ((pts[nextIdx]!.spyUsd ?? pts[curIdx]!.spyUsd!) - pts[curIdx]!.spyUsd!) * frac
       : null
-
-  const buildPath = (pick: (idx: number) => number | null, curVal: number | null) => {
-    if (!geo || n < 2 || curVal == null) return ''
-    const v0 = pick(0)
-    if (v0 == null) return ''
-    let s = `M ${geo.x(0).toFixed(1)} ${geo.y(v0).toFixed(1)}`
-    for (let i = 1; i <= curIdx; i++) {
-      const v = pick(i)
-      if (v != null) s += ` L ${geo.x(i).toFixed(1)} ${geo.y(v).toFixed(1)}`
-    }
-    if (curIdx < n - 1) {
-      s += ` L ${geo.x(curIdxFloat).toFixed(1)} ${geo.y(curVal).toFixed(1)}`
-    }
-    return s
-  }
-
-  const pathA = useMemo(() => buildPath((i) => pts[i]!.stockAUsd, curA), [geo, pts, n, curIdx, curIdxFloat, curA])
-  const pathB = useMemo(() => buildPath((i) => pts[i]!.stockBUsd, curB), [geo, pts, n, curIdx, curIdxFloat, curB])
-  const pathSpy = useMemo(() => buildPath((i) => pts[i]!.spyUsd, curSpy), [geo, pts, n, curIdx, curIdxFloat, curSpy])
 
   const raceFinished = frame >= raceEndFrame
 
@@ -170,6 +147,42 @@ export function Ch01DuelRealityCheck({
   })
   const pulse = 0.5 + 0.5 * Math.sin(frame * 0.18)
 
+  const questionText =
+    plan.openLoopQuestion ||
+    'Which compounder offers the stronger risk-adjusted return from today’s valuation?'
+
+  // Dynamische Chart-Unterkante: füllt im Renn-Modus den Bildschirm weit nach unten aus und gleitet sauber für die Karten hoch
+  const attrFactor = showAttribution ? attrSpring : 0
+  const openFactor = showOpenLoop ? openLoopSpring : 0
+  const longQuestion = questionText.length > 82
+  const y1 = Y1_BASE - 72 * attrFactor - (longQuestion ? 102 : 82) * openFactor
+
+  const geo = useMemo(() => {
+    if (!baseGeo) return null
+    const y = (v: number) =>
+      y1 - ((y1 - Y0) * (v - baseGeo.scale.yMin)) / Math.max(1, baseGeo.scale.yMax - baseGeo.scale.yMin)
+    return { ...baseGeo, y }
+  }, [baseGeo, y1])
+
+  const buildPath = (pick: (idx: number) => number | null, curVal: number | null) => {
+    if (!geo || n < 2 || curVal == null) return ''
+    const v0 = pick(0)
+    if (v0 == null) return ''
+    let s = `M ${geo.x(0).toFixed(1)} ${geo.y(v0).toFixed(1)}`
+    for (let i = 1; i <= curIdx; i++) {
+      const v = pick(i)
+      if (v != null) s += ` L ${geo.x(i).toFixed(1)} ${geo.y(v).toFixed(1)}`
+    }
+    if (curIdx < n - 1) {
+      s += ` L ${geo.x(curIdxFloat).toFixed(1)} ${geo.y(curVal).toFixed(1)}`
+    }
+    return s
+  }
+
+  const pathA = useMemo(() => buildPath((i) => pts[i]!.stockAUsd, curA), [geo, pts, n, curIdx, curIdxFloat, curA])
+  const pathB = useMemo(() => buildPath((i) => pts[i]!.stockBUsd, curB), [geo, pts, n, curIdx, curIdxFloat, curB])
+  const pathSpy = useMemo(() => buildPath((i) => pts[i]!.spyUsd, curSpy), [geo, pts, n, curIdx, curIdxFloat, curSpy])
+
   // Koordinaten für die beiden Max-Drawdown-Marker (mit Kollisionsvermeidung)
   const ddA = a.backtest.maxDrawdown
   const ddB = b.backtest.maxDrawdown
@@ -199,17 +212,16 @@ export function Ch01DuelRealityCheck({
     Math.abs(ddMarkerA.x - ddMarkerB.x) < 190 &&
     Math.abs(ddMarkerA.y - ddMarkerB.y) < 52
 
-  const questionText =
-    plan.openLoopQuestion ||
-    'Which compounder offers the stronger risk-adjusted return from today’s valuation?'
+  const axisStartYear = pts[0]?.date?.slice(0, 4) || cmp.startDate.slice(0, 4)
+  const axisEndYear = pts[n - 1]?.date?.slice(0, 4) || cmp.endDate.slice(0, 4)
 
   return (
-    <AbsoluteFill style={{ padding: '68px 96px 36px' }}>
+    <AbsoluteFill style={{ padding: '62px 96px 36px' }}>
       {/* Header + Live-KPI-Karten */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20 }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.3, color: LONG_MUTED }}>
-            10-YEAR REALITY CHECK · $10,000 INVESTED ({cmp.startDate.slice(0, 4)}–{cmp.endDate.slice(0, 4)})
+            10-YEAR REALITY CHECK · $10,000 INVESTED ({axisStartYear}–{axisEndYear})
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 54, color: LONG_TEXT, marginTop: 4 }}>
             <span style={{ color: colorA }}>{a.ticker}</span> vs. <span style={{ color: colorB }}>{b.ticker}</span>
@@ -329,16 +341,16 @@ export function Ch01DuelRealityCheck({
           )
         })}
 
-        {/* Klare Jahres-Leiste unten (2016–2026) */}
+        {/* Klare Jahres-Leiste unten (exakt äquidistante Jahresabstände) */}
         {geo && (
           <>
-            <line x1={X0} y1={Y1} x2={X1} y2={Y1} stroke="rgba(243,241,236,0.18)" strokeWidth={1.4} />
+            <line x1={X0} y1={y1} x2={X1} y2={y1} stroke="rgba(243,241,236,0.18)" strokeWidth={1.4} />
             {geo.yearTicks.map((yt) => (
               <g key={yt.year}>
-                <line x1={yt.x} y1={Y1} x2={yt.x} y2={Y1 + 7} stroke="rgba(243,241,236,0.22)" strokeWidth={1.3} />
+                <line x1={yt.x} y1={y1} x2={yt.x} y2={y1 + 7} stroke="rgba(243,241,236,0.22)" strokeWidth={1.3} />
                 <text
                   x={yt.x}
-                  y={Y1 + 30}
+                  y={y1 + 29}
                   textAnchor="middle"
                   fill={LONG_MUTED}
                   fontFamily={LONG_MONO}
@@ -350,6 +362,19 @@ export function Ch01DuelRealityCheck({
               </g>
             ))}
           </>
+        )}
+
+        {/* $10,000 Basislinie */}
+        {geo && (
+          <line
+            x1={X0}
+            y1={geo.y(10_000)}
+            x2={X1}
+            y2={geo.y(10_000)}
+            stroke="rgba(243,241,236,0.2)"
+            strokeWidth={1.4}
+            strokeDasharray="6 6"
+          />
         )}
 
         {/* SPY Benchmark */}
@@ -395,7 +420,7 @@ export function Ch01DuelRealityCheck({
               const boxW = 152
               const boxH = 34
               const bx = Math.min(X1 - boxW - 8, Math.max(X0 + 8, m.x - boxW / 2))
-              const by = Math.max(Y0 + 6, Math.min(Y1 - boxH - 8, m.y + 18 + m.offsetY))
+              const by = Math.max(Y0 + 6, Math.min(y1 - boxH - 8, m.y + 18 + m.offsetY))
               const op = (inDrawdownBeat ? 1 : 0.48) * ddSpring
               return (
                 <g key={`dd-${m.ticker}`} opacity={op}>
@@ -403,7 +428,7 @@ export function Ch01DuelRealityCheck({
                     x1={m.x}
                     y1={Y0}
                     x2={m.x}
-                    y2={Y1}
+                    y2={y1}
                     stroke={mitAlpha(LONG_ROT, 0.55)}
                     strokeWidth={1.6}
                     strokeDasharray="5 5"
@@ -460,114 +485,119 @@ export function Ch01DuelRealityCheck({
         )}
       </svg>
 
-      {/* Return Attribution Karten — bleiben nach Einblendung dauerhaft unten sichtbar */}
-      {showAttribution && (
-        <div
-          style={{
-            position: 'absolute',
-            left: 96,
-            right: 96,
-            top: 766,
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 20,
-            opacity: attrSpring,
-            transform: `translateY(${(1 - attrSpring) * 16}px)`,
-          }}
-        >
-          {[
-            { co: a, color: colorA },
-            { co: b, color: colorB },
-          ].map(({ co, color }) => (
-            <div
-              key={co.ticker}
-              style={{
-                background: 'rgba(18,18,22,0.95)',
-                border: `1.5px solid ${mitAlpha(color, 0.5)}`,
-                borderRadius: 16,
-                padding: '14px 22px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color, letterSpacing: 0.8 }}>
-                  {co.ticker} RETURN ATTRIBUTION ({fmtPct(co.backtest.cagrPct)} TOTAL CAGR)
-                </span>
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT }}>
-                <span>
-                  Earnings Growth:{' '}
-                  <strong style={{ color: LONG_GRUEN }}>
-                    {co.backtest.earningsCagr10yPct != null ? fmtPct(co.backtest.earningsCagr10yPct) : 'N/A'}
-                  </strong>
-                </span>
-                <span>
-                  Multiple Expansion:{' '}
-                  <strong style={{ color: (co.backtest.multipleExpansionPp ?? 0) >= 0 ? color : LONG_ROT }}>
-                    {co.backtest.multipleExpansionPp != null
-                      ? `${co.backtest.multipleExpansionPp > 0 ? '+' : ''}${co.backtest.multipleExpansionPp.toFixed(1)} pp`
-                      : 'N/A'}
-                  </strong>
-                </span>
-                {co.backtest.dividendContributionPp != null && co.backtest.dividendContributionPp > 0 && (
-                  <span>
-                    Dividends: <strong>+{co.backtest.dividendContributionPp.toFixed(1)} pp</strong>
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Core Question Footer unterhalb der Return-Attribution-Karten (ohne Textüberlappung) */}
-      {showOpenLoop && (
+      {/* Unterer Kartenblock bündig zum unteren Bildschirmrand (bottom: 36px, keine schwarze Leerfläche) */}
+      {(showAttribution || showOpenLoop) && (
         <div
           style={{
             position: 'absolute',
             left: 96,
             right: 96,
             bottom: 36,
-            background: DUEL_CARD,
-            border: `1.5px solid ${mitAlpha(colorA, 0.55)}`,
-            borderLeft: `5px solid ${colorA}`,
-            borderRadius: 16,
-            padding: '16px 28px 16px 32px',
             display: 'flex',
-            alignItems: 'center',
-            gap: 24,
-            opacity: openLoopSpring,
-            transform: `translateY(${(1 - openLoopSpring) * 14}px)`,
+            flexDirection: 'column',
+            gap: 12,
           }}
         >
-          <span
-            style={{
-              fontFamily: LONG_MONO,
-              fontWeight: 800,
-              fontSize: 15,
-              letterSpacing: 2.2,
-              color: colorA,
-              flexShrink: 0,
-              whiteSpace: 'nowrap',
-              paddingRight: 20,
-              borderRight: `1px solid ${DUEL_BORDER}`,
-            }}
-          >
-            QUESTION
-          </span>
-          <span
-            style={{
-              fontFamily: LONG_SERIF,
-              fontSize: questionText.length > 95 ? 25 : 28,
-              lineHeight: 1.24,
-              color: LONG_TEXT,
-              flex: 1,
-            }}
-          >
-            {questionText}
-          </span>
+          {showAttribution && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 18,
+                opacity: attrSpring,
+                transform: `translateY(${(1 - attrSpring) * 14}px)`,
+              }}
+            >
+              {[
+                { co: a, color: colorA },
+                { co: b, color: colorB },
+              ].map(({ co, color }) => (
+                <div
+                  key={co.ticker}
+                  style={{
+                    background: 'rgba(18,18,22,0.95)',
+                    border: `1.5px solid ${mitAlpha(color, 0.5)}`,
+                    borderRadius: 15,
+                    padding: '12px 20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color, letterSpacing: 0.8 }}>
+                      {co.ticker} RETURN ATTRIBUTION ({fmtPct(co.backtest.cagrPct)} TOTAL CAGR)
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT }}>
+                    <span>
+                      Earnings Growth:{' '}
+                      <strong style={{ color: LONG_GRUEN }}>
+                        {co.backtest.earningsCagr10yPct != null ? fmtPct(co.backtest.earningsCagr10yPct) : 'N/A'}
+                      </strong>
+                    </span>
+                    <span>
+                      Multiple Expansion:{' '}
+                      <strong style={{ color: (co.backtest.multipleExpansionPp ?? 0) >= 0 ? color : LONG_ROT }}>
+                        {co.backtest.multipleExpansionPp != null
+                          ? `${co.backtest.multipleExpansionPp > 0 ? '+' : ''}${co.backtest.multipleExpansionPp.toFixed(1)} pp`
+                          : 'N/A'}
+                      </strong>
+                    </span>
+                    {co.backtest.dividendContributionPp != null && co.backtest.dividendContributionPp > 0 && (
+                      <span>
+                        Dividends: <strong>+{co.backtest.dividendContributionPp.toFixed(1)} pp</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {showOpenLoop && (
+            <div
+              style={{
+                background: DUEL_CARD,
+                border: `1.5px solid ${mitAlpha(colorA, 0.55)}`,
+                borderLeft: `5px solid ${colorA}`,
+                borderRadius: 15,
+                padding: '13px 26px 13px 30px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 24,
+                opacity: openLoopSpring,
+                transform: `translateY(${(1 - openLoopSpring) * 14}px)`,
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 800,
+                  fontSize: 15,
+                  letterSpacing: 2.2,
+                  color: colorA,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                  paddingRight: 20,
+                  borderRight: `1px solid ${DUEL_BORDER}`,
+                }}
+              >
+                QUESTION
+              </span>
+              <span
+                style={{
+                  fontFamily: LONG_SERIF,
+                  fontSize: questionText.length > 95 ? 25 : 27,
+                  lineHeight: 1.22,
+                  color: LONG_TEXT,
+                  flex: 1,
+                }}
+              >
+                {questionText}
+              </span>
+            </div>
+          )}
         </div>
       )}
     </AbsoluteFill>
