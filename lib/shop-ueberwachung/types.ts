@@ -60,6 +60,7 @@ export type ShopUeberwachungZusammenfassung = {
   gesamteDowntimeSekunden: number
   verfuegbarkeit30TageProzent: number | null
   letzterCheckAm: string | null
+  hintergrundCheckAktiv: boolean
 }
 
 export type ShopUeberwachungAnsicht = {
@@ -113,6 +114,45 @@ export function berechneDowntimeSekunden(
   const startMs = Date.parse(gestartetAm)
   if (!Number.isFinite(startMs)) return 0
   return Math.max(0, Math.round((jetztMs - startMs) / 1000))
+}
+
+/**
+ * Berechnet die zeitbasierte Verfügbarkeit (%) im Fenster [max(beobachtungStartMs, fensterStartMs), jetztMs].
+ * Vermeidet Verzerrung oder Abbrucheffekte bei >1000 Check-Zeilen (24/7-5-Minuten-Polling).
+ */
+export function berechneZeitVerfuegbarkeit(
+  beobachtungStartMs: number,
+  fensterStartMs: number,
+  jetztMs: number,
+  downtimes: ReadonlyArray<{ gestartetAm: string; beendetAm: string | null; dauerSekunden: number | null }>,
+): number | null {
+  const effStart = Math.max(beobachtungStartMs, fensterStartMs)
+  const gesamtMs = jetztMs - effStart
+  if (!Number.isFinite(gesamtMs) || gesamtMs <= 0) return null
+
+  let ausfallMs = 0
+  for (const d of downtimes) {
+    const dtStart = Date.parse(d.gestartetAm)
+    if (!Number.isFinite(dtStart)) continue
+    let dtEnde = d.beendetAm ? Date.parse(d.beendetAm) : jetztMs
+    if (!Number.isFinite(dtEnde) || dtEnde < dtStart) {
+      dtEnde =
+        typeof d.dauerSekunden === 'number' && Number.isFinite(d.dauerSekunden)
+          ? dtStart + Math.max(0, d.dauerSekunden) * 1000
+          : jetztMs
+    }
+    const overlapStart = Math.max(effStart, dtStart)
+    const overlapEnde = Math.min(jetztMs, dtEnde)
+    if (overlapEnde > overlapStart) {
+      ausfallMs += overlapEnde - overlapStart
+    }
+  }
+
+  const begrenzteAusfallMs = Math.min(gesamtMs, Math.max(0, ausfallMs))
+  if (begrenzteAusfallMs <= 0) return 100
+  const verfuegbarProzent = ((gesamtMs - begrenzteAusfallMs) / gesamtMs) * 100
+  const gerundet = Math.round(verfuegbarProzent * 10) / 10
+  return Math.min(99.9, Math.max(0, gerundet))
 }
 
 function istPrivateOderLokaleIp(host: string): boolean {

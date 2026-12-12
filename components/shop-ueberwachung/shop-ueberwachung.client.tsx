@@ -1,6 +1,6 @@
 'use client'
 
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import toast from 'react-hot-toast'
 import { appConfirm } from '@/components/app-confirm'
 import {
@@ -50,15 +50,7 @@ type ApiAntwort = {
   ansicht?: ShopUeberwachungAnsicht
 }
 
-const INTERVALL_STORAGE_KEY = 'omnia:shop-ueberwachung-intervall-ms'
-const STANDARD_INTERVALL_MS = 300_000
-
-const INTERVALL_OPTIONEN = [
-  { label: 'Auto-Check: Aus', ms: 0 },
-  { label: 'Auto-Check: 1 Min.', ms: 60_000 },
-  { label: 'Auto-Check: 5 Min.', ms: 300_000 },
-  { label: 'Auto-Check: 15 Min.', ms: 900_000 },
-] as const
+const LIVE_REFRESH_MS = 60_000
 
 const TABS = [
   { id: 'uebersicht' as const, label: 'Übersicht', shortLabel: 'Übersicht', accent: 'emerald' as const },
@@ -181,8 +173,6 @@ export function ShopUeberwachungClient() {
   const [pruefeShopId, setPruefeShopId] = useState<string | null>(null)
   const pruefungLaeuftRef = useRef(false)
 
-  const [intervallMs, setIntervallMs] = useState<number>(STANDARD_INTERVALL_MS)
-  const [naechsterCheckMs, setNaechsterCheckMs] = useState<number | null>(() => Date.now() + STANDARD_INTERVALL_MS)
   const [jetztMs, setJetztMs] = useState<number>(() => Date.now())
 
   // Filter im Downtime-Protokoll
@@ -206,33 +196,6 @@ export function ShopUeberwachungClient() {
   const [editShopName, setEditShopName] = useState('')
   const [editShopUrl, setEditShopUrl] = useState('')
   const [speichertShopId, setSpeichertShopId] = useState<string | null>(null)
-
-  useEffect(() => {
-    try {
-      const gespeichert = localStorage.getItem(INTERVALL_STORAGE_KEY)
-      if (gespeichert !== null) {
-        const zahl = Number(gespeichert)
-        if (INTERVALL_OPTIONEN.some((o) => o.ms === zahl)) {
-          startTransition(() => {
-            setIntervallMs(zahl)
-            setNaechsterCheckMs(zahl > 0 ? Date.now() + zahl : null)
-          })
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [])
-
-  const aendereIntervall = useCallback((ms: number) => {
-    setIntervallMs(ms)
-    setNaechsterCheckMs(ms > 0 ? Date.now() + ms : null)
-    try {
-      localStorage.setItem(INTERVALL_STORAGE_KEY, String(ms))
-    } catch {
-      /* ignore */
-    }
-  }, [])
 
   const ladeAnsicht = useCallback(async () => {
     try {
@@ -331,32 +294,34 @@ export function ShopUeberwachungClient() {
         pruefungLaeuftRef.current = false
         setPruefeAlle(false)
         setPruefeShopId(null)
-        if (intervallMs > 0) {
-          setNaechsterCheckMs(Date.now() + intervallMs)
-        }
       }
     },
-    [intervallMs],
+    [],
   )
 
-  // Sekundentakt für Live-Dauer laufender Downtimes + Auto-Check-Countdown
+  // Sekundentakt für Live-Dauer laufender Downtimes
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const now = Date.now()
-      setJetztMs(now)
-      if (
-        intervallMs > 0 &&
-        !migrationFehlt &&
-        naechsterCheckMs !== null &&
-        now >= naechsterCheckMs &&
-        document.visibilityState === 'visible' &&
-        !pruefungLaeuftRef.current
-      ) {
-        void starteCheck({ still: true })
-      }
+      setJetztMs(Date.now())
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [intervallMs, migrationFehlt, naechsterCheckMs, starteCheck])
+  }, [])
+
+  // Ansicht alle 60 Sek. still aktualisieren, damit 24/7-Hintergrund-Checks live erscheinen
+  useEffect(() => {
+    if (migrationFehlt) return
+    const refresh = () => {
+      if (document.visibilityState === 'visible' && !pruefungLaeuftRef.current) {
+        void ladeAnsicht()
+      }
+    }
+    const timer = window.setInterval(refresh, LIVE_REFRESH_MS)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [migrationFehlt, ladeAnsicht])
 
   const offeneShops = useMemo(
     () => (ansicht?.shops ?? []).filter((s) => s.aktiv && s.aktuellerStatus === 'offline'),
@@ -374,12 +339,6 @@ export function ShopUeberwachungClient() {
   }, [ansicht, filterShopId, filterStatus])
 
   const letzteFuenfDowntimes = useMemo(() => (ansicht?.downtimes ?? []).slice(0, 5), [ansicht])
-
-  const countdownText = useMemo(() => {
-    if (intervallMs <= 0 || naechsterCheckMs === null) return null
-    const restSek = Math.max(0, Math.ceil((naechsterCheckMs - jetztMs) / 1000))
-    return formatiereDauer(restSek)
-  }, [intervallMs, naechsterCheckMs, jetztMs])
 
   const exportiereCsv = () => {
     if (!gefilterteDowntimes.length) {
@@ -644,25 +603,29 @@ export function ShopUeberwachungClient() {
         title="Shopüberwachung"
         description={
           <span>
-            Live-Erreichbarkeit und automatisches Downtime-Protokoll für Ski- & Outdoor-Shops.
+            24/7-Erreichbarkeit und automatisches Downtime-Protokoll für Ski- & Outdoor-Shops.
             {z?.letzterCheckAm ? ` Letzter Check: ${formatiereUhrzeitKurz(z.letzterCheckAm)}` : ''}
-            {countdownText ? ` · Nächster Check in ${countdownText}` : ''}
           </span>
         }
         actions={
           <>
-            <select
-              aria-label="Automatisches Prüfintervall"
-              value={String(intervallMs)}
-              onChange={(e) => aendereIntervall(Number(e.target.value))}
-              className="app-input-premium px-3 py-2 text-xs font-semibold text-[var(--app-text)] sm:text-sm"
-            >
-              {INTERVALL_OPTIONEN.map((opt) => (
-                <option key={opt.ms} value={String(opt.ms)}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            {z ? (
+              z.hintergrundCheckAktiv ? (
+                <span className="inline-flex items-center gap-2 rounded-[0.875rem] border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-400">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
+                  24/7-Check aktiv (alle 5 Min.)
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTab('verwalten')}
+                  className="inline-flex items-center gap-2 rounded-[0.875rem] border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
+                >
+                  <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden />
+                  24/7-Cron einrichten
+                </button>
+              )
+            ) : null}
 
             <button
               type="button"
@@ -1412,24 +1375,25 @@ export function ShopUeberwachungClient() {
 
               <div className={`${appCardClass} p-4`}>
                 <h3 className="text-sm font-semibold text-[var(--app-text)]">
-                  Automatische Prüfung im Hintergrund
+                  24/7-Hintergrund-Check (läuft immer, auch ohne Browser)
                 </h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--app-text-muted)]">
-                  Solange diese Seite geöffnet ist, prüft dein Browser die Shops automatisch im gewählten
-                  Intervall. Zusätzlich läuft ein täglicher Vercel-Cron. Für lückenlose 5-Minuten-Checks rund
-                  um die Uhr (auch bei geschlossenem Browser) kannst du den Endpunkt{' '}
-                  <code className="rounded bg-black/20 px-1.5 py-0.5 font-mono text-[11px]">
+                  Die Shop-Checks laufen unabhängig von deinem Browser alle 5 Minuten (
+                  <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">*/5 * * * *</code>) direkt
+                  über Supabase <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">pg_cron</code>{' '}
+                  + <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">pg_net</code> gegen{' '}
+                  <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
                     /api/shop-ueberwachung/cron
-                  </code>{' '}
-                  über einen externen Cron-Dienst (z. B. cron-job.org) mit{' '}
+                  </code>
+                  . Zum Aktivieren oder Aktualisieren einmalig{' '}
                   <code className="rounded bg-black/20 px-1.5 py-0.5 font-mono text-[11px]">
-                    Authorization: Bearer &lt;CRON_SECRET&gt;
+                    npm run db:shop-ueberwachung-cron
                   </code>{' '}
-                  oder{' '}
+                  (bzw.{' '}
                   <code className="rounded bg-black/20 px-1.5 py-0.5 font-mono text-[11px]">
-                    ?token=&lt;CRON_SECRET&gt;
+                    npm run db:shop-ueberwachung
                   </code>{' '}
-                  aufrufen.
+                  bei Ersteinrichtung) ausführen und das SQL im Supabase SQL Editor starten.
                 </p>
               </div>
             </div>

@@ -6,6 +6,7 @@ import { pruefeShopUrl } from '@/lib/shop-ueberwachung/probe-server'
 import { STANDARD_SHOPS } from '@/lib/shop-ueberwachung/standard-shops'
 import {
   berechneDowntimeSekunden,
+  berechneZeitVerfuegbarkeit,
   erzeugeShopSlug,
   validiereShopUrl,
   type ShopCheckPunkt,
@@ -22,7 +23,8 @@ const TAB_DOWNTIME = 'shop_ueberwachung_downtime'
 const TAB_CHECK = 'shop_ueberwachung_check'
 
 const MAX_CHECK_HISTORIE_PRO_SHOP = 30
-const RETENTION_TAGE = 30
+const CHECK_RETENTION_TAGE = 14
+const HINTERGRUND_AKTIV_SCHWELLE_MS = 15 * 60_000
 
 type ShopZeile = {
   id: string
@@ -39,6 +41,7 @@ type ShopZeile = {
   letzter_check_am: string | null
   online_seit: string | null
   offline_seit: string | null
+  erstellt_am?: string
 }
 
 type DowntimeZeile = {
@@ -137,8 +140,10 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
   const admin = createSupabaseAdmin()
   const shopZeilen = await stelleStandardShopsSicher()
 
-  const seit30Tagen = new Date(Date.now() - RETENTION_TAGE * 24 * 3600_000).toISOString()
-  const seit24hMs = Date.now() - 24 * 3600_000
+  const jetztMs = Date.now()
+  const seit30TagenMs = jetztMs - 30 * 24 * 3600_000
+  const seit30Tagen = new Date(seit30TagenMs).toISOString()
+  const seit24hMs = jetztMs - 24 * 3600_000
 
   const [downtimesRes, checksRes] = await Promise.all([
     admin
@@ -154,9 +159,8 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
       .from(TAB_CHECK)
       .select('id, shop_id, status, http_status, antwortzeit_ms, bot_schutz, fehler, geprueft_am')
       .eq('owner_user_id', owner)
-      .gte('geprueft_am', seit30Tagen)
       .order('geprueft_am', { ascending: false })
-      .limit(3000),
+      .limit(600),
   ])
 
   if (downtimesRes.error) dbFehler('Downtimes laden', downtimesRes.error.message)
@@ -172,31 +176,32 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
     else checksNachShop.set(c.shop_id, [c])
   }
 
-  const jetztMs = Date.now()
-  const downtimesNachShop = new Map<string, { anzahl: number; sekunden: number }>()
+  const downtimesNachShop = new Map<
+    string,
+    {
+      anzahl: number
+      sekunden: number
+      liste: Array<{ gestartetAm: string; beendetAm: string | null; dauerSekunden: number | null }>
+    }
+  >()
   for (const d of downtimeZeilen) {
     const sek = berechneDowntimeSekunden(d.gestartet_am, d.beendet_am, d.dauer_sekunden, jetztMs)
+    const eintrag = { gestartetAm: d.gestartet_am, beendetAm: d.beendet_am, dauerSekunden: d.dauer_sekunden }
     const bisher = downtimesNachShop.get(d.shop_id)
     if (bisher) {
       bisher.anzahl += 1
       bisher.sekunden += sek
+      bisher.liste.push(eintrag)
     } else {
-      downtimesNachShop.set(d.shop_id, { anzahl: 1, sekunden: sek })
+      downtimesNachShop.set(d.shop_id, { anzahl: 1, sekunden: sek, liste: [eintrag] })
     }
   }
 
-  let checksGesamt30T = 0
-  let checksOnline30T = 0
   let neusterCheck: string | null = null
+  const verfuegbarkeiten30T: number[] = []
 
   const shops: ShopEintrag[] = shopZeilen.map((s) => {
     const shopChecksDesc = checksNachShop.get(s.id) ?? []
-    const checks24h = shopChecksDesc.filter((c) => Date.parse(c.geprueft_am) >= seit24hMs)
-    const online24h = checks24h.filter((c) => c.status === 'online').length
-    const online30T = shopChecksDesc.filter((c) => c.status === 'online').length
-
-    checksGesamt30T += shopChecksDesc.length
-    checksOnline30T += online30T
 
     if (s.letzter_check_am && (!neusterCheck || s.letzter_check_am > neusterCheck)) {
       neusterCheck = s.letzter_check_am
@@ -216,6 +221,27 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
       }))
 
     const dtStat = downtimesNachShop.get(s.id)
+    const dtListe = dtStat?.liste ?? []
+    const hatCheck = Boolean(s.letzter_check_am)
+    const erstelltMs = s.erstellt_am ? Date.parse(s.erstellt_am) : NaN
+    const ersterCheckMs =
+      letzteChecks.length > 0 ? Date.parse(letzteChecks[0].geprueftAm) : Date.parse(s.letzter_check_am || '')
+    const beobachtungStartMs = Number.isFinite(erstelltMs)
+      ? erstelltMs
+      : Number.isFinite(ersterCheckMs)
+        ? ersterCheckMs
+        : jetztMs - 60_000
+
+    const verfuegbarkeit24hProzent = hatCheck
+      ? berechneZeitVerfuegbarkeit(beobachtungStartMs, seit24hMs, jetztMs, dtListe)
+      : null
+    const verfuegbarkeit30TageProzent = hatCheck
+      ? berechneZeitVerfuegbarkeit(beobachtungStartMs, seit30TagenMs, jetztMs, dtListe)
+      : null
+
+    if (s.aktiv && verfuegbarkeit30TageProzent !== null) {
+      verfuegbarkeiten30T.push(verfuegbarkeit30TageProzent)
+    }
 
     return {
       id: s.id,
@@ -232,10 +258,8 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
       letzterCheckAm: s.letzter_check_am,
       onlineSeit: s.online_seit,
       offlineSeit: s.offline_seit,
-      verfuegbarkeit24hProzent:
-        checks24h.length > 0 ? Math.round((online24h / checks24h.length) * 1000) / 10 : null,
-      verfuegbarkeit30TageProzent:
-        shopChecksDesc.length > 0 ? Math.round((online30T / shopChecksDesc.length) * 1000) / 10 : null,
+      verfuegbarkeit24hProzent,
+      verfuegbarkeit30TageProzent,
       downtimeAnzahl: dtStat?.anzahl ?? 0,
       gesamteDowntimeSekunden: dtStat?.sekunden ?? 0,
       letzteChecks,
@@ -262,6 +286,17 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
     0,
   )
 
+  const neusterCheckMs = neusterCheck ? Date.parse(neusterCheck) : NaN
+  const hintergrundCheckAktiv =
+    Number.isFinite(neusterCheckMs) && jetztMs - neusterCheckMs <= HINTERGRUND_AKTIV_SCHWELLE_MS
+
+  const gesamtVerfuegbarkeit30T =
+    verfuegbarkeiten30T.length > 0
+      ? Math.round(
+          (verfuegbarkeiten30T.reduce((sum, v) => sum + v, 0) / verfuegbarkeiten30T.length) * 10,
+        ) / 10
+      : null
+
   return {
     shops,
     downtimes,
@@ -275,9 +310,9 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
       downtimesGesamt: downtimes.length,
       downtimes30Tage: downtimes.filter((d) => Date.parse(d.gestartetAm) >= seit30TMs).length,
       gesamteDowntimeSekunden,
-      verfuegbarkeit30TageProzent:
-        checksGesamt30T > 0 ? Math.round((checksOnline30T / checksGesamt30T) * 1000) / 10 : null,
+      verfuegbarkeit30TageProzent: gesamtVerfuegbarkeit30T,
       letzterCheckAm: neusterCheck,
+      hintergrundCheckAktiv,
     },
   }
 }
@@ -411,7 +446,7 @@ async function speichereCheckUndDowntime(
 
 async function bereinigeAlteChecks(owner: string): Promise<void> {
   try {
-    const grenze = new Date(Date.now() - RETENTION_TAGE * 24 * 3600_000).toISOString()
+    const grenze = new Date(Date.now() - CHECK_RETENTION_TAGE * 24 * 3600_000).toISOString()
     await createSupabaseAdmin()
       .from(TAB_CHECK)
       .delete()
