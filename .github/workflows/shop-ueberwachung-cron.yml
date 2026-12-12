@@ -1,0 +1,28 @@
+name: Shopueberwachung 5-Minuten-Check
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: shop-ueberwachung-cron
+  cancel-in-progress: false
+
+jobs:
+  check-shops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Shops auf Downtime pruefen
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -n "$CRON_SECRET" ]; then
+            curl --fail --silent --show-error --max-time 55 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "https://haushaltsplan-blue.vercel.app/api/shop-ueberwachung/cron"
+          else
+            curl --fail --silent --show-error --max-time 55 \
+              "https://haushaltsplan-blue.vercel.app/api/shop-ueberwachung/cron"
+          fi

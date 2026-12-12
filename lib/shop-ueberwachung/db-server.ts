@@ -24,7 +24,7 @@ const TAB_CHECK = 'shop_ueberwachung_check'
 
 const MAX_CHECK_HISTORIE_PRO_SHOP = 30
 const CHECK_RETENTION_TAGE = 14
-const HINTERGRUND_AKTIV_SCHWELLE_MS = 15 * 60_000
+const HINTERGRUND_AKTIV_SCHWELLE_MS = 20 * 60_000
 
 type ShopZeile = {
   id: string
@@ -315,6 +315,21 @@ export async function ladeShopUeberwachungAnsicht(): Promise<ShopUeberwachungAns
       hintergrundCheckAktiv,
     },
   }
+}
+
+export async function letzterCheckZeitpunktMs(): Promise<number | null> {
+  const owner = requireOwnerUserId()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TAB_CHECK)
+    .select('geprueft_am')
+    .eq('owner_user_id', owner)
+    .order('geprueft_am', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) dbFehler('Letzten Check lesen', error.message)
+  if (!data?.geprueft_am) return null
+  const ms = Date.parse(String(data.geprueft_am))
+  return Number.isFinite(ms) ? ms : null
 }
 
 async function speichereCheckUndDowntime(

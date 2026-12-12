@@ -51,6 +51,7 @@ type ApiAntwort = {
 }
 
 const LIVE_REFRESH_MS = 60_000
+const AUTO_FALLBACK_ALTER_MS = 5 * 60_000
 
 const TABS = [
   { id: 'uebersicht' as const, label: 'Übersicht', shortLabel: 'Übersicht', accent: 'emerald' as const },
@@ -197,14 +198,14 @@ export function ShopUeberwachungClient() {
   const [editShopUrl, setEditShopUrl] = useState('')
   const [speichertShopId, setSpeichertShopId] = useState<string | null>(null)
 
-  const ladeAnsicht = useCallback(async () => {
+  const ladeAnsicht = useCallback(async (): Promise<ShopUeberwachungAnsicht | null> => {
     try {
       const res = await fetch('/api/shop-ueberwachung', { cache: 'no-store' })
       const json = (await res.json()) as ApiAntwort
       if (!res.ok || !json.ok) {
         setMigrationFehlt(Boolean(json.migrationFehlt))
         setFehler(json.fehler || 'Daten konnten nicht geladen werden.')
-        return
+        return null
       }
       setFehler(null)
       setMigrationFehlt(false)
@@ -212,9 +213,12 @@ export function ShopUeberwachungClient() {
       if (daten) {
         setAnsicht(daten)
         setManuellShopId((prev) => prev || daten.shops[0]?.id || '')
+        return daten
       }
+      return null
     } catch {
       setFehler('Verbindung zur Shopüberwachung-API fehlgeschlagen.')
+      return null
     } finally {
       setLaden(false)
     }
@@ -307,21 +311,32 @@ export function ShopUeberwachungClient() {
     return () => window.clearInterval(timer)
   }, [])
 
-  // Ansicht alle 60 Sek. still aktualisieren, damit 24/7-Hintergrund-Checks live erscheinen
+  // Ansicht alle 60 Sek. still aktualisieren + automatischer Fallback falls der letzte Check > 5 Min. her ist
   useEffect(() => {
     if (migrationFehlt) return
-    const refresh = () => {
-      if (document.visibilityState === 'visible' && !pruefungLaeuftRef.current) {
-        void ladeAnsicht()
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible' || pruefungLaeuftRef.current) return
+      const aktuell = await ladeAnsicht()
+      if (!aktuell || pruefungLaeuftRef.current) return
+      const letzterMs = aktuell.zusammenfassung.letzterCheckAm
+        ? Date.parse(aktuell.zusammenfassung.letzterCheckAm)
+        : NaN
+      if (!Number.isFinite(letzterMs) || Date.now() - letzterMs >= AUTO_FALLBACK_ALTER_MS) {
+        void starteCheck({ still: true })
       }
     }
-    const timer = window.setInterval(refresh, LIVE_REFRESH_MS)
-    document.addEventListener('visibilitychange', refresh)
+    const timer = window.setInterval(() => {
+      void refresh()
+    }, LIVE_REFRESH_MS)
+    const onVisible = () => {
+      void refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [migrationFehlt, ladeAnsicht])
+  }, [migrationFehlt, ladeAnsicht, starteCheck])
 
   const offeneShops = useMemo(
     () => (ansicht?.shops ?? []).filter((s) => s.aktiv && s.aktuellerStatus === 'offline'),
@@ -622,7 +637,7 @@ export function ShopUeberwachungClient() {
                   className="inline-flex items-center gap-2 rounded-[0.875rem] border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
                 >
                   <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden />
-                  24/7-Cron einrichten
+                  Warte auf 24/7-Check
                 </button>
               )
             ) : null}
@@ -1378,22 +1393,19 @@ export function ShopUeberwachungClient() {
                   24/7-Hintergrund-Check (läuft immer, auch ohne Browser)
                 </h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--app-text-muted)]">
-                  Die Shop-Checks laufen unabhängig von deinem Browser alle 5 Minuten (
-                  <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">*/5 * * * *</code>) direkt
-                  über Supabase <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">pg_cron</code>{' '}
-                  + <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">pg_net</code> gegen{' '}
+                  Die Shop-Checks laufen automatisch alle 5 Minuten (
+                  <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">*/5 * * * *</code>) über
+                  einen GitHub-Actions-Workflow gegen{' '}
                   <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
                     /api/shop-ueberwachung/cron
-                  </code>
-                  . Zum Aktivieren oder Aktualisieren einmalig{' '}
+                  </code>{' '}
+                  (zusätzlich zum täglichen Vercel-Cron). Du musst dafür nichts manuell offen lassen oder
+                  einrichten. Optional kannst du zusätzlich Supabase{' '}
+                  <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">pg_cron</code> via{' '}
                   <code className="rounded bg-black/20 px-1.5 py-0.5 font-mono text-[11px]">
                     npm run db:shop-ueberwachung-cron
                   </code>{' '}
-                  (bzw.{' '}
-                  <code className="rounded bg-black/20 px-1.5 py-0.5 font-mono text-[11px]">
-                    npm run db:shop-ueberwachung
-                  </code>{' '}
-                  bei Ersteinrichtung) ausführen und das SQL im Supabase SQL Editor starten.
+                  aktivieren.
                 </p>
               </div>
             </div>
