@@ -54,3 +54,5 @@ CREATE TABLE IF NOT EXISTS public.youtube_agent_heartbeat (
 ALTER TABLE public.youtube_agent_heartbeat ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.youtube_agent_heartbeat FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON public.youtube_agent_heartbeat FROM anon, authenticated, PUBLIC;
+
+NOTIFY pgrst, 'reload schema';

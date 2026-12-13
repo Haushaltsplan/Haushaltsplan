@@ -71,11 +71,13 @@ function normalisiereModell(raw: string | null | undefined): AgentLongformModell
 }
 
 function dbFehlerMeldung(prefix: string, errMsg: string): Error {
-  if (/does not exist|relation/i.test(errMsg)) {
-    return new Error('Tabelle youtube_agent_auftrag fehlt noch. Bitte einmalig `npm run db:youtube-agent` ausführen.')
+  if (/check constraint|youtube_agent_auftrag_typ_check|column .* does not exist|in the schema cache/i.test(errMsg)) {
+    return new Error(
+      `Schema-Upgrade für youtube_agent_auftrag erforderlich (${errMsg}). Bitte Migration 20261214120000_youtube_agent_longform_v2.sql in Supabase ausführen.`,
+    )
   }
-  if (/column .* does not exist|check constraint|youtube_agent_auftrag_typ_check/i.test(errMsg)) {
-    return new Error('Neue Agent-Spalten fehlen noch. Bitte einmalig `npm run db:youtube-agent` ausführen.')
+  if (/relation .* does not exist|could not find the table/i.test(errMsg)) {
+    return new Error('Tabelle youtube_agent_auftrag fehlt noch. Bitte einmalig `npm run db:youtube-agent` ausführen.')
   }
   return new Error(`${prefix}: ${errMsg}`)
 }
