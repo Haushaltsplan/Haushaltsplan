@@ -30,6 +30,13 @@ export type TimedDuelBeat = DuelVisualBeat & {
   localTo: number
 }
 
+export type TimedDuelAudioSegment = {
+  localFrom: number
+  durationInFrames: number
+  trimBefore?: number
+  trimAfter?: number
+}
+
 export type TimedDuelChapter = {
   id: DuelKapitelId
   nummer: number
@@ -40,6 +47,7 @@ export type TimedDuelChapter = {
   durationInFrames: number
   audioPath: string | null
   audioTrimAfterFrames?: number
+  audioSegments: TimedDuelAudioSegment[]
   beats: TimedDuelBeat[]
 }
 
@@ -90,14 +98,250 @@ export function computeCleanChapterAudioEndMs(ch: DuelChapterPlan): number | nul
   return null
 }
 
+export type AudioStutterCutMs = {
+  startMs: number
+  endMs: number
+}
+
+const NON_STUTTER_UNIT_RE =
+  /^(?:percent|percentage|point|points|times|million|billion|trillion|thousand|year|years|quarter|quarters|basis|debt|cash|margin|margins|growth)$/i
+
+/**
+ * Erkennt TTS-Fehlstarts / Stotterer in Word-Timings (z. B. "Whether MasterCard's super- Whether superior return...")
+ * und liefert saubere Schnitt-Intervalle in rohen Audio-Millisekunden, ohne das Kapitel neu vertonen zu müssen.
+ */
+export function detectAudioStutterCutsMs(
+  ch: Pick<DuelChapterPlan, 'scriptText' | 'wordTimings'>,
+): AudioStutterCutMs[] {
+  const words = ch.wordTimings ?? []
+  if (words.length < 3) return []
+  const normalizeText = (s: string) =>
+    s
+      .split(/\s+/)
+      .map(normWord)
+      .filter(Boolean)
+      .join(' ')
+  const normScript = normalizeText(ch.scriptText)
+  const normTtsScript = normalizeText(formatiereDuelFuerElevenLabs(ch.scriptText))
+
+  const rawCuts: AudioStutterCutMs[] = []
+  let i = 0
+  while (i < words.length) {
+    const wi = words[i]!
+    const ni = normWord(wi.text)
+    let matchedCut: AudioStutterCutMs | null = null
+    let nextIdx = i + 1
+
+    // Case A: Wiederholter Satz-/Klausel-Opener (z. B. "Whether ... super- Whether superior")
+    if (ni.length >= 4) {
+      const searchEnd = Math.min(words.length - 1, i + 6)
+      for (let j = i + 1; j <= searchEnd; j++) {
+        const wj = words[j]!
+        if (normWord(wj.text) !== ni) continue
+        const spanHasHyphen = words
+          .slice(i, j)
+          .some((w) => /[-–—]$/.test(w.text.trim()))
+        const prevWord = words[j - 1]!
+        const prevNorm = normWord(prevWord.text)
+        const nextAfterJ = words[j + 1] ? normWord(words[j + 1]!.text) : ''
+        const isMidWordRestart =
+          prevNorm.length >= 3 &&
+          nextAfterJ.length > prevNorm.length &&
+          nextAfterJ.startsWith(prevNorm)
+        const abortedPhrase = words
+          .slice(i, j)
+          .map((w) => normWord(w.text))
+          .filter(Boolean)
+          .join(' ')
+        const resumedPhrase = words
+          .slice(j, Math.min(words.length, j + 3))
+          .map((w) => normWord(w.text))
+          .filter(Boolean)
+          .join(' ')
+        const scriptHasAborted =
+          abortedPhrase.length > 0 &&
+          (normScript.includes(abortedPhrase) || normTtsScript.includes(abortedPhrase))
+        const scriptHasResumed =
+          resumedPhrase.length > 0 &&
+          (normScript.includes(resumedPhrase) || normTtsScript.includes(resumedPhrase))
+        const isUnverifiedRepeat =
+          !NON_STUTTER_UNIT_RE.test(ni) && !scriptHasAborted && scriptHasResumed
+
+        if (spanHasHyphen || isMidWordRestart || isUnverifiedRepeat) {
+          const startMs = Math.max(0, wi.startMs - 15)
+          const endMs = Math.max(startMs + 60, wj.startMs - 15)
+          const durMs = endMs - startMs
+          if (durMs >= 60 && durMs <= 5000) {
+            matchedCut = { startMs, endMs }
+            nextIdx = j + 1
+            break
+          }
+        }
+      }
+    }
+
+    // Case B: Abgebrochenes Wort mit Bindestrich direkt vor dem vollständigen Wort ("super- superior")
+    if (!matchedCut && /[-–—]$/.test(wi.text.trim()) && ni.length >= 3 && i + 1 < words.length) {
+      const next = words[i + 1]!
+      const nNext = normWord(next.text)
+      if (nNext.length > ni.length && nNext.startsWith(ni)) {
+        const startMs = Math.max(0, wi.startMs - 15)
+        const endMs = Math.max(startMs + 50, next.startMs - 15)
+        const durMs = endMs - startMs
+        if (durMs >= 60 && durMs <= 5000) {
+          matchedCut = { startMs, endMs }
+          nextIdx = i + 2
+        }
+      }
+    }
+
+    if (matchedCut) {
+      rawCuts.push(matchedCut)
+    }
+    i = nextIdx
+  }
+
+  if (!rawCuts.length) return []
+  rawCuts.sort((a, b) => a.startMs - b.startMs)
+  const merged: AudioStutterCutMs[] = [rawCuts[0]!]
+  for (let k = 1; k < rawCuts.length; k++) {
+    const cur = rawCuts[k]!
+    const prev = merged[merged.length - 1]!
+    if (cur.startMs <= prev.endMs + 20) {
+      prev.endMs = Math.max(prev.endMs, cur.endMs)
+    } else {
+      merged.push(cur)
+    }
+  }
+  return merged
+}
+
+/**
+ * Entfernt geschnittene Stotter-Wörter aus Word-Timings und verschiebt alle nachfolgenden Timings
+ * um die kumulierte Schnittdauer nach vorne, damit Untertitel/Satz-Sync deckungsgleich bleiben.
+ */
+export function adjustWordTimingsForCuts(
+  wordTimings: DuelWordTiming[],
+  cutsMs: AudioStutterCutMs[],
+): DuelWordTiming[] {
+  if (!cutsMs.length || !wordTimings.length) return wordTimings
+  const out: DuelWordTiming[] = []
+  for (const w of wordTimings) {
+    const mid = (w.startMs + w.endMs) / 2
+    const inside = cutsMs.some((c) => mid >= c.startMs && mid <= c.endMs)
+    if (inside) continue
+    let shift = 0
+    for (const c of cutsMs) {
+      if (c.endMs <= w.startMs + 15) {
+        shift += c.endMs - c.startMs
+      }
+    }
+    out.push({
+      text: w.text,
+      startMs: Math.max(0, w.startMs - shift),
+      endMs: Math.max(0, w.endMs - shift),
+    })
+  }
+  return out
+}
+
+/**
+ * Baut aus roher Kapitel-Endzeit & Stotter-Schnitten zusammenhängende `<Audio>`-Segmente
+ * (rohe Frames für `trimBefore`/`trimAfter`, abgespielte Timeline-Frames für `durationInFrames`).
+ */
+export function buildChapterAudioSegments(opts: {
+  rawEndMs: number
+  cutsMs: AudioStutterCutMs[]
+  tempo: 1 | 1.1
+  audioTrimAfterFrames?: number
+}): { segments: TimedDuelAudioSegment[]; totalDurationFrames: number } {
+  const { rawEndMs, cutsMs, tempo, audioTrimAfterFrames } = opts
+  const validCuts = cutsMs.filter((c) => c.endMs > c.startMs && c.endMs < rawEndMs - 80)
+  if (!validCuts.length) {
+    const totalDurationFrames = Math.max(
+      DUEL_FPS * 3,
+      Math.ceil((rawEndMs / tempo / 1000) * DUEL_FPS),
+    )
+    return {
+      segments: [
+        {
+          localFrom: 0,
+          durationInFrames: totalDurationFrames,
+          trimBefore: undefined,
+          trimAfter: audioTrimAfterFrames,
+        },
+      ],
+      totalDurationFrames,
+    }
+  }
+
+  const segments: TimedDuelAudioSegment[] = []
+  let rawCursorMs = 0
+  let localFrom = 0
+
+  const pushSlice = (sliceStartMs: number, sliceEndMs: number, isFirst: boolean, isLast: boolean) => {
+    if (sliceEndMs - sliceStartMs < 60) return
+    const durFrames = Math.max(
+      1,
+      Math.round(((sliceEndMs - sliceStartMs) / tempo / 1000) * DUEL_FPS),
+    )
+    const rawTrimBefore = isFirst
+      ? undefined
+      : Math.max(1, Math.round((sliceStartMs / 1000) * DUEL_FPS))
+    const rawTrimAfter =
+      isLast && audioTrimAfterFrames != null
+        ? audioTrimAfterFrames
+        : Math.max((rawTrimBefore ?? 0) + 1, Math.round((sliceEndMs / 1000) * DUEL_FPS))
+    segments.push({
+      localFrom,
+      durationInFrames: durFrames,
+      trimBefore: rawTrimBefore,
+      trimAfter: rawTrimAfter,
+    })
+    localFrom += durFrames
+  }
+
+  for (let i = 0; i < validCuts.length; i++) {
+    const c = validCuts[i]!
+    if (c.startMs > rawCursorMs) {
+      pushSlice(rawCursorMs, c.startMs, segments.length === 0, false)
+    }
+    rawCursorMs = Math.max(rawCursorMs, c.endMs)
+  }
+  if (rawEndMs > rawCursorMs) {
+    pushSlice(rawCursorMs, rawEndMs, segments.length === 0, true)
+  }
+
+  if (!segments.length) {
+    const totalDurationFrames = Math.max(
+      DUEL_FPS * 3,
+      Math.ceil((rawEndMs / tempo / 1000) * DUEL_FPS),
+    )
+    return {
+      segments: [
+        {
+          localFrom: 0,
+          durationInFrames: totalDurationFrames,
+          trimBefore: undefined,
+          trimAfter: audioTrimAfterFrames,
+        },
+      ],
+      totalDurationFrames,
+    }
+  }
+
+  const totalDurationFrames = Math.max(DUEL_FPS * 3, localFrom)
+  return { segments, totalDurationFrames }
+}
+
 function estimateChapterMs(
   ch: DuelChapterPlan,
   tempo: 1 | 1.1,
   allowEmptyPreview = false,
-): { durationMs: number; rawTrimEndMs: number | null } {
+): { durationMs: number; rawEndMs: number; rawTrimEndMs: number | null } {
   const words = ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length
   if (allowEmptyPreview && words === 0 && !(ch.durationMs && ch.durationMs > 500)) {
-    return { durationMs: 10_000, rawTrimEndMs: null }
+    return { durationMs: 10_000, rawEndMs: Math.round(10_000 * tempo), rawTrimEndMs: null }
   }
   const cleanEndMs = ch.durationMs && ch.durationMs > 500 ? computeCleanChapterAudioEndMs(ch) : null
   const effectiveRawMs =
@@ -109,6 +353,7 @@ function estimateChapterMs(
 
   return {
     durationMs: Math.max(1000, Math.round(effectiveRawMs / tempo)),
+    rawEndMs: effectiveRawMs,
     rawTrimEndMs: cleanEndMs,
   }
 }
@@ -450,11 +695,21 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
     const bumperFrom = cursor
     const bumperDurationInFrames = DUEL_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
-    const { durationMs: ms, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
-    const durFrames = Math.max(DUEL_FPS * 3, Math.ceil((ms / 1000) * DUEL_FPS))
+    const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
     const audioTrimAfterFrames =
       rawTrimEndMs != null ? Math.max(DUEL_FPS, Math.ceil((rawTrimEndMs / 1000) * DUEL_FPS)) : undefined
-    const beats = resolveDuelChapterBeats(ch, durFrames, tempo)
+    const cutsMs = isSinglePreview ? [] : detectAudioStutterCutsMs(ch)
+    const { segments: audioSegments, totalDurationFrames: durFrames } = buildChapterAudioSegments({
+      rawEndMs,
+      cutsMs,
+      tempo,
+      audioTrimAfterFrames,
+    })
+    const beatChapter =
+      cutsMs.length > 0
+        ? { ...ch, wordTimings: adjustWordTimingsForCuts(ch.wordTimings, cutsMs) }
+        : ch
+    const beats = resolveDuelChapterBeats(beatChapter, durFrames, tempo)
     chapters.push({
       id: ch.id,
       nummer: ch.nummer,
@@ -465,6 +720,7 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
       durationInFrames: durFrames,
       audioPath: ch.audioPath,
       audioTrimAfterFrames,
+      audioSegments,
       beats,
     })
     cursor = sceneFrom + durFrames

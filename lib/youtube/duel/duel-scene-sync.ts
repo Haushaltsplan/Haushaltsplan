@@ -4,6 +4,8 @@
  * Kein `server-only`, kein `node:*`, nur relative Imports — sicher für Browser, Remotion & Node-Tests.
  */
 import {
+  adjustWordTimingsForCuts,
+  detectAudioStutterCutsMs,
   splitSentencesWithFrames,
   type TimedDuelBeat,
   type TimedScriptSentence,
@@ -1544,10 +1546,158 @@ export function computeCh04SyncPlan(opts: {
 // Kapitel 5: Capital Efficiency & Balance Sheet
 // ---------------------------------------------------------------------------
 
+export type Ch05Phase = 'roic' | 'balance' | 'allocation'
+
 export type Ch05SyncPlan = {
   balanceStart: number
+  allocationStart: number
+  finalSummaryStart: number
+  finalSummaryText: string | null
+  phaseAt: (frame: number) => Ch05Phase
   showBalanceAt: (frame: number) => boolean
   activeCompanyAt: (frame: number, beatFocus: string) => 'a' | 'b' | 'both'
+  // Phase 1: ROIC vs. WACC je Firma
+  roicStartA: number
+  waccStartA: number
+  spreadStartA: number
+  roicStartB: number
+  waccStartB: number
+  spreadStartB: number
+  goodwillCalloutFrame: number | null
+  goodwillTarget: 'a' | 'b' | null
+  // Phase 2: Balance Sheet Fortress je Firma
+  debtStartA: number
+  leverageStartA: number
+  coverageStartA: number
+  debtStartB: number
+  leverageStartB: number
+  coverageStartB: number
+  // Phase 3: Capital Allocation & Buybacks je Firma
+  allocCapexStartA: number
+  allocDivStartA: number
+  allocBuybackStartA: number
+  allocCapexStartB: number
+  allocDivStartB: number
+  allocBuybackStartB: number
+  slowedValuationNoteTarget: 'a' | 'b' | null
+}
+
+function splitPhaseIntoCompanyBlocks(opts: {
+  words: Ch04TimedWord[]
+  sentences: TimedScriptSentence[]
+  proseNamesA: string[]
+  proseNamesB: string[]
+  rootsA: string[]
+  rootsB: string[]
+  phaseStart: number
+  phaseEnd: number
+}): { blockA: [number, number]; blockB: [number, number]; firstCompany: 'a' | 'b' } {
+  const { words, sentences, proseNamesA, proseNamesB, rootsA, rootsB, phaseStart, phaseEnd } = opts
+  const safeEnd = Math.max(phaseStart + 30, phaseEnd)
+  const phaseSents = sentences.filter((s) => s.startFrame >= phaseStart - 3 && s.startFrame <= safeEnd)
+
+  const leadSentA = phaseSents.find(
+    (s) =>
+      isCompanyLeadInSentence(s.text, proseNamesA, proseNamesB) ||
+      (mentionsCompany(s.text, proseNamesA) && !mentionsCompany(s.text, proseNamesB)),
+  )
+  const leadSentB = phaseSents.find(
+    (s) =>
+      isCompanyLeadInSentence(s.text, proseNamesB, proseNamesA) ||
+      (mentionsCompany(s.text, proseNamesB) && !mentionsCompany(s.text, proseNamesA)),
+  )
+
+  let startA: number
+  let startB: number
+  let firstCompany: 'a' | 'b' = 'a'
+
+  if (leadSentA && leadSentB && leadSentA.index !== leadSentB.index) {
+    if (leadSentA.startFrame <= leadSentB.startFrame) {
+      firstCompany = 'a'
+      startA = Math.max(phaseStart, leadSentA.startFrame)
+      startB = Math.max(startA + 24, Math.min(safeEnd - 24, leadSentB.startFrame))
+    } else {
+      firstCompany = 'b'
+      startB = Math.max(phaseStart, leadSentB.startFrame)
+      startA = Math.max(startB + 24, Math.min(safeEnd - 24, leadSentA.startFrame))
+    }
+  } else {
+    const hitsA = findCompanyWordHits(words, rootsA, phaseStart, safeEnd)
+    const hitsB = findCompanyWordHits(words, rootsB, phaseStart, safeEnd)
+
+    // Überspringe gemeinsame Intro-Erwähnung (wenn A & B im ersten Satz gemeinsam genannt werden)
+    const firstHitA = hitsA.find((ha) => {
+      const siblingB = hitsB.find((hb) => Math.abs(hb.idx - ha.idx) <= 6)
+      return !siblingB || hitsA.length === 1
+    }) ?? hitsA[0]
+    const firstHitB = hitsB.find((hb) => {
+      const siblingA = hitsA.find((ha) => Math.abs(ha.idx - hb.idx) <= 6)
+      return !siblingA || hitsB.length === 1
+    }) ?? hitsB[0]
+
+    if (firstHitA && firstHitB) {
+      if (firstHitA.idx <= firstHitB.idx) {
+        firstCompany = 'a'
+        startA = resolveFirstCompanyStart({
+          words,
+          sentences,
+          firstHit: firstHitA,
+          windowStart: phaseStart,
+        })
+        const secondB = hitsB.find((h) => h.idx > firstHitA.idx && h.frame >= startA + 18) ?? firstHitB
+        startB = Math.max(
+          startA + 24,
+          Math.min(safeEnd - 24, backtrackToContrastPivot(words, secondB.idx, firstHitA.idx)),
+        )
+      } else {
+        firstCompany = 'b'
+        startB = resolveFirstCompanyStart({
+          words,
+          sentences,
+          firstHit: firstHitB,
+          windowStart: phaseStart,
+        })
+        const secondA = hitsA.find((h) => h.idx > firstHitB.idx && h.frame >= startB + 18) ?? firstHitA
+        startA = Math.max(
+          startB + 24,
+          Math.min(safeEnd - 24, backtrackToContrastPivot(words, secondA.idx, firstHitB.idx)),
+        )
+      }
+    } else if (leadSentA || firstHitA) {
+      firstCompany = 'a'
+      startA = leadSentA ? Math.max(phaseStart, leadSentA.startFrame) : firstHitA!.frame
+      startB = Math.max(startA + 24, Math.min(safeEnd - 24, Math.round((startA + safeEnd) / 2)))
+    } else if (leadSentB || firstHitB) {
+      firstCompany = 'b'
+      startB = leadSentB ? Math.max(phaseStart, leadSentB.startFrame) : firstHitB!.frame
+      startA = Math.max(startB + 24, Math.min(safeEnd - 24, Math.round((startB + safeEnd) / 2)))
+    } else {
+      firstCompany = 'a'
+      const mid = Math.round((phaseStart + safeEnd) / 2)
+      startA = phaseStart
+      startB = Math.max(phaseStart + 24, mid)
+    }
+  }
+
+  if (firstCompany === 'a') {
+    const endA = Math.max(startA + 24, startB - 1)
+    return { blockA: [startA, endA], blockB: [startB, safeEnd], firstCompany }
+  }
+  const endB = Math.max(startB + 24, startA - 1)
+  return { blockA: [startA, safeEnd], blockB: [startB, endB], firstCompany }
+}
+
+function findWordCueInBlock(
+  words: Ch04TimedWord[],
+  minFrame: number,
+  maxFrame: number,
+  re: RegExp,
+  fallbackFrame: number,
+): number {
+  const lo = Math.min(minFrame, maxFrame)
+  const hi = Math.max(minFrame, maxFrame)
+  const hit = words.find((w) => w.frame >= lo - 2 && w.frame <= hi && re.test(w.norm))
+  return Math.max(lo, Math.min(hi, hit?.frame ?? fallbackFrame))
 }
 
 export function computeCh05SyncPlan(opts: {
@@ -1557,30 +1707,272 @@ export function computeCh05SyncPlan(opts: {
 }): Ch05SyncPlan {
   const { plan, beats, durationInFrames } = opts
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
-  const ch05 = plan.chapters.find((c) => c.id === 'ch05_capital_balance')
+  const rawCh05 = plan.chapters.find((c) => c.id === 'ch05_capital_balance')
+  const cuts = rawCh05 ? detectAudioStutterCutsMs(rawCh05) : []
+  const ch05 =
+    rawCh05 && cuts.length > 0
+      ? { ...rawCh05, wordTimings: adjustWordTimingsForCuts(rawCh05.wordTimings, cuts) }
+      : rawCh05
   const sentences = ch05 ? splitSentencesWithFrames(ch05, durationInFrames, tempo) : []
+  const words = buildCh04TimedWords(ch05, durationInFrames, tempo)
+  const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
+  const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
+  const rootsA = buildCompanyWordRoots(plan.comparison.companyA)
+  const rootsB = buildCompanyWordRoots(plan.comparison.companyB)
 
+  // Phase 2: Balance Sheet Fortress
   const balanceBeat = beats.find(
     (bt) =>
       bt.visualType === 'balance_capital_split' ||
       (bt.focusTarget ?? '').includes('leverage') ||
       (bt.focusTarget ?? '').includes('balance') ||
-      (bt.focusTarget ?? '').includes('allocation'),
+      (bt.focusTarget ?? '').includes('debt'),
   )
-  const balanceSent = sentences.find(
+  const balancePrimarySent = sentences.find(
+    (s) =>
+      s.startFrame >= Math.round(durationInFrames * 0.20) &&
+      s.startFrame <= Math.round(durationInFrames * 0.78) &&
+      !/\b(?:goodwill|denominator|roic|wacc|value\s+spread)\b/i.test(s.text) &&
+      /\b(?:balance\s+sheet|debt\s+side|on\s+the\s+debt|debt\s+profile|net\s+debt|leverage|cash\s+cushion|total\s+debt|interest\s+coverage)\b/i.test(
+        s.text,
+      ),
+  )
+  const balanceSecondarySent = sentences.find(
     (s) =>
       s.startFrame >= Math.round(durationInFrames * 0.22) &&
       s.startFrame <= Math.round(durationInFrames * 0.82) &&
-      /\b(?:balance\s+sheet|net\s+debt|leverage|cash\s+cushion|total\s+debt|interest\s+coverage|capital\s+allocation|buyback|share\s+repurchase|dividend|returning\s+cash)\b/i.test(
+      /\b(?:capital\s+allocation|buyback|share\s+repurchase|dividend|returning\s+cash)\b/i.test(
         s.text,
       ),
   )
   const balanceStart =
-    earliestFrame([balanceBeat?.localFrom, balanceSent?.startFrame]) ??
-    Math.round(durationInFrames * 0.52)
+    earliestFrame([
+      balanceBeat?.localFrom,
+      balancePrimarySent?.startFrame ?? balanceSecondarySent?.startFrame,
+    ]) ?? Math.round(durationInFrames * 0.36)
 
-  const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
-  const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
+  // Phase 3: Capital Allocation & Buyback Speed
+  const allocMin = Math.max(balanceStart + 60, Math.round(durationInFrames * 0.45))
+  const allocMax = Math.max(allocMin, Math.round(durationInFrames * 0.88))
+  const allocBeat = beats.find(
+    (bt) =>
+      bt.localFrom >= allocMin &&
+      bt.localFrom <= allocMax &&
+      ((bt.focusTarget ?? '').includes('alloc') ||
+        (bt.focusTarget ?? '').includes('buyback') ||
+        (bt.focusTarget ?? '').includes('dividend')),
+  )
+  const allocSent = sentences.find(
+    (s) =>
+      s.startFrame >= allocMin &&
+      s.startFrame <= allocMax &&
+      /\b(?:capital\s+allocation|strategic\s+trade[-\s]?off|trade[-\s]?off|buyback|share\s+repurchase|share\s+count|dividend|returning\s+cash|capex|capital\s+expenditure|deploys?\s+(?:cash|capital))\b/i.test(
+        s.text,
+      ),
+  )
+  const allocFallback = Math.max(
+    allocMin,
+    Math.min(
+      Math.max(allocMin, durationInFrames - 90),
+      balanceStart + Math.round((durationInFrames - balanceStart) * 0.44),
+    ),
+  )
+  const allocationStart = Math.max(
+    balanceStart + 60,
+    Math.min(
+      Math.max(balanceStart + 60, durationInFrames - 60),
+      earliestFrame([allocBeat?.localFrom, allocSent?.startFrame]) ?? allocFallback,
+    ),
+  )
+
+  // Final Summary / Chapter 6 Transition
+  const finalMin = Math.min(
+    Math.max(allocationStart + 60, Math.round(durationInFrames * 0.80)),
+    Math.max(allocationStart + 60, durationInFrames - 40),
+  )
+  const finalMax = Math.max(finalMin, durationInFrames - 25)
+  const finalSent = sentences.find(
+    (s) =>
+      s.startFrame >= finalMin &&
+      s.startFrame <= finalMax &&
+      (/\b(?:whether|valuation|implied|5[-\s]?year|five[-\s]?year|price\s+tag|multiple|superior\s+return|next\s+chapter|worth\s+paying|justify|question|compounding\s+equation)\b/i.test(
+        s.text,
+      ) ||
+        s.text.trim().endsWith('?')),
+  )
+  const finalFallback = Math.max(
+    finalMin,
+    Math.min(finalMax, Math.max(allocationStart + 60, durationInFrames - Math.round(11 * DUEL_FPS))),
+  )
+  const finalSummaryStart = Math.max(
+    finalMin,
+    Math.min(finalMax, finalSent?.startFrame ?? finalFallback),
+  )
+  const finalJoined = finalSent
+    ? sentences
+        .filter((s) => s.startFrame >= finalSent.startFrame)
+        .map((s) => s.text.trim())
+        .filter(Boolean)
+        .join(' ')
+        .trim()
+    : ''
+  const finalSummaryText = finalJoined
+    ? finalJoined.length > 195
+      ? `${finalJoined.slice(0, 192).replace(/[\s,;:.]+$/, '')}…`
+      : finalJoined
+    : null
+
+  // Phase 1: ROIC vs WACC Blöcke & Sub-Cues
+  const p1Blocks = splitPhaseIntoCompanyBlocks({
+    words,
+    sentences,
+    proseNamesA,
+    proseNamesB,
+    rootsA,
+    rootsB,
+    phaseStart: 0,
+    phaseEnd: Math.max(60, balanceStart - 1),
+  })
+  const resolveRoicCues = (range: [number, number]) => {
+    const [bStart, bEnd] = range
+    const roicStart = bStart
+    const waccFallback = Math.min(Math.max(roicStart + 20, bEnd - 15), roicStart + Math.round(4 * DUEL_FPS))
+    const waccStart = findWordCueInBlock(
+      words,
+      roicStart + 20,
+      Math.max(roicStart + 20, bEnd - 12),
+      /^(?:wacc|hurdle|cost)$/,
+      waccFallback,
+    )
+    const spreadMin = Math.min(Math.max(waccStart + 15, waccStart), Math.max(waccStart, bEnd - 6))
+    const spreadFallback = Math.min(Math.max(spreadMin, bEnd - 6), waccStart + Math.round(2 * DUEL_FPS))
+    const spreadStart = findWordCueInBlock(
+      words,
+      spreadMin,
+      Math.max(spreadMin, bEnd - 5),
+      /^(?:spread|value|excess|points?|pp|above)$/,
+      spreadFallback,
+    )
+    return { roicStart, waccStart, spreadStart }
+  }
+  const roicCuesA = resolveRoicCues(p1Blocks.blockA)
+  const roicCuesB = resolveRoicCues(p1Blocks.blockB)
+
+  const gwWord = words.find(
+    (w) =>
+      w.frame < balanceStart &&
+      /^(?:goodwill|denominator|intangible|intangibles)$/.test(w.norm),
+  )
+  let goodwillCalloutFrame: number | null = null
+  let goodwillTarget: 'a' | 'b' | null = null
+  if (gwWord) {
+    const gwSent = sentences.find(
+      (s, i) =>
+        s.startFrame <= gwWord.frame + 3 &&
+        (i === sentences.length - 1 || sentences[i + 1]!.startFrame > gwWord.frame + 3),
+    )
+    goodwillCalloutFrame =
+      gwSent && gwWord.frame - gwSent.startFrame <= Math.round(5 * DUEL_FPS)
+        ? Math.max(0, gwSent.startFrame)
+        : gwWord.frame
+    goodwillTarget =
+      gwWord.frame >= p1Blocks.blockB[0] && gwWord.frame <= p1Blocks.blockB[1]
+        ? 'b'
+        : gwWord.frame >= p1Blocks.blockA[0] && gwWord.frame <= p1Blocks.blockA[1]
+          ? 'a'
+          : p1Blocks.firstCompany === 'a'
+            ? 'b'
+            : 'a'
+  }
+
+  // Phase 2: Balance Sheet Blöcke & Sub-Cues
+  const p2Blocks = splitPhaseIntoCompanyBlocks({
+    words,
+    sentences,
+    proseNamesA,
+    proseNamesB,
+    rootsA,
+    rootsB,
+    phaseStart: balanceStart,
+    phaseEnd: Math.max(balanceStart + 60, allocationStart - 1),
+  })
+  const resolveBalanceCues = (range: [number, number]) => {
+    const [bStart, bEnd] = range
+    const debtStart = bStart
+    const span = Math.max(30, bEnd - debtStart)
+    const levMin = Math.min(bEnd - 15, debtStart + 24)
+    const leverageStart = findWordCueInBlock(
+      words,
+      levMin,
+      Math.max(levMin, bEnd - 10),
+      /^(?:ebitda|leverage|turns?|ratio|cushion)$/,
+      Math.min(Math.max(levMin, bEnd - 10), debtStart + Math.round(span * 0.50)),
+    )
+    const covMin = Math.min(Math.max(leverageStart + 15, bEnd - 8), leverageStart + 18)
+    const coverageStart = findWordCueInBlock(
+      words,
+      covMin,
+      Math.max(covMin, bEnd - 5),
+      /^(?:interest|coverage|cover|times)$/,
+      Math.min(Math.max(covMin, bEnd - 5), leverageStart + Math.round((bEnd - leverageStart) * 0.45)),
+    )
+    return { debtStart, leverageStart, coverageStart }
+  }
+  const balCuesA = resolveBalanceCues(p2Blocks.blockA)
+  const balCuesB = resolveBalanceCues(p2Blocks.blockB)
+
+  // Phase 3: Capital Allocation Blöcke & Sub-Cues
+  const p3End = Math.max(allocationStart + 60, finalSummaryStart - 1)
+  const p3Blocks = splitPhaseIntoCompanyBlocks({
+    words,
+    sentences,
+    proseNamesA,
+    proseNamesB,
+    rootsA,
+    rootsB,
+    phaseStart: allocationStart,
+    phaseEnd: p3End,
+  })
+  const resolveAllocCues = (range: [number, number]) => {
+    const [bStart, bEnd] = range
+    const span = Math.max(36, bEnd - bStart)
+    const capexStart = findWordCueInBlock(
+      words,
+      bStart,
+      Math.max(bStart, bEnd - 24),
+      /^(?:capex|capital|expenditures?|spends?|invests?)$/,
+      bStart,
+    )
+    const divMin = Math.min(Math.max(capexStart + 18, bEnd - 16), capexStart + 20)
+    const divStart = findWordCueInBlock(
+      words,
+      divMin,
+      Math.max(divMin, bEnd - 14),
+      /^(?:dividend|dividends|yield|payout)$/,
+      Math.min(Math.max(divMin, bEnd - 14), capexStart + Math.round(span * 0.34)),
+    )
+    const buyMin = Math.min(Math.max(divStart + 18, bEnd - 6), divStart + 18)
+    const buybackStart = findWordCueInBlock(
+      words,
+      buyMin,
+      Math.max(buyMin, bEnd - 5),
+      /^(?:buyback|buybacks|repurchase|repurchases|retired|retires|share|shares|shrink|reduction)$/,
+      Math.min(Math.max(buyMin, bEnd - 5), divStart + Math.round((bEnd - divStart) * 0.45)),
+    )
+    return { capexStart, divStart, buybackStart }
+  }
+  const allocCuesA = resolveAllocCues(p3Blocks.blockA)
+  const allocCuesB = resolveAllocCues(p3Blocks.blockB)
+
+  const blockHasSlowedValuation = (range: [number, number]) =>
+    sentences
+      .filter((s) => s.startFrame >= range[0] - 3 && s.startFrame <= range[1])
+      .some((s) => /\b(?:valuation|richer|expensive|multiple|slowed|paced\s+by)\b/i.test(s.text))
+  const slowedValuationNoteTarget: 'a' | 'b' | null = blockHasSlowedValuation(p3Blocks.blockA)
+    ? 'a'
+    : blockHasSlowedValuation(p3Blocks.blockB)
+      ? 'b'
+      : null
 
   const activeCompanyAt = (frame: number, beatFocus: string): 'a' | 'b' | 'both' => {
     const f = beatFocus.toLowerCase()
@@ -1598,8 +1990,34 @@ export function computeCh05SyncPlan(opts: {
 
   return {
     balanceStart,
+    allocationStart,
+    finalSummaryStart,
+    finalSummaryText,
+    phaseAt: (frame: number) =>
+      frame >= allocationStart ? 'allocation' : frame >= balanceStart ? 'balance' : 'roic',
     showBalanceAt: (frame: number) => frame >= balanceStart,
     activeCompanyAt,
+    roicStartA: roicCuesA.roicStart,
+    waccStartA: roicCuesA.waccStart,
+    spreadStartA: roicCuesA.spreadStart,
+    roicStartB: roicCuesB.roicStart,
+    waccStartB: roicCuesB.waccStart,
+    spreadStartB: roicCuesB.spreadStart,
+    goodwillCalloutFrame,
+    goodwillTarget,
+    debtStartA: balCuesA.debtStart,
+    leverageStartA: balCuesA.leverageStart,
+    coverageStartA: balCuesA.coverageStart,
+    debtStartB: balCuesB.debtStart,
+    leverageStartB: balCuesB.leverageStart,
+    coverageStartB: balCuesB.coverageStart,
+    allocCapexStartA: allocCuesA.capexStart,
+    allocDivStartA: allocCuesA.divStart,
+    allocBuybackStartA: allocCuesA.buybackStart,
+    allocCapexStartB: allocCuesB.capexStart,
+    allocDivStartB: allocCuesB.divStart,
+    allocBuybackStartB: allocCuesB.buybackStart,
+    slowedValuationNoteTarget,
   }
 }
 

@@ -198,19 +198,51 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
           </Sequence>,
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <DuelChapterScene plan={plan} chapter={ch} />
-            {audioUrl && (
-              <Audio
-                src={audioUrl}
-                trimAfter={ch.audioTrimAfterFrames}
-                volume={(f) =>
-                  f >= ch.durationInFrames - 4
-                    ? Math.max(0, (ch.durationInFrames - f) / 4)
-                    : 1
-                }
-                playbackRate={tempo}
-                preservePitch={tempo !== 1}
-              />
-            )}
+            {audioUrl &&
+              (ch.audioSegments.length <= 1 ? (
+                <Audio
+                  src={audioUrl}
+                  trimAfter={ch.audioTrimAfterFrames}
+                  volume={(f) =>
+                    f >= ch.durationInFrames - 4
+                      ? Math.max(0, (ch.durationInFrames - f) / 4)
+                      : 1
+                  }
+                  playbackRate={tempo}
+                  preservePitch={tempo !== 1}
+                />
+              ) : (
+                ch.audioSegments.map((seg, segIdx) => {
+                  const isFirstSeg = segIdx === 0
+                  const isLastSeg = segIdx === ch.audioSegments.length - 1
+                  return (
+                    <Sequence
+                      key={`${ch.id}-aud-${segIdx}`}
+                      from={seg.localFrom}
+                      durationInFrames={seg.durationInFrames}
+                      layout="none"
+                    >
+                      <Audio
+                        src={audioUrl}
+                        trimBefore={seg.trimBefore}
+                        trimAfter={seg.trimAfter}
+                        volume={(f) => {
+                          if (!isFirstSeg && f < 2) return Math.min(1, (f + 0.5) / 2)
+                          if (!isLastSeg && f >= seg.durationInFrames - 2) {
+                            return Math.max(0, (seg.durationInFrames - f) / 2)
+                          }
+                          if (isLastSeg && f >= seg.durationInFrames - 4) {
+                            return Math.max(0, (seg.durationInFrames - f) / 4)
+                          }
+                          return 1
+                        }}
+                        playbackRate={tempo}
+                        preservePitch={tempo !== 1}
+                      />
+                    </Sequence>
+                  )
+                })
+              ))}
           </Sequence>,
         ]
       })}

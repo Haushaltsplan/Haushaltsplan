@@ -70,8 +70,11 @@ import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
 import { computeCleanDollarScale, createTimeXScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
 import {
+  adjustWordTimingsForCuts,
+  buildChapterAudioSegments,
   computeDuelTimeline,
   computeCleanChapterAudioEndMs,
+  detectAudioStutterCutsMs,
   findPhraseMatchInWordTimings,
   resolveDuelChapterBeats,
   splitSentencesWithFrames,
@@ -1382,6 +1385,128 @@ test('Kapitel 4 getrennte Firmen-Reveals exakt auf Firmennennung (MA vs. V Reihe
   assert.ok(Math.abs(sync.forensicCheckStartA - 140 * 30) <= 6, `forensicCheckStartA=${sync.forensicCheckStartA}`)
   assert.ok(Math.abs(sync.forensicCheckStartB - 161 * 30) <= 6, `forensicCheckStartB=${sync.forensicCheckStartB}`)
   assert.ok(sync.forensicCheckStartB < sync.outroTeaserStart)
+})
+
+test('Audio-Stotter-Erkennung & nahtloser Splice (ohne Neuvertonung)', () => {
+  // Stotterer: "Whether MasterCard's super- Whether superior return on capital..."
+  const scriptText = 'Both firms generate cash. Whether superior return on capital justifies the price tag.'
+  const stutterTimings = [
+    { text: 'Both', startMs: 0, endMs: 250 },
+    { text: 'firms', startMs: 280, endMs: 550 },
+    { text: 'generate', startMs: 580, endMs: 950 },
+    { text: 'cash.', startMs: 980, endMs: 1300 },
+    { text: 'Whether', startMs: 118800, endMs: 119100 },
+    { text: "MasterCard's", startMs: 119150, endMs: 119600 },
+    { text: 'super-', startMs: 119650, endMs: 119950 },
+    { text: 'Whether', startMs: 120000, endMs: 120300 },
+    { text: 'superior', startMs: 120350, endMs: 120850 },
+    { text: 'return', startMs: 120900, endMs: 121250 },
+    { text: 'on', startMs: 121300, endMs: 121450 },
+    { text: 'capital', startMs: 121500, endMs: 122000 },
+    { text: 'justifies', startMs: 122050, endMs: 122550 },
+    { text: 'the', startMs: 122600, endMs: 122750 },
+    { text: 'price', startMs: 122800, endMs: 123100 },
+    { text: 'tag.', startMs: 123150, endMs: 123500 },
+  ]
+  const cuts = detectAudioStutterCutsMs({ scriptText, wordTimings: stutterTimings })
+  assert.equal(cuts.length, 1)
+  assert.ok(cuts[0]!.startMs >= 118700 && cuts[0]!.startMs <= 118800)
+  assert.ok(cuts[0]!.endMs >= 119900 && cuts[0]!.endMs <= 120000)
+
+  const segs = buildChapterAudioSegments({
+    rawEndMs: 135000,
+    cutsMs: cuts,
+    tempo: 1.1,
+  })
+  assert.equal(segs.segments.length, 2)
+  assert.equal(segs.segments[0]!.trimBefore, undefined)
+  assert.ok((segs.segments[1]!.trimBefore ?? 0) > (segs.segments[0]!.trimAfter ?? 0))
+  assert.ok(segs.totalDurationFrames < Math.ceil((135000 / 1.1 / 1000) * 30))
+
+  const adjusted = adjustWordTimingsForCuts(stutterTimings, cuts)
+  assert.equal(adjusted.some((w) => w.text === 'super-'), false)
+  assert.equal(adjusted.filter((w) => w.text === 'Whether').length, 1)
+
+  // Sauberer Text erzeugt 0 Schnitte
+  const cleanCuts = detectAudioStutterCutsMs({
+    scriptText: 'Mastercard outperforms on ROIC while Visa outperforms on buyback speed.',
+    wordTimings: buildSentenceTimingsAt(
+      [{ text: 'Mastercard outperforms on ROIC while Visa outperforms on buyback speed.', videoSec: 0 }],
+      1.1,
+    ),
+  })
+  assert.equal(cleanCuts.length, 0)
+})
+
+test('Kapitel 5 3-Phasen-Sync (ROIC -> Balance -> Allocation, Goodwill & Fazit)', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.ticker = 'MA'
+  maV.comparison.companyA.companyName = 'Mastercard Incorporated'
+  maV.comparison.companyB.ticker = 'V'
+  maV.comparison.companyB.companyName = 'Visa Inc.'
+
+  const ch5Idx = maV.chapters.findIndex((c) => c.id === 'ch05_capital_balance')
+  const ch5 = maV.chapters[ch5Idx]!
+  const sents = [
+    { text: 'Now we examine how efficiently both compound capital and manage their balance sheets.', videoSec: 0 },
+    { text: 'Mastercard achieves a remarkable 66.9% ROIC against an 8.4% WACC hurdle, creating a 58.5 percentage point spread.', videoSec: 10 },
+    { text: 'Visa earns a strong 40.3% ROIC above its 8.6% WACC cost for a 31.7 point spread.', videoSec: 26 },
+    { text: 'Note that Visa larger balance sheet goodwill dilutes its reported denominator.', videoSec: 38 },
+    { text: 'On the debt side, both operators defend fortress liquidity.', videoSec: 46 },
+    { text: 'Mastercard carries $19.0B in total debt versus $10.9B in cash for 0.4x EBITDA leverage and 26.8x interest coverage.', videoSec: 49 },
+    { text: 'Visa holds $23.0B in debt and $12.9B in cash, yielding 0.3x EBITDA leverage and 39.4x interest coverage.', videoSec: 63 },
+    { text: 'Where the strategic trade-off truly emerges is capital allocation.', videoSec: 79 },
+    { text: 'Mastercard deploys $489M into CapEx, pays a 0.60% dividend yield, and shrinks share count by 2.1% slowed by high valuation.', videoSec: 85 },
+    { text: 'Visa invests $1.7B in CapEx, yields 0.70% in dividends, and retires shares at a 5.7% yearly buyback clip.', videoSec: 102 },
+    { text: 'Whether superior return on capital or faster buybacks wins depends on valuation in the next chapter.', videoSec: 118 },
+  ]
+  ch5.scriptText = sents.map((s) => s.text).join(' ')
+  ch5.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch5.durationMs = Math.round(129 * 1000 * 1.1)
+  ch5.beats = [
+    { id: 'c5-1', anchorPhrase: 'Now we examine', visualType: 'roic_wacc_panels', focusTarget: 'roic' },
+    { id: 'c5-2', anchorPhrase: 'On the debt side', visualType: 'balance_capital_split', focusTarget: 'balance' },
+    { id: 'c5-3', anchorPhrase: 'Where the strategic trade-off', visualType: 'balance_capital_split', focusTarget: 'allocation' },
+  ]
+
+  const dur = 129 * 30
+  const sync5 = computeCh05SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch5, dur, 1.1),
+    durationInFrames: dur,
+  })
+
+  // Phase Transitions exakt auf 0s / 46s / 79s
+  assert.equal(sync5.phaseAt(0), 'roic')
+  assert.ok(Math.abs(sync5.balanceStart - 46 * 30) <= 6, `balanceStart=${sync5.balanceStart}`)
+  assert.equal(sync5.phaseAt(sync5.balanceStart), 'balance')
+  assert.ok(Math.abs(sync5.allocationStart - 79 * 30) <= 6, `allocationStart=${sync5.allocationStart}`)
+  assert.equal(sync5.phaseAt(sync5.allocationStart), 'allocation')
+
+  // Phase 1: MA ROIC -> WACC -> Spread -> Visa ROIC -> WACC -> Spread + Goodwill Chip auf Visa
+  assert.ok(sync5.roicStartA > 0 && sync5.roicStartA < sync5.waccStartA)
+  assert.ok(sync5.waccStartA < sync5.spreadStartA)
+  assert.ok(sync5.spreadStartA < sync5.roicStartB)
+  assert.ok(sync5.roicStartB < sync5.waccStartB)
+  assert.ok(sync5.waccStartB < sync5.spreadStartB)
+  assert.equal(sync5.goodwillTarget, 'b')
+  assert.ok(sync5.goodwillCalloutFrame != null && Math.abs(sync5.goodwillCalloutFrame - 38 * 30) <= 6)
+
+  // Phase 2: leer bei 46s -> MA Debt -> Leverage -> Coverage -> Visa Debt -> Leverage -> Coverage
+  assert.ok(sync5.balanceStart < sync5.debtStartA)
+  assert.ok(sync5.debtStartA < sync5.leverageStartA && sync5.leverageStartA < sync5.coverageStartA)
+  assert.ok(sync5.coverageStartA < sync5.debtStartB)
+  assert.ok(sync5.debtStartB < sync5.leverageStartB && sync5.leverageStartB < sync5.coverageStartB)
+
+  // Phase 3: leer bei 79s -> MA CapEx/Div/Buyback -> Visa CapEx/Div/Buyback -> Final Summary
+  assert.ok(sync5.allocationStart < sync5.allocCapexStartA)
+  assert.ok(sync5.allocCapexStartA < sync5.allocDivStartA && sync5.allocDivStartA < sync5.allocBuybackStartA)
+  assert.ok(sync5.allocBuybackStartA < sync5.allocCapexStartB)
+  assert.ok(sync5.allocCapexStartB < sync5.allocDivStartB && sync5.allocDivStartB < sync5.allocBuybackStartB)
+  assert.equal(sync5.slowedValuationNoteTarget, 'a')
+  assert.ok(Math.abs(sync5.finalSummaryStart - 118 * 30) <= 6, `finalSummaryStart=${sync5.finalSummaryStart}`)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
