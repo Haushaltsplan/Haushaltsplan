@@ -16,6 +16,7 @@ import {
   resolveDuelTempo,
   type DuelCompanyData,
   type DuelMoatPillar,
+  type DuelScoreCategoryId,
   type DuelVideoPlan,
 } from './duel-types'
 
@@ -2030,6 +2031,27 @@ export type Ch06SyncPlan = {
   impliedStart: number
   useEvAt: (frame: number, beatFocus: string) => boolean
   showImpliedAt: (frame: number) => boolean
+  // Phase A: Forward P/E per-company reveals
+  peStartA: number
+  peCurA: number
+  peBadgeA: number
+  peStartB: number
+  peCurB: number
+  peBadgeB: number
+  // Phase B: EV/EBITDA per-company reveals
+  evStartA: number
+  evCurA: number
+  evBadgeA: number
+  evStartB: number
+  evCurB: number
+  evBadgeB: number
+  // Phase C: Trade-off overview -> Implied 5Y -> Base/Bull -> Ch07 Outro
+  tradeoffCompareStart: number
+  impliedStartA: number
+  impliedBullStartA: number
+  impliedStartB: number
+  impliedBullStartB: number
+  overviewOutroStart: number
 }
 
 export function computeCh06SyncPlan(opts: {
@@ -2039,8 +2061,18 @@ export function computeCh06SyncPlan(opts: {
 }): Ch06SyncPlan {
   const { plan, beats, durationInFrames } = opts
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
-  const ch06 = plan.chapters.find((c) => c.id === 'ch06_valuation_corridor')
+  const rawCh06 = plan.chapters.find((c) => c.id === 'ch06_valuation_corridor')
+  const cuts = rawCh06 ? detectAudioStutterCutsMs(rawCh06) : []
+  const ch06 =
+    rawCh06 && cuts.length > 0
+      ? { ...rawCh06, wordTimings: adjustWordTimingsForCuts(rawCh06.wordTimings, cuts) }
+      : rawCh06
   const sentences = ch06 ? splitSentencesWithFrames(ch06, durationInFrames, tempo) : []
+  const words = buildCh04TimedWords(ch06, durationInFrames, tempo)
+  const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
+  const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
+  const rootsA = buildCompanyWordRoots(plan.comparison.companyA)
+  const rootsB = buildCompanyWordRoots(plan.comparison.companyB)
 
   const evBeat = beats.find(
     (bt) =>
@@ -2065,13 +2097,133 @@ export function computeCh06SyncPlan(opts: {
     (s) =>
       s.startFrame >= Math.round(durationInFrames * 0.35) &&
       s.startFrame <= Math.round(durationInFrames * 0.88) &&
-      /\b(?:implied|five[-\s]year\s+(?:return|cagr|total\s+return)|5[-\s]year\s+(?:return|cagr|total\s+return)|exit\s+multiple|base\s+case|bull\s+case|forward\s+return)\b/i.test(
+      /\b(?:implied|five[-\s]year\s+(?:return|cagr|total\s+return)|5[-\s]year\s+(?:return|cagr|total\s+return)|translat(?:e|ing)\s+these|exit\s+multiple|base\s+case|bull\s+case|forward\s+return)\b/i.test(
         s.text,
       ),
   )
   const impliedStart =
     earliestFrame([impliedBeat?.localFrom, impliedSent?.startFrame]) ??
     Math.round(durationInFrames * 0.62)
+
+  // Trade-off-Vergleich (On one hand / Yet the catch...) zwischen EV/EBITDA und Implied 5Y
+  const tradeoffMin = Math.max((evStart ?? 0) + 45, Math.round(durationInFrames * 0.40))
+  const tradeoffMax = Math.max(tradeoffMin, impliedStart - 15)
+  const tradeoffSent = sentences.find(
+    (s) =>
+      s.startFrame >= tradeoffMin &&
+      s.startFrame <= tradeoffMax &&
+      /\b(?:on\s+one\s+hand|trade[-\s]?off|yet\s+the\s+catch|deeper\s+(?:percentage\s+)?discount|comparing\s+both|side\s+by\s+side)\b/i.test(
+        s.text,
+      ),
+  )
+  const tradeoffCompareStart = tradeoffSent?.startFrame ?? impliedStart
+
+  const resolveMultipleCues = (range: [number, number]) => {
+    const [bStart, bEnd] = range
+    const medAt = bStart
+    const curMin = Math.min(Math.max(medAt + 14, bEnd - 16), medAt + 18)
+    const curFallback = Math.min(Math.max(curMin, bEnd - 14), medAt + 24)
+    const curAt = findWordCueInBlock(
+      words,
+      curMin,
+      Math.max(curMin, bEnd - 10),
+      /^(?:multiple|current|currently|now|stands|trades|commands|around|at|times)$/,
+      curFallback,
+    )
+    const badgeMin = Math.min(Math.max(curAt + 12, bEnd - 6), curAt + 15)
+    const badgeFallback = Math.min(Math.max(badgeMin, bEnd - 6), curAt + 24)
+    const badgeAt = findWordCueInBlock(
+      words,
+      badgeMin,
+      Math.max(badgeMin, bEnd - 5),
+      /^(?:discount|premium|below|above|beneath|representing|sitting|cheaper|richer|aligned)$/,
+      badgeFallback,
+    )
+    return { medAt, curAt, badgeAt }
+  }
+
+  // Phase A: Forward P/E (0 .. (evStart ?? tradeoffCompareStart) - 1)
+  const peWindowEnd = Math.max(60, (evStart ?? tradeoffCompareStart) - 1)
+  const peBlocks = splitPhaseIntoCompanyBlocks({
+    words,
+    sentences,
+    proseNamesA,
+    proseNamesB,
+    rootsA,
+    rootsB,
+    phaseStart: 0,
+    phaseEnd: peWindowEnd,
+  })
+  const peCuesA = resolveMultipleCues(peBlocks.blockA)
+  const peCuesB = resolveMultipleCues(peBlocks.blockB)
+
+  // Phase B: EV/EBITDA (evStart .. tradeoffCompareStart - 1)
+  const evWindowStart = evStart ?? Math.round(peWindowEnd * 0.5)
+  const evWindowEnd = Math.max(evWindowStart + 45, tradeoffCompareStart - 1)
+  const evBlocks = splitPhaseIntoCompanyBlocks({
+    words,
+    sentences,
+    proseNamesA,
+    proseNamesB,
+    rootsA,
+    rootsB,
+    phaseStart: evWindowStart,
+    phaseEnd: evWindowEnd,
+  })
+  const evCuesA = resolveMultipleCues(evBlocks.blockA)
+  const evCuesB = resolveMultipleCues(evBlocks.blockB)
+
+  // Phase C: Implied 5Y Container -> Company A/B Base & Bull -> Ch07 Overview Outro
+  const outroMin = Math.min(
+    Math.max(impliedStart + 60, Math.round(durationInFrames * 0.84)),
+    Math.max(impliedStart + 60, durationInFrames - 40),
+  )
+  const outroMax = Math.max(outroMin, durationInFrames - 25)
+  const outroSent = sentences.find(
+    (s) =>
+      s.startFrame >= outroMin &&
+      s.startFrame <= outroMax &&
+      /\b(?:final\s+scorecard|all\s+five\s+categories|five\s+categories|bringing\s+(?:it|all)|next\s+chapter|final\s+verdict|valuation\s+math\s+favor|puts?\s+(?:the\s+)?final)\b/i.test(
+        s.text,
+      ),
+  )
+  const outroFallback = Math.max(
+    outroMin,
+    Math.min(outroMax, Math.max(impliedStart + 60, durationInFrames - Math.round(11 * DUEL_FPS))),
+  )
+  const overviewOutroStart = Math.max(
+    outroMin,
+    Math.min(outroMax, outroSent?.startFrame ?? outroFallback),
+  )
+
+  const impliedBlocks = splitPhaseIntoCompanyBlocks({
+    words,
+    sentences,
+    proseNamesA,
+    proseNamesB,
+    rootsA,
+    rootsB,
+    phaseStart: impliedStart,
+    phaseEnd: Math.max(impliedStart + 45, overviewOutroStart - 1),
+  })
+  const resolveImpliedCues = (range: [number, number]) => {
+    const [bStart, bEnd] = range
+    const bullMin = Math.min(Math.max(bStart + 20, bEnd - 10), bStart + 24)
+    const bullFallback = Math.min(
+      Math.max(bullMin, bEnd - 8),
+      bStart + Math.round((bEnd - bStart) * 0.48),
+    )
+    const bullStart = findWordCueInBlock(
+      words,
+      bullMin,
+      Math.max(bullMin, bEnd - 6),
+      /^(?:bull|expanding|expands|stretches|upside|reaches)$/,
+      bullFallback,
+    )
+    return { baseStart: bStart, bullStart }
+  }
+  const impCuesA = resolveImpliedCues(impliedBlocks.blockA)
+  const impCuesB = resolveImpliedCues(impliedBlocks.blockB)
 
   const useEvAt = (frame: number, beatFocus: string): boolean => {
     const f = beatFocus.toLowerCase()
@@ -2094,6 +2246,24 @@ export function computeCh06SyncPlan(opts: {
     impliedStart,
     useEvAt,
     showImpliedAt: (frame: number) => frame >= impliedStart,
+    peStartA: peCuesA.medAt,
+    peCurA: peCuesA.curAt,
+    peBadgeA: peCuesA.badgeAt,
+    peStartB: peCuesB.medAt,
+    peCurB: peCuesB.curAt,
+    peBadgeB: peCuesB.badgeAt,
+    evStartA: evCuesA.medAt,
+    evCurA: evCuesA.curAt,
+    evBadgeA: evCuesA.badgeAt,
+    evStartB: evCuesB.medAt,
+    evCurB: evCuesB.curAt,
+    evBadgeB: evCuesB.badgeAt,
+    tradeoffCompareStart,
+    impliedStartA: impCuesA.baseStart,
+    impliedBullStartA: impCuesA.bullStart,
+    impliedStartB: impCuesB.baseStart,
+    impliedBullStartB: impCuesB.bullStart,
+    overviewOutroStart,
   }
 }
 
@@ -2101,14 +2271,52 @@ export function computeCh06SyncPlan(opts: {
 // Kapitel 7: Dual Scorecard & Final Verdict
 // ---------------------------------------------------------------------------
 
+export type Ch07CategoryReveal = {
+  id: DuelScoreCategoryId
+  revealA: number
+  revealB: number
+}
+
 export type Ch07SyncPlan = {
   guardrailsStart: number
   showGuardrailsAt: (frame: number) => boolean
   activeCompanyAt: (frame: number, beatFocus: string) => 'a' | 'b' | 'both'
+  categoryReveals: Ch07CategoryReveal[]
+  totalRevealStart: number
+  fitStartA: number
+  holdsIfStartA: number
+  exitTriggerStartA: number
+  fitStartB: number
+  holdsIfStartB: number
+  exitTriggerStartB: number
+  disclosureStart: number | null
 }
 
 const CH07_DISCLOSURE_RE =
   /\b(?:disclosure|hold\s+shares|not\s+financial\s+advice|research\s+purposes|disclaimer|own\s+shares)\b/i
+
+const CH07_CATEGORY_SPECS: { id: DuelScoreCategoryId; re: RegExp }[] = [
+  {
+    id: 'moat',
+    re: /\b(?:moat|competitive\s+advantage|pricing\s+power|switching\s+costs?|barriers?|category\s+one|first\s+category)\b/i,
+  },
+  {
+    id: 'growth',
+    re: /\b(?:growth|revenue\s+and\s+eps|compounding|cagr|expansion|consensus|category\s+two|second\s+category)\b/i,
+  },
+  {
+    id: 'profitability',
+    re: /\b(?:profitability|margin|margins|free\s+cash\s+flow|\bfcf\b|cash\s+conversion|earnings\s+quality|category\s+three|third\s+category)\b/i,
+  },
+  {
+    id: 'capital',
+    re: /\b(?:capital\s+efficiency|balance\s+sheet|roic|wacc|leverage|buybacks?|share\s+reduction|category\s+four|fourth\s+category)\b/i,
+  },
+  {
+    id: 'valuation',
+    re: /\b(?:valuation|multiple|forward\s+p\/?e|ev\s*\/?\s*ebitda|implied\s+return|entry\s+price|category\s+five|fifth\s+category|last\s+category)\b/i,
+  },
+]
 
 export function computeCh07SyncPlan(opts: {
   plan: DuelVideoPlan
@@ -2117,8 +2325,14 @@ export function computeCh07SyncPlan(opts: {
 }): Ch07SyncPlan {
   const { plan, beats, durationInFrames } = opts
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
-  const ch07 = plan.chapters.find((c) => c.id === 'ch07_scorecard_verdict')
+  const rawCh07 = plan.chapters.find((c) => c.id === 'ch07_scorecard_verdict')
+  const cuts = rawCh07 ? detectAudioStutterCutsMs(rawCh07) : []
+  const ch07 =
+    rawCh07 && cuts.length > 0
+      ? { ...rawCh07, wordTimings: adjustWordTimingsForCuts(rawCh07.wordTimings, cuts) }
+      : rawCh07
   const sentences = ch07 ? splitSentencesWithFrames(ch07, durationInFrames, tempo) : []
+  const words = buildCh04TimedWords(ch07, durationInFrames, tempo)
 
   const guardrailsBeat = beats.find(
     (bt) =>
@@ -2140,10 +2354,166 @@ export function computeCh07SyncPlan(opts: {
 
   const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
   const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
+  const rootsA = buildCompanyWordRoots(plan.comparison.companyA)
+  const rootsB = buildCompanyWordRoots(plan.comparison.companyB)
   const patA = proseNamesA.map(escapeRe).join('|')
   const patB = proseNamesB.map(escapeRe).join('|')
   const chooseARe = patA ? new RegExp(`\\bchoose\\s+(?:${patA})\\b`, 'i') : null
   const chooseBRe = patB ? new RegExp(`\\bchoose\\s+(?:${patB})\\b`, 'i') : null
+
+  // Teil A: Kategorie-für-Kategorie & Firma-für-Firma im Scorecard-Fenster [0 .. guardrailsStart - 1]
+  const totalMin = Math.round(guardrailsStart * 0.55)
+  const totalMax = Math.max(totalMin, guardrailsStart - 18)
+  const totalSent = sentences.find(
+    (s) =>
+      s.startFrame >= totalMin &&
+      s.startFrame <= totalMax &&
+      /\b(?:total|overall|final\s+score|adds?\s+up|tall(?:y|ies)|out\s+of\s+100|edges?\s+out|takes?\s+the\s+(?:crown|win|lead|verdict)|wins?\s+the\s+(?:duel|scorecard)|final\s+scorecard)\b/i.test(
+        s.text,
+      ),
+  )
+  const totalFallback = Math.max(
+    Math.round(guardrailsStart * 0.65),
+    guardrailsStart - Math.round(7 * DUEL_FPS),
+  )
+  const totalRevealStart = Math.max(
+    60,
+    Math.min(guardrailsStart - 15, totalSent?.startFrame ?? totalFallback),
+  )
+
+  const hasIntroSent =
+    sentences.length >= 3 &&
+    /\b(?:bring|all\s+five|100[-\s]?point|final\s+scorecard|tally|categories)\b/i.test(
+      sentences[0]!.text,
+    )
+  const catFloorStart = hasIntroSent && sentences[1] && sentences[1]!.startFrame < totalRevealStart - 60
+    ? sentences[1]!.startFrame
+    : Math.min(Math.round(totalRevealStart * 0.10), 90)
+
+  const matchedCatFrames: (number | null)[] = []
+  let catCursor = catFloorStart
+  for (const spec of CH07_CATEGORY_SPECS) {
+    const found = sentences.find(
+      (s) => s.startFrame >= catCursor && s.startFrame < totalRevealStart - 15 && spec.re.test(s.text),
+    )
+    if (found) {
+      matchedCatFrames.push(found.startFrame)
+      catCursor = found.startFrame + 24
+    } else {
+      matchedCatFrames.push(null)
+    }
+  }
+
+  // Lückenlose monotone Kategorie-Fenster zwischen catFloorStart und totalRevealStart
+  const catStarts: number[] = new Array(CH07_CATEGORY_SPECS.length).fill(catFloorStart)
+  for (let i = 0; i < CH07_CATEGORY_SPECS.length; i++) {
+    if (matchedCatFrames[i] != null) {
+      catStarts[i] = matchedCatFrames[i]!
+    } else {
+      let prevIdx = i - 1
+      while (prevIdx >= 0 && matchedCatFrames[prevIdx] == null) prevIdx--
+      let nextIdx = i + 1
+      while (nextIdx < CH07_CATEGORY_SPECS.length && matchedCatFrames[nextIdx] == null) nextIdx++
+      const prevVal = prevIdx >= 0 ? catStarts[prevIdx]! : catFloorStart
+      const nextVal = nextIdx < CH07_CATEGORY_SPECS.length ? matchedCatFrames[nextIdx]! : totalRevealStart
+      const steps = nextIdx - Math.max(-1, prevIdx)
+      const pos = i - Math.max(-1, prevIdx)
+      const interp = Math.round(prevVal + ((nextVal - prevVal) * pos) / Math.max(1, steps))
+      catStarts[i] = Math.max(i === 0 ? catFloorStart : catStarts[i - 1]! + 18, Math.min(totalRevealStart - 12, interp))
+    }
+  }
+
+  const categoryReveals: Ch07CategoryReveal[] = CH07_CATEGORY_SPECS.map((spec, idx) => {
+    const wStart = catStarts[idx]!
+    const wEnd =
+      idx < CH07_CATEGORY_SPECS.length - 1
+        ? Math.max(wStart + 12, catStarts[idx + 1]! - 1)
+        : Math.max(wStart + 12, totalRevealStart - 1)
+    const pair = resolvePairWindowFrames({
+      words,
+      sentences,
+      rootsA,
+      rootsB,
+      windowStart: wStart,
+      windowEnd: wEnd,
+      fallbackA: wStart,
+      fallbackB: Math.min(wEnd, wStart + 16),
+    })
+    return {
+      id: spec.id,
+      revealA: pair.frameA,
+      revealB: pair.frameB,
+    }
+  })
+
+  // Teil B: Investor Fit & Guardrails [guardrailsStart .. durationInFrames]
+  const discSent = sentences.find(
+    (s) => s.startFrame >= guardrailsStart + 30 && CH07_DISCLOSURE_RE.test(s.text),
+  )
+  const disclosureStart = discSent?.startFrame ?? null
+  const partBEnd = Math.max(guardrailsStart + 60, (disclosureStart ?? durationInFrames) - 1)
+
+  // Bevorzugt explizite "Choose <Company>"-Sätze, sonst allgemeines Phase-Splitting
+  const chooseSentA = chooseARe
+    ? sentences.find(
+        (s) => s.startFrame >= guardrailsStart && s.startFrame <= partBEnd && chooseARe.test(s.text) && !chooseBRe?.test(s.text),
+      )
+    : undefined
+  const chooseSentB = chooseBRe
+    ? sentences.find(
+        (s) => s.startFrame >= guardrailsStart && s.startFrame <= partBEnd && chooseBRe.test(s.text) && !chooseARe?.test(s.text),
+      )
+    : undefined
+
+  let blockA: [number, number]
+  let blockB: [number, number]
+  if (chooseSentA && chooseSentB && chooseSentA.index !== chooseSentB.index) {
+    if (chooseSentA.startFrame <= chooseSentB.startFrame) {
+      blockA = [chooseSentA.startFrame, Math.max(chooseSentA.startFrame + 30, chooseSentB.startFrame - 1)]
+      blockB = [chooseSentB.startFrame, partBEnd]
+    } else {
+      blockB = [chooseSentB.startFrame, Math.max(chooseSentB.startFrame + 30, chooseSentA.startFrame - 1)]
+      blockA = [chooseSentA.startFrame, partBEnd]
+    }
+  } else {
+    const splitB = splitPhaseIntoCompanyBlocks({
+      words,
+      sentences,
+      proseNamesA,
+      proseNamesB,
+      rootsA,
+      rootsB,
+      phaseStart: guardrailsStart,
+      phaseEnd: partBEnd,
+    })
+    blockA = splitB.blockA
+    blockB = splitB.blockB
+  }
+
+  const resolveGuardrailCues = (range: [number, number]) => {
+    const [bStart, bEnd] = range
+    const fitStart = bStart
+    const span = Math.max(36, bEnd - bStart)
+    const holdsMin = Math.min(Math.max(fitStart + 20, bEnd - 18), fitStart + 24)
+    const holdsIfStart = findWordCueInBlock(
+      words,
+      holdsMin,
+      Math.max(holdsMin, bEnd - 16),
+      /^(?:guardrail|guardrails|holds?|valid|intact|thesis|stays?|remains?|defend|above)$/,
+      Math.min(Math.max(holdsMin, bEnd - 16), fitStart + Math.round(span * 0.36)),
+    )
+    const exitMin = Math.min(Math.max(holdsIfStart + 18, bEnd - 8), holdsIfStart + 20)
+    const exitTriggerStart = findWordCueInBlock(
+      words,
+      exitMin,
+      Math.max(exitMin, bEnd - 6),
+      /^(?:exit|trigger|break|breaks|review|sell|warning|risk|below|falls?|compress|slows?|erodes?)$/,
+      Math.min(Math.max(exitMin, bEnd - 6), holdsIfStart + Math.round((bEnd - holdsIfStart) * 0.48)),
+    )
+    return { fitStart, holdsIfStart, exitTriggerStart }
+  }
+  const guardA = resolveGuardrailCues(blockA)
+  const guardB = resolveGuardrailCues(blockB)
 
   const activeCompanyAt = (frame: number, beatFocus: string): 'a' | 'b' | 'both' => {
     const curSent = sentenceAtFrame(sentences, frame)
@@ -2170,5 +2540,14 @@ export function computeCh07SyncPlan(opts: {
     guardrailsStart,
     showGuardrailsAt: (frame: number) => frame >= guardrailsStart,
     activeCompanyAt,
+    categoryReveals,
+    totalRevealStart,
+    fitStartA: guardA.fitStart,
+    holdsIfStartA: guardA.holdsIfStart,
+    exitTriggerStartA: guardA.exitTriggerStart,
+    fitStartB: guardB.fitStart,
+    holdsIfStartB: guardB.holdsIfStart,
+    exitTriggerStartB: guardB.exitTriggerStart,
+    disclosureStart,
   }
 }

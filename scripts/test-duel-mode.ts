@@ -1509,4 +1509,130 @@ test('Kapitel 5 3-Phasen-Sync (ROIC -> Balance -> Allocation, Goodwill & Fazit)'
   assert.ok(Math.abs(sync5.finalSummaryStart - 118 * 30) <= 6, `finalSummaryStart=${sync5.finalSummaryStart}`)
 })
 
+test('Kapitel 6 schrittweiser Aufbau: Forward P/E -> EV/EBITDA -> Trade-Off -> Implied 5Y Base/Bull -> Ch07 Outro', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.ticker = 'MA'
+  maV.comparison.companyA.companyName = 'Mastercard Incorporated'
+  maV.comparison.companyB.ticker = 'V'
+  maV.comparison.companyB.companyName = 'Visa Inc.'
+
+  const ch6Idx = maV.chapters.findIndex((c) => c.id === 'ch06_valuation_corridor')
+  const ch6 = maV.chapters[ch6Idx]!
+  const sents = [
+    { text: 'Great businesses can still disappoint investors if starting multiples are too stretched.', videoSec: 0 },
+    { text: 'On a forward earnings basis, Mastercard trades at 33 times against its 10-year median of 38.7 times, representing a 14.7% discount.', videoSec: 8 },
+    { text: 'Visa, meanwhile, commands a lower absolute forward P/E of 28.5 times compared to its 10-year norm of 31.6 times, sitting 9.8% below median.', videoSec: 23 },
+    { text: 'When we shift to enterprise value over EBITDA, both operators remain disciplined.', videoSec: 40 },
+    { text: 'Mastercard 26.4 times multiple stands 6.4% beneath its 10-year median of 28.2 times.', videoSec: 44 },
+    { text: 'Visa trades at 23 times EV to EBITDA, virtually aligned with its 10-year median of 23.3 times at a modest 1.3% discount.', videoSec: 58 },
+    { text: 'On one hand, Mastercard offers a deeper percentage discount against its own history, yet the catch is paying a richer absolute multiple.', videoSec: 73 },
+    { text: 'Translating these starting multiples into a five-year return corridor highlights the power of a lower entry price.', videoSec: 87 },
+    { text: 'If Mastercard simply holds its current 33 times base exit multiple, the implied 5-year compound annual return reaches 13.9%, expanding to 21.2% in a bull scenario.', videoSec: 93 },
+    { text: 'Conversely, if Visa merely maintains its 28.5 times base exit multiple, its implied 5-year CAGR hits 19.4%, and stretches to 26.5% upside.', videoSec: 109 },
+    { text: 'With the valuation math favoring Visa entry point, we now bring all five categories together on the final scorecard.', videoSec: 125 },
+  ]
+  ch6.scriptText = sents.map((s) => s.text).join(' ')
+  ch6.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch6.durationMs = Math.round(138 * 1000 * 1.1)
+  ch6.beats = [
+    { id: 'c6-1', anchorPhrase: 'Great businesses can still', visualType: 'valuation_corridor_stacked', focusTarget: 'forward_pe' },
+    { id: 'c6-2', anchorPhrase: 'When we shift to enterprise', visualType: 'valuation_corridor_stacked', focusTarget: 'ev_ebitda' },
+    { id: 'c6-3', anchorPhrase: 'Translating these starting multiples', visualType: 'implied_cagr_5y', focusTarget: 'implied' },
+  ]
+
+  const dur = 138 * 30
+  const sync6 = computeCh06SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch6, dur, 1.1),
+    durationInFrames: dur,
+  })
+
+  // Phase A: leer 0..8s -> MA P/E (Median -> Current -> Badge) -> Visa P/E
+  assert.ok(Math.abs(sync6.peStartA - 8 * 30) <= 6, `peStartA=${sync6.peStartA}`)
+  assert.ok(sync6.peStartA < sync6.peCurA && sync6.peCurA < sync6.peBadgeA)
+  assert.ok(sync6.peBadgeA < sync6.peStartB)
+  assert.ok(Math.abs(sync6.peStartB - 23 * 30) <= 6, `peStartB=${sync6.peStartB}`)
+  assert.ok(sync6.peStartB < sync6.peCurB && sync6.peCurB < sync6.peBadgeB)
+
+  // Phase B: EV/EBITDA Tab-Switch bei 40s -> MA EV (44s) -> V EV (58s)
+  assert.ok(Math.abs((sync6.evStart ?? 0) - 40 * 30) <= 6, `evStart=${sync6.evStart}`)
+  assert.equal(sync6.useEvAt(40 * 30, 'forward_pe'), true)
+  assert.ok(sync6.evStart! < sync6.evStartA && sync6.evStartA < sync6.evCurA && sync6.evCurA < sync6.evBadgeA)
+  assert.ok(sync6.evBadgeA < sync6.evStartB && sync6.evStartB < sync6.evCurB && sync6.evCurB < sync6.evBadgeB)
+
+  // Phase C: Trade-Off (73s) -> Implied Container leer (87s) -> MA Base/Bull (93s+) -> V Base/Bull (109s+) -> Ch07 Outro (125s)
+  assert.ok(Math.abs(sync6.tradeoffCompareStart - 73 * 30) <= 6, `tradeoffCompareStart=${sync6.tradeoffCompareStart}`)
+  assert.ok(sync6.tradeoffCompareStart < sync6.impliedStart)
+  assert.ok(Math.abs(sync6.impliedStart - 87 * 30) <= 6, `impliedStart=${sync6.impliedStart}`)
+  assert.ok(sync6.impliedStart < sync6.impliedStartA)
+  assert.ok(Math.abs(sync6.impliedStartA - 93 * 30) <= 6, `impliedStartA=${sync6.impliedStartA}`)
+  assert.ok(sync6.impliedStartA < sync6.impliedBullStartA && sync6.impliedBullStartA < sync6.impliedStartB)
+  assert.ok(Math.abs(sync6.impliedStartB - 109 * 30) <= 6, `impliedStartB=${sync6.impliedStartB}`)
+  assert.ok(sync6.impliedStartB < sync6.impliedBullStartB && sync6.impliedBullStartB < sync6.overviewOutroStart)
+  assert.ok(Math.abs(sync6.overviewOutroStart - 125 * 30) <= 6, `overviewOutroStart=${sync6.overviewOutroStart}`)
+})
+
+test('Kapitel 7 Zero-Spoiler Scorecard (Zeile & Firma) -> Total Winner Reveal -> Investor Fit & Guardrails', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.ticker = 'MA'
+  maV.comparison.companyA.companyName = 'Mastercard Incorporated'
+  maV.comparison.companyB.ticker = 'V'
+  maV.comparison.companyB.companyName = 'Visa Inc.'
+
+  const ch7Idx = maV.chapters.findIndex((c) => c.id === 'ch07_scorecard_verdict')
+  const ch7 = maV.chapters[ch7Idx]!
+  const sents = [
+    { text: 'Now we bring all five categories together on the 100-point scorecard.', videoSec: 0 },
+    { text: 'On Economic Moat, Mastercard earns 17 out of 20 while Visa takes 18 out of 20.', videoSec: 7 },
+    { text: 'In Growth durability, Mastercard leads 17 versus 15 for Visa.', videoSec: 17 },
+    { text: 'For Profitability and margins, Visa scores 19 compared to Mastercard at 18.', videoSec: 27 },
+    { text: 'On Capital Efficiency and Balance Sheet, Mastercard matches Visa at 18 apiece.', videoSec: 37 },
+    { text: 'Finally, Valuation breaks the tie as Visa cheaper entry scores 15 versus 12 for Mastercard.', videoSec: 47 },
+    { text: 'Adding those tallies out of 100, Visa edges out Mastercard 85 to 82 as the scorecard winner.', videoSec: 58 },
+    { text: 'That brings us to investor fit and thesis guardrails.', videoSec: 70 },
+    { text: 'Choose Mastercard if you prioritize rapid value-added services expansion. That thesis holds if organic revenue grows double digits, whereas an exit trigger activates if network growth stalls below 7%.', videoSec: 75 },
+    { text: 'Choose Visa if you prefer cheaper valuation and relentless buybacks. That guardrail holds if capital returns stay above 5% yearly, while regulatory fee caps remain an exit trigger to watch.', videoSec: 95 },
+    { text: 'For full disclosure, we hold no direct shares in either operator and present this strictly for research purposes.', videoSec: 115 },
+  ]
+  ch7.scriptText = sents.map((s) => s.text).join(' ')
+  ch7.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch7.durationMs = Math.round(126 * 1000 * 1.1)
+  ch7.beats = [
+    { id: 'c7-1', anchorPhrase: 'Now we bring all', visualType: 'dual_scorecard_table', focusTarget: 'overview' },
+    { id: 'c7-2', anchorPhrase: 'That brings us to investor', visualType: 'investor_fit_guardrails', focusTarget: 'guardrails' },
+  ]
+
+  const dur = 126 * 30
+  const sync7 = computeCh07SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch7, dur, 1.1),
+    durationInFrames: dur,
+  })
+
+  // Teil A: alle 5 Kategorien monoton & firmengetrennt (inkl. Visa zuerst bei Profitability!)
+  assert.equal(sync7.categoryReveals.length, 5)
+  const [rMoat, rGrowth, rProf, rCap, rVal] = sync7.categoryReveals
+  assert.ok(rMoat!.revealA > 0 && rMoat!.revealA < rMoat!.revealB)
+  assert.ok(rMoat!.revealB < rGrowth!.revealA && rGrowth!.revealA < rGrowth!.revealB)
+  assert.ok(rGrowth!.revealB < rProf!.revealB && rProf!.revealB < rProf!.revealA, 'Bei Profitability wird Visa zuerst genannt')
+  assert.ok(rProf!.revealA < rCap!.revealA && rCap!.revealA < rCap!.revealB)
+  assert.ok(rCap!.revealB < rVal!.revealB && rVal!.revealB < rVal!.revealA, 'Bei Valuation wird Visa zuerst genannt')
+  assert.ok(rVal!.revealA < sync7.totalRevealStart)
+  assert.ok(Math.abs(sync7.totalRevealStart - 58 * 30) <= 6, `totalRevealStart=${sync7.totalRevealStart}`)
+  assert.ok(sync7.totalRevealStart < sync7.guardrailsStart)
+  assert.ok(Math.abs(sync7.guardrailsStart - 70 * 30) <= 6, `guardrailsStart=${sync7.guardrailsStart}`)
+
+  // Teil B: Guardrails pro Firma & Bullet (Choose -> Holds If -> Exit Trigger) + Disclosure Neutralität
+  assert.ok(sync7.guardrailsStart < sync7.fitStartA)
+  assert.ok(sync7.fitStartA < sync7.holdsIfStartA && sync7.holdsIfStartA < sync7.exitTriggerStartA)
+  assert.ok(sync7.exitTriggerStartA < sync7.fitStartB)
+  assert.ok(sync7.fitStartB < sync7.holdsIfStartB && sync7.holdsIfStartB < sync7.exitTriggerStartB)
+  assert.ok(sync7.disclosureStart != null && sync7.exitTriggerStartB < sync7.disclosureStart)
+  assert.equal(sync7.activeCompanyAt(sync7.disclosureStart!, 'choose_b'), 'both')
+})
+
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
