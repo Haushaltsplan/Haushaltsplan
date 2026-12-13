@@ -204,7 +204,7 @@ export async function leseAutomatikStatus(heartbeat: AgentWorkerHeartbeat | null
     const modus = inngestAktiv ? 'cloud_inngest' : 'cloud_cron'
     const label = inngestAktiv
       ? 'Vollautomatik aktiv (Inngest + Lambda · 24/7 Cloud)'
-      : 'Vollautomatik aktiv (Vercel 5-Min-Cron + Lambda · 24/7 Cloud)'
+      : 'Vollautomatik aktiv (5-Min-Cloud-Cron + Lambda · 24/7)'
     const hinweis = !lambdaBereit
       ? 'Hinweis: Remotion Lambda-Umgebungsvariablen fehlen noch für serverloses Video-Rendering.'
       : !elevenLabsBereit

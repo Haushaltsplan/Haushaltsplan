@@ -148,7 +148,7 @@
     },
     {
       "path": "/api/youtube/agent/cron",
-      "schedule": "*/5 * * * *"
+      "schedule": "15 6 * * *"
     },
     {
       "path": "/api/shop-ueberwachung/cron",

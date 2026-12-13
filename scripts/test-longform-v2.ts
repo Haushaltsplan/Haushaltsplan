@@ -3181,16 +3181,20 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(proxyRaw.includes("'/api/youtube/agent/cron'"))
   assert.ok(proxyRaw.includes("'/api/inngest'"))
 
-  // 4) vercel.json enthält 5-Minuten-Cron & 300s Timeout für den Agenten
+  // 4) vercel.json enthält Hobby-konformen täglichen Cron & 300s Timeout; 5-Min-Takt läuft über GitHub Actions
   const vercelRaw = JSON.parse(readFileSync(path.join(process.cwd(), 'vercel.json'), 'utf8')) as {
     functions?: Record<string, { maxDuration?: number }>
     crons?: { path?: string; schedule?: string }[]
   }
   assert.equal(vercelRaw.functions?.['app/api/youtube/agent/cron/route.ts']?.maxDuration, 300)
   assert.equal(vercelRaw.functions?.['app/api/youtube/agent/route.ts']?.maxDuration, 300)
-  assert.ok(
-    vercelRaw.crons?.some((c) => c.path === '/api/youtube/agent/cron' && c.schedule === '*/5 * * * *'),
-  )
+  const agentCron = vercelRaw.crons?.find((c) => c.path === '/api/youtube/agent/cron')
+  assert.ok(agentCron)
+  assert.ok(!agentCron.schedule?.startsWith('*/5'))
+
+  const ghCronRaw = readFileSync(path.join(process.cwd(), '.github', 'workflows', 'youtube-agent-cron.yml'), 'utf8')
+  assert.ok(ghCronRaw.includes('*/5 * * * *'))
+  assert.ok(ghCronRaw.includes('/api/youtube/agent/cron'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
