@@ -7,11 +7,12 @@ import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
 import { resolveDuelChapterMusicSrc } from '../../lib/youtube/duel/duel-music'
-import { resolveDuelTempo, type DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
+import { DUEL_KAPITEL_SPECS, resolveDuelTempo, type DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
 import { berechneMusikDuckingVolumen, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
 import { oeffentlichSrc } from '../longform/long-bausteine'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
+import { DuelChapterBumper } from './components/DuelChapterBumper'
 import { DuelDisclaimerOutro } from './components/DuelDisclaimerOutro'
 import { DUEL_BG, LONG_MONO, LONG_MUTED, badgeTextColor, duelColorsOf, mitAlpha } from './duel-look'
 import { computeDuelTimeline, type TimedDuelChapter } from './duel-timeline'
@@ -61,9 +62,13 @@ function DuelTopStatusBar({
 }) {
   const frame = useCurrentFrame()
   const { colorA, colorB } = duelColorsOf(plan)
+  const inBumper = chapters.some(
+    (c) => frame >= c.bumperFrom && frame < c.bumperFrom + c.bumperDurationInFrames,
+  )
+  if (inBumper) return null
   const isOutro = frame >= outroFrom
   const active =
-    chapters.find((c) => frame >= c.from && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
+    chapters.find((c) => frame >= c.bumperFrom && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
   const pct = Math.max(0, Math.min(100, (frame / Math.max(1, totalFrames - 1)) * 100))
 
   return (
@@ -152,7 +157,7 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
     if (plan.musicEnabled === false) return []
     const abschnitte = timeline.chapters.flatMap((c) => {
       const src = resolveDuelChapterMusicSrc(plan, c.id)
-      return src ? [{ from: c.from, bis: c.from + c.durationInFrames, src }] : []
+      return src ? [{ from: c.bumperFrom, bis: c.from + c.durationInFrames, src }] : []
     })
     return planeMusikSegmente({
       abschnitte,
@@ -172,9 +177,25 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         }}
       />
 
-      {timeline.chapters.map((ch) => {
+      {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
-        return (
+        return [
+          <Sequence
+            key={`${ch.id}-bumper`}
+            from={ch.bumperFrom}
+            durationInFrames={ch.bumperDurationInFrames}
+          >
+            <DuelChapterBumper
+              nummer={ch.nummer}
+              titel={ch.titel}
+              tickerA={plan.tickerA}
+              tickerB={plan.tickerB}
+              colorA={colorA}
+              colorB={colorB}
+              gesamt={DUEL_KAPITEL_SPECS.length}
+              dauer={ch.bumperDurationInFrames}
+            />
+          </Sequence>,
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <DuelChapterScene plan={plan} chapter={ch} />
             {audioUrl && (
@@ -190,8 +211,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
                 preservePitch={tempo !== 1}
               />
             )}
-          </Sequence>
-        )
+          </Sequence>,
+        ]
       })}
 
       {/* Auto-geducktes Ambient-Bett */}

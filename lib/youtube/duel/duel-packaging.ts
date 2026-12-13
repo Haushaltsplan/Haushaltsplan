@@ -13,7 +13,7 @@ function formatTs(seconds: number): string {
 export function computeDuelRemotionYoutubeChapters(plan: DuelVideoPlan): { timestamp: string; title: string }[] {
   const timeline = computeDuelTimeline(plan)
   return timeline.chapters.map((ch, idx) => ({
-    timestamp: idx === 0 ? '00:00' : formatTs(ch.from / DUEL_FPS),
+    timestamp: idx === 0 ? '00:00' : formatTs(ch.bumperFrom / DUEL_FPS),
     title: ch.titel,
   }))
 }

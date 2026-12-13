@@ -17,6 +17,7 @@ import {
 import {
   buildCompactMoatPillarBullets,
   computeCh01SyncPlan,
+  computeCh03RunningScore,
   computeCh03SyncPlan,
   computeCh04SyncPlan,
   computeCh05SyncPlan,
@@ -245,10 +246,21 @@ test('Duel-Validator blockt verbotene Like/Subscribe-Phrasen, Deutsch & Anti-Mon
   assert.ok(mono.some((m) => m.includes('Anti-Monotonie')))
 })
 
-test('Timeline, YouTube-Timestamps, 3s-Disclaimer-Outro, Packaging & YPP Anti-Schablonen', () => {
+test('Timeline, YouTube-Timestamps, 1,5s-Kapitel-Bumper, 3s-Disclaimer-Outro, Packaging & YPP Anti-Schablonen', () => {
   const tl = computeDuelTimeline(DEFAULT_DUEL_PLAN)
   assert.equal(tl.chapters.length, 7)
-  assert.equal(tl.chapters[0]!.from, 0)
+  assert.equal(tl.chapters[0]!.bumperFrom, 0)
+  assert.equal(tl.chapters[0]!.bumperDurationInFrames, 45)
+  assert.equal(tl.chapters[0]!.from, 45)
+  for (let i = 0; i < tl.chapters.length; i++) {
+    const ch = tl.chapters[i]!
+    assert.equal(ch.bumperDurationInFrames, 45)
+    assert.equal(ch.from, ch.bumperFrom + 45)
+    if (i > 0) {
+      const prev = tl.chapters[i - 1]!
+      assert.equal(ch.bumperFrom, prev.from + prev.durationInFrames)
+    }
+  }
   assert.equal(tl.silentBanner.durationInFrames, 150)
   assert.equal(tl.disclaimerOutro.durationInFrames, 90)
   const ch7 = tl.chapters[6]!
@@ -293,8 +305,11 @@ test('baueLeerenDuelPlan & singleChapterPreview-Timeline für den 5-Schritte-Wor
     chapters: [empty.chapters[0]!],
   })
   assert.equal(singleTl.chapters.length, 1)
-  assert.equal(singleTl.chapters[0]!.from, 0)
+  assert.equal(singleTl.chapters[0]!.bumperFrom, 0)
+  assert.equal(singleTl.chapters[0]!.bumperDurationInFrames, 45)
+  assert.equal(singleTl.chapters[0]!.from, 45)
   assert.equal(singleTl.chapters[0]!.durationInFrames, 300) // 10s Fallback für leeres Test-Kapitel
+  assert.equal(singleTl.durationInFrames, 345)
   assert.equal(singleTl.silentBanner.durationInFrames, 0)
   assert.equal(singleTl.disclaimerOutro.durationInFrames, 0)
 })
@@ -1021,8 +1036,9 @@ test('Kapitel 3 Spannungsbogen (kein Spoiler vor Schluss), max. 2 kurze Bullets 
     })
     assert.ok(bullets.length >= 1 && bullets.length <= 2, `Erwartet 1-2 Bullets für ${pil.id}, erhalten ${bullets.length}`)
     for (const b of bullets) {
-      assert.ok(b.length <= 40, `Bullet zu lang (${b.length}): ${b}`)
+      assert.ok(b.length <= 64, `Bullet zu lang (${b.length}): ${b}`)
       assert.equal(b.includes('…'), false)
+      assert.equal(/^%/.test(b), false, `Führende Zahl darf nicht abgeschnitten sein: ${b}`)
       assert.equal(/\bgross\s+margin\b/i.test(b), false, `Gross Margin darf nicht erscheinen: ${b}`)
       assert.equal(
         sharesEvidenceFact(b, maV.comparison.companyA.moat.evidenceQuote),
@@ -1031,6 +1047,50 @@ test('Kapitel 3 Spannungsbogen (kein Spoiler vor Schluss), max. 2 kurze Bullets 
       )
     }
   }
+  const pricingBullets = buildCompactMoatPillarBullets({
+    company: maV.comparison.companyA,
+    pillar: maV.comparison.companyA.moat.pillars[0]!,
+    evidenceQuote: maV.comparison.companyA.moat.evidenceQuote,
+    excludeGrossMargin: true,
+  })
+  assert.ok(
+    pricingBullets.includes('57.6% Operating Margin'),
+    `Erwartet exakte Zahl "57.6% Operating Margin", erhalten: ${JSON.stringify(pricingBullets)}`,
+  )
+
+  // Keine abgeschnittenen Phrasen wie "Decades-built global two-sided" & klare 8B+ Token-Angabe
+  const visaClone = structuredClone(maV.comparison.companyB)
+  visaClone.moat.evidenceQuote = 'Global card acceptance scale.'
+  const barrierBullets = buildCompactMoatPillarBullets({
+    company: maV.comparison.companyA,
+    pillar: {
+      id: 'barriers_to_replication',
+      label: 'Barriers to Replication',
+      score: 9,
+      note: '28.5% ROIC | Decades-built global two-sided network across 200+ countries',
+    },
+    evidenceQuote: maV.comparison.companyA.moat.evidenceQuote,
+    excludeGrossMargin: true,
+  })
+  assert.ok(
+    barrierBullets.some((b) => b.includes('Decades-built global two-sided network')),
+    `Satzende "network" darf nicht fehlen: ${JSON.stringify(barrierBullets)}`,
+  )
+  const tokenBullets = buildCompactMoatPillarBullets({
+    company: visaClone,
+    pillar: {
+      id: 'switching_costs',
+      label: 'Switching Costs',
+      score: 9,
+      note: '84% FCF Conversion | 8 embedded tokens, Pismo core processing',
+    },
+    evidenceQuote: visaClone.moat.evidenceQuote,
+    excludeGrossMargin: true,
+  })
+  assert.ok(
+    tokenBullets.some((b) => b.includes('8B+ network tokens, Pismo core processing')),
+    `8B+ Tokens erwartet: ${JSON.stringify(tokenBullets)}`,
+  )
   const mcBullets = buildCompactMoatPillarBullets({
     company: maV.comparison.companyA,
     pillar: maV.comparison.companyA.moat.pillars[3]!,
@@ -1043,7 +1103,14 @@ test('Kapitel 3 Spannungsbogen (kein Spoiler vor Schluss), max. 2 kurze Bullets 
     `Dopplung zu Evidence erwartet entfernt: ${JSON.stringify(mcBullets)}`,
   )
 
-  // 2. No-Spoiler Ablauf: Start "? / 10", Runden 1 -> 2 -> 3 -> 4 schrittweise, Gesamtscore erst bei finalRevealFrame
+  // 2. No-Spoiler Ablauf + Live-Punktezähler: Start 0/0 ("? / 10"), Runden 1->2->3->4 (8->17->26->34 vs 35), Gesamtscore erst bei finalRevealFrame
+  maV.comparison.companyB.moat.pillars = [
+    { id: 'pricing_power', label: 'Pricing Power', score: 8, note: '66.3% Operating Margin | +28% Services Growth' },
+    { id: 'barriers_to_replication', label: 'Barriers to Replication', score: 9, note: '4-Party Global Network | Multi-Decade Scale' },
+    { id: 'switching_costs', label: 'Switching Costs', score: 9, note: '8B+ network tokens, Pismo core processing' },
+    { id: 'market_control', label: 'Market Control / Network', score: 9, note: '38.2% Service Revenue Mix | Global Market Leader' },
+  ]
+  maV.comparison.companyB.moat.averageScore = 8.8
   const ch3Idx = maV.chapters.findIndex((c) => c.id === 'ch03_moat_edge')
   const sents = [
     { text: 'Before declaring a winner, we grade both networks across four structural pillars and reveal the final score at the end.', videoSec: 0 },
@@ -1078,9 +1145,29 @@ test('Kapitel 3 Spannungsbogen (kein Spoiler vor Schluss), max. 2 kurze Bullets 
   assert.ok(sync3.pillarRevealFrames.barriers_to_replication < sync3.pillarRevealFrames.switching_costs)
   assert.ok(sync3.pillarRevealFrames.switching_costs < sync3.pillarRevealFrames.market_control)
   assert.ok(sync3.pillarRevealFrames.market_control < sync3.finalRevealFrame)
+  assert.ok(
+    sync3.evidenceRevealFrame >= sync3.pillarRevealFrames.market_control,
+    `EVIDENCE darf erst ab Runde 4 / Finale erscheinen, war Frame ${sync3.evidenceRevealFrame} vs Runde 4 ${sync3.pillarRevealFrames.market_control}`,
+  )
   assert.equal(sync3.isFinalRevealedAt(sync3.pillarRevealFrames.market_control), false)
   assert.equal(sync3.isFinalRevealedAt(sync3.finalRevealFrame), true)
   assert.equal(sync3.activeRoundLabelAt(sync3.finalRevealFrame), 'FINAL MOAT VERDICT')
+
+  // Live Running Score & Tug-of-War-Fortschritt (0 -> 8 -> 17 -> 26 -> 34 vs 35)
+  const runIntro = computeCh03RunningScore(maV, sync3, 0)
+  assert.deepEqual(runIntro, { scoreA: 0, scoreB: 0, completedRounds: 0, barPctA: 50, leader: 'tie' })
+  const run1 = computeCh03RunningScore(maV, sync3, sync3.pillarRevealFrames.pricing_power)
+  assert.deepEqual(run1, { scoreA: 8, scoreB: 8, completedRounds: 1, barPctA: 50, leader: 'tie' })
+  const run2 = computeCh03RunningScore(maV, sync3, sync3.pillarRevealFrames.barriers_to_replication)
+  assert.deepEqual(run2, { scoreA: 17, scoreB: 17, completedRounds: 2, barPctA: 50, leader: 'tie' })
+  const run3 = computeCh03RunningScore(maV, sync3, sync3.pillarRevealFrames.switching_costs)
+  assert.deepEqual(run3, { scoreA: 26, scoreB: 26, completedRounds: 3, barPctA: 50, leader: 'tie' })
+  const run4 = computeCh03RunningScore(maV, sync3, sync3.pillarRevealFrames.market_control)
+  assert.equal(run4.scoreA, 34)
+  assert.equal(run4.scoreB, 35)
+  assert.equal(run4.completedRounds, 4)
+  assert.equal(run4.leader, 'b')
+  assert.ok(run4.barPctA < 48, `Tug-of-War muss zugunsten von Visa kippen (<48), war ${run4.barPctA}`)
 
   // 3. DEFAULT_DUEL_PLAN Ch03 spoilert die Gesamt-Scores nicht in den ersten beiden Sätzen
   const demoOpening = DEFAULT_DUEL_PLAN.chapters[2]!.scriptText.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')

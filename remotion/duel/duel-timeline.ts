@@ -7,7 +7,6 @@
  */
 import { formatiereDuelFuerElevenLabs } from '../../lib/youtube/duel/duel-tts'
 import {
-  DUEL_CHAPTER_GAP_MS,
   DUEL_FPS,
   resolveDuelTempo,
   type DuelChapterPlan,
@@ -35,6 +34,8 @@ export type TimedDuelChapter = {
   id: DuelKapitelId
   nummer: number
   titel: string
+  bumperFrom: number
+  bumperDurationInFrames: number
   from: number
   durationInFrames: number
   audioPath: string | null
@@ -42,6 +43,7 @@ export type TimedDuelChapter = {
   beats: TimedDuelBeat[]
 }
 
+export const DUEL_CHAPTER_BUMPER_FRAMES = 45 // 1,5 Sek. Kapitel-Einleitungsfolie (wie LongBumper)
 export const DUEL_DISCLAIMER_OUTRO_FRAMES = 3 * DUEL_FPS // 90 Frames = 3 Sekunden
 
 export type DuelTimeline = {
@@ -51,7 +53,6 @@ export type DuelTimeline = {
   disclaimerOutro: { from: number; durationInFrames: number }
 }
 
-const GAP_FRAMES = Math.round((DUEL_CHAPTER_GAP_MS / 1000) * DUEL_FPS)
 const BANNER_DURATION_FRAMES = 150 // 5 Sek.
 
 function normWord(w: string): string {
@@ -446,6 +447,9 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
 
   for (const ch of plan.chapters) {
+    const bumperFrom = cursor
+    const bumperDurationInFrames = DUEL_CHAPTER_BUMPER_FRAMES
+    const sceneFrom = bumperFrom + bumperDurationInFrames
     const { durationMs: ms, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
     const durFrames = Math.max(DUEL_FPS * 3, Math.ceil((ms / 1000) * DUEL_FPS))
     const audioTrimAfterFrames =
@@ -455,13 +459,15 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
       id: ch.id,
       nummer: ch.nummer,
       titel: ch.titel,
-      from: cursor,
+      bumperFrom,
+      bumperDurationInFrames,
+      from: sceneFrom,
       durationInFrames: durFrames,
       audioPath: ch.audioPath,
       audioTrimAfterFrames,
       beats,
     })
-    cursor += durFrames + (isSinglePreview ? 0 : GAP_FRAMES)
+    cursor = sceneFrom + durFrames
   }
 
   if (isSinglePreview) {

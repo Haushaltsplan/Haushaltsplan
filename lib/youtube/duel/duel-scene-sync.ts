@@ -202,26 +202,58 @@ export function sharesEvidenceFact(bullet: string, evidenceQuote: string): boole
   return false
 }
 
+const DANGLING_BULLET_TAIL_RE =
+  /^(?:two-sided|global|high|strong|deep|core|annual|with|and|or|of|for|across|in|to|by|the|a|an|its|their)$/i
+
 function compactBulletText(raw: string): string {
   let t = raw
-    .replace(/^[\s•\-*·\d.)]+/, '')
+    .replace(/^\s*(?:[•*·]+\s*|-\s+|\d+[.)]\s+)/, '')
     .replace(/^[“”"'`]+|[“”"'`.,;:]+$/g, '')
     .replace(
       /^(?:both\s+firms?|management|the\s+company|company|it|this)\s+(?:demonstrates?|continues?\s+to|remains?|provides?|creates?|delivers?|captures?)\s+/i,
       '',
     )
+    .replace(/\b(\d+(?:\.\d+)?)\s*billion\b/gi, '$1B')
+    .replace(/\b(\d+(?:\.\d+)?)\s*million\b/gi, '$1M')
+    .replace(/(?<!\d)(\d{1,2}(?:\.\d+)?)\s+(?:embedded|network)\s+tokens\b/gi, '$1B+ network tokens')
     .replace(/\s+/g, ' ')
     .trim()
-  if (t.length < 4) return ''
+  if (t.length < 4 || /^%/.test(t)) return ''
   t = `${t[0]!.toUpperCase()}${t.slice(1)}`
-  if (t.length <= 40) return t
-  const cut = t.slice(0, 41)
-  const sp = cut.lastIndexOf(' ')
-  const clean = (sp >= 14 ? cut.slice(0, sp) : t.slice(0, 40)).replace(/[,;:\-]+$/, '').trim()
-  return clean.length >= 4 ? clean : ''
+  if (t.length <= 56) return t
+
+  const words = t.split(' ')
+  const picked: string[] = []
+  let curLen = 0
+  let nextIdx = 0
+  for (; nextIdx < words.length; nextIdx++) {
+    const w = words[nextIdx]!
+    const addLen = picked.length ? w.length + 1 : w.length
+    if (picked.length > 0 && curLen + addLen > 56) break
+    picked.push(w)
+    curLen += addLen
+  }
+
+  // Wenn das letzte Wort ein hängendes Adjektiv/Bindewort ist (z. B. "two-sided"),
+  // folgendes Substantiv bis 64 Zeichen ergänzen oder sonst das hängende Wort entfernen.
+  while (picked.length > 1 && DANGLING_BULLET_TAIL_RE.test(picked[picked.length - 1]!.replace(/[,;:\-]+$/, ''))) {
+    const nextW = words[nextIdx]
+    if (nextW && curLen + 1 + nextW.length <= 64) {
+      picked.push(nextW)
+      curLen += 1 + nextW.length
+      nextIdx += 1
+    } else {
+      picked.pop()
+      break
+    }
+  }
+
+  const clean = picked.join(' ').replace(/[,;:\-]+$/, '').trim().slice(0, 64)
+  return clean.length >= 4 && !/^%/.test(clean) ? clean : ''
 }
 
 function shortSegLabel(name: string): string {
+  if (/^service$/i.test(name.trim())) return 'Service Revenue'
   if (/value[-\s]?added\s+services/i.test(name)) return 'VAS'
   if (/international\s+transaction/i.test(name)) return 'Cross-Border'
   if (/payment\s+network/i.test(name)) return 'Payment Net'
@@ -262,10 +294,13 @@ function buildPillarKpiPool(
     }
     if (gp.operatingMarginPct != null) out.push(`${gp.operatingMarginPct.toFixed(1)}% Operating Margin`)
     if (vasSeg) {
-      if (vasSeg.growthPct != null && Math.abs(vasSeg.growthPct) >= 5) {
-        out.push(`${vasSeg.growthPct > 0 ? '+' : ''}${vasSeg.growthPct.toFixed(0)}% ${shortSegLabel(vasSeg.name)} Growth`)
+      const lbl = shortSegLabel(vasSeg.name)
+      if (lbl === 'VAS') {
+        out.push(`${vasSeg.sharePct.toFixed(1)}% VAS Revenue Mix`)
+      } else if (vasSeg.growthPct != null && Math.abs(vasSeg.growthPct) >= 5) {
+        out.push(`${vasSeg.growthPct > 0 ? '+' : ''}${vasSeg.growthPct.toFixed(0)}% ${lbl} Growth`)
       } else {
-        out.push(`${vasSeg.sharePct.toFixed(0)}% ${shortSegLabel(vasSeg.name)} Mix`)
+        out.push(`${vasSeg.sharePct.toFixed(1)}% ${lbl} Mix`)
       }
     }
     if (gp.fcfMarginPct != null) out.push(`${gp.fcfMarginPct.toFixed(1)}% FCF Margin`)
@@ -290,7 +325,7 @@ function buildPillarKpiPool(
       out.push(`${company.businessModel.revenueModelTag} Revenue Model`)
     }
     if (gp.fcfConversionPct != null) out.push(`${gp.fcfConversionPct.toFixed(0)}% FCF Conversion`)
-    if (topSeg) out.push(`${topSeg.sharePct.toFixed(0)}% ${shortSegLabel(topSeg.name)} Core`)
+    if (topSeg) out.push(`${topSeg.sharePct.toFixed(1)}% ${shortSegLabel(topSeg.name)} Core`)
   } else {
     if (topSeg) out.push(`${topSeg.sharePct.toFixed(1)}% ${shortSegLabel(topSeg.name)} Mix`)
     if (gp.fcfMarginPct != null) out.push(`${gp.fcfMarginPct.toFixed(1)}% FCF Margin`)
@@ -517,26 +552,24 @@ export function computeCh03SyncPlan(opts: {
     ),
   )
 
-  const quotesBeat = beats.find(
+  // EVIDENCE-Zitate erst bei Runde 4 (Market Control / Network) oder beim finalen Score-Reveal einblenden,
+  // damit während der Runden 1–3 kein thematisch unpassendes Zitat Platz wegnimmt.
+  const quotesBeatLate = beats.find(
     (b) =>
-      (b.focusTarget ?? '').toLowerCase().includes('quote') ||
-      (b.focusTarget ?? '').toLowerCase().includes('evidence'),
+      b.localFrom >= r4 &&
+      ((b.focusTarget ?? '').toLowerCase().includes('quote') ||
+        (b.focusTarget ?? '').toLowerCase().includes('evidence')),
   )
-  const quotesSent = sentences.find(
-    (s) =>
-      s.startFrame >= r1 &&
-      s.startFrame <= finalRevealFrame &&
-      /\b(?:earnings\s+call|10-k|filing|verbatim|evidence|tokens?|acceptance\s+locations?|management\s+noted)\b/i.test(
-        s.text,
-      ),
-  )
-  const evidenceRevealFrame = Math.max(
-    r1,
-    Math.min(
-      finalRevealFrame,
-      earliestFrame([quotesBeat?.localFrom, quotesSent?.startFrame]) ?? r4,
-    ),
-  )
+  const quotesCombined = `${plan.comparison.companyA.moat.evidenceQuote} ${plan.comparison.companyB.moat.evidenceQuote}`
+  const evidenceMatchesRound4 =
+    /\b(?:network|acceptance|tokens?|users?|search|ecosystem|market|scale|participants?|cloud|volume)\b/i.test(
+      quotesCombined,
+    )
+  const evidenceRevealFrame = quotesBeatLate
+    ? Math.max(r4, Math.min(finalRevealFrame, quotesBeatLate.localFrom))
+    : evidenceMatchesRound4
+      ? r4
+      : finalRevealFrame
 
   const pillarRevealFrames: Record<Ch03PillarId, number> = {
     pricing_power: r1,
@@ -611,6 +644,58 @@ export function computeCh03SyncPlan(opts: {
     activeRoundLabelAt,
     activePillarAt,
     activeCompanyAt,
+  }
+}
+
+export type Ch03RunningScore = {
+  scoreA: number
+  scoreB: number
+  completedRounds: number
+  barPctA: number
+  leader: 'a' | 'b' | 'tie'
+}
+
+const CH03_PILLAR_ORDER: readonly Ch03PillarId[] = [
+  'pricing_power',
+  'barriers_to_replication',
+  'switching_costs',
+  'market_control',
+]
+
+/** Berechnet den Live-Punktestand & Tug-of-War-Prozentanteil nach jeder abgeschlossenen Runde (0 -> 8 -> 17 -> 26 -> 34/35). */
+export function computeCh03RunningScore(
+  plan: DuelVideoPlan,
+  sync: Ch03SyncPlan,
+  frame: number,
+): Ch03RunningScore {
+  const pillarsA = plan.comparison.companyA.moat.pillars
+  const pillarsB = plan.comparison.companyB.moat.pillars
+  let scoreA = 0
+  let scoreB = 0
+  let completedRounds = 0
+
+  for (let i = 0; i < CH03_PILLAR_ORDER.length; i++) {
+    const pid = CH03_PILLAR_ORDER[i]!
+    if (frame >= sync.pillarRevealFrames[pid]) {
+      const pa = pillarsA.find((p) => p.id === pid) ?? pillarsA[i]
+      const pb = pillarsB.find((p) => p.id === pid) ?? pillarsB[i]
+      scoreA += pa?.score ?? 0
+      scoreB += pb?.score ?? 0
+      completedRounds += 1
+    }
+  }
+
+  const diff = scoreA - scoreB
+  const leader: 'a' | 'b' | 'tie' = diff > 0 ? 'a' : diff < 0 ? 'b' : 'tie'
+  const barPctA =
+    completedRounds === 0 || diff === 0 ? 50 : Math.max(26, Math.min(74, 50 + diff * 5.5))
+
+  return {
+    scoreA,
+    scoreB,
+    completedRounds,
+    barPctA,
+    leader,
   }
 }
 

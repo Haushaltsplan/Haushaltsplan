@@ -8,7 +8,6 @@
 import { verifiziereSourceEvidence } from '@/lib/youtube/longform/longform-forensic-logik'
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
-  DUEL_CHAPTER_GAP_MS,
   DUEL_COLOR_A,
   DUEL_COLOR_B,
   DUEL_KAPITEL_IDS,
@@ -932,6 +931,8 @@ function formatTs(seconds: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
 
+const DUEL_CHAPTER_BUMPER_MS = 1500
+
 export function berechneDuelYoutubeChapters(
   chapters: DuelChapterPlan[],
   wiedergabeTempo?: 1 | 1.1,
@@ -944,7 +945,7 @@ export function berechneDuelYoutubeChapters(
       ? ch.durationMs
       : Math.round(((ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length) / 2.53) * 1000)
     const durMs = Math.max(1000, Math.round(rawMs / tempo))
-    cursorMs += durMs + DUEL_CHAPTER_GAP_MS
+    cursorMs += DUEL_CHAPTER_BUMPER_MS + durMs
     return { timestamp: ts, title: ch.titel }
   })
 }
