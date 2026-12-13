@@ -1056,12 +1056,12 @@ export function Ch02DuelBusinessModel({
   const activePhase = phasePlan.activePhaseAt(frame)
   const flowStep = phasePlan.flowStepAt(frame)
 
-  const transitionStart = Math.max(0, phasePlan.phase2Start - 15)
-  const splitFadeIn = interpolate(frame, [transitionStart, phasePlan.phase2Start], [0, 1], {
+  const transitionStart = Math.max(0, phasePlan.phase2Start - 10)
+  const splitFadeIn = interpolate(frame, [transitionStart, phasePlan.phase2Start + 2], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   })
-  const showPhase1Layer = frame < phasePlan.phase2Start
+  const showPhase1Layer = frame < phasePlan.phase2Start + 2
   const phase1Opacity = 1 - splitFadeIn
 
   const donutAnim = spring({

@@ -3,7 +3,9 @@
  * - Parallelisierte Balken- und Liniencharts auf IDENTISCHER SKALA (Ticker A Cyan vs. Ticker B Amber)
  * - Prüft auf Einmaleffekte, CapEx-Sprünge und SBC-Verwässerung
  */
+import { useMemo } from 'react'
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { computeCh04SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
@@ -44,18 +46,17 @@ export function Ch04DuelGrowthProfitability({
   const { beat } = activeDuelBeatAt(beats, frame)
   const focus = beat?.focusTarget ?? ''
 
-  const mode: 'cagr' | 'margins' | 'forensic' =
-    beat?.visualType === 'forensic_quality_check' || focus.includes('capex') || focus.includes('sbc') || focus.includes('anomaly')
-      ? 'forensic'
-      : beat?.visualType === 'margins_fcf_parallel' || focus.includes('margin') || focus.includes('fcf')
-        ? 'margins'
-        : frame > durationInFrames * 0.68
-          ? 'forensic'
-          : frame > durationInFrames * 0.34
-            ? 'margins'
-            : 'cagr'
-
-  const anim = spring({ frame, fps, config: { damping: 18, mass: 0.85 } })
+  const sync = useMemo(
+    () => computeCh04SyncPlan({ plan, beats, durationInFrames }),
+    [plan, beats, durationInFrames],
+  )
+  const mode = sync.modeAt(frame)
+  const modeStartFrame = sync.modeStartFrameAt(frame)
+  const anim = spring({
+    frame: Math.max(0, frame - modeStartFrame),
+    fps,
+    config: { damping: 18, mass: 0.85 },
+  })
 
   // Gemeinsame Skala für Wachstums-Balken (0..maxGrowth)
   const cagrRows = [

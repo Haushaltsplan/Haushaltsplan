@@ -3,7 +3,9 @@
  * - Zwei gestapelte Valuation-Corridor-Balken (Ticker A oben, Ticker B unten) gegen 10Y-Median
  * - Deterministisch berechnete Implied 5Y CAGR-Spanne (Base & Bull) für beide Aktien
  */
+import { useMemo } from 'react'
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { computeCh06SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelValuationBand, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
@@ -185,11 +187,19 @@ export function Ch06DuelValuationCorridor({
   const { beat } = activeDuelBeatAt(beats, frame)
   const focus = beat?.focusTarget ?? ''
 
-  const useEv = focus.includes('ev_ebitda')
-  const showImplied =
-    beat?.visualType === 'implied_cagr_5y' || focus.includes('implied') || frame > durationInFrames * 0.62
+  const sync = useMemo(
+    () => computeCh06SyncPlan({ plan, beats, durationInFrames }),
+    [plan, beats, durationInFrames],
+  )
+  const useEv = sync.useEvAt(frame, focus)
+  const showImplied = sync.showImpliedAt(frame)
 
   const anim = spring({ frame, fps, config: { damping: 18, mass: 0.85 } })
+  const impliedSpring = spring({
+    frame: Math.max(0, frame - sync.impliedStart),
+    fps,
+    config: { damping: 17, mass: 0.85 },
+  })
   const bandA = useEv ? a.valuation.evEbitda : a.valuation.forwardPe
   const bandB = useEv ? b.valuation.evEbitda : b.valuation.forwardPe
 
@@ -254,7 +264,8 @@ export function Ch06DuelValuationCorridor({
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
           gap: 24,
-          opacity: showImplied ? 1 : 0.45,
+          opacity: showImplied ? 0.45 + 0.55 * impliedSpring : 0.45,
+          transform: showImplied ? `translateY(${(1 - impliedSpring) * 8}px)` : 'none',
         }}
       >
         {[

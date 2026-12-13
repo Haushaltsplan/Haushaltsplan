@@ -3,7 +3,9 @@
  * - Zwei nebeneinanderliegende ROIC-vs.-WACC-Panels (Ticker A links, Ticker B rechts)
  * - Parallele Balance-Sheet- & Capital-Allocation-Cards (Net Debt/EBITDA, Debt vs. Cash, Buybacks/Dividenden)
  */
+import { useMemo } from 'react'
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { computeCh05SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
@@ -42,13 +44,13 @@ export function Ch05DuelCapitalBalance({
   const { beat } = activeDuelBeatAt(beats, frame)
   const focus = beat?.focusTarget ?? ''
 
+  const sync = useMemo(
+    () => computeCh05SyncPlan({ plan, beats, durationInFrames }),
+    [plan, beats, durationInFrames],
+  )
+  const showBalance = sync.showBalanceAt(frame)
+  const activeCo = sync.activeCompanyAt(frame, focus)
   const anim = spring({ frame, fps, config: { damping: 18, mass: 0.85 } })
-  const showBalance =
-    beat?.visualType === 'balance_capital_split' ||
-    focus.includes('leverage') ||
-    focus.includes('balance') ||
-    focus.includes('allocation') ||
-    frame > durationInFrames * 0.52
 
   const maxRoicScale = Math.max(
     35,
@@ -59,8 +61,8 @@ export function Ch05DuelCapitalBalance({
   ) * 1.12
 
   const panels = [
-    { co: a, color: colorA, dim: focus.includes('roic_b') },
-    { co: b, color: colorB, dim: focus.includes('roic_a') },
+    { co: a, color: colorA, dim: activeCo === 'b' },
+    { co: b, color: colorB, dim: activeCo === 'a' },
   ]
 
   return (
@@ -126,7 +128,15 @@ export function Ch05DuelCapitalBalance({
               </div>
 
               {/* ROIC vs WACC Panel */}
-              <div style={{ background: DUEL_CARD_ELEVATED, borderRadius: 16, padding: '16px 20px', marginTop: 14 }}>
+              <div
+                style={{
+                  background: DUEL_CARD_ELEVATED,
+                  border: `1px solid ${mitAlpha(color, !showBalance ? 0.55 : 0.12)}`,
+                  borderRadius: 16,
+                  padding: '16px 20px',
+                  marginTop: 14,
+                }}
+              >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
                   <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
                     ROIC: <strong style={{ color, fontSize: 22 }}>{fmtPct(cb.roicPct)}</strong>
@@ -168,7 +178,17 @@ export function Ch05DuelCapitalBalance({
               </div>
 
               {/* Balance Sheet & Capital Allocation Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginTop: 14 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 1fr',
+                  gap: 12,
+                  marginTop: 14,
+                  padding: 6,
+                  borderRadius: 16,
+                  border: `1px solid ${mitAlpha(color, showBalance ? 0.55 : 0.12)}`,
+                }}
+              >
                 <div style={{ background: DUEL_CARD_ELEVATED, borderRadius: 14, padding: '12px 14px' }}>
                   <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>NET DEBT / EBITDA</div>
                   <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 25, color: ndColor, marginTop: 4 }}>

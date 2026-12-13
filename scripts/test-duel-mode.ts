@@ -10,9 +10,18 @@ import {
   extractCh02TransitionQuestion,
   extractFilingCalloutBanner,
   extractStrategicTradeoff,
+  isCompanyLeadInSentence,
   resolveSegmentDisplayMetrics,
   resolveStrategicTradeoff,
 } from '@/lib/youtube/duel/duel-ch02-sync'
+import {
+  computeCh01SyncPlan,
+  computeCh03SyncPlan,
+  computeCh04SyncPlan,
+  computeCh05SyncPlan,
+  computeCh06SyncPlan,
+  computeCh07SyncPlan,
+} from '@/lib/youtube/duel/duel-scene-sync'
 import {
   badgeTextColor,
   buildColorPalette,
@@ -56,7 +65,13 @@ import { bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
 import { computeCleanDollarScale, createTimeXScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
-import { computeDuelTimeline, computeCleanChapterAudioEndMs, resolveDuelChapterBeats } from '@/remotion/duel/duel-timeline'
+import {
+  computeDuelTimeline,
+  computeCleanChapterAudioEndMs,
+  findPhraseMatchInWordTimings,
+  resolveDuelChapterBeats,
+  splitSentencesWithFrames,
+} from '@/remotion/duel/duel-timeline'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '@/remotion/longform/long-look'
 
 let passed = 0
@@ -692,6 +707,264 @@ test('Audio URL Guard verhindert 404 auf /youtube-music/ch0X-*.mp3 & erlaubt Clo
     absolutWebMediaUrl('https://xyz.supabase.co/storage/v1/object/sign/ch01.mp3', 'https://app.example'),
     'https://xyz.supabase.co/storage/v1/object/sign/ch01.mp3',
   )
+})
+
+function buildSentenceTimingsAt(
+  sentences: { text: string; videoSec: number }[],
+  tempo = 1.1,
+) {
+  const out: { text: string; startMs: number; endMs: number }[] = []
+  for (const s of sentences) {
+    const words = formWordsForTiming(s.text)
+    let curMs = Math.round(s.videoSec * 1000 * tempo)
+    for (const w of words) {
+      out.push({ text: w, startMs: curMs, endMs: curMs + 220 })
+      curMs += 260
+    }
+  }
+  return out
+}
+
+function formWordsForTiming(text: string): string[] {
+  return formatiereDuelFuerElevenLabs(text).split(/\s+/).filter(Boolean)
+}
+
+test('Kapitel 2 MAVSV-Timing-Fix: 00:24 "Yet, when we open the revenue mix..." & 01:31 "Visa reports..." (1,1x Tempo)', () => {
+  const maVPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  maVPlan.wiedergabeTempo = 1.1
+  maVPlan.tickerA = 'MA'
+  maVPlan.tickerB = 'V'
+  maVPlan.comparison.companyA.companyName = 'Mastercard'
+  maVPlan.comparison.companyB.companyName = 'Visa'
+  maVPlan.comparison.companyA.businessModel.segments = [
+    { name: 'Payment network', sharePct: 59.4, revenueUsdM: 17000, growthPct: 12.1, operatingMarginPct: null },
+    { name: 'Value-Added Services', sharePct: 40.6, revenueUsdM: 11600, growthPct: 18.0, operatingMarginPct: null },
+  ]
+  maVPlan.comparison.companyB.businessModel.segments = [
+    { name: 'Service', sharePct: 38.2, revenueUsdM: 15000, growthPct: null, operatingMarginPct: null },
+    { name: 'International transaction', sharePct: 31.5, revenueUsdM: 12300, growthPct: null, operatingMarginPct: null },
+    { name: 'Other', sharePct: 30.3, revenueUsdM: 11900, growthPct: null, operatingMarginPct: null },
+  ]
+
+  const timedSents = [
+    {
+      text: 'Both networks sit in the middle between cardholder, merchant, and issuing bank with zero consumer credit risk.',
+      videoSec: 0,
+    },
+    {
+      text: 'Yet, when we open the revenue mix, subtle structural differences emerge fast.',
+      videoSec: 24,
+    },
+    {
+      text: 'On the Mastercard side, Payment network contributes 59.4% of total volume and Value-Added Services delivers 40.6%.',
+      videoSec: 32,
+    },
+    {
+      text: 'Mastercard generates more VAS than Visa while pricing scales globally.',
+      videoSec: 65,
+    },
+    {
+      text: 'Visa reports its transactional empire across Service, International transaction, and Other fee lines.',
+      videoSec: 91,
+    },
+    {
+      text: 'International transaction volume remains Visa’s key cross-border margin engine at Q1 2026.',
+      videoSec: 95,
+    },
+    {
+      text: 'So whose competitive moat protects these tollbooths best?',
+      videoSec: 138,
+    },
+  ]
+
+  const ch02Idx = maVPlan.chapters.findIndex((c) => c.id === 'ch02_business_model')
+  maVPlan.chapters[ch02Idx]!.scriptText = timedSents.map((s) => s.text).join(' ')
+  maVPlan.chapters[ch02Idx]!.wordTimings = buildSentenceTimingsAt(timedSents, 1.1)
+  maVPlan.chapters[ch02Idx]!.durationMs = Math.round(150 * 1000 * 1.1)
+  maVPlan.chapters[ch02Idx]!.beats = [
+    { id: 'b1', anchorPhrase: 'Both networks sit in', visualType: 'segment_donuts_split', focusTarget: 'shared_flow' },
+    { id: 'b2', anchorPhrase: 'Payment network contributes 59.4%', visualType: 'segment_donuts_split', focusTarget: 'ticker_a_seg_0' },
+    { id: 'b3', anchorPhrase: 'International transaction volume remains', visualType: 'segment_donuts_split', focusTarget: 'ticker_b_seg_1' },
+    { id: 'b4', anchorPhrase: 'protects these tollbooths best', visualType: 'segment_donuts_split', focusTarget: 'bridge_question' },
+  ]
+
+  const dur = Math.ceil(150 * 30) // 4500 Frames
+  const beats = resolveDuelChapterBeats(maVPlan.chapters[ch02Idx]!, dur, 1.1)
+  const phasePlan = computeCh02PhasePlan({ plan: maVPlan, beats, durationInFrames: dur })
+
+  // 1) "Yet, when we open the revenue mix..." bei 24s (Frame 720) gewinnt gegen späten ticker_a-Beat bei 32s (Frame 960)
+  assert.ok(
+    Math.abs(phasePlan.phase2Start - 720) <= 10,
+    `Erwartet phase2Start ~720 Frames (24s), erhalten ${phasePlan.phase2Start}`,
+  )
+
+  // 2) "Visa reports its transactional empire..." bei 91s (Frame 2730) gewinnt gegen Beat bei 95s (Frame 2850) & wird NICHT bei 65s getriggert
+  assert.ok(
+    Math.abs(phasePlan.phase3Start - 2730) <= 10,
+    `Erwartet phase3Start ~2730 Frames (91s), erhalten ${phasePlan.phase3Start}`,
+  )
+
+  // 3) Phase 1 flowSteps bleiben sauber vor phase2Start (Frame 720)
+  assert.equal(phasePlan.flowStepAt(0), 0)
+  assert.equal(phasePlan.flowStepAt(phasePlan.phase1End - 2), 3)
+
+  // 4) Kurzer Ticker "V" matcht niemals auf "value" / "volume" und Vergleichssatz triggert keinen Wechsel
+  assert.equal(
+    findPhraseMatchInWordTimings({
+      wordTimings: [
+        { text: 'volume', startMs: 1000, endMs: 1300 },
+        { text: 'value', startMs: 1400, endMs: 1700 },
+      ],
+      phrase: 'V',
+      tempo: 1.1,
+    }),
+    null,
+  )
+  assert.equal(
+    isCompanyLeadInSentence('Mastercard generates more VAS than Visa.', ['Visa'], ['Mastercard']),
+    false,
+  )
+  assert.equal(
+    isCompanyLeadInSentence('Visa reports its transactional empire.', ['Visa'], ['Mastercard']),
+    true,
+  )
+})
+
+test('TTS-bewusstes Beat-Matching (EV/EBITDA, 59.4%, Q1 2026) & Satzstart-Snapping in timeline', () => {
+  const ch = structuredClone(DEFAULT_DUEL_PLAN.chapters[5]!)
+  const sents = [
+    { text: 'Forward P/E remains below the historical median.', videoSec: 0 },
+    { text: 'Switching to EV/EBITDA exposes a much wider valuation gap.', videoSec: 40 },
+    { text: 'Notice how both exit assumptions shape implied five year returns.', videoSec: 70 },
+  ]
+  ch.scriptText = sents.map((s) => s.text).join(' ')
+  ch.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch.durationMs = Math.round(95 * 1000 * 1.1)
+  ch.beats = [
+    { id: 'b1', anchorPhrase: 'Forward P/E remains', visualType: 'valuation_corridor_stacked', focusTarget: 'forward_pe' },
+    // Anchor liegt mitten im Satz ("much wider valuation gap"), Transition soll exakt auf Satzstart (40s = Frame 1200) snappen!
+    { id: 'b2', anchorPhrase: 'much wider valuation gap', visualType: 'valuation_corridor_stacked', focusTarget: 'ev_ebitda' },
+    { id: 'b3', anchorPhrase: 'implied five year returns', visualType: 'implied_cagr_5y', focusTarget: 'implied' },
+  ]
+
+  const dur = Math.ceil(95 * 30)
+  const sentences = splitSentencesWithFrames(ch, dur, 1.1)
+  assert.equal(sentences.length, 3)
+  assert.ok(Math.abs(sentences[1]!.startFrame - 1200) <= 2, `Satz 2 erwartet 1200, war ${sentences[1]!.startFrame}`)
+
+  const resolved = resolveDuelChapterBeats(ch, dur, 1.1)
+  assert.ok(Math.abs(resolved[1]!.localFrom - 1200) <= 2, `Snap erwartet 1200, war ${resolved[1]!.localFrom}`)
+  assert.ok(Math.abs(resolved[2]!.localFrom - 2100) <= 2, `Snap erwartet 2100, war ${resolved[2]!.localFrom}`)
+
+  // TTS-Match für EV/EBITDA direkt in ElevenLabs-Tokens ("E", "V", "to", "EBITDA")
+  const evMatch = findPhraseMatchInWordTimings({
+    wordTimings: ch.wordTimings,
+    phrase: 'EV/EBITDA',
+    tempo: 1.1,
+  })
+  assert.ok(evMatch != null && evMatch.frame >= 1200)
+})
+
+test('Satzstart-Synchronisation in allen Kapiteln (Ch01, Ch03, Ch04, Ch05, Ch06, Ch07)', () => {
+  const plan = structuredClone(DEFAULT_DUEL_PLAN)
+  plan.wiedergabeTempo = 1.1
+  const dur = 3600 // 120s bei 30fps
+
+  // Ch01: Earnings-Growth-Satz bei 38s gewinnt vor spätem attribution-Beat bei 46s
+  const ch1 = plan.chapters[0]!
+  const ch1Sents = [
+    { text: 'Two compounders took very different valuation paths.', videoSec: 0 },
+    { text: 'Breaking down earnings growth versus multiple expansion explains that gap.', videoSec: 38 },
+    { text: 'During the 2022 drawdown, investors faced a sharp drop.', videoSec: 72 },
+    { text: 'Does Microsoft justify its richer valuation today?', videoSec: 108 },
+  ]
+  ch1.scriptText = ch1Sents.map((s) => s.text).join(' ')
+  ch1.wordTimings = buildSentenceTimingsAt(ch1Sents, 1.1)
+  ch1.beats = [
+    { id: 'c1', anchorPhrase: 'Two compounders took', visualType: 'backtest_10y_overlay', focusTarget: 'overview' },
+    { id: 'c2', anchorPhrase: 'explains that gap', visualType: 'return_attribution', focusTarget: 'attribution' },
+  ]
+  const c1Resolved = resolveDuelChapterBeats(ch1, dur, 1.1)
+  const c1Sync = computeCh01SyncPlan({ plan, beats: c1Resolved, durationInFrames: dur })
+  assert.ok(Math.abs(c1Sync.attrStart - 38 * 30) <= 5)
+  assert.ok(Math.abs(c1Sync.ddStart - 72 * 30) <= 5)
+  assert.ok(Math.abs(c1Sync.openLoopStart - 108 * 30) <= 5)
+
+  // Ch03: Sofortige Pillar-Aktivierung auf Satzstart (Pricing Power ab 25s, Switching Costs ab 60s)
+  const ch3 = plan.chapters[2]!
+  const ch3Sents = [
+    { text: 'Both networks command wide moats side by side.', videoSec: 0 },
+    { text: 'In Pricing Power, both firms defend fees cleanly.', videoSec: 25 },
+    { text: 'Where they diverge sharpest is Switching Costs.', videoSec: 60 },
+  ]
+  ch3.scriptText = ch3Sents.map((s) => s.text).join(' ')
+  ch3.wordTimings = buildSentenceTimingsAt(ch3Sents, 1.1)
+  ch3.beats = [{ id: 'c3', anchorPhrase: 'Both networks', visualType: 'moat_comparison_cards', focusTarget: 'overview' }]
+  const c3Sync = computeCh03SyncPlan({ plan, beats: resolveDuelChapterBeats(ch3, dur, 1.1), durationInFrames: dur })
+  assert.equal(c3Sync.activePillarAt(25 * 30, 'overview'), 'pricing_power')
+  assert.equal(c3Sync.activePillarAt(60 * 30, 'pricing_power'), 'switching_costs')
+
+  // Ch04: Margins ab 35s & Forensic ab 78s direkt auf Satzstart
+  const ch4 = plan.chapters[3]!
+  const ch4Sents = [
+    { text: 'Ten-year revenue and EPS compounding look remarkably tight.', videoSec: 0 },
+    { text: 'Turning to operating margin and free cash flow conversion exposes clear separation.', videoSec: 35 },
+    { text: 'An earnings quality audit of CapEx and SBC dilution reveals zero red flags.', videoSec: 78 },
+  ]
+  ch4.scriptText = ch4Sents.map((s) => s.text).join(' ')
+  ch4.wordTimings = buildSentenceTimingsAt(ch4Sents, 1.1)
+  ch4.beats = [{ id: 'c4', anchorPhrase: 'Ten-year revenue', visualType: 'growth_cagr_parallel', focusTarget: 'rev_eps_cagr' }]
+  const c4Sync = computeCh04SyncPlan({ plan, beats: resolveDuelChapterBeats(ch4, dur, 1.1), durationInFrames: dur })
+  assert.ok(Math.abs(c4Sync.marginsStart - 35 * 30) <= 5)
+  assert.ok(Math.abs(c4Sync.forensicStart - 78 * 30) <= 5)
+  assert.equal(c4Sync.modeAt(35 * 30), 'margins')
+  assert.equal(c4Sync.modeAt(78 * 30), 'forensic')
+
+  // Ch05: Balance Sheet & Capital Allocation ab 58s auf Satzstart
+  const ch5 = plan.chapters[4]!
+  const ch5Sents = [
+    { text: 'Returns on invested capital crush WACC at both firms.', videoSec: 0 },
+    { text: 'On the balance sheet, low net debt funds massive buybacks.', videoSec: 58 },
+  ]
+  ch5.scriptText = ch5Sents.map((s) => s.text).join(' ')
+  ch5.wordTimings = buildSentenceTimingsAt(ch5Sents, 1.1)
+  ch5.beats = [{ id: 'c5', anchorPhrase: 'Returns on invested', visualType: 'roic_wacc_panels', focusTarget: 'value_spread' }]
+  const c5Sync = computeCh05SyncPlan({ plan, beats: resolveDuelChapterBeats(ch5, dur, 1.1), durationInFrames: dur })
+  assert.ok(Math.abs(c5Sync.balanceStart - 58 * 30) <= 5)
+  assert.equal(c5Sync.showBalanceAt(58 * 30), true)
+
+  // Ch06: EV/EBITDA ab 42s & Implied 5Y ab 75s direkt auf Satzstart
+  const ch6 = plan.chapters[5]!
+  const ch6Sents = [
+    { text: 'Forward P/E trades slightly below median.', videoSec: 0 },
+    { text: 'EV/EBITDA tells an almost identical story.', videoSec: 42 },
+    { text: 'Putting both into implied 5-year total return shows mid-teens upside.', videoSec: 75 },
+  ]
+  ch6.scriptText = ch6Sents.map((s) => s.text).join(' ')
+  ch6.wordTimings = buildSentenceTimingsAt(ch6Sents, 1.1)
+  ch6.beats = [{ id: 'c6', anchorPhrase: 'Forward P/E', visualType: 'valuation_corridor_stacked', focusTarget: 'forward_pe' }]
+  const c6Sync = computeCh06SyncPlan({ plan, beats: resolveDuelChapterBeats(ch6, dur, 1.1), durationInFrames: dur })
+  assert.ok(Math.abs((c6Sync.evStart ?? 0) - 42 * 30) <= 5)
+  assert.equal(c6Sync.useEvAt(42 * 30, 'forward_pe'), true)
+  assert.ok(Math.abs(c6Sync.impliedStart - 75 * 30) <= 5)
+
+  // Ch07: Guardrails & Choose-Highlighting exakt auf Choose-Satz, Neutralität bei Disclosure
+  const ch7 = plan.chapters[6]!
+  const ch7Sents = [
+    { text: 'On our 100-point scorecard the gap is razor thin.', videoSec: 0 },
+    { text: 'That brings us to investor fit and thesis guardrails.', videoSec: 52 },
+    { text: 'Choose Microsoft if you want recurring enterprise software visibility.', videoSec: 65 },
+    { text: 'Choose Alphabet if you prefer cheaper search and cloud optionality.', videoSec: 85 },
+    { text: 'For full disclosure, we hold shares for research purposes only.', videoSec: 105 },
+  ]
+  ch7.scriptText = ch7Sents.map((s) => s.text).join(' ')
+  ch7.wordTimings = buildSentenceTimingsAt(ch7Sents, 1.1)
+  ch7.beats = [{ id: 'c7', anchorPhrase: 'On our 100-point', visualType: 'dual_scorecard_table', focusTarget: 'total_score' }]
+  const c7Sync = computeCh07SyncPlan({ plan, beats: resolveDuelChapterBeats(ch7, dur, 1.1), durationInFrames: dur })
+  assert.ok(Math.abs(c7Sync.guardrailsStart - 52 * 30) <= 5)
+  assert.equal(c7Sync.activeCompanyAt(65 * 30, 'guardrails'), 'a')
+  assert.equal(c7Sync.activeCompanyAt(85 * 30, 'guardrails'), 'b')
+  assert.equal(c7Sync.activeCompanyAt(105 * 30, 'choose_b'), 'both')
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

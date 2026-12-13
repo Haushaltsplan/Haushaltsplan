@@ -3,7 +3,9 @@
  * - Zweispaltige Moat-Comparison-Cards (Cyan links / Amber rechts)
  * - 4 Säulen im Direktvergleich + Overlap-Abgrenzungs-Streifen + verifizierte Beleg-Zitate
  */
+import { useMemo } from 'react'
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { computeCh03SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
@@ -24,6 +26,7 @@ import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
 export function Ch03DuelMoatEdge({
   plan,
   beats,
+  durationInFrames,
 }: {
   plan: DuelVideoPlan
   beats: TimedDuelBeat[]
@@ -38,9 +41,16 @@ export function Ch03DuelMoatEdge({
   const { beat } = activeDuelBeatAt(beats, frame)
   const focus = beat?.focusTarget ?? ''
 
+  const sync = useMemo(
+    () => computeCh03SyncPlan({ plan, beats, durationInFrames }),
+    [plan, beats, durationInFrames],
+  )
+  const activePillar = sync.activePillarAt(frame, focus)
+  const activeCompany = sync.activeCompanyAt(frame, focus)
+
   const cols = [
-    { co: a, color: colorA },
-    { co: b, color: colorB },
+    { co: a, color: colorA, dimmed: activeCompany === 'b' },
+    { co: b, color: colorB, dimmed: activeCompany === 'a' },
   ]
 
   return (
@@ -73,17 +83,18 @@ export function Ch03DuelMoatEdge({
 
       {/* Zweispaltige Moat-Comparison-Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28, flex: 1 }}>
-        {cols.map(({ co, color }) => (
+        {cols.map(({ co, color, dimmed: dimCard }) => (
           <div
             key={co.ticker}
             style={{
               background: DUEL_CARD,
-              border: `1.5px solid ${mitAlpha(color, 0.55)}`,
+              border: `1.5px solid ${dimCard ? DUEL_BORDER : mitAlpha(color, 0.55)}`,
               borderRadius: 22,
               padding: '24px 28px',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
+              opacity: dimCard ? 0.52 : 1,
             }}
           >
             <div>
@@ -110,8 +121,9 @@ export function Ch03DuelMoatEdge({
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 {co.moat.pillars.map((pil, idx) => {
-                  const isFocused = focus.includes(pil.id)
-                  const anyPillarFocus = co.moat.pillars.some((x) => focus.includes(x.id))
+                  const isFocused = activePillar === pil.id || focus.includes(pil.id)
+                  const anyPillarFocus =
+                    activePillar != null || co.moat.pillars.some((x) => focus.includes(x.id))
                   const dimmed = anyPillarFocus && !isFocused
                   const barAnim = spring({ frame: Math.max(0, frame - idx * 8), fps, config: { damping: 17, mass: 0.75 } })
                   return (

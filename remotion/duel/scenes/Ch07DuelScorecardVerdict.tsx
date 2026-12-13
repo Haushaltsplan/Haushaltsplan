@@ -3,7 +3,9 @@
  * - Teil A: Dual-Scorecard-Table (5 Kategorien à 20 Punkte = 100 Punkte)
  * - Teil B: Zweispaltige INVESTOR FIT & THESIS GUARDRAILS-Abschlusskarte
  */
+import { useMemo } from 'react'
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { computeCh07SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
@@ -40,13 +42,19 @@ export function Ch07DuelScorecardVerdict({
   const { beat } = activeDuelBeatAt(beats, frame)
   const focus = beat?.focusTarget ?? ''
 
-  const showGuardrails =
-    beat?.visualType === 'investor_fit_guardrails' ||
-    focus.includes('choose') ||
-    focus.includes('guardrail') ||
-    (!beat && frame >= durationInFrames * 0.48)
+  const sync = useMemo(
+    () => computeCh07SyncPlan({ plan, beats, durationInFrames }),
+    [plan, beats, durationInFrames],
+  )
+  const showGuardrails = sync.showGuardrailsAt(frame)
+  const activeCo = sync.activeCompanyAt(frame, focus)
 
   const anim = spring({ frame, fps, config: { damping: 18, mass: 0.85 } })
+  const guardAnim = spring({
+    frame: Math.max(0, frame - sync.guardrailsStart),
+    fps,
+    config: { damping: 18, mass: 0.85 },
+  })
 
   if (!showGuardrails) {
     return (
@@ -167,10 +175,19 @@ export function Ch07DuelScorecardVerdict({
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28, flex: 1 }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 28,
+          flex: 1,
+          opacity: guardAnim,
+          transform: `translateY(${(1 - guardAnim) * 10}px)`,
+        }}
+      >
         {[
-          { co: a, color: colorA, dimmed: focus.includes('choose_b') },
-          { co: b, color: colorB, dimmed: focus.includes('choose_a') },
+          { co: a, color: colorA, dimmed: activeCo === 'b' },
+          { co: b, color: colorB, dimmed: activeCo === 'a' },
         ].map(({ co, color, dimmed }) => (
           <div
             key={co.ticker}

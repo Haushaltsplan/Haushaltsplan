@@ -2,7 +2,7 @@
  * Browser-sichere TTS-Aufbereitung & Sanity-Prüfung für Head-to-Head Stock Duels.
  * Normalisiert Q1–Q4, YoY, QoQ, bps, Multiples, Währungen, %, und XX/100 Scores für ElevenLabs.
  */
-import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '../longform/longform-sync'
 
 export type DuelTtsIssue = {
   token: string

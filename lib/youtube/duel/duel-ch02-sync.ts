@@ -2,7 +2,12 @@
  * Reine 4-Phasen-Synchronisation & Extraktion für Kapitel 2 („How They Make Money“).
  * Kein `server-only`, kein `node:*` — läuft im Browser, in Remotion und in Node-Tests.
  */
-import type { TimedDuelBeat } from '../../../remotion/duel/duel-timeline'
+import {
+  findPhraseMatchInWordTimings,
+  splitSentencesWithFrames,
+  type TimedDuelBeat,
+  type TimedScriptSentence,
+} from '../../../remotion/duel/duel-timeline'
 import { bereinigeFirmenname } from '../longform/longform-sync'
 import {
   DUEL_FPS,
@@ -349,10 +354,6 @@ export function extractCh02TransitionQuestion(scriptText: string): string {
   return 'Which business commands the stronger, more durable competitive moat around its core profit pool?'
 }
 
-function normTok(w: string): string {
-  return w.toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
 function findPhraseFrame(opts: {
   wordTimings: DuelWordTiming[]
   scriptText: string
@@ -367,22 +368,14 @@ function findPhraseFrame(opts: {
 
   if (wordTimings.length > 0) {
     for (const phrase of phrases) {
-      const toks = phrase.split(/\s+/).map(normTok).filter(Boolean)
-      if (!toks.length) continue
-      for (let i = 0; i <= wordTimings.length - toks.length; i++) {
-        let ok = true
-        for (let j = 0; j < toks.length; j++) {
-          const wt = normTok(wordTimings[i + j]!.text)
-          const target = toks[j]!
-          if (!wt || (!wt.startsWith(target) && !target.startsWith(wt))) {
-            ok = false
-            break
-          }
-        }
-        if (!ok) continue
-        const frame = Math.round((wordTimings[i]!.startMs / tempo / 1000) * DUEL_FPS)
-        if (frame >= minFrame && frame <= maxFrame) return frame
-      }
+      const m = findPhraseMatchInWordTimings({
+        wordTimings,
+        phrase,
+        tempo,
+        minFrame,
+        maxFrame,
+      })
+      if (m) return m.frame
     }
   }
 
@@ -401,6 +394,85 @@ function findPhraseFrame(opts: {
 function buildCompanyNameCandidates(co: DuelCompanyData): string[] {
   const short = bereinigeFirmenname(co.companyName)
   return [...new Set([short, co.companyName, co.ticker].map((s) => s.trim()).filter((s) => s.length >= 2))]
+}
+
+/**
+ * Liefert ausschließlich saubere Prosa-Firmennamen (>= 3 Zeichen), damit 1–2-stellige Ticker
+ * wie "V" oder "MA" niemals im Fließtext fälschlich Treffer auslösen.
+ */
+export function buildProseCompanyNames(co: DuelCompanyData): string[] {
+  const short = bereinigeFirmenname(co.companyName).trim()
+  const full = co.companyName.trim()
+  const longNames = [...new Set([short, full].filter((s) => s.length >= 3))]
+  if (longNames.length > 0) {
+    if (co.ticker.trim().length >= 3 && !longNames.includes(co.ticker.trim())) {
+      longNames.push(co.ticker.trim())
+    }
+    return longNames
+  }
+  return [co.ticker.trim()].filter(Boolean)
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const LEAD_IN_CONNECTOR_PAT =
+  '(?:now|meanwhile|next|however|yet|but|in\\s+contrast|by\\s+contrast|conversely|on\\s+(?:the\\s+)?other\\s+hand|on\\s+the\\s+flip\\s+side|across\\s+the\\s+aisle|across\\s+the\\s+table|contrast\\s+that\\s+with|turning\\s+to|switching\\s+to|shifting\\s+to|moving\\s+to|over\\s+at|now\\s+look\\s+at|look\\s+at|compare\\s+that\\s+(?:to|with)|enter|for|starting\\s+with|start\\s+with|on\\s+the)'
+
+const LEAD_IN_VERB_PAT =
+  '(?:reports?|generates?|operates?|splits?|breaks?|divides?|runs?|derives?|earns?|structures?|presents?|posts?|delivers?|captures?|relies?|books?|classifies?|organizes?|segments?)'
+
+/**
+ * Prüft, ob ein Satz aktiv Unternehmen B / A einleitet (z. B. "Visa reports its transactional empire..."),
+ * und verhindert Fehltrigger auf Nebensätzen wie "Mastercard generates more VAS than Visa."
+ */
+export function isCompanyLeadInSentence(
+  sentence: string,
+  targetNames: string[],
+  rivalNames: string[],
+): boolean {
+  const trimmed = sentence.trim()
+  if (!trimmed || !targetNames.length) return false
+  const targetPat = targetNames.map(escapeRegex).join('|')
+  const rivalPat = rivalNames.length ? rivalNames.map(escapeRegex).join('|') : ''
+
+  const openerRe = new RegExp(
+    `^(?:${LEAD_IN_CONNECTOR_PAT}[,:\\s]+)?(?:the\\s+)?(?:${targetPat})(?:\\b|['’]s\\b)`,
+    'i',
+  )
+  if (openerRe.test(trimmed)) return true
+
+  const startsWithRival = rivalPat
+    ? new RegExp(
+        `^(?:${LEAD_IN_CONNECTOR_PAT}[,:\\s]+)?(?:the\\s+)?(?:${rivalPat})(?:\\b|['’]s\\b)`,
+        'i',
+      ).test(trimmed)
+    : false
+  if (startsWithRival) return false
+
+  const verbRe = new RegExp(
+    `(?:the\\s+)?(?:${targetPat})(?:['’]s)?\\s+${LEAD_IN_VERB_PAT}\\b`,
+    'gi',
+  )
+  let m: RegExpExecArray | null
+  while ((m = verbRe.exec(trimmed)) !== null) {
+    const prefix = trimmed.slice(0, m.index)
+    if (/\b(?:than|versus|vs\.?|like|unlike|behind|ahead\s+of|against)\s+$/i.test(prefix)) {
+      continue
+    }
+    return true
+  }
+  return false
+}
+
+function earliestFrame(candidates: (number | null | undefined)[]): number | null {
+  let best: number | null = null
+  for (const c of candidates) {
+    if (c == null || !Number.isFinite(c)) continue
+    if (best == null || c < best) best = c
+  }
+  return best
 }
 
 function distributeSegmentFrames(opts: {
@@ -449,7 +521,25 @@ function distributeSegmentFrames(opts: {
   return out
 }
 
-/** Berechnet die exakten 4 Phasen & Segment-/Card-Timings für Kapitel 2 anhand von Beats, Script & Word-Timings. */
+const REV_MIX_INTRO_RE =
+  /\b(?:open|opening|unpack|break\s+down|look\s+at|examine|compare|split|under\s+the\s+hood|closer\s+look|dive\s+into|zoom\s+into|peel\s+back|dissect)\b[^.!?]{0,55}\b(?:revenue\s+mix|revenue\s+engines?|segment\s+mix|segment\s+breakdown|revenue\s+breakdown|revenue\s+split|business\s+mix|business\s+lines?|segments?|two\s+networks|two\s+businesses)\b/i
+const REV_MIX_DIRECT_RE =
+  /\b(?:revenue\s+mix|segment\s+mix|segment\s+breakdown|revenue\s+breakdown|revenue\s+split)\b/i
+const FILING_SENT_RE =
+  /\b(?:key\s+filing\s+insight|filing\s+insight|earnings\s+call|first\s+quarter|Q[1-4]\s+20\d{2}|10-K|backlog|remaining\s+performance|value-added\s+services\b[^.!?]{0,45}\b(?:grew|expanded|surged|account))\b/i
+const TRADEOFF_SENT_RE =
+  /\b(?:on\s+(?:the\s+)?one\s+hand|on\s+the\s+other\s+hand|trade-off|trade\s+off|the\s+catch|flip\s+side)\b/i
+
+function findSentenceInWindow(
+  sentences: TimedScriptSentence[],
+  minFrame: number,
+  maxFrame: number,
+  pred: (s: TimedScriptSentence) => boolean,
+): TimedScriptSentence | undefined {
+  return sentences.find((s) => s.startFrame >= minFrame && s.startFrame <= maxFrame && pred(s))
+}
+
+/** Berechnet die exakten 4 Phasen & Segment-/Card-Timings für Kapitel 2 anhand von Sätzen, Beats & Word-Timings. */
 export function computeCh02PhasePlan(opts: {
   plan: DuelVideoPlan
   beats: TimedDuelBeat[]
@@ -463,72 +553,122 @@ export function computeCh02PhasePlan(opts: {
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
 
-  const namesA = buildCompanyNameCandidates(a)
-  const namesB = buildCompanyNameCandidates(b)
+  const proseNamesA = buildProseCompanyNames(a)
+  const proseNamesB = buildProseCompanyNames(b)
+  const sentences = ch02 ? splitSentencesWithFrames(ch02, durationInFrames, tempo) : []
 
-  // Phase 2 Start (Company A Deep Focus): ca. 18–30s
+  // Phase 2 Start (Company A Deep Focus / Revenue-Mix-Öffnung): direkt auf Einleitungssatz (z. B. ~24s)
+  const p2Min = Math.round(durationInFrames * 0.08)
+  const p2WindowMax = Math.round(durationInFrames * 0.36)
+  const revMixSentence = findSentenceInWindow(
+    sentences,
+    p2Min,
+    p2WindowMax,
+    (s) =>
+      REV_MIX_INTRO_RE.test(s.text) ||
+      (s.startFrame >= Math.round(durationInFrames * 0.09) && REV_MIX_DIRECT_RE.test(s.text)),
+  )
+  const segA0 = a.businessModel.segments[0]?.name
+  const companyASentence = findSentenceInWindow(
+    sentences,
+    p2Min,
+    p2WindowMax,
+    (s) =>
+      isCompanyLeadInSentence(s.text, proseNamesA, proseNamesB) ||
+      (Boolean(segA0) &&
+        s.text.toLowerCase().includes(segA0!.toLowerCase()) &&
+        !isCompanyLeadInSentence(s.text, proseNamesB, proseNamesA)),
+  )
+
   const beatA = beats.find(
     (bt) =>
       (bt.focusTarget ?? '').includes('ticker_a') &&
-      bt.localFrom >= Math.round(durationInFrames * 0.08),
+      bt.localFrom >= p2Min,
   )
   const cueA = findPhraseFrame({
     wordTimings,
     scriptText,
     phrases: [
-      ...namesA.map((n) => `on the ${n} side`),
-      ...namesA.map((n) => `start with ${n}`),
-      ...namesA.map((n) => `${n} runs`),
+      'open the revenue mix',
+      'when we open',
+      ...proseNamesA.map((n) => `on the ${n} side`),
+      ...proseNamesA.map((n) => `start with ${n}`),
+      ...proseNamesA.map((n) => `${n} runs`),
       ...a.businessModel.segments.slice(0, 1).map((s) => s.name),
     ],
     durationInFrames,
     tempo,
-    minFrame: Math.round(durationInFrames * 0.1),
-    maxFrame: Math.round(durationInFrames * 0.34),
+    minFrame: p2Min,
+    maxFrame: p2WindowMax,
   })
+  const rawPhase2 =
+    earliestFrame([revMixSentence?.startFrame, companyASentence?.startFrame, cueA, beatA?.localFrom]) ??
+    Math.round(durationInFrames * 0.18)
   const phase2Start = Math.max(
-    Math.round(durationInFrames * 0.12),
-    Math.min(
-      Math.round(durationInFrames * 0.30),
-      beatA?.localFrom ?? cueA ?? Math.round(durationInFrames * 0.20),
-    ),
+    p2Min,
+    Math.min(Math.round(durationInFrames * 0.34), rawPhase2),
   )
 
-  // Phase 3 Start (Company B Deep Focus): ca. 55–68%
+  // Phase 3 Start (Company B Deep Focus): direkt auf Lead-In-Satz (z. B. "Visa reports its transactional empire...")
+  const p3Min = Math.max(phase2Start + 90, Math.round(durationInFrames * 0.38))
+  const p3WindowMax = Math.round(durationInFrames * 0.78)
+  const companyBSentence = findSentenceInWindow(sentences, p3Min, p3WindowMax, (s) =>
+    isCompanyLeadInSentence(s.text, proseNamesB, proseNamesA),
+  )
   const beatB = beats.find(
     (bt) =>
       (bt.focusTarget ?? '').includes('ticker_b') &&
       bt.localFrom >= phase2Start + 90,
   )
+  const prevBeatBSentence = beatB
+    ? sentences.find(
+        (s) =>
+          s.startFrame >= p3Min &&
+          s.startFrame <= beatB.localFrom &&
+          beatB.localFrom - s.startFrame <= 300 &&
+          isCompanyLeadInSentence(s.text, proseNamesB, proseNamesA),
+      )
+    : undefined
+
   const cueB = findPhraseFrame({
     wordTimings,
     scriptText,
     phrases: [
-      ...namesB.map((n) => `contrast that with ${n}`),
-      ...namesB.map((n) => `now look at ${n}`),
-      ...namesB.map((n) => `turn to ${n}`),
-      ...namesB.map((n) => `meanwhile ${n}`),
+      ...proseNamesB.map((n) => `${n} reports`),
+      ...proseNamesB.map((n) => `contrast that with ${n}`),
+      ...proseNamesB.map((n) => `now look at ${n}`),
+      ...proseNamesB.map((n) => `turn to ${n}`),
+      ...proseNamesB.map((n) => `meanwhile ${n}`),
       ...b.businessModel.segments.slice(0, 1).map((s) => s.name),
     ],
     durationInFrames,
     tempo,
-    minFrame: Math.max(phase2Start + 90, Math.round(durationInFrames * 0.42)),
-    maxFrame: Math.round(durationInFrames * 0.72),
+    minFrame: p3Min,
+    maxFrame: p3WindowMax,
   })
+  const rawPhase3 =
+    earliestFrame([
+      companyBSentence?.startFrame,
+      prevBeatBSentence?.startFrame,
+      cueB,
+      beatB?.localFrom,
+    ]) ?? Math.round(durationInFrames * 0.58)
   const phase3Start = Math.max(
     phase2Start + 120,
-    Math.min(
-      Math.round(durationInFrames * 0.70),
-      beatB?.localFrom ?? cueB ?? Math.round(durationInFrames * 0.58),
-    ),
+    Math.min(Math.round(durationInFrames * 0.76), rawPhase3),
   )
 
-  // Phase 4 Start (Side-by-Side + Transition Question): letzte ~11–14 Sek.
+  // Phase 4 Start (Side-by-Side + Transition Question): letzte ~11–14 Sek. oder ab Übergangsfrage
+  const p4Min = Math.max(phase3Start + 90, Math.round(durationInFrames * 0.76))
+  const p4Max = Math.max(phase3Start + 120, durationInFrames - 60)
   const bridgeBeat = beats.find(
     (bt) =>
       (bt.focusTarget ?? '').includes('bridge') ||
       (bt.focusTarget ?? '').includes('question'),
   )
+  const questionSentence = [...sentences]
+    .reverse()
+    .find((s) => s.startFrame >= p4Min && s.startFrame <= p4Max && s.text.trim().endsWith('?'))
   const questionText = extractCh02TransitionQuestion(scriptText)
   const questionPrefix = questionText.split(/\s+/).slice(0, 4).join(' ')
   const cueQ = findPhraseFrame({
@@ -537,16 +677,15 @@ export function computeCh02PhasePlan(opts: {
     phrases: [questionPrefix],
     durationInFrames,
     tempo,
-    minFrame: Math.max(phase3Start + 90, Math.round(durationInFrames * 0.80)),
+    minFrame: p4Min,
     maxFrame: Math.max(phase3Start + 120, durationInFrames - 90),
   })
   const defaultPhase4 = Math.max(phase3Start + 120, durationInFrames - Math.round(13 * DUEL_FPS))
+  const rawPhase4 =
+    earliestFrame([questionSentence?.startFrame, cueQ, bridgeBeat?.localFrom]) ?? defaultPhase4
   const phase4Start = Math.max(
     phase3Start + 90,
-    Math.min(
-      durationInFrames - 90,
-      bridgeBeat?.localFrom ?? cueQ ?? defaultPhase4,
-    ),
+    Math.min(durationInFrames - 90, rawPhase4),
   )
 
   const segTimelineA = distributeSegmentFrames({
@@ -569,85 +708,103 @@ export function computeCh02PhasePlan(opts: {
     windowEnd: Math.max(phase3Start + 90, phase4Start - Math.round((phase4Start - phase3Start) * 0.25)),
   })
 
-  const filingBeatA = beats.find((bt) => bt.focusTarget === 'filing_a')
+  // Filing & Trade-Off A
+  const filingWinMinA = Math.min(phase3Start - 45, phase2Start + 20)
+  const filingWinMaxA = Math.max(filingWinMinA, phase3Start - 40)
+  const filingSentA = findSentenceInWindow(sentences, filingWinMinA, filingWinMaxA, (s) =>
+    FILING_SENT_RE.test(s.text),
+  )
+  const filingBeatA = beats.find(
+    (bt) => bt.focusTarget === 'filing_a' && bt.localFrom >= phase2Start && bt.localFrom < phase3Start,
+  )
   const cueFilingA = findPhraseFrame({
     wordTimings,
     scriptText,
     phrases: ['key filing insight', 'filing insight', 'earnings call', '10-K'],
     durationInFrames,
     tempo,
-    minFrame: phase2Start + 30,
-    maxFrame: phase3Start - 45,
+    minFrame: filingWinMinA,
+    maxFrame: filingWinMaxA,
   })
-  const filingStartA = Math.max(
-    phase2Start + 30,
-    Math.min(
-      phase3Start - 45,
-      filingBeatA?.localFrom ?? cueFilingA ?? phase2Start + Math.round((phase3Start - phase2Start) * 0.56),
-    ),
-  )
+  const rawFilingA =
+    earliestFrame([filingSentA?.startFrame, filingBeatA?.localFrom, cueFilingA]) ??
+    phase2Start + Math.round((phase3Start - phase2Start) * 0.56)
+  const filingStartA = Math.max(filingWinMinA, Math.min(filingWinMaxA, rawFilingA))
 
-  const tradeoffBeatA = beats.find((bt) => (bt.focusTarget ?? '').includes('tradeoff'))
+  const tradeoffWinMinA = Math.min(phase3Start - 30, phase2Start + 35)
+  const tradeoffWinMaxA = Math.max(tradeoffWinMinA, phase3Start - 30)
+  const tradeoffSentA = findSentenceInWindow(sentences, tradeoffWinMinA, tradeoffWinMaxA, (s) =>
+    TRADEOFF_SENT_RE.test(s.text),
+  )
+  const tradeoffBeatA = beats.find(
+    (bt) => (bt.focusTarget ?? '').includes('tradeoff') && bt.localFrom >= phase2Start && bt.localFrom < phase3Start,
+  )
   const cueTradeoffA = findPhraseFrame({
     wordTimings,
     scriptText,
     phrases: ['on one hand', 'trade-off', 'trade off'],
     durationInFrames,
     tempo,
-    minFrame: phase2Start + 30,
-    maxFrame: phase3Start - 30,
+    minFrame: tradeoffWinMinA,
+    maxFrame: tradeoffWinMaxA,
   })
-  const tradeoffStartA = Math.max(
-    phase2Start + 45,
-    Math.min(
-      phase3Start - 30,
-      cueTradeoffA ??
-        (tradeoffBeatA && tradeoffBeatA.localFrom < phase3Start ? tradeoffBeatA.localFrom : null) ??
-        phase2Start + Math.round((phase3Start - phase2Start) * 0.72),
-    ),
-  )
+  const rawTradeoffA =
+    earliestFrame([tradeoffSentA?.startFrame, tradeoffBeatA?.localFrom, cueTradeoffA]) ??
+    phase2Start + Math.round((phase3Start - phase2Start) * 0.72)
+  const tradeoffStartA = Math.max(tradeoffWinMinA, Math.min(tradeoffWinMaxA, rawTradeoffA))
 
-  const filingBeatB = beats.find((bt) => bt.focusTarget === 'filing_b')
+  // Filing & Trade-Off B
+  const filingWinMinB = Math.min(phase4Start - 45, phase3Start + 20)
+  const filingWinMaxB = Math.max(filingWinMinB, phase4Start - 40)
+  const filingSentB = findSentenceInWindow(sentences, filingWinMinB, filingWinMaxB, (s) =>
+    FILING_SENT_RE.test(s.text),
+  )
+  const filingBeatB = beats.find(
+    (bt) => bt.focusTarget === 'filing_b' && bt.localFrom >= phase3Start && bt.localFrom < phase4Start,
+  )
   const cueFilingB = findPhraseFrame({
     wordTimings,
     scriptText,
-    phrases: ['earnings call', 'first quarter', 'Q1', 'filing insight', 'fiscal 2025'],
+    phrases: ['earnings call', 'first quarter', 'Q1 2026', 'filing insight', 'fiscal 2025'],
     durationInFrames,
     tempo,
-    minFrame: phase3Start + 30,
-    maxFrame: phase4Start - 45,
+    minFrame: filingWinMinB,
+    maxFrame: filingWinMaxB,
   })
-  const filingStartB = Math.max(
-    phase3Start + 30,
-    Math.min(
-      phase4Start - 45,
-      filingBeatB?.localFrom ?? cueFilingB ?? phase3Start + Math.round((phase4Start - phase3Start) * 0.54),
-    ),
-  )
+  const rawFilingB =
+    earliestFrame([filingSentB?.startFrame, filingBeatB?.localFrom, cueFilingB]) ??
+    phase3Start + Math.round((phase4Start - phase3Start) * 0.54)
+  const filingStartB = Math.max(filingWinMinB, Math.min(filingWinMaxB, rawFilingB))
 
+  const tradeoffWinMinB = Math.min(phase4Start - 30, phase3Start + 35)
+  const tradeoffWinMaxB = Math.max(tradeoffWinMinB, phase4Start - 30)
+  const tradeoffSentB = findSentenceInWindow(sentences, tradeoffWinMinB, tradeoffWinMaxB, (s) =>
+    TRADEOFF_SENT_RE.test(s.text),
+  )
+  const tradeoffBeatB = beats.find(
+    (bt) => (bt.focusTarget ?? '').includes('tradeoff') && bt.localFrom >= phase3Start && bt.localFrom < phase4Start,
+  )
   const cueTradeoffB = findPhraseFrame({
     wordTimings,
     scriptText,
     phrases: ['on one hand', 'trade-off', 'trade off'],
     durationInFrames,
     tempo,
-    minFrame: phase3Start + 30,
-    maxFrame: phase4Start - 30,
+    minFrame: tradeoffWinMinB,
+    maxFrame: tradeoffWinMaxB,
   })
-  const tradeoffStartB = Math.max(
-    phase3Start + 45,
-    Math.min(
-      phase4Start - 30,
-      cueTradeoffB ??
-        (tradeoffBeatA && tradeoffBeatA.localFrom >= phase3Start ? tradeoffBeatA.localFrom : null) ??
-        phase3Start + Math.round((phase4Start - phase3Start) * 0.72),
-    ),
-  )
+  const rawTradeoffB =
+    earliestFrame([tradeoffSentB?.startFrame, tradeoffBeatB?.localFrom, cueTradeoffB]) ??
+    phase3Start + Math.round((phase4Start - phase3Start) * 0.72)
+  const tradeoffStartB = Math.max(tradeoffWinMinB, Math.min(tradeoffWinMaxB, rawTradeoffB))
 
   // Slice-Texte für Company A / B zur exakten Zuordnung des "on one hand / on the other hand"-Trade-offs
-  const splitIdxB = scriptText.length
-    ? Math.max(0, Math.min(scriptText.length, Math.round((phase3Start / Math.max(1, durationInFrames)) * scriptText.length)))
-    : 0
+  const splitSentenceB = companyBSentence ?? sentences.find((s) => s.startFrame >= phase3Start)
+  const splitIdxB = splitSentenceB
+    ? splitSentenceB.startChar
+    : scriptText.length
+      ? Math.max(0, Math.min(scriptText.length, Math.round((phase3Start / Math.max(1, durationInFrames)) * scriptText.length)))
+      : 0
   const phaseTextA = scriptText.slice(0, splitIdxB)
   const phaseTextB = scriptText.slice(splitIdxB)
 
@@ -659,36 +816,43 @@ export function computeCh02PhasePlan(opts: {
   }
 
   // Synchronisierte Stationen in Phase 1 (0..3: Cardholder -> Network Rail -> Merchant/Bank -> Zero Credit Risk)
-  const flowCue1 =
+  const safeP1Max = Math.max(36, phase2Start - 12)
+  const flowCue1 = Math.min(
+    safeP1Max - 12,
     findPhraseFrame({
       wordTimings,
       scriptText,
       phrases: ['network rail', 'tollbooth', 'every swipe', 'collects a toll', 'between'],
       durationInFrames,
       tempo,
-      minFrame: Math.round(phase2Start * 0.15),
-      maxFrame: Math.round(phase2Start * 0.6),
-    }) ?? Math.round(phase2Start * 0.25)
-  const flowCue2 =
+      minFrame: Math.round(phase2Start * 0.14),
+      maxFrame: Math.round(phase2Start * 0.56),
+    }) ?? Math.round(phase2Start * 0.24),
+  )
+  const flowCue2 = Math.min(
+    safeP1Max - 6,
     findPhraseFrame({
       wordTimings,
       scriptText,
       phrases: ['merchant', 'issuing bank', 'acquiring bank', 'settlement'],
       durationInFrames,
       tempo,
-      minFrame: Math.max(flowCue1 + 20, Math.round(phase2Start * 0.42)),
-      maxFrame: Math.round(phase2Start * 0.8),
-    }) ?? Math.round(phase2Start * 0.5)
-  const flowCue3 =
+      minFrame: Math.min(safeP1Max - 8, Math.max(flowCue1 + 12, Math.round(phase2Start * 0.40))),
+      maxFrame: Math.round(phase2Start * 0.78),
+    }) ?? Math.max(flowCue1 + 12, Math.round(phase2Start * 0.48)),
+  )
+  const flowCue3 = Math.min(
+    safeP1Max,
     findPhraseFrame({
       wordTimings,
       scriptText,
       phrases: ['credit risk', 'never take', 'balance sheet', 'zero consumer'],
       durationInFrames,
       tempo,
-      minFrame: Math.max(flowCue2 + 20, Math.round(phase2Start * 0.65)),
-      maxFrame: Math.max(flowCue2 + 25, phase2Start - 15),
-    }) ?? Math.round(phase2Start * 0.74)
+      minFrame: Math.min(safeP1Max, Math.max(flowCue2 + 10, Math.round(phase2Start * 0.62))),
+      maxFrame: safeP1Max,
+    }) ?? Math.min(safeP1Max, Math.max(flowCue2 + 10, Math.round(phase2Start * 0.72))),
+  )
 
   const flowStepAt = (frame: number): 0 | 1 | 2 | 3 => {
     if (frame >= flowCue3) return 3

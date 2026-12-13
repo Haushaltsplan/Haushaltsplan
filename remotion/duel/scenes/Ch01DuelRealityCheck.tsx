@@ -6,6 +6,7 @@
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { computeCh01SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import {
   DUEL_BORDER,
@@ -97,29 +98,25 @@ export function Ch01DuelRealityCheck({
 
   const raceFinished = frame >= raceEndFrame
 
-  // Synchronisierte Beat-Anker für Phase 2 (ab ~20s)
-  const attrBeat = beats.find(
-    (x) =>
-      x.visualType === 'return_attribution' &&
-      !String(x.focusTarget ?? '').includes('open_loop'),
+  // Synchronisierte Beat- & Satzstart-Anker für Phase 2 (ab ~20s)
+  const ch01Sync = useMemo(
+    () => computeCh01SyncPlan({ plan, beats, durationInFrames, raceEndFrame }),
+    [plan, beats, durationInFrames, raceEndFrame],
   )
+  const { attrStart, ddStart, openLoopStart } = ch01Sync
   const ddBeat = beats.find(
     (x) =>
       (x.focusTarget ?? '').includes('drawdown') ||
       /drawdown|peak|trough|drop|slide|fall/i.test(x.anchorPhrase),
   )
-  const openLoopBeat = beats.find((x) => (x.focusTarget ?? '').includes('open_loop'))
-
-  const attrStart = attrBeat?.localFrom ?? Math.max(raceEndFrame + 30, Math.round(durationInFrames * 0.44))
-  const ddStart = ddBeat?.localFrom ?? Math.round(durationInFrames * 0.65)
-  const openLoopStart = openLoopBeat?.localFrom ?? Math.max(attrStart + 60, durationInFrames - 150)
 
   // Return Attribution & Open Loop bleiben sichtbar sobald einmal eingeblendet
   const showAttribution = frame >= attrStart || focus.includes('attribution')
   const showDrawdown = frame >= ddStart || focus.includes('drawdown')
   const inDrawdownBeat =
     focus.includes('drawdown') ||
-    (ddBeat ? frame >= ddBeat.localFrom && frame < ddBeat.localTo : false)
+    (frame >= ddStart &&
+      (ddBeat ? frame < Math.max(ddBeat.localTo, ddStart + 120) : frame < Math.min(openLoopStart, ddStart + 150)))
   const showOpenLoop = frame >= openLoopStart || focus.includes('open_loop')
 
   const dimA = focus.includes('ticker_b') || focus.includes('spy')

@@ -5,6 +5,7 @@
  * - Platziert die stumme Like/Subscribe-Bauchbinde bei ~45 % der Gesamtlaufzeit.
  * - Hängt nach Kapitel 7 ein 3-Sekunden-Disclaimer-Outro (90 Frames) an.
  */
+import { formatiereDuelFuerElevenLabs } from '../../lib/youtube/duel/duel-tts'
 import {
   DUEL_CHAPTER_GAP_MS,
   DUEL_FPS,
@@ -13,7 +14,17 @@ import {
   type DuelKapitelId,
   type DuelVideoPlan,
   type DuelVisualBeat,
+  type DuelWordTiming,
 } from '../../lib/youtube/duel/duel-types'
+
+export type TimedScriptSentence = {
+  index: number
+  text: string
+  startChar: number
+  endChar: number
+  startFrame: number
+  wordIdx: number | null
+}
 
 export type TimedDuelBeat = DuelVisualBeat & {
   localFrom: number
@@ -101,37 +112,240 @@ function estimateChapterMs(
   }
 }
 
-function findAnchorFrame(
-  ch: DuelChapterPlan,
-  anchorPhrase: string,
-  totalFrames: number,
-  fallbackRatio: number,
-  tempo: 1 | 1.1,
-): number {
-  const words = anchorPhrase.split(/\s+/).map(normWord).filter(Boolean)
+function duelTokensMatch(spoken: string, target: string): boolean {
+  const s = normWord(spoken)
+  const t = normWord(target)
+  if (!s || !t) return false
+  if (s === t) return true
+  if (s.length >= 3 && t.length >= 3 && (s.startsWith(t) || t.startsWith(s))) return true
+  return false
+}
 
-  if (words.length && ch.wordTimings.length) {
-    const first = words[0]!
-    const second = words[1]
-    for (let i = 0; i < ch.wordTimings.length; i++) {
-      const w0 = normWord(ch.wordTimings[i]!.text)
-      if (!w0 || (!w0.startsWith(first) && !first.startsWith(w0))) continue
-      if (second) {
-        const w1 = normWord(ch.wordTimings[i + 1]?.text ?? '')
-        if (w1 && !w1.startsWith(second) && !second.startsWith(w1)) continue
-      }
-      const f = Math.round(((ch.wordTimings[i]!.startMs / tempo) / 1000) * DUEL_FPS)
-      return Math.max(0, Math.min(totalFrames - 15, f))
+function tokenizePhrase(phrase: string): string[] {
+  return phrase.split(/\s+/).map(normWord).filter(Boolean)
+}
+
+function matchTokensAt(
+  wordTimings: DuelWordTiming[],
+  startIdx: number,
+  toks: string[],
+  maxIdx: number,
+): boolean {
+  if (!toks.length || startIdx < 0 || startIdx > maxIdx) return false
+  if (!duelTokensMatch(wordTimings[startIdx]!.text, toks[0]!)) return false
+  let cur = startIdx
+  for (let j = 1; j < toks.length; j++) {
+    const next1 = cur + 1
+    const next2 = cur + 2
+    if (next1 <= maxIdx && duelTokensMatch(wordTimings[next1]!.text, toks[j]!)) {
+      cur = next1
+    } else if (next2 <= maxIdx && duelTokensMatch(wordTimings[next2]!.text, toks[j]!)) {
+      // Erlaubt maximal 1 übersprungenes Token bei Bindestrich-/Satzzeichen-Splits
+      cur = next2
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Sucht eine Phrase TTS-bewusst in ElevenLabs-Word-Timings (sowohl roh als auch TTS-normalisiert)
+ * und verhindert Fehlmatches bei 1–2 Zeichen kurzen Tickern (z. B. "V" vs. "value").
+ */
+export function findPhraseMatchInWordTimings(opts: {
+  wordTimings: DuelWordTiming[]
+  phrase: string
+  tempo: 1 | 1.1
+  minWordIdx?: number
+  maxWordIdx?: number
+  minFrame?: number
+  maxFrame?: number
+}): { wordIdx: number; frame: number } | null {
+  const {
+    wordTimings,
+    phrase,
+    tempo,
+    minWordIdx = 0,
+    maxWordIdx = wordTimings.length - 1,
+    minFrame = 0,
+    maxFrame = Number.MAX_SAFE_INTEGER,
+  } = opts
+
+  if (!wordTimings.length || !phrase.trim()) return null
+  const lo = Math.max(0, minWordIdx)
+  const hi = Math.min(wordTimings.length - 1, maxWordIdx)
+  if (lo > hi) return null
+
+  const rawToks = tokenizePhrase(phrase).slice(0, 4)
+  const ttsToks = tokenizePhrase(formatiereDuelFuerElevenLabs(phrase)).slice(0, 4)
+
+  const candidates: string[][] = []
+  const seen = new Set<string>()
+  for (const list of [rawToks, ttsToks]) {
+    if (!list.length) continue
+    const key = list.join('|')
+    if (!seen.has(key)) {
+      seen.add(key)
+      candidates.push(list)
     }
   }
 
-  const lowText = ch.scriptText.toLowerCase()
-  const idx = anchorPhrase.trim() ? lowText.indexOf(anchorPhrase.trim().toLowerCase()) : -1
-  if (idx >= 0 && lowText.length > 0) {
-    return Math.max(0, Math.min(totalFrames - 15, Math.round((idx / lowText.length) * totalFrames)))
+  for (const toks of candidates) {
+    for (let i = lo; i <= hi; i++) {
+      if (!matchTokensAt(wordTimings, i, toks, hi)) continue
+      const frame = Math.round(((wordTimings[i]!.startMs / tempo) / 1000) * DUEL_FPS)
+      if (frame >= minFrame && frame <= maxFrame) {
+        return { wordIdx: i, frame }
+      }
+    }
   }
 
-  return Math.max(0, Math.min(totalFrames - 15, Math.round(fallbackRatio * totalFrames)))
+  // Fallback auf die ersten 2 Tokens, wenn mindestens ein aussagekräftiges Wort (>= 4 Zeichen) dabei ist
+  for (const toks of candidates) {
+    if (toks.length < 3) continue
+    const pair = toks.slice(0, 2)
+    if (Math.max(pair[0]!.length, pair[1]!.length) < 4) continue
+    for (let i = lo; i <= hi; i++) {
+      if (!matchTokensAt(wordTimings, i, pair, hi)) continue
+      const frame = Math.round(((wordTimings[i]!.startMs / tempo) / 1000) * DUEL_FPS)
+      if (frame >= minFrame && frame <= maxFrame) {
+        return { wordIdx: i, frame }
+      }
+    }
+  }
+
+  return null
+}
+
+/** Zerlegt das Skript in chronologische Sätze inkl. exakter Frame-Startzeit aus Word-Timings. */
+export function splitSentencesWithFrames(
+  ch: Pick<DuelChapterPlan, 'scriptText' | 'wordTimings'>,
+  durationInFrames: number,
+  tempo: 1 | 1.1 = 1,
+): TimedScriptSentence[] {
+  const script = ch.scriptText || ''
+  if (!script.trim()) return []
+
+  const rawSentences: { text: string; startChar: number; endChar: number }[] = []
+  let pos = 0
+  const sepRe = /(?<=[.!?])\s+/g
+  let m: RegExpExecArray | null
+  while ((m = sepRe.exec(script)) !== null) {
+    const rawSlice = script.slice(pos, m.index)
+    const leadingWs = rawSlice.length - rawSlice.trimStart().length
+    const text = rawSlice.trim()
+    if (text) {
+      rawSentences.push({
+        text,
+        startChar: pos + leadingWs,
+        endChar: pos + leadingWs + text.length,
+      })
+    }
+    pos = m.index + m[0]!.length
+  }
+  if (pos < script.length) {
+    const rawSlice = script.slice(pos)
+    const leadingWs = rawSlice.length - rawSlice.trimStart().length
+    const text = rawSlice.trim()
+    if (text) {
+      rawSentences.push({
+        text,
+        startChar: pos + leadingWs,
+        endChar: pos + leadingWs + text.length,
+      })
+    }
+  }
+
+  const wordTimings = ch.wordTimings ?? []
+  const maxFrame = Math.max(0, durationInFrames - 1)
+  const totalWords = wordTimings.length
+  let cursorWordIdx = 0
+  let prevFrame = 0
+  const out: TimedScriptSentence[] = []
+
+  for (let idx = 0; idx < rawSentences.length; idx++) {
+    const s = rawSentences[idx]!
+    let wordIdx: number | null = null
+    let frame: number | null = null
+
+    if (idx === 0) {
+      frame = 0
+      wordIdx = totalWords > 0 ? 0 : null
+      if (totalWords > 0) cursorWordIdx = 1
+    } else if (totalWords > 0) {
+      const openerWords = s.text.split(/\s+/).slice(0, 5).join(' ')
+      const forwardEnd = Math.min(totalWords - 1, cursorWordIdx + 90)
+      const match =
+        findPhraseMatchInWordTimings({
+          wordTimings,
+          phrase: openerWords,
+          tempo,
+          minWordIdx: cursorWordIdx,
+          maxWordIdx: forwardEnd,
+          minFrame: 0,
+          maxFrame,
+        }) ??
+        findPhraseMatchInWordTimings({
+          wordTimings,
+          phrase: openerWords,
+          tempo,
+          minWordIdx: cursorWordIdx,
+          maxWordIdx: totalWords - 1,
+          minFrame: 0,
+          maxFrame,
+        })
+      if (match) {
+        wordIdx = match.wordIdx
+        frame = match.frame
+        cursorWordIdx = match.wordIdx + 1
+      }
+    }
+
+    if (frame == null) {
+      frame = Math.round((s.startChar / Math.max(1, script.length)) * durationInFrames)
+    }
+    const clampedFrame = Math.max(prevFrame, Math.min(maxFrame, frame))
+    prevFrame = clampedFrame
+    out.push({
+      index: idx,
+      text: s.text,
+      startChar: s.startChar,
+      endChar: s.endChar,
+      startFrame: clampedFrame,
+      wordIdx,
+    })
+  }
+
+  return out
+}
+
+function findSentenceContainingAnchor(
+  sentences: TimedScriptSentence[],
+  anchorPhrase: string,
+  targetCharOrWordIdx?: number | null,
+  byWordIdx = false,
+): TimedScriptSentence | null {
+  const q = anchorPhrase.trim().toLowerCase()
+  if (!q || !sentences.length) return null
+  const matches = sentences.filter((s) => s.text.toLowerCase().includes(q))
+  if (!matches.length) return null
+  if (matches.length === 1 || targetCharOrWordIdx == null) return matches[0]!
+
+  let best = matches[0]!
+  let bestDist = Infinity
+  for (const s of matches) {
+    const dist = byWordIdx
+      ? s.wordIdx != null
+        ? Math.abs(targetCharOrWordIdx - s.wordIdx)
+        : Infinity
+      : Math.abs(targetCharOrWordIdx - s.startChar)
+    if (dist < bestDist) {
+      bestDist = dist
+      best = s
+    }
+  }
+  return best
 }
 
 export function resolveDuelChapterBeats(
@@ -140,14 +354,81 @@ export function resolveDuelChapterBeats(
   tempo: 1 | 1.1 = 1,
 ): TimedDuelBeat[] {
   if (!ch.beats.length) return []
-  const rawStarts = ch.beats.map((b, i) =>
-    i === 0 ? 0 : findAnchorFrame(ch, b.anchorPhrase, totalFrames, i / ch.beats.length, tempo),
-  )
+  const sentences = splitSentencesWithFrames(ch, totalFrames, tempo)
+  const wordTimings = ch.wordTimings ?? []
+  const lowText = ch.scriptText.toLowerCase()
 
   const starts: number[] = []
-  for (let i = 0; i < rawStarts.length; i++) {
-    const prev = starts[i - 1] ?? -45
-    const s = i === 0 ? 0 : Math.max(prev + 45, rawStarts[i]!)
+  let cursorWordIdx = 0
+
+  for (let i = 0; i < ch.beats.length; i++) {
+    const b = ch.beats[i]!
+    if (i === 0) {
+      starts.push(0)
+      continue
+    }
+
+    const prevBeat = ch.beats[i - 1]!
+    const prevStart = starts[i - 1]!
+    const isTransition =
+      b.visualType !== prevBeat.visualType || (b.focusTarget ?? '') !== (prevBeat.focusTarget ?? '')
+
+    const wtMatch =
+      wordTimings.length > 0 && b.anchorPhrase.trim()
+        ? (findPhraseMatchInWordTimings({
+            wordTimings,
+            phrase: b.anchorPhrase,
+            tempo,
+            minWordIdx: cursorWordIdx,
+            maxFrame: totalFrames - 15,
+          }) ??
+          findPhraseMatchInWordTimings({
+            wordTimings,
+            phrase: b.anchorPhrase,
+            tempo,
+            minWordIdx: 0,
+            maxFrame: totalFrames - 15,
+          }))
+        : null
+
+    let rawFrame: number
+    if (wtMatch) {
+      rawFrame = Math.max(0, Math.min(totalFrames - 15, wtMatch.frame))
+      if (isTransition) {
+        const sent = findSentenceContainingAnchor(sentences, b.anchorPhrase, wtMatch.wordIdx, true)
+        if (
+          sent &&
+          sent.wordIdx != null &&
+          wtMatch.wordIdx > sent.wordIdx &&
+          wtMatch.wordIdx - sent.wordIdx <= 18 &&
+          sent.wordIdx >= cursorWordIdx &&
+          sent.startFrame >= prevStart + 15
+        ) {
+          rawFrame = sent.startFrame
+        }
+      }
+      cursorWordIdx = Math.max(cursorWordIdx, wtMatch.wordIdx + 1)
+    } else {
+      const idx = b.anchorPhrase.trim() ? lowText.indexOf(b.anchorPhrase.trim().toLowerCase()) : -1
+      if (idx >= 0 && lowText.length > 0) {
+        rawFrame = Math.max(0, Math.min(totalFrames - 15, Math.round((idx / lowText.length) * totalFrames)))
+        if (isTransition) {
+          const sent = findSentenceContainingAnchor(sentences, b.anchorPhrase, idx, false)
+          if (
+            sent &&
+            sent.startFrame < rawFrame &&
+            rawFrame - sent.startFrame <= 240 &&
+            sent.startFrame >= prevStart + 15
+          ) {
+            rawFrame = sent.startFrame
+          }
+        }
+      } else {
+        rawFrame = Math.max(0, Math.min(totalFrames - 15, Math.round((i / ch.beats.length) * totalFrames)))
+      }
+    }
+
+    const s = Math.max(prevStart + 18, rawFrame)
     starts.push(Math.min(totalFrames - 15, s))
   }
 
