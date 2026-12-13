@@ -1,5 +1,6 @@
 import { gesamtScoreAusPfeilern, type MoatKiBewertung, type MoatKiUrteil } from '@/lib/portfolio-analyse/moat-ki-types'
-import type { MoatShortVerdict } from '@/remotion/moat-short-types'
+
+export type MoatShortVerdict = 'wide' | 'narrow' | 'none'
 
 export type MoatRichtung = 'kleiner' | 'ki' | 'groesser'
 

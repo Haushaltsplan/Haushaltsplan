@@ -9,12 +9,9 @@ import path from 'node:path'
 import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import { stelleTracksSicher } from '@/lib/youtube/moat-short-musik-server'
 import { hatLokaleUrlsInProps, istRemotionLambdaBereit, rendereAufRemotionLambda } from '@/lib/youtube/remotion-lambda-server'
 import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
-import type { MoatShortProps } from '@/remotion/moat-short-types'
-import type { StockRaceProps } from '@/remotion/stock-race-types'
 
 export const MOAT_SHORT_OUT_ORDNER = path.join(process.cwd(), 'out', 'youtube')
 
@@ -114,18 +111,6 @@ function musikQuelleOk(rel: string | null | undefined): string | null {
   return musikPfadOk(rel)
 }
 
-export function normalisiereRenderProps(props: MoatShortProps): MoatShortProps {
-  return {
-    ...props,
-    musicSrc: musikPfadOk(props.musicSrc),
-    musicGain: Number.isFinite(props.musicGain) ? Math.min(1, Math.max(0, props.musicGain)) : 0.5,
-    musicTrim: Number.isFinite(props.musicTrim) ? Math.max(0, Math.floor(props.musicTrim)) : 0,
-    sfx: props.sfx !== false,
-    logoUrl: props.logoUrl || null,
-    backgroundImageUrl: props.backgroundImageUrl?.trim() || null,
-  }
-}
-
 const liveJobs = new Map<string, JobDatei>()
 const schreibKetten = new Map<string, Promise<void>>()
 
@@ -219,38 +204,6 @@ export async function leseRenderDatei(dateiname: string): Promise<Buffer | null>
 
 export type RenderProgressOpts = {
   onProgress?: (p: RenderFortschritt) => void
-}
-
-export async function starteMoatShortRender(
-  props: MoatShortProps,
-  opts?: RenderProgressOpts,
-): Promise<{ dateiname: string }> {
-  await stelleTracksSicher()
-  const fertig = normalisiereRenderProps(props)
-  return starteRender({
-    composition: 'MoatShort',
-    props: fertig,
-    ticker: fertig.ticker,
-    longform: false,
-    onProgress: opts?.onProgress,
-  })
-}
-
-export async function starteStockRaceRender(
-  props: StockRaceProps,
-  opts?: RenderProgressOpts,
-): Promise<{ dateiname: string }> {
-  const fertig: StockRaceProps = {
-    ...props,
-    musicSrc: musikPfadOk(props.musicSrc),
-  }
-  return starteRender({
-    composition: 'StockRace',
-    props: fertig,
-    ticker: `${props.tickerA}VS${props.tickerB}`,
-    longform: false,
-    onProgress: opts?.onProgress,
-  })
 }
 
 export async function starteAktienAnalyseRender(
@@ -655,37 +608,39 @@ async function starteRender(opts: {
   return { dateiname }
 }
 
-export async function rendereMoatShort(
-  props: MoatShortProps,
-  opts?: RenderProgressOpts,
-): Promise<{ dateiname: string; ziel: string }> {
-  const { dateiname } = await starteMoatShortRender(props, opts)
-  for (;;) {
-    const stand = await leseRenderStatus(dateiname)
-    if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
-    if (stand.status === 'fehler') throw new Error(stand.fehler)
-    await new Promise((r) => setTimeout(r, 1500))
-  }
-}
-
-export async function rendereStockRace(
-  props: StockRaceProps,
-  opts?: RenderProgressOpts,
-): Promise<{ dateiname: string; ziel: string }> {
-  const { dateiname } = await starteStockRaceRender(props, opts)
-  for (;;) {
-    const stand = await leseRenderStatus(dateiname)
-    if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
-    if (stand.status === 'fehler') throw new Error(stand.fehler)
-    await new Promise((r) => setTimeout(r, 1500))
-  }
-}
-
 export async function rendereAktienAnalyse(
   props: AktienAnalyseProps,
   opts?: RenderProgressOpts,
 ): Promise<{ dateiname: string; ziel: string }> {
   const { dateiname } = await starteAktienAnalyseRender(props, opts)
+  for (;;) {
+    const stand = await leseRenderStatus(dateiname)
+    if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
+    if (stand.status === 'fehler') throw new Error(stand.fehler)
+    await new Promise((r) => setTimeout(r, 2500))
+  }
+}
+
+export async function rendereQuarterlyEarnings(
+  plan: EarningsVideoPlan,
+  projectDir: string,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteQuarterlyEarningsRender(plan, projectDir, opts)
+  for (;;) {
+    const stand = await leseRenderStatus(dateiname)
+    if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }
+    if (stand.status === 'fehler') throw new Error(stand.fehler)
+    await new Promise((r) => setTimeout(r, 2500))
+  }
+}
+
+export async function rendereStockDuel(
+  plan: DuelVideoPlan,
+  projectDir: string,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string; ziel: string }> {
+  const { dateiname } = await starteStockDuelRender(plan, projectDir, opts)
   for (;;) {
     const stand = await leseRenderStatus(dateiname)
     if (stand.status === 'fertig') return { dateiname, ziel: renderDateiPfad(dateiname) }

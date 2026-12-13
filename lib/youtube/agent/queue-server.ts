@@ -1,22 +1,51 @@
-/** Supabase-Queue für den autonomen YouTube-Produktions-Agenten (`youtube_agent_auftrag`). */
+/** Supabase-Queue & Worker-Heartbeat für den autonomen Longform-YouTube-Agenten (`youtube_agent_auftrag`). */
 import 'server-only'
 
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import type { AgentAuftrag, AgentAuftragStatus, AgentQaBericht, AgentVideoTyp } from '@/lib/youtube/agent/types'
+import { sendeAgentWebPush } from '@/lib/youtube/agent/notify-server'
+import { istTransienterAgentFehler } from '@/lib/youtube/agent/qa-logik'
+import type {
+  AgentAnalystBericht,
+  AgentAuftrag,
+  AgentAuftragStatus,
+  AgentLongformModell,
+  AgentQaBericht,
+  AgentWorkerHeartbeat,
+} from '@/lib/youtube/agent/types'
+import {
+  AGENT_STANDARD_ZEITZONE,
+  berechneNaechstenStartIso,
+  istAuftragFaellig,
+  normalisiereUhrzeit,
+  normalisiereWochentag,
+  type AgentWochentag,
+} from '@/lib/youtube/agent/zeitplan'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 
+export { istTransienterAgentFehler }
+
 const TABELLE = 'youtube_agent_auftrag'
+const HEARTBEAT_TABELLE = 'youtube_agent_heartbeat'
 
 type Zeile = {
   id: string
   woche: string | null
   geplant_fuer: string
-  typ: AgentVideoTyp
+  typ: string
   ticker: string
   isin: string | null
   firmenname: string | null
+  ticker_b?: string | null
+  isin_b?: string | null
+  firmenname_b?: string | null
   thema: string
+  hinweise?: string | null
+  quartal?: string | null
+  start_am?: string | null
+  wochentag?: string | null
+  uhrzeit?: string | null
+  zeitzone?: string | null
   privacy: YoutubePrivacy
   status: AgentAuftragStatus
   schritt: string
@@ -26,6 +55,8 @@ type Zeile = {
   youtube_url: string | null
   studio_url: string | null
   qa_bericht: AgentQaBericht | null
+  analyst_bericht?: AgentAnalystBericht | null
+  reparatur_versuche?: number | null
   fehler: string | null
   erstellt_am: string
   aktualisiert_am: string
@@ -33,16 +64,41 @@ type Zeile = {
   beendet_am: string | null
 }
 
+function normalisiereModell(raw: string | null | undefined): AgentLongformModell {
+  if (raw === 'aktienduell') return 'aktienduell'
+  if (raw === 'quarterly_earnings') return 'quarterly_earnings'
+  return 'aktienanalyse'
+}
+
+function dbFehlerMeldung(prefix: string, errMsg: string): Error {
+  if (/does not exist|relation/i.test(errMsg)) {
+    return new Error('Tabelle youtube_agent_auftrag fehlt noch. Bitte einmalig `npm run db:youtube-agent` ausführen.')
+  }
+  if (/column .* does not exist|check constraint|youtube_agent_auftrag_typ_check/i.test(errMsg)) {
+    return new Error('Neue Agent-Spalten fehlen noch. Bitte einmalig `npm run db:youtube-agent` ausführen.')
+  }
+  return new Error(`${prefix}: ${errMsg}`)
+}
+
 function zuAuftrag(z: Zeile): AgentAuftrag {
   return {
     id: z.id,
     woche: z.woche,
     geplantFuer: z.geplant_fuer,
-    typ: z.typ,
+    typ: normalisiereModell(z.typ),
     ticker: z.ticker,
     isin: z.isin,
     firmenname: z.firmenname,
-    thema: z.thema,
+    tickerB: z.ticker_b ?? null,
+    isinB: z.isin_b ?? null,
+    firmennameB: z.firmenname_b ?? null,
+    thema: z.thema ?? '',
+    hinweise: z.hinweise ?? '',
+    quartal: z.quartal ?? null,
+    startAm: z.start_am ?? null,
+    wochentag: normalisiereWochentag(z.wochentag),
+    uhrzeit: normalisiereUhrzeit(z.uhrzeit),
+    zeitzone: z.zeitzone?.trim() || AGENT_STANDARD_ZEITZONE,
     privacy: z.privacy,
     status: z.status,
     schritt: z.schritt,
@@ -52,6 +108,8 @@ function zuAuftrag(z: Zeile): AgentAuftrag {
     youtubeUrl: z.youtube_url,
     studioUrl: z.studio_url,
     qaBericht: z.qa_bericht,
+    analystBericht: z.analyst_bericht ?? null,
+    reparaturVersuche: z.reparatur_versuche ?? 0,
     fehler: z.fehler,
     erstelltAm: z.erstellt_am,
     aktualisiertAm: z.aktualisiert_am,
@@ -60,7 +118,7 @@ function zuAuftrag(z: Zeile): AgentAuftrag {
   }
 }
 
-export async function listeAgentAuftraege(limit = 50): Promise<AgentAuftrag[]> {
+export async function listeAgentAuftraege(limit = 60): Promise<AgentAuftrag[]> {
   const owner = requireOwnerUserId()
   const { data, error } = await createSupabaseAdmin()
     .from(TABELLE)
@@ -68,13 +126,66 @@ export async function listeAgentAuftraege(limit = 50): Promise<AgentAuftrag[]> {
     .eq('owner_user_id', owner)
     .order('erstellt_am', { ascending: false })
     .limit(limit)
-  if (error) {
-    if (/does not exist|relation/i.test(error.message)) {
-      throw new Error('Tabelle youtube_agent_auftrag fehlt noch. Bitte einmalig `npm run db:youtube-agent` ausführen.')
-    }
-    throw new Error(`Aufträge laden: ${error.message}`)
-  }
-  return ((data ?? []) as Zeile[]).map(zuAuftrag)
+  if (error) throw dbFehlerMeldung('Aufträge laden', error.message)
+  return ((data ?? []) as Zeile[])
+    .filter((z) => z.typ !== 'short')
+    .map(zuAuftrag)
+}
+
+export async function holeAgentAuftrag(id: string): Promise<AgentAuftrag | null> {
+  const owner = requireOwnerUserId()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TABELLE)
+    .select('*')
+    .eq('owner_user_id', owner)
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw dbFehlerMeldung('Auftrag laden', error.message)
+  if (!data) return null
+  const z = data as Zeile
+  return z.typ === 'short' ? null : zuAuftrag(z)
+}
+
+export async function listeLaufendeAgentAuftraege(): Promise<AgentAuftrag[]> {
+  const owner = requireOwnerUserId()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TABELLE)
+    .select('*')
+    .eq('owner_user_id', owner)
+    .eq('status', 'laeuft')
+    .order('gestartet_am', { ascending: true })
+    .limit(10)
+  if (error) throw dbFehlerMeldung('Laufende Aufträge laden', error.message)
+  return ((data ?? []) as Zeile[])
+    .filter((z) => z.typ !== 'short')
+    .map(zuAuftrag)
+}
+
+/**
+ * Atomares Job-Claiming: setzt einen wartenden Auftrag exklusiv auf `laeuft`,
+ * damit lokaler Worker, Cron und Inngest denselben Job niemals doppelt starten.
+ */
+export async function beansprucheAgentAuftrag(id: string, schritt = 'Starte autonomen Longform-Agenten…'): Promise<AgentAuftrag | null> {
+  const owner = requireOwnerUserId()
+  const jetzt = new Date().toISOString()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TABELLE)
+    .update({
+      status: 'laeuft',
+      schritt,
+      fortschritt: 2,
+      fehler: null,
+      gestartet_am: jetzt,
+      beendet_am: null,
+      aktualisiert_am: jetzt,
+    })
+    .eq('owner_user_id', owner)
+    .eq('id', id)
+    .eq('status', 'wartend')
+    .select('*')
+    .maybeSingle()
+  if (error) throw dbFehlerMeldung('Auftrag beanspruchen', error.message)
+  return data ? zuAuftrag(data as Zeile) : null
 }
 
 export async function listeOffeneAgentAuftraege(): Promise<AgentAuftrag[]> {
@@ -85,41 +196,138 @@ export async function listeOffeneAgentAuftraege(): Promise<AgentAuftrag[]> {
     .eq('owner_user_id', owner)
     .eq('status', 'wartend')
     .order('erstellt_am', { ascending: true })
-    .limit(30)
-  if (error) throw new Error(`Offene Aufträge laden: ${error.message}`)
-  return ((data ?? []) as Zeile[]).map(zuAuftrag)
+    .limit(40)
+  if (error) throw dbFehlerMeldung('Offene Aufträge laden', error.message)
+  return ((data ?? []) as Zeile[])
+    .filter((z) => z.typ !== 'short')
+    .map(zuAuftrag)
 }
 
-export async function legeAgentAuftraegeAn(
-  eintraege: {
-    woche?: string | null
-    geplantFuer: string
-    typ: AgentVideoTyp
-    ticker: string
-    isin?: string | null
-    firmenname?: string | null
-    thema?: string
-    privacy?: YoutubePrivacy
-  }[],
-): Promise<AgentAuftrag[]> {
+export async function listeFaelligeAgentAuftraege(jetzt: Date = new Date()): Promise<AgentAuftrag[]> {
+  const offen = await listeOffeneAgentAuftraege()
+  return offen
+    .filter((a) => istAuftragFaellig(a, jetzt))
+    .sort((a, b) => {
+      if (a.startAm && b.startAm) return a.startAm.localeCompare(b.startAm)
+      if (!a.startAm && b.startAm) return -1
+      if (a.startAm && !b.startAm) return 1
+      return a.erstelltAm.localeCompare(b.erstelltAm)
+    })
+}
+
+export async function listeNaechsteGeplanteAuftraege(jetzt: Date = new Date()): Promise<AgentAuftrag[]> {
+  const offen = await listeOffeneAgentAuftraege()
+  return offen
+    .filter((a) => !istAuftragFaellig(a, jetzt) && Boolean(a.startAm))
+    .sort((a, b) => (a.startAm ?? '').localeCompare(b.startAm ?? ''))
+}
+
+export type NeuerAgentAuftragEingabe = {
+  woche?: string | null
+  geplantFuer?: string
+  typ: AgentLongformModell
+  ticker: string
+  isin?: string | null
+  firmenname?: string | null
+  tickerB?: string | null
+  isinB?: string | null
+  firmennameB?: string | null
+  thema?: string
+  hinweise?: string
+  quartal?: string | null
+  startAm?: string | null
+  wochentag?: AgentWochentag | string | null
+  uhrzeit?: string | null
+  zeitzone?: string | null
+  privacy?: YoutubePrivacy
+}
+
+export function loeseZeitplanFuerEingabe(e: {
+  geplantFuer?: string | null
+  startAm?: string | null
+  wochentag?: AgentWochentag | string | null
+  uhrzeit?: string | null
+  zeitzone?: string | null
+}): {
+  startAm: string | null
+  wochentag: AgentWochentag | null
+  uhrzeit: string | null
+  zeitzone: string
+  geplantFuer: string
+  schritt: string
+} {
+  const zeitzone = e.zeitzone?.trim() || AGENT_STANDARD_ZEITZONE
+  const wochentag = normalisiereWochentag(e.wochentag)
+  const uhrzeit = normalisiereUhrzeit(e.uhrzeit)
+  const explicitIso =
+    e.startAm && Number.isFinite(Date.parse(e.startAm)) ? new Date(e.startAm).toISOString() : null
+
+  if (wochentag && uhrzeit && !explicitIso) {
+    const calc = berechneNaechstenStartIso({ wochentag, uhrzeit, zeitzone })
+    return {
+      startAm: calc.startAmIso,
+      wochentag,
+      uhrzeit,
+      zeitzone,
+      geplantFuer: e.geplantFuer?.trim() || calc.geplantFuerKurz,
+      schritt: `Geplant für ${calc.anzeigeLabel} (${zeitzone})`,
+    }
+  }
+
+  if (explicitIso) {
+    const label = e.geplantFuer?.trim() || (wochentag && uhrzeit ? `${wochentag} · ${uhrzeit}` : 'Geplanter Start')
+    return {
+      startAm: explicitIso,
+      wochentag,
+      uhrzeit,
+      zeitzone,
+      geplantFuer: label,
+      schritt: `Geplant für ${label}`,
+    }
+  }
+
+  return {
+    startAm: null,
+    wochentag,
+    uhrzeit,
+    zeitzone,
+    geplantFuer: e.geplantFuer?.trim() || 'Sofort',
+    schritt: 'Startbereit — startet vollautomatisch',
+  }
+}
+
+export async function legeAgentAuftraegeAn(eintraege: NeuerAgentAuftragEingabe[]): Promise<AgentAuftrag[]> {
   const owner = requireOwnerUserId()
   if (!eintraege.length) return []
-  const rows = eintraege.map((e) => ({
-    owner_user_id: owner,
-    woche: e.woche ?? null,
-    geplant_fuer: e.geplantFuer.trim() || 'Diese Woche',
-    typ: e.typ === 'short' ? 'short' : 'longform',
-    ticker: e.ticker.trim().toUpperCase(),
-    isin: e.isin?.trim().toUpperCase() || null,
-    firmenname: e.firmenname?.trim() || null,
-    thema: (e.thema ?? '').trim(),
-    privacy: e.privacy === 'unlisted' || e.privacy === 'public' ? e.privacy : 'private',
-    status: 'wartend',
-    schritt: 'Bereit — warte auf Start am PC (npm run youtube:agent)',
-    fortschritt: 0,
-  }))
+  const rows = eintraege.map((e) => {
+    const plan = loeseZeitplanFuerEingabe(e)
+    return {
+      owner_user_id: owner,
+      woche: e.woche ?? null,
+      geplant_fuer: plan.geplantFuer,
+      typ: normalisiereModell(e.typ),
+      ticker: e.ticker.trim().toUpperCase(),
+      isin: e.isin?.trim().toUpperCase() || null,
+      firmenname: e.firmenname?.trim() || null,
+      ticker_b: e.tickerB?.trim().toUpperCase() || null,
+      isin_b: e.isinB?.trim().toUpperCase() || null,
+      firmenname_b: e.firmennameB?.trim() || null,
+      thema: (e.thema ?? '').trim(),
+      hinweise: (e.hinweise ?? '').trim(),
+      quartal: e.quartal?.trim() || null,
+      start_am: plan.startAm,
+      wochentag: plan.wochentag,
+      uhrzeit: plan.uhrzeit,
+      zeitzone: plan.zeitzone,
+      privacy: e.privacy === 'unlisted' || e.privacy === 'public' ? e.privacy : 'private',
+      status: 'wartend',
+      schritt: plan.schritt,
+      fortschritt: 0,
+      reparatur_versuche: 0,
+    }
+  })
   const { data, error } = await createSupabaseAdmin().from(TABELLE).insert(rows).select('*')
-  if (error) throw new Error(`Aufträge anlegen: ${error.message}`)
+  if (error) throw dbFehlerMeldung('Aufträge anlegen', error.message)
   return ((data ?? []) as Zeile[]).map(zuAuftrag)
 }
 
@@ -128,17 +336,27 @@ export async function aktualisiereAgentAuftrag(
   felder: Partial<{
     geplant_fuer: string
     thema: string
+    hinweise: string
+    quartal: string | null
+    start_am: string | null
+    wochentag: string | null
+    uhrzeit: string | null
+    zeitzone: string
     privacy: YoutubePrivacy
     status: AgentAuftragStatus
     schritt: string
     fortschritt: number
     firmenname: string | null
     isin: string | null
+    firmenname_b: string | null
+    isin_b: string | null
     projekt_id: string | null
     youtube_video_id: string | null
     youtube_url: string | null
     studio_url: string | null
     qa_bericht: AgentQaBericht | null
+    analyst_bericht: AgentAnalystBericht | null
+    reparatur_versuche: number
     fehler: string | null
     gestartet_am: string | null
     beendet_am: string | null
@@ -152,12 +370,138 @@ export async function aktualisiereAgentAuftrag(
     .eq('id', id)
     .select('*')
     .single()
-  if (error) throw new Error(`Auftrag aktualisieren: ${error.message}`)
+  if (error) throw dbFehlerMeldung('Auftrag aktualisieren', error.message)
   return zuAuftrag(data as Zeile)
+}
+
+export async function planeAutomatischenRetryOderFehler(opts: {
+  auftrag: AgentAuftrag
+  fehler: string
+  istQaStopp?: boolean
+  maxAutoRetries?: number
+}): Promise<'retry_geplant' | 'qa_fehler' | 'fehler'> {
+  const maxRetries = opts.maxAutoRetries ?? 2
+  const versuche = opts.auftrag.reparaturVersuche ?? 0
+  if (!opts.istQaStopp && istTransienterAgentFehler(opts.fehler) && versuche < maxRetries) {
+    const neuVersuch = versuche + 1
+    const naechsterStartIso = new Date(Date.now() + 5 * 60_000).toISOString()
+    await aktualisiereAgentAuftrag(opts.auftrag.id, {
+      status: 'wartend',
+      start_am: naechsterStartIso,
+      reparatur_versuche: neuVersuch,
+      schritt: `Auto-Retry in 5 Min (Versuch ${neuVersuch}/${maxRetries}) nach temporärem Fehler`,
+      fehler: opts.fehler.slice(0, 500),
+      beendet_am: null,
+    })
+    return 'retry_geplant'
+  }
+
+  const endStatus: 'qa_fehler' | 'fehler' = opts.istQaStopp ? 'qa_fehler' : 'fehler'
+  await aktualisiereAgentAuftrag(opts.auftrag.id, {
+    status: endStatus,
+    fehler: opts.fehler.slice(0, 1000),
+    beendet_am: new Date().toISOString(),
+  })
+  await sendeAgentWebPush({
+    status: endStatus,
+    auftrag: opts.auftrag,
+    detail: opts.fehler.slice(0, 220),
+  })
+  return endStatus
 }
 
 export async function loescheAgentAuftrag(id: string): Promise<void> {
   const owner = requireOwnerUserId()
   const { error } = await createSupabaseAdmin().from(TABELLE).delete().eq('owner_user_id', owner).eq('id', id)
-  if (error) throw new Error(`Auftrag löschen: ${error.message}`)
+  if (error) throw dbFehlerMeldung('Auftrag löschen', error.message)
+}
+
+/**
+ * Stellt hängende Jobs (`status = 'laeuft'`, kein Heartbeat seit > `staleMinuten`) automatisch wieder her.
+ */
+export async function stelleHaengendeAuftraegeWiederHer(staleMinuten = 25): Promise<number> {
+  const owner = requireOwnerUserId()
+  const cutoffIso = new Date(Date.now() - staleMinuten * 60_000).toISOString()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TABELLE)
+    .select('*')
+    .eq('owner_user_id', owner)
+    .eq('status', 'laeuft')
+    .lt('aktualisiert_am', cutoffIso)
+  if (error || !data?.length) return 0
+
+  let recovered = 0
+  for (const row of data as Zeile[]) {
+    const versuche = row.reparatur_versuche ?? 0
+    if (versuche < 2) {
+      await aktualisiereAgentAuftrag(row.id, {
+        status: 'wartend',
+        schritt: `Automatische Wiederaufnahme nach Timeout (Versuch ${versuche + 1}/2)…`,
+        fortschritt: 0,
+        reparatur_versuche: versuche + 1,
+        fehler: null,
+        gestartet_am: null,
+      }).catch(() => undefined)
+      recovered += 1
+    } else {
+      await aktualisiereAgentAuftrag(row.id, {
+        status: 'fehler',
+        fehler: `Job hing länger als ${staleMinuten} Min. ohne Fortschritt (nach 2 Auto-Retries gestoppt).`,
+        beendet_am: new Date().toISOString(),
+      }).catch(() => undefined)
+    }
+  }
+  return recovered
+}
+
+export async function aktualisiereWorkerHeartbeat(opts: {
+  mode: string
+  currentJobId?: string | null
+  hostname?: string | null
+}): Promise<void> {
+  const owner = requireOwnerUserId()
+  const nowIso = new Date().toISOString()
+  await createSupabaseAdmin()
+    .from(HEARTBEAT_TABELLE)
+    .upsert(
+      {
+        owner_user_id: owner,
+        last_seen_am: nowIso,
+        mode: opts.mode,
+        current_job_id: opts.currentJobId ?? null,
+        hostname: opts.hostname ?? null,
+        updated_at: nowIso,
+      },
+      { onConflict: 'owner_user_id' },
+    )
+    .then(() => undefined, () => undefined)
+}
+
+export async function leseWorkerHeartbeat(): Promise<AgentWorkerHeartbeat | null> {
+  const owner = requireOwnerUserId()
+  try {
+    const { data, error } = await createSupabaseAdmin()
+      .from(HEARTBEAT_TABELLE)
+      .select('*')
+      .eq('owner_user_id', owner)
+      .maybeSingle()
+    if (error || !data) return null
+    const row = data as {
+      last_seen_am: string
+      mode: string
+      current_job_id: string | null
+      hostname: string | null
+    }
+    const sekundenHer = Math.max(0, Math.round((Date.now() - Date.parse(row.last_seen_am)) / 1000))
+    return {
+      lastSeenAm: row.last_seen_am,
+      mode: row.mode,
+      currentJobId: row.current_job_id,
+      hostname: row.hostname,
+      online: Number.isFinite(sekundenHer) && sekundenHer <= 90,
+      sekundenHer: Number.isFinite(sekundenHer) ? sekundenHer : 9999,
+    }
+  } catch {
+    return null
+  }
 }

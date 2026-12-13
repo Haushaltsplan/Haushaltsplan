@@ -218,3 +218,144 @@ export async function ladeLongformVideoAufYoutubeHoch(opts: {
     await handle.close()
   }
 }
+
+async function ermittleRemoteDateigroesse(sourceUrl: string): Promise<number> {
+  const head = await fetch(sourceUrl, { method: 'HEAD', signal: AbortSignal.timeout(20_000) }).catch(() => null)
+  if (head?.ok) {
+    const len = Number(head.headers.get('content-length') ?? 0)
+    if (Number.isFinite(len) && len >= 10_000) return len
+  }
+  const probe = await fetch(sourceUrl, {
+    method: 'GET',
+    headers: { Range: 'bytes=0-0' },
+    signal: AbortSignal.timeout(20_000),
+  })
+  const rangeHeader = probe.headers.get('content-range') || ''
+  const match = /bytes\s+\d+-\d+\/(\d+)/i.exec(rangeHeader)
+  if (match?.[1]) {
+    const total = Number(match[1])
+    if (Number.isFinite(total) && total >= 10_000) return total
+  }
+  const cl = Number(probe.headers.get('content-length') ?? 0)
+  if (Number.isFinite(cl) && cl >= 10_000) return cl
+  throw new Error(`Konnte MP4-Dateigröße von Remote-URL nicht ermitteln (HTTP ${probe.status}).`)
+}
+
+/**
+ * Serverless S3-to-YouTube Streaming Upload: streamt 16-MB-Chunks per HTTP Range
+ * direkt von einer presigned URL zu YouTube, ohne die komplette MP4 in RAM oder Disk zu halten.
+ */
+export async function ladeVideoVonUrlAufYoutubeHoch(opts: {
+  sourceUrl: string
+  title: string
+  description: string
+  tags: string[]
+  privacy: 'private' | 'unlisted' | 'public'
+  onProgress?: (pct: number, uploadedBytes: number, totalBytes: number) => void
+}): Promise<{ videoId: string; studioUrl: string; channelTitle: string | null }> {
+  const fileSize = await ermittleRemoteDateigroesse(opts.sourceUrl)
+  if (fileSize < 10_000 || fileSize > MAX_VIDEO_BYTES) {
+    throw new Error(`Ungültige Remote-MP4-Dateigröße: ${(fileSize / 1e6).toFixed(1)} MB (erlaubt bis 4 GB).`)
+  }
+
+  const { accessToken, channelTitle } = await holeFrischenYoutubeTokenCli()
+  process.stdout.write(
+    `  [YouTube Cloud] Starte ${opts.privacy.toUpperCase()}-Upload auf "${channelTitle ?? 'Default'}" (${(fileSize / 1e6).toFixed(1)} MB)...\n`,
+  )
+
+  const meta = {
+    snippet: {
+      title: opts.title.slice(0, 100),
+      description: opts.description.slice(0, 4950),
+      tags: opts.tags.slice(0, 30),
+      categoryId: '27',
+    },
+    status: {
+      privacyStatus: opts.privacy,
+      selfDeclaredMadeForKids: false,
+      containsSyntheticMedia: true,
+    },
+  }
+
+  const initHeaders = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json; charset=UTF-8',
+    'X-Upload-Content-Type': 'video/mp4',
+    'X-Upload-Content-Length': String(fileSize),
+  }
+
+  let initRes = await fetch(UPLOAD_INIT_URL, { method: 'POST', headers: initHeaders, body: JSON.stringify(meta) })
+  if (!initRes.ok && /containsSyntheticMedia|unknown|invalid/i.test(await initRes.clone().text())) {
+    const fallbackMeta = { ...meta, status: { privacyStatus: opts.privacy, selfDeclaredMadeForKids: false } }
+    initRes = await fetch(UPLOAD_INIT_URL, { method: 'POST', headers: initHeaders, body: JSON.stringify(fallbackMeta) })
+  }
+  if (!initRes.ok) {
+    throw new Error(`YouTube Upload-Init ${initRes.status}: ${(await initRes.text()).slice(0, 280)}`)
+  }
+
+  const uploadUrl = initRes.headers.get('location')
+  if (!uploadUrl) throw new Error('YouTube lieferte keine Resumable Upload-URL.')
+
+  let offset = 0
+  while (offset < fileSize) {
+    const end = Math.min(fileSize - 1, offset + CHUNK_BYTES - 1)
+    let letzterFehler: Error | null = null
+
+    for (let versuch = 1; versuch <= 3; versuch++) {
+      try {
+        const rangeRes = await fetch(opts.sourceUrl, {
+          headers: { Range: `bytes=${offset}-${end}` },
+          signal: AbortSignal.timeout(90_000),
+        })
+        if (!rangeRes.ok && rangeRes.status !== 206) {
+          throw new Error(`S3 Range-Download HTTP ${rangeRes.status}`)
+        }
+        const slice = Buffer.from(await rangeRes.arrayBuffer())
+        const chunkEnd = offset + slice.length - 1
+
+        const putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Length': String(slice.length),
+            'Content-Range': `bytes ${offset}-${chunkEnd}/${fileSize}`,
+          },
+          body: slice,
+          signal: AbortSignal.timeout(120_000),
+        })
+
+        const pct = Math.min(100, Math.round(((chunkEnd + 1) / fileSize) * 100))
+        opts.onProgress?.(pct, chunkEnd + 1, fileSize)
+
+        if (putRes.status === 200 || putRes.status === 201) {
+          const result = (await putRes.json()) as { id?: string }
+          const videoId = result.id ?? 'unknown'
+          return {
+            videoId,
+            studioUrl: `https://studio.youtube.com/video/${videoId}/edit`,
+            channelTitle,
+          }
+        }
+        if (putRes.status === 308) {
+          offset = chunkEnd + 1
+          letzterFehler = null
+          break
+        }
+        const errText = (await putRes.text()).slice(0, 260)
+        if ((putRes.status === 429 || putRes.status >= 500) && versuch < 3) {
+          throw new Error(`YouTube Chunk HTTP ${putRes.status}: ${errText}`)
+        }
+        throw new Error(`YouTube Chunk-Upload fehlgeschlagen (${putRes.status}): ${errText}`)
+      } catch (err) {
+        letzterFehler = err instanceof Error ? err : new Error(String(err))
+        if (versuch < 3) {
+          await new Promise((r) => setTimeout(r, versuch * 2000))
+        }
+      }
+    }
+
+    if (letzterFehler) throw letzterFehler
+  }
+
+  throw new Error('YouTube Cloud-Upload endete ohne Video-ID.')
+}

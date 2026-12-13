@@ -1,11 +1,11 @@
 import type { Metadata } from 'next'
-import { YoutubeShortsClient } from '@/components/youtube/youtube-shorts.client'
+import { YoutubeHubClient } from '@/components/youtube/youtube-hub.client'
 
 export const metadata: Metadata = {
-  title: 'YouTube',
-  description: 'Moat Check Shorts, Aktienkursentwicklung, Long-Form-Aktienanalysen und Kommentar-Entwürfe für YouTube.',
+  title: 'YouTube Studio',
+  description: 'Autonomer KI-Agent und Longform-Studios für Aktienanalysen, Aktienduelle, Quarterly Earnings und YouTube-Kommentare.',
 }
 
 export default function YoutubePage() {
-  return <YoutubeShortsClient />
+  return <YoutubeHubClient />
 }

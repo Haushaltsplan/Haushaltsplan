@@ -8,9 +8,15 @@ import 'server-only'
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { requireOwnerUserId } from '@/lib/request-owner'
 import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
 import { teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { berechneKapitelHash } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import {
+  ladeHerunter,
+  ladeHoch,
+  signiereUrls,
+} from '@/lib/youtube/longform/longform-db-server'
 import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 import { formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
 import type { EarningsChapterPlan, EarningsWordTiming } from '@/lib/youtube/earnings/earnings-types'
@@ -54,9 +60,38 @@ function ohneId3Header(buf: Buffer): Buffer {
   return buf
 }
 
+export function safeEarningsProjectSlug(projectId: string): string {
+  return projectId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'earnings-default'
+}
+
 export function safeEarningsProjectDir(projectId: string): string {
-  const safe = projectId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'earnings-default'
-  return path.join(process.cwd(), 'out', 'earnings', safe)
+  return path.join(process.cwd(), 'out', 'earnings', safeEarningsProjectSlug(projectId))
+}
+
+function safeOwnerId(): string | null {
+  try {
+    return requireOwnerUserId()
+  } catch {
+    return null
+  }
+}
+
+function earningsCloudPaths(owner: string, projectId: string, nummer: number, hash: string) {
+  const dir = `${owner}/earnings/${safeEarningsProjectSlug(projectId)}/audio`
+  return {
+    audioPath: `${dir}/ch0${nummer}-${hash}.mp3`,
+    metaPath: `${dir}/ch0${nummer}-${hash}.meta.json`,
+  }
+}
+
+async function signiereSingleAudio(pfad: string | null): Promise<string | null> {
+  if (!pfad) return null
+  try {
+    const urls = await signiereUrls([pfad])
+    return urls[pfad] ?? null
+  } catch {
+    return null
+  }
 }
 
 async function rufeElevenLabsChunk(opts: {
@@ -124,6 +159,7 @@ export async function vertoneEarningsKapitelMitCache(opts: {
 }): Promise<{
   chapter: EarningsChapterPlan
   audioBase64: string
+  audioUrl?: string | null
   cacheHit: boolean
 }> {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim()
@@ -143,26 +179,82 @@ export async function vertoneEarningsKapitelMitCache(opts: {
   const absAudio = path.join(projectDir, relAudio)
   const absMeta = path.join(projectDir, `audio/ch0${opts.chapter.nummer}-${hash}.meta.json`)
 
+  const owner = safeOwnerId()
+  const cloud = owner ? earningsCloudPaths(owner, opts.projectId, opts.chapter.nummer, hash) : null
+
   if (!opts.force && existsSync(absAudio) && existsSync(absMeta)) {
     try {
       const [mp3Buf, metaRaw] = await Promise.all([fs.readFile(absAudio), fs.readFile(absMeta, 'utf8')])
       const meta = JSON.parse(metaRaw) as { durationMs: number; wordTimings: EarningsWordTiming[] }
       if (mp3Buf.length > 500 && meta.durationMs > 500) {
+        let storagePath: string | null = opts.chapter.audioStoragePath ?? null
+        if (cloud) {
+          try {
+            const existingCloud = await ladeHerunter(cloud.audioPath)
+            if (!existingCloud || existingCloud.length < 500) {
+              await Promise.all([
+                ladeHoch(cloud.audioPath, mp3Buf, 'audio/mpeg'),
+                ladeHoch(cloud.metaPath, metaRaw, 'application/json'),
+              ])
+            }
+            storagePath = cloud.audioPath
+          } catch {
+            /* Offline-Fallback */
+          }
+        }
+        const audioUrl = await signiereSingleAudio(storagePath)
         return {
           chapter: {
             ...opts.chapter,
             ttsText,
             textHash: hash,
             audioPath: relAudio,
+            audioStoragePath: storagePath,
+            audioUrl,
             durationMs: meta.durationMs,
             wordTimings: meta.wordTimings ?? [],
           },
           audioBase64: mp3Buf.toString('base64'),
+          audioUrl,
           cacheHit: true,
         }
       }
     } catch {
-      /* Cache defekt -> neu generieren */
+      /* Cache defekt -> Cloud oder ElevenLabs nutzen */
+    }
+  }
+
+  // Supabase-Cloud-Cache ($0, überlebt Reload & Vercel-Serverless)
+  if (!opts.force && cloud) {
+    try {
+      const [mp3Buf, metaBuf] = await Promise.all([ladeHerunter(cloud.audioPath), ladeHerunter(cloud.metaPath)])
+      if (mp3Buf && mp3Buf.length > 500 && metaBuf && metaBuf.length > 2) {
+        const meta = JSON.parse(metaBuf.toString('utf8')) as { durationMs: number; wordTimings: EarningsWordTiming[] }
+        if (meta.durationMs > 500) {
+          await fs
+            .mkdir(path.dirname(absAudio), { recursive: true })
+            .then(() => Promise.all([fs.writeFile(absAudio, mp3Buf), fs.writeFile(absMeta, metaBuf)]))
+            .catch(() => undefined)
+          const audioUrl = await signiereSingleAudio(cloud.audioPath)
+          return {
+            chapter: {
+              ...opts.chapter,
+              ttsText,
+              textHash: hash,
+              audioPath: relAudio,
+              audioStoragePath: cloud.audioPath,
+              audioUrl,
+              durationMs: meta.durationMs,
+              wordTimings: meta.wordTimings ?? [],
+            },
+            audioBase64: mp3Buf.toString('base64'),
+            audioUrl,
+            cacheHit: true,
+          }
+        }
+      }
+    } catch {
+      /* Cloud-Cache nicht gefunden -> neu vertonen */
     }
   }
 
@@ -197,15 +289,30 @@ export async function vertoneEarningsKapitelMitCache(opts: {
   }
 
   const combined = Buffer.concat(buffers)
+  const metaJson = JSON.stringify({ durationMs: offsetMs, wordTimings: allWords })
 
   // Lokal cachen, wenn Dateisystem beschreibbar ist (auf Vercel schreibgeschützt -> kein Abbruch)
   try {
     await fs.mkdir(path.dirname(absAudio), { recursive: true })
     await fs.writeFile(absAudio, combined)
-    await fs.writeFile(absMeta, JSON.stringify({ durationMs: offsetMs, wordTimings: allWords }), 'utf8')
+    await fs.writeFile(absMeta, metaJson, 'utf8')
   } catch (e) {
     console.warn('[earnings-voice] Lokaler Audio-Cache nicht beschreibbar:', e)
   }
+
+  let storagePath: string | null = null
+  if (cloud) {
+    try {
+      await Promise.all([
+        ladeHoch(cloud.audioPath, combined, 'audio/mpeg'),
+        ladeHoch(cloud.metaPath, metaJson, 'application/json'),
+      ])
+      storagePath = cloud.audioPath
+    } catch (e) {
+      console.warn('[earnings-voice] Cloud-Audio-Cache Upload fehlgeschlagen:', e)
+    }
+  }
+  const audioUrl = await signiereSingleAudio(storagePath)
 
   return {
     chapter: {
@@ -213,10 +320,13 @@ export async function vertoneEarningsKapitelMitCache(opts: {
       ttsText,
       textHash: hash,
       audioPath: relAudio,
+      audioStoragePath: storagePath,
+      audioUrl,
       durationMs: offsetMs,
       wordTimings: allWords,
     },
     audioBase64: combined.toString('base64'),
+    audioUrl,
     cacheHit: false,
   }
 }

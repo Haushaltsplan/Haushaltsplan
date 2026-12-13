@@ -4,23 +4,31 @@
  * Aufruf: npm run test:longform-v2
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { entdeckeSegmentTextBlockTags } from '@/lib/portfolio-analyse/sec-edgar-dynamic-blocks'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import {
   berechnePcmLautstaerkeAusWav,
-  berechneShortAgentMusikGain,
   bewerteAudioMessung,
   fasseQaBerichtZusammen,
+  istTransienterAgentFehler,
+  parseDuelPair,
   parseFfmpegAudioAusgabe,
-  parseStockRacePair,
   parseWochenplanText,
+  waehleDuelQaZeitpunkte,
+  waehleEarningsQaZeitpunkte,
   waehleLongformQaZeitpunkte,
-  waehleShortQaZeitpunkte,
-  waehleStockRaceQaZeitpunkte,
 } from '@/lib/youtube/agent/qa-logik'
+import { auditiereFaktenblattAlsAnalyst } from '@/lib/youtube/agent/analyst-data-auditor'
+import {
+  berechneNaechstenStartIso,
+  formatCountdown,
+  istAuftragFaellig,
+} from '@/lib/youtube/agent/zeitplan'
+import { DEFAULT_DUEL_PLAN } from '@/remotion/duel/demo-duel-plan'
+import { DEFAULT_EARNINGS_PLAN } from '@/remotion/earnings/demo-earnings-plan'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS } from '@/remotion/longform/long-types'
-import { MOAT_SHORT_DEFAULT_PROPS } from '@/remotion/moat-short-types'
-import { STOCK_RACE_DEFAULT_PROPS } from '@/remotion/stock-race-types'
 import {
   bereinigeSegmentLabel,
   istUngueltigerSegmentName,
@@ -1936,69 +1944,81 @@ test('YouTube Longform-Upload: Kapitel-Timestamps, Titel, Beschreibung, Disclosu
   assert.ok(tags.includes('Microsoft'))
 })
 
-test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Gate', () => {
-  // 1) Wochenplan-Parser mit Pipe, Komma, optionalem Thema
+test('Autonomer Longform-Agent: Scheduler, Daten-Auditor, Wochenplan-Parser, Keyframes & Audio-QA', () => {
+  // 1) Wochenplan-Parser für alle 3 Longform-Modelle inkl. Wochentag, Uhrzeit, Thema & Hinweise
   const plan = parseWochenplanText(`
     # Kommentarzeile
-    Montag | Short | msft
-    Mittwoch | Longform | V | Fokus auf Preismacht
-    Freitag, short, ASML.AS
+    Montag 18:00 | Aktienanalyse | SPGI | Monopol-Preismacht | Fokus auf Ratings
+    Mittwoch 19:30 | Aktienduell | MSFT vs GOOGL | Cloud-Kampf | Bruttomarge weglassen
+    Freitag 16:00 | Earnings | ASML | Q4 2025 Net Bookings
   `)
   assert.equal(plan.length, 3)
-  assert.deepEqual(plan[0], { geplantFuer: 'Montag', typ: 'short', ticker: 'MSFT', thema: '' })
-  assert.deepEqual(plan[1], {
-    geplantFuer: 'Mittwoch',
-    typ: 'longform',
-    ticker: 'V',
-    thema: 'Fokus auf Preismacht',
-  })
-  assert.deepEqual(plan[2], { geplantFuer: 'Freitag', typ: 'short', ticker: 'ASML.AS', thema: '' })
+  assert.equal(plan[0]!.typ, 'aktienanalyse')
+  assert.equal(plan[0]!.ticker, 'SPGI')
+  assert.equal(plan[0]!.wochentag, 'Montag')
+  assert.equal(plan[0]!.uhrzeit, '18:00')
+  assert.ok(plan[0]!.startAm)
+  assert.equal(plan[1]!.typ, 'aktienduell')
+  assert.equal(plan[1]!.ticker, 'MSFT')
+  assert.equal(plan[1]!.tickerB, 'GOOGL')
+  assert.equal(plan[1]!.hinweise, 'Bruttomarge weglassen')
+  assert.equal(plan[2]!.typ, 'quarterly_earnings')
+  assert.equal(plan[2]!.ticker, 'ASML')
 
-  // 2) Keyframe-Auswahl (nie Frame 0)
+  // 2) Zeitzonen-Scheduler (heute noch zukünftig vs. nächste Woche)
+  const moMorgen = new Date('2026-12-14T08:00:00+01:00') // Montag 08:00 Berlin
+  const heuteAbend = berechneNaechstenStartIso({ wochentag: 'Montag', uhrzeit: '18:00', jetzt: moMorgen })
+  assert.ok(heuteAbend.anzeigeLabel.includes('14.12.2026'))
+  const heuteSchonVorbei = berechneNaechstenStartIso({ wochentag: 'Montag', uhrzeit: '07:00', jetzt: moMorgen })
+  assert.ok(heuteSchonVorbei.anzeigeLabel.includes('21.12.2026'))
+  assert.equal(istAuftragFaellig({ status: 'wartend', startAm: heuteSchonVorbei.startAmIso }, moMorgen), false)
+  assert.equal(istAuftragFaellig({ status: 'wartend', startAm: '2026-12-14T06:00:00Z' }, moMorgen), true)
+  assert.ok(formatCountdown(heuteAbend.startAmIso, moMorgen.getTime()).includes('Std.'))
+
+  // 3) Keyframe-Auswahl über alle 3 Longform-Modelle (nie Frame 0)
   const lfFrames = waehleLongformQaZeitpunkte(AKTIEN_ANALYSE_DEFAULT_PROPS, 20)
   assert.ok(lfFrames.length >= 1)
   assert.ok(lfFrames.every((f) => f.frame >= 1 && f.sekunden >= 0))
 
-  const shortFrames = waehleShortQaZeitpunkte(MOAT_SHORT_DEFAULT_PROPS)
-  assert.equal(shortFrames.length, 5)
-  assert.deepEqual(
-    shortFrames.map((f) => f.id),
-    ['short-hook', 'short-proof', 'short-pillar1', 'short-verdict', 'short-crack'],
-  )
+  const duelFrames = waehleDuelQaZeitpunkte(DEFAULT_DUEL_PLAN, 21)
+  assert.equal(duelFrames.length, 21)
+  assert.ok(duelFrames.every((f) => f.frame >= 1 && f.kapitelId))
 
-  // 3) ffmpeg Audio-Parser + Bewertung
-  const probeOkShort = JSON.stringify({
-    format: { duration: '41.5' },
+  const earningsFrames = waehleEarningsQaZeitpunkte(DEFAULT_EARNINGS_PLAN, 12)
+  assert.equal(earningsFrames.length, 12)
+  assert.ok(earningsFrames.every((f) => f.frame >= 1 && f.kapitelId))
+
+  // 4) Audio-QA für Aktienanalyse/Aktienduell & Quarterly Earnings
+  const probeOkEarnings = JSON.stringify({
+    format: { duration: '440.0' },
     streams: [{ codec_type: 'video' }, { codec_type: 'audio' }],
   })
-  const ffOkShort = `
+  const ffOk = `
 [Parsed_volumedetect_0 @ 0x1] mean_volume: -18.4 dB
 [Parsed_volumedetect_0 @ 0x1] max_volume: -1.2 dB
 [silencedetect @ 0x2] silence_start: 0.0
 [silencedetect @ 0x2] silence_end: 0.35 | silence_duration: 0.35
 `
-  const audioOkShort = bewerteAudioMessung(parseFfmpegAudioAusgabe(probeOkShort, ffOkShort), 'short')
-  assert.equal(audioOkShort.ok, true)
-  assert.equal(audioOkShort.kritischeFehler.length, 0)
-  assert.equal(audioOkShort.messung.stilleLuecken.length, 0) // Rand-Stille bei 0.0s ignoriert
+  const audioOkEarnings = bewerteAudioMessung(parseFfmpegAudioAusgabe(probeOkEarnings, ffOk), 'quarterly_earnings')
+  assert.equal(audioOkEarnings.ok, true)
+  assert.equal(audioOkEarnings.kritischeFehler.length, 0)
 
-  const probeLangShort = JSON.stringify({
-    format: { duration: '63.2' },
+  const probeKurz = JSON.stringify({
+    format: { duration: '95.0' },
     streams: [{ codec_type: 'video' }, { codec_type: 'audio' }],
   })
   const ffStummUndLuecke = `
 [silencedetect @ 0x2] silence_start: 12.0
-[silencedetect @ 0x2] silence_end: 16.2 | silence_duration: 4.2
+[silencedetect @ 0x2] silence_end: 16.5 | silence_duration: 4.5
 [Parsed_volumedetect_0 @ 0x1] mean_volume: -58.0 dB
 [Parsed_volumedetect_0 @ 0x1] max_volume: -42.0 dB
 `
-  const audioKaputt = bewerteAudioMessung(parseFfmpegAudioAusgabe(probeLangShort, ffStummUndLuecke), 'short')
+  const audioKaputt = bewerteAudioMessung(parseFfmpegAudioAusgabe(probeKurz, ffStummUndLuecke), 'quarterly_earnings')
   assert.equal(audioKaputt.ok, false)
   assert.ok(audioKaputt.kritischeFehler.some((f) => f.includes('stumm')))
   assert.ok(audioKaputt.kritischeFehler.some((f) => f.includes('Stille-Lücken')))
-  assert.ok(audioKaputt.kritischeFehler.some((f) => f.includes('60s')))
 
-  // 4) Gesamtbewertung blockiert bei Vision-Fehler und erlaubt Upload bei PASS
+  // 5) Gesamtbewertung blockiert bei Vision-Fehler und erlaubt Upload bei PASS
   const visionOk = {
     ok: true,
     gepruefteFrames: 5,
@@ -2010,7 +2030,7 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
   }
   const passBericht = fasseQaBerichtZusammen({
     content: { ok: true, kritischeFehler: [], warnungen: [] },
-    audio: audioOkShort,
+    audio: audioOkEarnings,
     vision: visionOk,
   })
   assert.equal(passBericht.gesamtStatus, 'PASS')
@@ -2018,7 +2038,7 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
 
   const failBericht = fasseQaBerichtZusammen({
     content: { ok: true, kritischeFehler: [], warnungen: [] },
-    audio: audioOkShort,
+    audio: audioOkEarnings,
     vision: {
       ...visionOk,
       ok: false,
@@ -2026,8 +2046,8 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
       score: 75,
       befunde: [
         {
-          frameId: 'short-proof',
-          label: 'Kennzahl-Beweis',
+          frameId: 'qe-1-22',
+          label: 'Beat/Miss Card',
           sekunden: 4.2,
           status: 'fehler',
           problemtyp: 'ueberlappung',
@@ -2039,7 +2059,7 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
   assert.equal(failBericht.gesamtStatus, 'FAIL')
   assert.equal(failBericht.uploadErlaubt, false)
 
-  // 5) WAV PCM Pegel-Berechnung (für Remotion-ffmpeg ohne volumedetect)
+  // 6) WAV PCM Pegel-Berechnung
   const wavHeader = Buffer.alloc(44 + 8)
   wavHeader.write('RIFF', 0, 'ascii')
   wavHeader.writeUInt32LE(44, 4)
@@ -2058,11 +2078,76 @@ test('Autonomer Agent: Wochenplan-Parser, Keyframe-Auswahl, Audio-QA & Vision-Ga
   assert.ok(pegel.meanVolumeDb != null && pegel.meanVolumeDb > -7 && pegel.meanVolumeDb < -5.5)
   assert.ok(pegel.maxVolumeDb != null && pegel.maxVolumeDb > -6.5 && pegel.maxVolumeDb < -5.8)
 
-  // 6) Agent-Short-Musikpegel Standard 15% + Clamping
-  assert.equal(berechneShortAgentMusikGain(1), 0.15)
-  assert.equal(berechneShortAgentMusikGain(0.8, 25), 0.2)
-  assert.equal(berechneShortAgentMusikGain(1, 250), 1)
-  assert.equal(berechneShortAgentMusikGain(1, -10), 0)
+  // 7) Analyst-Daten-Auditor erkennt Margen-Widerspruch, Split-Sprung & 10/10-Moat-Inflation
+  const dirtyFb = {
+    ticker: 'TEST',
+    symbolYahoo: 'TEST',
+    isin: 'US0000000001',
+    firmenname: 'Test Corp',
+    branche: 'Software',
+    sektor: 'Technology',
+    waehrung: 'USD',
+    exportDatum: '2026-12-10',
+    kursDatum: '2026-12-10',
+    fakten: [],
+    chart: null,
+    moat: {
+      score: 10,
+      urteil: 'wide moat',
+      geschaeftsmodell: 'Test',
+      pfeiler: [
+        { label: 'Pricing power', score: 10, grund: 'A', risiko: 'B' },
+        { label: 'Barriers', score: 10, grund: 'A', risiko: 'B' },
+        { label: 'Switching', score: 10, grund: 'A', risiko: 'B' },
+        { label: 'Network', score: 10, grund: 'A', risiko: 'B' },
+      ],
+      zerstoerung: [],
+    },
+    scorecard: [],
+    segmente: null,
+    geografien: null,
+    reihen: [
+      {
+        id: 'marge' as const,
+        label: 'Margins',
+        einheit: 'pct' as const,
+        art: 'linien' as const,
+        wacc: null,
+        schnitt: null,
+        linien: [
+          { id: 'brutto', label: 'Gross', punkte: [{ jahr: 2025, wert: 22, schaetzung: false }] },
+          { id: 'ebit', label: 'Operating', punkte: [{ jahr: 2025, wert: 35, schaetzung: false }] },
+        ],
+      },
+      {
+        id: 'aktien' as const,
+        label: 'Shares',
+        einheit: 'zahl' as const,
+        art: 'flaeche' as const,
+        wacc: null,
+        schnitt: null,
+        linien: [
+          {
+            id: 'aktien',
+            label: 'Shares',
+            punkte: [
+              { jahr: 2023, wert: 100, schaetzung: false },
+              { jahr: 2024, wert: 1000, schaetzung: false },
+              { jahr: 2025, wert: 990, schaetzung: false },
+            ],
+          },
+        ],
+      },
+    ],
+    logoUrl: null,
+    imDepot: false,
+    hinweise: [],
+  }
+  const audit = auditiereFaktenblattAlsAnalyst(dirtyFb as unknown as Parameters<typeof auditiereFaktenblattAlsAnalyst>[0])
+  assert.equal(audit.ok, false)
+  assert.ok(audit.punkte.some((p) => p.id === 'margen_hierarchie' && p.severity === 'kritisch'))
+  assert.ok(audit.punkte.some((p) => p.id === 'aktien_splits' && p.autoReparierbar))
+  assert.ok(audit.punkte.some((p) => p.id === 'moat_kalibrierung' && p.autoReparierbar))
 })
 
 test('Forensic Analyst: Verifikation, Grounding, Word-Sync, Prompt & Props', () => {
@@ -2457,26 +2542,21 @@ test('Senior-Analyst Bausteine 2–4: Accounting-Anomalien, 5J-Renditespanne & T
   assert.ok(p2.thesisGuardrails)
 })
 
-test('Stock Race Agent-Support: Paar-Parser, Wochenplan-Text & QA-Keyframes', () => {
-  assert.deepEqual(parseStockRacePair('GOOGL-VS-MSFT'), { tickerA: 'GOOGL', tickerB: 'MSFT' })
-  assert.deepEqual(parseStockRacePair('spgi vs. mco'), { tickerA: 'SPGI', tickerB: 'MCO' })
-  assert.equal(parseStockRacePair('ISRG'), null)
-  assert.equal(parseStockRacePair('MSFT-VS-MSFT'), null)
+test('Aktienduell Agent-Support: Paar-Parser & Wochenplan-Text', () => {
+  assert.deepEqual(parseDuelPair('GOOGL-VS-MSFT'), { tickerA: 'GOOGL', tickerB: 'MSFT' })
+  assert.deepEqual(parseDuelPair('spgi vs. mco'), { tickerA: 'SPGI', tickerB: 'MCO' })
+  assert.equal(parseDuelPair('ISRG'), null)
+  assert.equal(parseDuelPair('MSFT-VS-MSFT'), null)
 
   const plan = parseWochenplanText(`
-Sonntag (06.12.) | Kursvergleich | GOOGL vs MSFT
-Montag (07.12.) | Short | ISRG | Moat-Check
-Mittwoch (09.12.) | Longform | SPGI | Aktienanalyse
+Sonntag 10:00 | Aktienduell | GOOGL vs MSFT | Cloud-Duell
+Mittwoch 18:30 | Aktienanalyse | SPGI | Aktienanalyse
 `)
-  assert.equal(plan.length, 3)
-  assert.equal(plan[0]!.typ, 'short')
-  assert.equal(plan[0]!.ticker, 'GOOGL-VS-MSFT')
-  assert.equal(plan[1]!.ticker, 'ISRG')
-  assert.equal(plan[2]!.typ, 'longform')
-
-  const kf = waehleStockRaceQaZeitpunkte(STOCK_RACE_DEFAULT_PROPS)
-  assert.equal(kf.length, 3)
-  assert.ok(kf[0]!.frame < kf[1]!.frame && kf[1]!.frame < kf[2]!.frame)
+  assert.equal(plan.length, 2)
+  assert.equal(plan[0]!.typ, 'aktienduell')
+  assert.equal(plan[0]!.ticker, 'GOOGL')
+  assert.equal(plan[0]!.tickerB, 'MSFT')
+  assert.equal(plan[1]!.typ, 'aktienanalyse')
 })
 
 test('SPGI Longform QA-Fixes: Bewertungs-Ausreißer, aktiver Block-Satz & Longform-Audio-Lücken', () => {
@@ -2550,7 +2630,7 @@ test('SPGI Longform QA-Fixes: Bewertungs-Ausreißer, aktiver Block-Satz & Longfo
 [silencedetect @ 0x2] silence_start: 250.7
 [silencedetect @ 0x2] silence_end: 253.25 | silence_duration: 2.55
 `
-  const lfOk = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBumperFf), 'longform')
+  const lfOk = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBumperFf), 'aktienanalyse')
   assert.equal(lfOk.ok, true)
 
   const lfBrokenFf = `
@@ -2559,7 +2639,7 @@ test('SPGI Longform QA-Fixes: Bewertungs-Ausreißer, aktiver Block-Satz & Longfo
 [silencedetect @ 0x2] silence_start: 250.0
 [silencedetect @ 0x2] silence_end: 255.0 | silence_duration: 5.0
 `
-  const lfFail = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBrokenFf), 'longform')
+  const lfFail = bewerteAudioMessung(parseFfmpegAudioAusgabe(lfProbe, lfBrokenFf), 'aktienanalyse')
   assert.equal(lfFail.ok, false)
 })
 
@@ -3082,6 +3162,35 @@ test('MSFT Segment-Cross-Source-Guard, Large-Cap Sanity Check, Guardrails-WACC &
     { faktenblatt: gFb, frueher: [] },
   )
   assert.equal(s10b5.hinweise?.filter((h) => h.art === 'zahl_ohne_fakt').length ?? 0, 0)
+})
+
+test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten-Vercel-Cron', () => {
+  // 1) Transiente API-/Netzwerkfehler -> Auto-Retry erlaubt
+  assert.equal(istTransienterAgentFehler('HTTP 429 Too Many Requests'), true)
+  assert.equal(istTransienterAgentFehler('503 Service Temporarily Unavailable'), true)
+  assert.equal(istTransienterAgentFehler('request timeout ECONNRESET fetch failed'), true)
+  assert.equal(istTransienterAgentFehler('Gemini Quota exceeded'), true)
+
+  // 2) Harte fachliche/Auth-Fehler -> kein Auto-Retry
+  assert.equal(istTransienterAgentFehler('QA vorab gestoppt (FAIL, Score 45/100)'), false)
+  assert.equal(istTransienterAgentFehler('Kein verbundener YouTube-Kanal in Supabase OAuth gefunden'), false)
+  assert.equal(istTransienterAgentFehler('Ungültiger Ticker angegeben'), false)
+
+  // 3) proxy.ts gibt Cron & Inngest als öffentliche Routen frei (Auth erfolgt jeweils intern)
+  const proxyRaw = readFileSync(path.join(process.cwd(), 'proxy.ts'), 'utf8')
+  assert.ok(proxyRaw.includes("'/api/youtube/agent/cron'"))
+  assert.ok(proxyRaw.includes("'/api/inngest'"))
+
+  // 4) vercel.json enthält 5-Minuten-Cron & 300s Timeout für den Agenten
+  const vercelRaw = JSON.parse(readFileSync(path.join(process.cwd(), 'vercel.json'), 'utf8')) as {
+    functions?: Record<string, { maxDuration?: number }>
+    crons?: { path?: string; schedule?: string }[]
+  }
+  assert.equal(vercelRaw.functions?.['app/api/youtube/agent/cron/route.ts']?.maxDuration, 300)
+  assert.equal(vercelRaw.functions?.['app/api/youtube/agent/route.ts']?.maxDuration, 300)
+  assert.ok(
+    vercelRaw.crons?.some((c) => c.path === '/api/youtube/agent/cron' && c.schedule === '*/5 * * * *'),
+  )
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

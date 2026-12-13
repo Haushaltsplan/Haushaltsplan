@@ -1,26 +1,31 @@
 /**
- * Reine QA-, Keyframe-Auswahl-, Audio-Auswertungs- und Wochenplan-Parser-Logik.
+ * Reine QA-, Keyframe-Auswahl-, Audio-Auswertungs- und Wochenplan-Parser-Logik für die 3 Longform-Modelle.
  * Ohne `server-only`, damit UI, Worker und Unit-Tests sie gemeinsam nutzen.
  */
 import type {
   AgentAudioMessung,
   AgentAudioQaBericht,
   AgentContentQaBericht,
+  AgentLongformModell,
   AgentQaBericht,
   AgentQaZeitpunkt,
   AgentStilleLuecke,
-  AgentVideoTyp,
   AgentVisionQaBericht,
   WochenplanEingabeEintrag,
 } from '@/lib/youtube/agent/types'
+import {
+  berechneNaechstenStartIso,
+  normalisiereUhrzeit,
+  normalisiereWochentag,
+} from '@/lib/youtube/agent/zeitplan'
+import { DUEL_FPS, type DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
+import { EARNINGS_FPS, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { computeDuelTimeline, splitSentencesWithFrames } from '@/remotion/duel/duel-timeline'
+import { computeEarningsTimeline } from '@/remotion/earnings/earnings-timeline'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
 import { LONG_FPS, type AktienAnalyseProps } from '@/remotion/longform/long-types'
-import { berechneMoatShortTimeline } from '@/remotion/moat-short-timeline'
-import { MOAT_SHORT_FPS, type MoatShortProps } from '@/remotion/moat-short-types'
-import { berechneStockRaceTimeline } from '@/remotion/stock-race-timeline'
-import { STOCK_RACE_FPS, type StockRaceProps } from '@/remotion/stock-race-types'
 
-/** Wählt gleichmäßig über alle Szenen & Kapitel verteilte Prüf-Frames aus einem Longform-Video. */
+/** Wählt gleichmäßig über alle Szenen & Kapitel verteilte Prüf-Frames aus einem Aktienanalyse-Longform-Video. */
 export function waehleLongformQaZeitpunkte(props: AktienAnalyseProps, maxFrames = 22): AgentQaZeitpunkt[] {
   const tl = berechneLongTimeline(props)
   const bloecke = tl.bloecke.filter((b) => b.dauer > Math.round(LONG_FPS * 0.6))
@@ -39,9 +44,7 @@ export function waehleLongformQaZeitpunkte(props: AktienAnalyseProps, maxFrames 
 
   return indizes.map((idx, pos) => {
     const b = bloecke[idx]!
-    // 55 % innerhalb des Blocks trifft stabile Animationen statt Fade-In auf Frame 0
     const frame = Math.max(1, Math.min(tl.durationInFrames - 2, Math.round(b.from + b.dauer * 0.55)))
-    // Exakt den Satz wählen, der an diesem Frame gesprochen wird (verhindert Fehl-Vergleiche bei Multi-Chart-Blöcken)
     let aktivIdx =
       b.saetze.find((sIdx) => {
         const tz = tl.saetze[sIdx]
@@ -70,35 +73,72 @@ export function waehleLongformQaZeitpunkte(props: AktienAnalyseProps, maxFrames 
   })
 }
 
-/** Wählt die 5 wichtigsten Prüf-Frames eines MoatShorts (Hook, Kennzahl, Pfeiler, Verdict, Schluss). */
-export function waehleShortQaZeitpunkte(props: MoatShortProps): AgentQaZeitpunkt[] {
-  const tl = berechneMoatShortTimeline(props)
-  const ziele: { beat: string; label: string; anteil: number }[] = [
-    { beat: 'hook', label: 'Hook-Einstieg', anteil: 0.6 },
-    { beat: 'proof', label: 'Kennzahl-Beweis', anteil: 0.65 },
-    { beat: 'pillar1', label: 'Moat-Pfeiler', anteil: 0.55 },
-    { beat: 'verdict', label: 'Verdict-Stempel', anteil: 0.65 },
-    { beat: 'crack', label: 'Risiko / Crack', anteil: 0.55 },
-  ]
+/** Wählt 3 gleichmäßig verteilte Prüf-Frames pro Kapitel (max. 21) für das Stock-Duel-Video. */
+export function waehleDuelQaZeitpunkte(plan: DuelVideoPlan, maxFrames = 21): AgentQaZeitpunkt[] {
+  const tl = computeDuelTimeline(plan)
   const out: AgentQaZeitpunkt[] = []
-  for (const z of ziele) {
-    const b = tl.beats.find((x) => x.id === z.beat)
-    if (!b || b.duration <= 0) continue
-    const frame = Math.max(1, Math.min(tl.durationInFrames - 2, Math.round(b.from + b.duration * z.anteil)))
-    out.push({
-      id: `short-${z.beat}`,
-      label: z.label,
-      sekunden: Number((frame / MOAT_SHORT_FPS).toFixed(2)),
-      frame,
-      szene: z.beat,
-      erwarteterText: b.text,
-    })
+  const tempo = plan.wiedergabeTempo === 1 ? 1 : 1.1
+
+  for (const tch of tl.chapters) {
+    if (tch.durationInFrames < DUEL_FPS * 3) continue
+    const rawCh = plan.chapters.find((c) => c.id === tch.id)
+    const sentences = rawCh ? splitSentencesWithFrames(rawCh, tch.durationInFrames, tempo) : []
+    for (const ratio of [0.2, 0.54, 0.82]) {
+      const localFrame = Math.max(15, Math.min(tch.durationInFrames - 15, Math.round(tch.durationInFrames * ratio)))
+      const globalFrame = Math.max(1, Math.min(tl.durationInFrames - 2, tch.from + localFrame))
+      let aktivSatz = sentences[0]?.text ?? rawCh?.scriptText.slice(0, 180) ?? ''
+      for (const s of sentences) {
+        if (s.startFrame <= localFrame) aktivSatz = s.text
+      }
+      const beat = tch.beats.find((b) => localFrame >= b.localFrom && localFrame < b.localTo) ?? tch.beats[0]
+      out.push({
+        id: `dl-${tch.nummer}-${Math.round(ratio * 100)}`,
+        label: `Kap. ${tch.nummer} · ${beat?.visualType ?? tch.titel}`,
+        sekunden: Number((globalFrame / DUEL_FPS).toFixed(2)),
+        frame: globalFrame,
+        kapitelId: tch.id,
+        szene: beat?.visualType ?? tch.id,
+        erwarteterText: aktivSatz,
+      })
+      if (out.length >= maxFrames) return out
+    }
   }
   return out
 }
 
-/** Erkennt Stock-Race-Paare wie „GOOGL-VS-MSFT“, „GOOGL vs MSFT“ oder „SPGI vs. MCO“. */
-export function parseStockRacePair(ticker: string): { tickerA: string; tickerB: string } | null {
+/** Wählt 3 gleichmäßig verteilte Prüf-Frames pro Kapitel (12 gesamt) für Quarterly Earnings. */
+export function waehleEarningsQaZeitpunkte(plan: EarningsVideoPlan, maxFrames = 12): AgentQaZeitpunkt[] {
+  const tl = computeEarningsTimeline(plan)
+  const out: AgentQaZeitpunkt[] = []
+
+  for (const tch of tl.chapters) {
+    if (tch.durationInFrames < EARNINGS_FPS * 3) continue
+    const rawCh = plan.chapters.find((c) => c.id === tch.id)
+    const sentences = rawCh?.scriptText.split(/(?<=[.!?])\s+/).filter(Boolean) ?? []
+    for (const ratio of [0.22, 0.55, 0.82]) {
+      const localFrame = Math.max(15, Math.min(tch.durationInFrames - 15, Math.round(tch.durationInFrames * ratio)))
+      const globalFrame = Math.max(1, Math.min(tl.durationInFrames - 2, tch.from + localFrame))
+      const sIdx = sentences.length
+        ? Math.min(sentences.length - 1, Math.floor(ratio * sentences.length))
+        : 0
+      const beat = tch.beats.find((b) => localFrame >= b.localFrom && localFrame < b.localTo) ?? tch.beats[0]
+      out.push({
+        id: `qe-${tch.nummer}-${Math.round(ratio * 100)}`,
+        label: `Kap. ${tch.nummer} · ${beat?.visualType ?? tch.titel}`,
+        sekunden: Number((globalFrame / EARNINGS_FPS).toFixed(2)),
+        frame: globalFrame,
+        kapitelId: tch.id,
+        szene: beat?.visualType ?? tch.id,
+        erwarteterText: sentences[sIdx] ?? rawCh?.scriptText.slice(0, 180) ?? '',
+      })
+      if (out.length >= maxFrames) return out
+    }
+  }
+  return out
+}
+
+/** Erkennt Aktien-Duell-Paare wie „GOOGL-VS-MSFT“, „GOOGL vs MSFT“ oder „SPGI vs. MCO“. */
+export function parseDuelPair(ticker: string): { tickerA: string; tickerB: string } | null {
   const m = String(ticker || '')
     .trim()
     .match(/^([A-Z0-9.]{1,10})(?:\s+VS\.?\s+|-VS-)([A-Z0-9.]{1,10})$/i)
@@ -107,46 +147,6 @@ export function parseStockRacePair(ticker: string): { tickerA: string; tickerB: 
   const tickerB = m[2]!.trim().toUpperCase()
   if (!tickerA || !tickerB || tickerA === tickerB) return null
   return { tickerA, tickerB }
-}
-
-/** Wählt die 3 wichtigsten Prüf-Frames eines Stock-Race-Shorts (Start, Wendepunkt, Sieger). */
-export function waehleStockRaceQaZeitpunkte(props: StockRaceProps): AgentQaZeitpunkt[] {
-  const tl = berechneStockRaceTimeline(props)
-  const startFrame = Math.max(1, Math.min(tl.durationInFrames - 2, Math.round(tl.durationInFrames * 0.14)))
-  const turnFrame = Math.max(
-    1,
-    Math.min(tl.durationInFrames - 2, tl.chartTakt.wendeFrame + 10),
-  )
-  const verdictFrame = Math.max(
-    1,
-    Math.min(tl.durationInFrames - 2, Math.round((tl.verdictFrom + tl.durationInFrames) / 2)),
-  )
-  return [
-    {
-      id: 'race-start',
-      label: 'Start ($10k)',
-      sekunden: Number((startFrame / STOCK_RACE_FPS).toFixed(2)),
-      frame: startFrame,
-      szene: 'start',
-      erwarteterText: props.start,
-    },
-    {
-      id: 'race-turn',
-      label: `Wendepunkt (${props.eventLabel})`,
-      sekunden: Number((turnFrame / STOCK_RACE_FPS).toFixed(2)),
-      frame: turnFrame,
-      szene: 'turn',
-      erwarteterText: props.turn,
-    },
-    {
-      id: 'race-verdict',
-      label: 'Sieger-Stempel',
-      sekunden: Number((verdictFrame / STOCK_RACE_FPS).toFixed(2)),
-      frame: verdictFrame,
-      szene: 'finish',
-      erwarteterText: props.finish,
-    },
-  ]
 }
 
 /** Parst JSON aus `ffprobe` und stderr aus `ffmpeg` (`volumedetect` + `silencedetect`). */
@@ -188,7 +188,6 @@ export function parseFfmpegAudioAusgabe(ffprobeJson: string, ffmpegStderr: strin
       const dauer = Number(endM[2])
       const startSek = aktuellerStart ?? Math.max(0, endSek - dauer)
       aktuellerStart = null
-      // Rand-Stille ganz am Videoanfang (< 1.0 s) oder ganz am Abspann-Ende ignorieren
       const istAnfang = startSek < 1.0
       const istEnde = dauerSek > 0 && endSek > dauerSek - 1.2
       if (!istAnfang && !istEnde && Number.isFinite(dauer)) {
@@ -211,7 +210,7 @@ export function parseFfmpegAudioAusgabe(ffprobeJson: string, ffmpegStderr: strin
   }
 }
 
-/** Misst RMS- und Peak-Pegel (dBFS) direkt aus einer 16-bit-PCM-WAV-Datei (unabhängig vom ffmpeg-Filterset). */
+/** Misst RMS- und Peak-Pegel (dBFS) direkt aus einer 16-bit-PCM-WAV-Datei. */
 export function berechnePcmLautstaerkeAusWav(wavBuf: Buffer): {
   meanVolumeDb: number | null
   maxVolumeDb: number | null
@@ -254,20 +253,7 @@ export function berechnePcmLautstaerkeAusWav(wavBuf: Buffer): {
   return { meanVolumeDb, maxVolumeDb }
 }
 
-/** Standard-Musikpegel (in % des Studio-Sliders) für autonom produzierte Shorts. */
-export const SHORT_AGENT_MUSIK_PEGEL_STANDARD = 15
-
-/** Berechnet lineares `musicGain` aus Track-Gain und gewünschtem Slider-Pegel (0..100). */
-export function berechneShortAgentMusikGain(
-  trackGain: number | null | undefined,
-  pegelProzent = SHORT_AGENT_MUSIK_PEGEL_STANDARD,
-): number {
-  const basis = trackGain != null && Number.isFinite(trackGain) ? Math.max(0, trackGain) : 1
-  const prozent = Number.isFinite(pegelProzent) ? Math.min(100, Math.max(0, pegelProzent)) : SHORT_AGENT_MUSIK_PEGEL_STANDARD
-  return Number((basis * (prozent / 100)).toFixed(4))
-}
-
-export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentVideoTyp): AgentAudioQaBericht {
+export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentLongformModell): AgentAudioQaBericht {
   const kritischeFehler: string[] = []
   const warnungen: string[] = []
 
@@ -286,9 +272,10 @@ export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentVideoT
     warnungen.push(`Mögliches Audio-Clipping erkannt (max_volume: ${messung.maxVolumeDb.toFixed(1)} dB).`)
   }
 
-  const langeSchwelle = typ === 'longform' ? 2.8 : 1.8
-  const sehrLangeSchwelle = typ === 'longform' ? 4.2 : 3.5
-  const maxLangeLuecken = typ === 'longform' ? 3 : 2
+  const istEarnings = typ === 'quarterly_earnings'
+  const langeSchwelle = istEarnings ? 2.5 : 2.8
+  const sehrLangeSchwelle = istEarnings ? 4.0 : 4.2
+  const maxLangeLuecken = istEarnings ? 2 : 3
   const langeLuecken = messung.stilleLuecken.filter((l) => l.dauerSek > langeSchwelle)
   const sehrLangeLuecken = messung.stilleLuecken.filter((l) => l.dauerSek > sehrLangeSchwelle)
   if (sehrLangeLuecken.length > 0 || langeLuecken.length > maxLangeLuecken) {
@@ -301,20 +288,24 @@ export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentVideoT
     )
   }
 
-  if (typ === 'short') {
-    if (messung.dauerSek < 12) {
-      kritischeFehler.push(`Short ist zu kurz (${messung.dauerSek.toFixed(1)}s < 12s).`)
-    } else if (messung.dauerSek > 59.8) {
-      kritischeFehler.push(`Short überschreitet 60s YouTube-Limit (${messung.dauerSek.toFixed(1)}s).`)
+  if (istEarnings) {
+    if (messung.dauerSek < 120) {
+      kritischeFehler.push(`Quarterly-Earnings-Video ist viel zu kurz (${(messung.dauerSek / 60).toFixed(1)} Min.).`)
+    } else if (messung.dauerSek > 900) {
+      kritischeFehler.push(`Quarterly-Earnings-Video ist zu lang (${(messung.dauerSek / 60).toFixed(1)} Min. > 15 Min.).`)
+    } else if (messung.dauerSek < 300 || messung.dauerSek > 600) {
+      warnungen.push(
+        `Laufzeit liegt außerhalb des 5–10-Minuten-Zielkorridors (${(messung.dauerSek / 60).toFixed(1)} Min.).`,
+      )
     }
   } else {
-    if (messung.dauerSek < 120) {
+    if (messung.dauerSek < 180) {
       kritischeFehler.push(`Longform-Video ist viel zu kurz (${(messung.dauerSek / 60).toFixed(1)} Min.).`)
     } else if (messung.dauerSek > 1500) {
       kritischeFehler.push(`Longform-Video ist ungewöhnlich lang (${(messung.dauerSek / 60).toFixed(1)} Min. > 25 Min.).`)
-    } else if (messung.dauerSek < 720 || messung.dauerSek > 1020) {
+    } else if (messung.dauerSek < 660 || messung.dauerSek > 1020) {
       warnungen.push(
-        `Laufzeit liegt außerhalb des 12–17-Minuten-Zielkorridors (${(messung.dauerSek / 60).toFixed(1)} Min.).`,
+        `Laufzeit liegt außerhalb des 11–17-Minuten-Zielkorridors (${(messung.dauerSek / 60).toFixed(1)} Min.).`,
       )
     }
   }
@@ -348,7 +339,34 @@ export function fasseQaBerichtZusammen(opts: {
   }
 }
 
-/** Parst Zeilen wie „Montag | Short | MSFT“ oder „Mittwoch | Longform | V | Fokus auf Preismacht“. */
+/**
+ * Erkennt vorübergehende API-/Netzwerk-/Rate-Limit-Fehler, bei denen sich der Agent
+ * nach kurzer Pause automatisch selbst neu einreihen darf (Self-Healing).
+ */
+export function istTransienterAgentFehler(msg: string): boolean {
+  const s = String(msg || '')
+  if (/QA gestoppt|QA vorab gestoppt|OAuth|Refresh-Token|nicht.*verbunden|Ungültiger.*Ticker/i.test(s)) {
+    return false
+  }
+  return /(\b429\b|\b502\b|\b503\b|\b504\b|timeout|timed out|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|rate limit|overloaded|temporarily unavailable|socket hang up|Quota|aborted)/i.test(
+    s,
+  )
+}
+
+function erkenneLongformModell(s: string): AgentLongformModell | null {
+  const l = s.toLowerCase()
+  if (l.includes('duel') || l.includes('duell') || l.includes('vs')) return 'aktienduell'
+  if (l.includes('earning') || l.includes('quartal') || l === 'qe') return 'quarterly_earnings'
+  if (l.includes('analyse') || l.includes('long') || l.includes('deep') || l === 'l') return 'aktienanalyse'
+  return null
+}
+
+/**
+ * Parst Batch-Zeilen für die 3 Longform-Modelle mit optionalem Wochentag + Uhrzeit + Thema + Hinweisen, z. B.:
+ * `Dienstag 18:00 | Aktienduell | MSFT vs GOOGL | Cloud & KI-Moat | Bruttomarge weglassen`
+ * `Donnerstag 09:30 | Aktienanalyse | SPGI | Preismacht & Rating-Monopol`
+ * `Freitag 16:00 | Earnings | ASML | Q4 2025 Fokus Net Bookings`
+ */
 export function parseWochenplanText(text: string): WochenplanEingabeEintrag[] {
   const out: WochenplanEingabeEintrag[] = []
   for (const rohZeile of text.split(/\r?\n/)) {
@@ -357,52 +375,69 @@ export function parseWochenplanText(text: string): WochenplanEingabeEintrag[] {
     const teile = (zeile.includes('|') ? zeile.split('|') : zeile.split(',')).map((t) => t.trim()).filter(Boolean)
     if (teile.length < 2) continue
 
-    let geplantFuer = 'Diese Woche'
-    let typ: AgentVideoTyp = 'longform'
-    let ticker = ''
+    const zeitTeil = teile[0]!
+    const wdMatch = zeitTeil.match(/\b(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|mo|di|mi|do|fr|sa|so)\b/i)
+    const timeMatch = zeitTeil.match(/\b(\d{1,2}:\d{2})\b/)
+    const wochentag = normalisiereWochentag(wdMatch?.[1])
+    const uhrzeit = normalisiereUhrzeit(timeMatch?.[1]) ?? (wochentag ? '18:00' : null)
+
+    let typ: AgentLongformModell = 'aktienanalyse'
+    let rohTicker = ''
     let thema = ''
+    let hinweise = ''
 
-    const findeTyp = (s: string): AgentVideoTyp | null => {
-      const l = s.toLowerCase()
-      if (l.includes('short') || l.includes('race') || l.includes('kurs') || l.includes('vergleich') || l === 's') return 'short'
-      if (l.includes('long') || l.includes('lang') || l === 'l') return 'longform'
-      return null
-    }
+    const t0 = erkenneLongformModell(teile[0]!)
+    const t1 = erkenneLongformModell(teile[1]!)
+    const t2 = teile[2] ? erkenneLongformModell(teile[2]) : null
 
-    if (teile.length === 2) {
-      const t0 = findeTyp(teile[0]!)
-      if (t0) {
-        typ = t0
-        ticker = teile[1]!.toUpperCase()
-      } else {
-        geplantFuer = teile[0]!
-        ticker = teile[1]!.toUpperCase()
-      }
+    if (teile.length === 2 && t0) {
+      typ = t0
+      rohTicker = teile[1]!
+    } else if (t1) {
+      typ = t1
+      rohTicker = teile[2] ?? ''
+      thema = teile[3] ?? ''
+      hinweise = teile.slice(4).join(' · ')
+    } else if (t2) {
+      rohTicker = teile[1]!
+      typ = t2
+      thema = teile[3] ?? ''
+      hinweise = teile.slice(4).join(' · ')
     } else {
-      geplantFuer = teile[0]!
-      const t1 = findeTyp(teile[1]!)
-      const t2 = findeTyp(teile[2]!)
-      if (t1) {
-        typ = t1
-        ticker = teile[2]!.toUpperCase()
-        thema = teile.slice(3).join(' · ')
-      } else if (t2) {
-        ticker = teile[1]!.toUpperCase()
-        typ = t2
-        thema = teile.slice(3).join(' · ')
-      } else {
-        ticker = teile[1]!.toUpperCase()
-        thema = teile.slice(2).join(' · ')
-      }
+      rohTicker = teile[1]!
+      thema = teile[2] ?? ''
+      hinweise = teile.slice(3).join(' · ')
     }
 
-    const sauberTicker = ticker
-      .replace(/\s+VS\.?\s+/gi, '-VS-')
+    const pair = parseDuelPair(rohTicker)
+    if (pair) typ = 'aktienduell'
+
+    const ticker = (pair ? pair.tickerA : rohTicker)
       .toUpperCase()
       .replace(/[^A-Z0-9.\-]/g, '')
       .slice(0, 20)
-    if (!sauberTicker) continue
-    out.push({ geplantFuer, typ, ticker: sauberTicker, thema })
+    const tickerB = pair ? pair.tickerB.slice(0, 20) : null
+    if (!ticker || (typ === 'aktienduell' && !tickerB)) continue
+
+    let startAm: string | null = null
+    let geplantFuer = zeitTeil
+    if (wochentag && uhrzeit) {
+      const calc = berechneNaechstenStartIso({ wochentag, uhrzeit })
+      startAm = calc.startAmIso
+      geplantFuer = calc.geplantFuerKurz
+    }
+
+    out.push({
+      geplantFuer,
+      typ,
+      ticker,
+      tickerB,
+      wochentag,
+      uhrzeit,
+      startAm,
+      thema,
+      hinweise,
+    })
   }
   return out
 }

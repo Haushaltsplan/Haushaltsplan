@@ -41,10 +41,6 @@ export async function ladeMp4ZuYoutube(
   return videoId
 }
 
-export function youtubeShortsUrl(videoId: string): string {
-  return `https://www.youtube.com/shorts/${videoId}`
-}
-
 export function youtubeWatchUrl(videoId: string): string {
   return `https://www.youtube.com/watch?v=${videoId}`
 }

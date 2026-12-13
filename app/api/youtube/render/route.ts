@@ -1,5 +1,6 @@
 /**
- * POST startet lokal den Remotion-Render; GET fragt den Stand ab (lokal & Remotion Lambda) bzw. liefert die MP4.
+ * GET fragt den Render-Status ab (lokal & Remotion Lambda) bzw. liefert die gerenderte MP4
+ * für alle Longform-Modelle (Aktienanalyse, Aktienduell, Quarterly Earnings).
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
@@ -7,7 +8,6 @@ import {
   istMoatShortDateiname,
   leseRenderDatei,
   leseRenderStatus,
-  starteMoatShortRender,
 } from '@/lib/youtube/moat-short-render-server'
 import {
   holeLambdaDownloadUrl,
@@ -15,7 +15,6 @@ import {
   leseLambdaRenderStatus,
   parseLambdaRenderToken,
 } from '@/lib/youtube/remotion-lambda-server'
-import type { MoatShortProps } from '@/remotion/moat-short-types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -32,26 +31,6 @@ function nurLokal(): NextResponse | null {
     },
     { status: 501 },
   )
-}
-
-export async function POST(req: Request) {
-  const gesperrt = nurLokal()
-  if (gesperrt) return gesperrt
-
-  const out = await jsonMitOwner(req, async () => {
-    let props: MoatShortProps
-    try {
-      props = ((await req.json()) as { props: MoatShortProps }).props
-    } catch {
-      return NextResponse.json({ ok: false, status: 'fehler', fehler: 'Kein gültiges JSON.' }, { status: 400 })
-    }
-    if (!props?.ticker || !Array.isArray(props.pillars)) {
-      return NextResponse.json({ ok: false, status: 'fehler', fehler: 'Short-Daten fehlen.' }, { status: 400 })
-    }
-    const { dateiname } = await starteMoatShortRender(props)
-    return NextResponse.json({ ok: true, status: 'laeuft', dateiname, sekunden: 0 })
-  })
-  return out instanceof NextResponse ? out : NextResponse.json(out)
 }
 
 export async function GET(req: Request) {

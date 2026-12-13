@@ -5,7 +5,7 @@
  * Renderer: mit Stimme −24 dB, ohne Stimme −18 dB; Slider 50 % = Deckel.
  */
 
-import type { MoatShortVerdict } from '@/remotion/moat-short-types'
+export type MoatShortVerdict = 'wide' | 'narrow' | 'none'
 
 export type MoatShortTrack = {
   datei: string

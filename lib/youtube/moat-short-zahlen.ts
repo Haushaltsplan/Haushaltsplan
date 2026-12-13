@@ -1,5 +1,6 @@
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
-import type { MoatShortMetrik } from '@/lib/youtube/moat-short-types'
+
+export type MoatShortMetrik = { id: string; label: string; value: string; hook: boolean }
 
 type Format = 'pct' | 'pctVorzeichen' | 'pp' | 'multiple' | 'nettoverschuldung'
 

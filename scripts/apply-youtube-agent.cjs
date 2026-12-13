@@ -1,4 +1,4 @@
-// Wendet supabase/migrations/20261205160000_youtube_agent_queue.sql an.
+// Wendet die YouTube-Agent-Migrationen (Queue + Longform-V2 Scheduler & Heartbeat) an.
 // Aufruf: npm run db:youtube-agent
 
 const fs = require('fs')
@@ -7,8 +7,11 @@ const os = require('os')
 const { execSync } = require('child_process')
 
 const root = path.join(__dirname, '..')
-const sqlFile = '20261205160000_youtube_agent_queue.sql'
-const sqlPath = path.join(root, 'supabase', 'migrations', sqlFile)
+const sqlFiles = [
+  '20261205160000_youtube_agent_queue.sql',
+  '20261214120000_youtube_agent_longform_v2.sql',
+]
+const sqlPaths = sqlFiles.map((f) => path.join(root, 'supabase', 'migrations', f))
 
 function loadEnvLocal() {
   const envPath = path.join(root, '.env.local')
@@ -51,7 +54,7 @@ function copySqlToClipboard(sql) {
 
 async function main() {
   const env = { ...process.env, ...loadEnvLocal() }
-  const sql = fs.readFileSync(sqlPath, 'utf8')
+  const sqlParts = sqlPaths.map((p) => fs.readFileSync(p, 'utf8'))
   const dbUrl = env.DATABASE_URL || env.SUPABASE_DB_URL || env.DIRECT_URL
 
   if (dbUrl) {
@@ -64,17 +67,20 @@ async function main() {
     }
     const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } })
     await client.connect()
-    await client.query(sql)
+    for (let i = 0; i < sqlParts.length; i++) {
+      console.log(`Wende Migration an: ${sqlFiles[i]}...`)
+      await client.query(sqlParts[i])
+    }
     await client.end()
-    console.log('Fertig — youtube_agent_auftrag ist angelegt.')
+    console.log('Fertig — youtube_agent_auftrag (Longform v2) & youtube_agent_heartbeat sind aktuell.')
     return
   }
 
   const ref = projectRefFromUrl(env.NEXT_PUBLIC_SUPABASE_URL || '')
   const dash = ref ? `https://supabase.com/dashboard/project/${ref}/sql/new` : 'https://supabase.com/dashboard'
   console.log('Kein DATABASE_URL in .env.local — SQL manuell im Editor ausführen.')
-  console.log('Datei:', sqlPath)
-  if (copySqlToClipboard(sql)) console.log('SQL liegt in der Zwischenablage.')
+  console.log('Dateien:', sqlPaths.join(', '))
+  if (copySqlToClipboard(sqlParts.join('\n\n'))) console.log('Kombiniertes SQL liegt in der Zwischenablage.')
   console.log('Editor:', dash)
 }
 

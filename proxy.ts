@@ -51,6 +51,8 @@ function oeffentlicheApi(pathname: string): boolean {
     pathname === '/api/youtube/auth/callback' ||
     pathname === '/api/youtube/kommentare/cron' ||
     pathname === '/api/youtube/kommentare/hinweis' ||
+    pathname === '/api/youtube/agent/cron' ||
+    pathname === '/api/inngest' ||
     pathname === '/api/shop-ueberwachung/cron'
   )
 }

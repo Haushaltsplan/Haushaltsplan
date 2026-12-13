@@ -302,6 +302,8 @@ export type EarningsChapterPlan = {
   textHash: string | null
   /** Relativer Pfad zur gecachten MP3 (für Remotion CLI) oder blob:-URL (im Browser-Player). */
   audioPath: string | null
+  audioStoragePath?: string | null
+  audioUrl?: string | null
   durationMs: number | null
   wordTimings: EarningsWordTiming[]
   beats: EarningsVisualBeat[]

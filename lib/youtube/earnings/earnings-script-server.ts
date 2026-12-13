@@ -380,6 +380,73 @@ function normalisiereBeats(
   return out
 }
 
+export async function schreibeEarningsKapitelUm(opts: {
+  extraction: EarningsExtraction
+  chapter: EarningsChapterPlan
+  instruction: string
+  owned?: boolean | null
+  customAngle?: string
+}): Promise<EarningsChapterPlan> {
+  const spec = EARNINGS_KAPITEL_SPECS.find((s) => s.id === opts.chapter.id)
+  if (!spec) throw new Error(`Unbekanntes Earnings-Kapitel: ${opts.chapter.id}`)
+
+  const ex = structuredClone(opts.extraction)
+  ex.companyName = bereinigeFirmenname(ex.companyName)
+  const { prompt, schema, allowedVisuals } = buildEarningsChapterPrompt(spec, ex, opts.owned ?? null)
+
+  const blocks = [
+    prompt,
+    opts.customAngle?.trim()
+      ? `CREATOR TOPIC & ANALYST BRIEFING (follow while outputting 100% ENGLISH scriptText):\n${opts.customAngle.trim()}`
+      : '',
+    `CURRENT CHAPTER SCRIPT TO REVISE:\n${opts.chapter.scriptText}`,
+    `REVISION INSTRUCTION (may be in German or English — output 100% ENGLISH scriptText):\n${opts.instruction.trim()}`,
+    `Rewrite this single chapter cleanly applying the revision instruction while keeping strict fact grounding, target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), and exact chronological VisualBeats.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  const resp = await rufeGeminiJson<{
+    scriptText: string
+    faktIds?: string[]
+    beats?: EarningsVisualBeat[]
+  }>({
+    system: EARNINGS_SYSTEM_PROMPT,
+    prompt: blocks,
+    schema: {
+      type: 'object',
+      properties: {
+        scriptText: { type: 'string' },
+        faktIds: { type: 'array', items: { type: 'string' } },
+        beats: { type: 'array', items: BEAT_SCHEMA },
+      },
+      required: ['scriptText', 'faktIds', 'beats'],
+    },
+  })
+
+  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
+    .replace(/\s+/g, ' ')
+    .trim()
+  const ttsText = formatiereEarningsFuerElevenLabs(scriptText)
+  const beats = normalisiereBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id)
+
+  const kapitel: EarningsChapterPlan = {
+    ...opts.chapter,
+    wordCount: zaehleEarningsWoerter(scriptText),
+    scriptText,
+    ttsText,
+    textHash: null,
+    audioPath: null,
+    durationMs: null,
+    wordTimings: [],
+    beats,
+    faktIds: [...new Set(resp.faktIds ?? opts.chapter.faktIds)],
+  }
+  const check = pruefeEarningsKapitel(kapitel, ex.facts)
+  kapitel.warnings = [...check.errors.map((e) => `[ERR] ${e}`), ...check.warnings]
+  return kapitel
+}
+
 export async function generiereEarningsVideoPlan(opts: {
   projectId: string
   extraction: EarningsExtraction
@@ -388,6 +455,7 @@ export async function generiereEarningsVideoPlan(opts: {
   kanalName?: string
   kanalLogoUrl?: string | null
   backgroundMusicSrc?: string | null
+  customAngle?: string
 }): Promise<EarningsVideoPlan> {
   const ex = structuredClone(opts.extraction)
   ex.companyName = bereinigeFirmenname(ex.companyName)
@@ -396,7 +464,10 @@ export async function generiereEarningsVideoPlan(opts: {
   let verdictHeadline = `${ex.ticker} ${ex.quarterLabel}: Verdict & Key Drivers`
 
   for (const spec of EARNINGS_KAPITEL_SPECS) {
-    const { prompt, schema, allowedVisuals } = buildEarningsChapterPrompt(spec, ex, owned)
+    const { prompt: basePrompt, schema, allowedVisuals } = buildEarningsChapterPrompt(spec, ex, owned)
+    const prompt = opts.customAngle?.trim()
+      ? `${basePrompt}\n\nCREATOR FOCUS, HINTS & ANALYST BRIEFING (follow strictly while outputting 100% ENGLISH scriptText):\n${opts.customAngle.trim()}`
+      : basePrompt
     type Resp = {
       scriptText: string
       verdictHeadline?: string

@@ -3,21 +3,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfolio-analyse/pa-aktien-suche-input'
+import type { YoutubeKanalStatus } from '@/components/youtube/youtube-hub.client'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
-import { parseStockRacePair, parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
-import type { AgentAuftrag } from '@/lib/youtube/agent/types'
+import { parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
+import type {
+  AgentAuftrag,
+  AgentAutomatikStatus,
+  AgentLongformModell,
+  AgentWorkerHeartbeat,
+} from '@/lib/youtube/agent/types'
+import {
+  AGENT_STANDARD_ZEITZONE,
+  AGENT_WOCHENTAGE,
+  berechneNaechstenStartIso,
+  formatCountdown,
+  type AgentWochentag,
+} from '@/lib/youtube/agent/zeitplan'
 import { formatDauerKurz } from '@/lib/youtube/render-progress'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
-
-const WOCHENTAGE = [
-  'Montag',
-  'Dienstag',
-  'Mittwoch',
-  'Donnerstag',
-  'Freitag',
-  'Samstag',
-  'Sonntag',
-] as const
 
 const PRIVACY_LABEL: Record<YoutubePrivacy, string> = {
   private: 'Privat',
@@ -25,16 +28,61 @@ const PRIVACY_LABEL: Record<YoutubePrivacy, string> = {
   public: 'Öffentlich',
 }
 
-function statusAnzeige(a: AgentAuftrag): { text: string; klasse: string } {
+const MODELL_META: Record<
+  AgentLongformModell,
+  {
+    titel: string
+    dauer: string
+    beschreibung: string
+    badgeKlasse: string
+    themaPlaceholder: string
+    hinweisePlaceholder: string
+  }
+> = {
+  aktienanalyse: {
+    titel: 'Aktienanalyse (Deep-Dive)',
+    dauer: '13–15 Min · 7 Kapitel',
+    beschreibung: '10Y-Realitätscheck, Geschäftsmodell, 4-Säulen-Moat, Cash-Maschine, Kapitalallokation, Bewertungskorridor & Kaufzone.',
+    badgeKlasse: 'border-red-500/40 bg-red-500/10 text-red-200',
+    themaPlaceholder: 'z. B. Preismacht im Zahlungsnetzwerk & ob die aktuelle Bewertung überzogen ist',
+    hinweisePlaceholder: 'Optionale Hinweise (z. B. Fokus auf AI-CapEx, Margin-Expansion vs. SBC, oder Insider-Verkäufe einordnen)',
+  },
+  aktienduell: {
+    titel: 'Aktienduell (Head-to-Head)',
+    dauer: '13–15 Min · 7 Kapitel',
+    beschreibung: 'Direkter Vergleich zweier Rivalen (Aktie A vs. Aktie B) inkl. 10Y-Backtest, Return Attribution, Moat-Duell & 100-Punkte-Scorecard.',
+    badgeKlasse: 'border-sky-500/40 bg-sky-500/10 text-sky-200',
+    themaPlaceholder: 'z. B. Wer liefert die bessere 5-Jahres-Rendite ab heutigem Multiple?',
+    hinweisePlaceholder: 'Optionale Hinweise (z. B. "Bruttomarge weglassen" bei Zahlungsnetzwerken, Fokus auf Cloud-Wachstum)',
+  },
+  quarterly_earnings: {
+    titel: 'Quarterly Earnings',
+    dauer: '6,5–8 Min · 4 Kapitel',
+    beschreibung: 'Autonomer Live-Abruf von 8-K/10-Q, Earnings Call Q&A & Konsens: Beat/Miss-Check, Focus-KPIs, Guidance & Thesis Guardrails.',
+    badgeKlasse: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
+    themaPlaceholder: 'z. B. Warum fiel die Aktie trotz EPS-Beat? Fokus auf Cloud-Auftragsbestand & Ausblick',
+    hinweisePlaceholder: 'Optionale Hinweise (z. B. "-4.5% After-Hours", "Non-GAAP Basis", oder Fokus auf CapEx-Guidance)',
+  },
+}
+
+const SCHNELL_ZEITEN = ['07:00', '10:00', '14:00', '18:00', '21:00'] as const
+
+const BEISPIEL_PLAN = `Montag 18:00 | Aktienanalyse | SPGI | Monopol-Preismacht & Bewertung | Fokus auf Ratings-Zyklus
+Mittwoch 18:00 | Aktienduell | MSFT vs GOOGL | Cloud & KI-Marge im 5-Jahres-Check | Bruttomarge einbeziehen
+Freitag 16:30 | Earnings | ASML | Q4 2025 Net Bookings & Guidance | -3.2% After-Hours`
+
+function statusAnzeige(a: AgentAuftrag, jetztMs: number): { text: string; klasse: string } {
   switch (a.status) {
-    case 'wartend':
+    case 'wartend': {
+      const cd = formatCountdown(a.startAm, jetztMs)
       return {
-        text: 'Bereit (wartet auf PC)',
+        text: cd === 'Sofort fällig' ? 'Startbereit (sofort fällig)' : `Geplant (${cd})`,
         klasse: 'border-sky-500/40 bg-sky-500/10 text-sky-200',
       }
+    }
     case 'laeuft':
       return {
-        text: `Wird produziert… ${a.fortschritt}%`,
+        text: `Produziert… ${a.fortschritt}%`,
         klasse: 'border-amber-500/50 bg-amber-500/15 text-amber-300',
       }
     case 'fertig':
@@ -49,7 +97,7 @@ function statusAnzeige(a: AgentAuftrag): { text: string; klasse: string } {
       }
     case 'qa_fehler':
       return {
-        text: 'Gestoppt (QA-Problem)',
+        text: 'Gestoppt (QA/Analyst)',
         klasse: 'border-red-500/60 bg-red-500/15 text-red-300',
       }
     case 'fehler':
@@ -59,20 +107,6 @@ function statusAnzeige(a: AgentAuftrag): { text: string; klasse: string } {
       }
   }
 }
-
-function datumSortierRang(geplantFuer: string): { datum: number | null; tag: number } {
-  const m = geplantFuer.match(/(\d{1,2})\.(\d{1,2})\./)
-  const datum = m ? Number(m[2]) * 100 + Number(m[1]) : null
-  const low = geplantFuer.toLowerCase()
-  const idx = WOCHENTAGE.findIndex((w) => low.includes(w.toLowerCase()))
-  return { datum, tag: idx >= 0 ? idx : 99 }
-}
-
-const BEISPIEL_PLAN = `Sonntag (06.12.) | Short | GOOGL vs MSFT | Aktienkursentwicklung
-Montag (07.12.) | Short | ISRG | Moat-Check
-Mittwoch (09.12.) | Longform | SPGI | Fokus auf Preismacht`
-
-type VideoFormatWahl = 'longform' | 'short' | 'stock_race'
 
 function LiveRenderFortschritt({
   auftrag,
@@ -114,42 +148,72 @@ function LiveRenderFortschritt({
   )
 }
 
-export function YoutubeWochenplan() {
+export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus }) {
   const [auftraege, setAuftraege] = useState<AgentAuftrag[]>([])
+  const [heartbeat, setHeartbeat] = useState<AgentWorkerHeartbeat | null>(null)
+  const [automatik, setAutomatik] = useState<AgentAutomatikStatus | null>(null)
+  const [autostartBusy, setAutostartBusy] = useState(false)
   const [laedt, setLaedt] = useState(true)
   const [fehler, setFehler] = useState<string | null>(null)
-  const [sucheFehler, setSucheFehler] = useState<string | null>(null)
   const [speichert, setSpeichert] = useState(false)
 
-  const [geplantFuer, setGeplantFuer] = useState<string>('Montag')
-  const [format, setFormat] = useState<VideoFormatWahl>('longform')
-  const [gewaehlt, setGewaehlt] = useState<{
-    ticker: string
-    firmenname: string
-    isin: string | null
-  } | null>(null)
-  const [gewaehltB, setGewaehltB] = useState<{
-    ticker: string
-    firmenname: string
-    isin: string | null
-  } | null>(null)
+  // Schritt 1: Longform-Modell
+  const [modell, setModell] = useState<AgentLongformModell>('aktienanalyse')
+
+  // Schritt 2: Aktien, Thema, Hinweise
+  const [gewaehlt, setGewaehlt] = useState<{ ticker: string; firmenname: string; isin: string | null } | null>(null)
+  const [gewaehltB, setGewaehltB] = useState<{ ticker: string; firmenname: string; isin: string | null } | null>(null)
+  const [sucheFehler, setSucheFehler] = useState<string | null>(null)
   const [sucheFehlerB, setSucheFehlerB] = useState<string | null>(null)
+  const [quartal, setQuartal] = useState('')
   const [thema, setThema] = useState('')
+  const [hinweise, setHinweise] = useState('')
+
+  // Schritt 3: Exakter Produktionsstart
+  const [startModus, setStartModus] = useState<'termin' | 'sofort'>('termin')
+  const [wochentag, setWochentag] = useState<AgentWochentag>('Montag')
+  const [uhrzeit, setUhrzeit] = useState('18:00')
   const [privacy, setPrivacy] = useState<YoutubePrivacy>('private')
+
+  // Batch & UI-States
   const [planText, setPlanText] = useState('')
-  const [offenQa, setOffenQa] = useState<Record<string, boolean>>({})
+  const [offenBericht, setOffenBericht] = useState<Record<string, boolean>>({})
+  const [editId, setEditId] = useState<string | null>(null)
+  const [editThema, setEditThema] = useState('')
+  const [editHinweise, setEditHinweise] = useState('')
+  const [editQuartal, setEditQuartal] = useState('')
+  const [editWochentag, setEditWochentag] = useState<AgentWochentag>('Montag')
+  const [editUhrzeit, setEditUhrzeit] = useState('18:00')
+  const [editPrivacy, setEditPrivacy] = useState<YoutubePrivacy>('private')
   const [jetztMs, setJetztMs] = useState(() => Date.now())
 
   const geparsterPlan = useMemo(() => parseWochenplanText(planText), [planText])
 
+  const berechneterStart = useMemo(() => {
+    if (startModus === 'sofort') return null
+    return berechneNaechstenStartIso({
+      wochentag,
+      uhrzeit,
+      zeitzone: AGENT_STANDARD_ZEITZONE,
+      jetzt: new Date(jetztMs),
+    })
+  }, [startModus, wochentag, uhrzeit, jetztMs])
+
   const ladeAuftraege = useCallback(async (leise = false) => {
     if (!leise) setLaedt(true)
     try {
-      const r = await lfApi<{ ok: true; auftraege: AgentAuftrag[] }>('/api/youtube/agent')
+      const r = await lfApi<{
+        ok: true
+        auftraege: AgentAuftrag[]
+        heartbeat: AgentWorkerHeartbeat | null
+        automatik?: AgentAutomatikStatus | null
+      }>('/api/youtube/agent')
       setAuftraege(r.auftraege)
+      setHeartbeat(r.heartbeat ?? null)
+      if (r.automatik !== undefined) setAutomatik(r.automatik ?? null)
       setFehler(null)
     } catch (e) {
-      setFehler(e instanceof Error ? e.message : 'Wochenplan konnte nicht geladen werden.')
+      setFehler(e instanceof Error ? e.message : 'Produktionsplan konnte nicht geladen werden.')
     } finally {
       if (!leise) setLaedt(false)
     }
@@ -164,8 +228,7 @@ export function YoutubeWochenplan() {
   const hatAktive = wartende.length > 0 || laufender != null
 
   useEffect(() => {
-    if (!hatAktive) return
-    const intervallMs = laufender != null ? 4_000 : 8_000
+    const intervallMs = laufender != null ? 4_000 : hatAktive ? 8_000 : 20_000
     const timer = window.setInterval(() => {
       void ladeAuftraege(true)
     }, intervallMs)
@@ -173,24 +236,29 @@ export function YoutubeWochenplan() {
   }, [hatAktive, laufender, ladeAuftraege])
 
   useEffect(() => {
-    if (!laufender) return
-    setJetztMs(Date.now())
     const tick = window.setInterval(() => {
       setJetztMs(Date.now())
-    }, 1_000)
+    }, laufender ? 1_000 : 15_000)
     return () => window.clearInterval(tick)
   }, [laufender])
 
   const sortierteAuftraege = useMemo(() => {
+    const rang = (a: AgentAuftrag) => {
+      if (a.status === 'laeuft') return 0
+      if (a.status === 'wartend') return 1
+      if (a.status === 'qa_fehler' || a.status === 'fehler') return 2
+      return 3
+    }
     return [...auftraege].sort((a, b) => {
-      const ra = datumSortierRang(a.geplantFuer)
-      const rb = datumSortierRang(b.geplantFuer)
-      if (ra.datum != null && rb.datum != null && ra.datum !== rb.datum) return ra.datum - rb.datum
-      if (ra.datum != null && rb.datum == null) return -1
-      if (ra.datum == null && rb.datum != null) return 1
-      if (ra.tag !== rb.tag) return ra.tag - rb.tag
-      if (a.typ !== b.typ) return a.typ === 'longform' ? -1 : 1
-      return a.erstelltAm.localeCompare(b.erstelltAm)
+      const ra = rang(a)
+      const rb = rang(b)
+      if (ra !== rb) return ra - rb
+      if (a.status === 'wartend' && b.status === 'wartend') {
+        if (a.startAm && b.startAm) return a.startAm.localeCompare(b.startAm)
+        if (!a.startAm && b.startAm) return -1
+        if (a.startAm && !b.startAm) return 1
+      }
+      return b.erstelltAm.localeCompare(a.erstelltAm)
     })
   }, [auftraege])
 
@@ -204,61 +272,92 @@ export function YoutubeWochenplan() {
     }
   }
 
-  function uebernehmeAktie(auswahl: AktienSucheAuswahl) {
-    setGewaehlt(zuAuswahl(auswahl))
-    setSucheFehler(null)
-  }
-
-  function uebernehmeAktieB(auswahl: AktienSucheAuswahl) {
-    setGewaehltB(zuAuswahl(auswahl))
-    setSucheFehlerB(null)
-  }
-
-  async function kopiereBefehl(befehl: string) {
+  async function kopiereText(text: string, erfolg: string) {
     try {
-      await navigator.clipboard.writeText(befehl)
-      toast.success(`Kopiert: ${befehl}`)
+      await navigator.clipboard.writeText(text)
+      toast.success(erfolg)
     } catch {
       toast.error('Kopieren fehlgeschlagen.')
     }
   }
 
-  async function aktieEinplanen() {
+  async function toggleWindowsAutostart(install: boolean) {
+    setAutostartBusy(true)
+    try {
+      const res = await lfApi<{ ok: true; meldung?: string; automatik?: AgentAutomatikStatus }>('/api/youtube/agent', {
+        method: 'PATCH',
+        json: { aktion: install ? 'install_autostart' : 'remove_autostart' },
+      })
+      if (res.automatik) setAutomatik(res.automatik)
+      toast.success(res.meldung || (install ? 'Windows-Autostart aktiviert.' : 'Windows-Autostart deaktiviert.'))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Windows-Autostart fehlgeschlagen.')
+    } finally {
+      setAutostartBusy(false)
+    }
+  }
+
+  async function videoEinplanen() {
     if (!gewaehlt) {
-      toast.error('Bitte zuerst in Schritt 3 eine Aktie suchen und anklicken.')
+      toast.error('Bitte zuerst eine Aktie auswählen.')
       return
     }
-    if (format === 'stock_race') {
+    if (modell === 'aktienduell') {
       if (!gewaehltB) {
-        toast.error('Bitte auch Aktie B für das Stock-Race-Duell auswählen.')
+        toast.error('Bitte auch Aktie B (Gegner) für das Aktienduell auswählen.')
         return
       }
       if (gewaehlt.ticker === gewaehltB.ticker) {
-        toast.error('Bitte zwei unterschiedliche Aktien auswählen.')
+        toast.error('Aktie A und Aktie B müssen unterschiedlich sein.')
         return
       }
     }
+
     setSpeichert(true)
     try {
-      const istRace = format === 'stock_race' && gewaehltB != null
-      const sendTicker = istRace ? `${gewaehlt.ticker}-VS-${gewaehltB.ticker}` : gewaehlt.ticker
-      const sendFirma = istRace ? `${gewaehlt.firmenname} vs. ${gewaehltB.firmenname}` : gewaehlt.firmenname
-      const sendThema = istRace ? thema.trim() || 'Aktienkursentwicklung · 10J Stock Race' : thema
+      const zeitPayload =
+        startModus === 'sofort'
+          ? {
+              geplantFuer: 'Sofort',
+              startAm: new Date().toISOString(),
+              wochentag: null,
+              uhrzeit: null,
+            }
+          : {
+              geplantFuer: berechneterStart?.geplantFuerKurz ?? `${wochentag} · ${uhrzeit}`,
+              startAm: berechneterStart?.startAmIso ?? null,
+              wochentag,
+              uhrzeit,
+              zeitzone: AGENT_STANDARD_ZEITZONE,
+            }
+
       await lfApi('/api/youtube/agent', {
         json: {
-          geplantFuer,
-          typ: format === 'longform' ? 'longform' : 'short',
-          ticker: sendTicker,
-          isin: istRace ? null : gewaehlt.isin,
-          firmenname: sendFirma,
-          thema: sendThema,
+          ...zeitPayload,
+          typ: modell,
+          ticker: gewaehlt.ticker,
+          isin: gewaehlt.isin,
+          firmenname: gewaehlt.firmenname,
+          tickerB: modell === 'aktienduell' ? gewaehltB?.ticker ?? null : null,
+          isinB: modell === 'aktienduell' ? gewaehltB?.isin ?? null : null,
+          firmennameB: modell === 'aktienduell' ? gewaehltB?.firmenname ?? null : null,
+          thema: thema.trim(),
+          hinweise: hinweise.trim(),
+          quartal: modell === 'quarterly_earnings' ? quartal.trim() || null : null,
           privacy,
         },
       })
-      toast.success(`${sendFirma} (${sendTicker}) für ${geplantFuer} eingeplant.`)
+
+      toast.success(
+        startModus === 'sofort'
+          ? `${gewaehlt.ticker} zum Sofortstart eingereiht.`
+          : `${gewaehlt.ticker} für ${berechneterStart?.anzeigeLabel ?? `${wochentag} ${uhrzeit}`} geplant.`,
+      )
       setGewaehlt(null)
       setGewaehltB(null)
       setThema('')
+      setHinweise('')
+      setQuartal('')
       await ladeAuftraege(true)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Einplanen fehlgeschlagen.')
@@ -267,35 +366,79 @@ export function YoutubeWochenplan() {
     }
   }
 
-  async function wochenplanEinreihen() {
+  async function batchEinreihen() {
     if (!geparsterPlan.length) {
-      toast.error('Keine gültigen Zeilen erkannt (Format: Tag | Short/Longform | TICKER).')
+      toast.error('Keine gültigen Zeilen erkannt.')
       return
     }
     setSpeichert(true)
     try {
       const r = await lfApi<{ ok: true; auftraege: AgentAuftrag[] }>('/api/youtube/agent', {
-        json: {
-          eintraege: geparsterPlan.map((e) => ({ ...e, privacy })),
-        },
+        json: { eintraege: geparsterPlan.map((e) => ({ ...e, privacy })) },
       })
       setPlanText('')
       await ladeAuftraege(true)
-      toast.success(`${r.auftraege.length} Videos für den Wochenplan gespeichert.`)
+      toast.success(`${r.auftraege.length} Longform-Videos eingereiht.`)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Wochenplan fehlgeschlagen.')
+      toast.error(e instanceof Error ? e.message : 'Batch-Planung fehlgeschlagen.')
     } finally {
       setSpeichert(false)
     }
   }
 
-  async function erneutStarten(id: string) {
+  async function sofortStarten(id: string) {
     try {
-      await lfApi('/api/youtube/agent', { method: 'PATCH', json: { id, aktion: 'retry' } })
+      await lfApi('/api/youtube/agent', { method: 'PATCH', json: { id, aktion: 'start_now' } })
       await ladeAuftraege(true)
-      toast.success('Auftrag wieder in die Warteschlange gesetzt.')
+      toast.success('Auftrag auf Sofortstart umgestellt.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Sofortstart fehlgeschlagen.')
+    }
+  }
+
+  async function erneutStarten(id: string, sofort = false) {
+    try {
+      await lfApi('/api/youtube/agent', { method: 'PATCH', json: { id, aktion: 'retry', sofort } })
+      await ladeAuftraege(true)
+      toast.success(sofort ? 'Sofortstart angefordert.' : 'Wieder eingereiht.')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Retry fehlgeschlagen.')
+    }
+  }
+
+  function oeffneEditor(a: AgentAuftrag) {
+    setEditId(a.id)
+    setEditThema(a.thema)
+    setEditHinweise(a.hinweise)
+    setEditQuartal(a.quartal ?? '')
+    setEditWochentag(a.wochentag ?? 'Montag')
+    setEditUhrzeit(a.uhrzeit ?? '18:00')
+    setEditPrivacy(a.privacy)
+  }
+
+  async function speichereEdit(id: string) {
+    setSpeichert(true)
+    try {
+      await lfApi('/api/youtube/agent', {
+        method: 'PATCH',
+        json: {
+          id,
+          thema: editThema,
+          hinweise: editHinweise,
+          quartal: editQuartal || null,
+          wochentag: editWochentag,
+          uhrzeit: editUhrzeit,
+          zeitzone: AGENT_STANDARD_ZEITZONE,
+          privacy: editPrivacy,
+        },
+      })
+      setEditId(null)
+      await ladeAuftraege(true)
+      toast.success('Auftrag aktualisiert.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Speichern fehlgeschlagen.')
+    } finally {
+      setSpeichert(false)
     }
   }
 
@@ -308,13 +451,124 @@ export function YoutubeWochenplan() {
     }
   }
 
+  const metaAktiv = MODELL_META[modell]
+
   return (
     <div className="space-y-4">
+      {/* Vollautomatik-Banner (Zero-Touch) */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 font-semibold ${
+                  automatik?.aktiv || heartbeat?.online
+                    ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    automatik?.aktiv || heartbeat?.online ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                {automatik?.label ??
+                  (heartbeat?.online
+                    ? `Vollautomatik aktiv (${heartbeat.mode} · Ping vor ${heartbeat.sekundenHer}s)`
+                    : 'Vollautomatik bereit')}
+              </span>
+
+              {ytStatus ? (
+                <span
+                  className={`rounded-full border px-2.5 py-1 font-medium ${
+                    ytStatus.connected
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-red-500/40 bg-red-500/10 text-red-300'
+                  }`}
+                >
+                  {ytStatus.connected ? `YouTube: ${ytStatus.channelTitle || 'Verbunden'}` : 'YouTube noch nicht verbunden'}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="text-[11px] text-[var(--app-text-muted)]">
+              <strong className="font-medium text-[var(--app-text)]">
+                Kein manueller Start nötig — der Agent startet, prüft, korrigiert, rendert und lädt automatisch hoch.
+              </strong>{' '}
+              {automatik?.hinweis ?? ''}
+            </div>
+
+            {automatik ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                <span
+                  className={`rounded-md border px-2 py-0.5 ${
+                    automatik.lambdaBereit
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                      : 'border-zinc-700 bg-zinc-900/60 text-zinc-400'
+                  }`}
+                >
+                  {automatik.lambdaBereit ? '✓ Remotion Lambda' : 'Lokaler Render'}
+                </span>
+                <span
+                  className={`rounded-md border px-2 py-0.5 ${
+                    automatik.elevenLabsBereit
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                      : 'border-red-500/30 bg-red-500/10 text-red-300'
+                  }`}
+                >
+                  {automatik.elevenLabsBereit ? '✓ ElevenLabs' : 'ElevenLabs fehlt'}
+                </span>
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
+                  ✓ Auto-Retry + Web-Push
+                </span>
+                {heartbeat ? (
+                  <span className="rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[var(--app-text-muted)]">
+                    Letzter Ping: {heartbeat.mode} vor {heartbeat.sekundenHer}s
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {automatik && !automatik.istVercel && automatik.windowsAutostartAktiv !== null ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {automatik.windowsAutostartAktiv ? (
+                <>
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200">
+                    ✓ Windows-Autostart aktiv
+                  </span>
+                  <button
+                    type="button"
+                    disabled={autostartBusy}
+                    className={LF_KNOPF}
+                    onClick={() => void toggleWindowsAutostart(false)}
+                  >
+                    Deaktivieren
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={autostartBusy}
+                  className={LF_KNOPF_PRIMAER}
+                  onClick={() => void toggleWindowsAutostart(true)}
+                >
+                  {autostartBusy ? 'Richte ein…' : 'Windows-Autostart aktivieren'}
+                </button>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Laufender Auftrag */}
       {laufender ? (
         <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-medium text-amber-200">
-              Agent produziert gerade: {laufender.firmenname ?? laufender.ticker} ({laufender.typ.toUpperCase()} · {laufender.geplantFuer})
+              Agent produziert gerade ({MODELL_META[laufender.typ].titel}):{' '}
+              {laufender.firmenname ?? laufender.ticker}
+              {laufender.tickerB ? ` vs. ${laufender.firmennameB ?? laufender.tickerB}` : ''}
             </div>
             <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-200">
               {laufender.fortschritt}%
@@ -327,122 +581,64 @@ export function YoutubeWochenplan() {
             labelKlasse="text-amber-100/90"
           />
         </div>
-      ) : wartende.length > 0 ? (
-        <div className="rounded-2xl border border-sky-500/35 bg-sky-500/10 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-semibold text-sky-100">
-                {wartende.length} {wartende.length === 1 ? 'Video ist bereit' : 'Videos sind bereit'} für die Produktion
-              </div>
-              <p className="mt-0.5 text-xs text-sky-100/80">
-                Dein Wochenplan ist gespeichert. Starte jetzt den Agenten im Terminal auf deinem PC — er holt frische Daten, rendert, prüft alles und lädt als Privat hoch.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-sky-400"
-                onClick={() => void kopiereBefehl('npm run youtube:agent')}
-              >
-                Start-Befehl kopieren (npm run youtube:agent)
-              </button>
-              <button
-                type="button"
-                className={LF_KNOPF}
-                onClick={() => void kopiereBefehl('npm run youtube:agent:watch')}
-              >
-                Dauerbetrieb kopieren
-              </button>
-            </div>
-          </div>
-        </div>
       ) : null}
 
+      {/* Neuer Produktionsauftrag */}
       <section className="app-section-shell">
         <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
-          <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Neues Video einplanen (3 Klicks)</h2>
+          <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
+            Neues Longform-Video autonom planen
+          </h2>
           <span className="text-xs text-[var(--app-text-muted)]">
-            Frische Live-Daten · automatischer Content-, Audio- & Vision-Check · ElevenLabs Spar-Modus aktiv (Musik-Bibliothek wird einmalig erstellt & wiederverwendet)
+            Selbstkontrolle: Daten-Audit &amp; Auto-Repair · 2-stufiges Analysten-Review · Audio- &amp; Vision-QA
           </span>
         </div>
 
         <div className="space-y-5 px-4 py-4 sm:px-5">
+          {/* 1. Modell wählen */}
           <div>
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
-              1. Wochentag wählen
+              1. Longform-Modell wählen
             </div>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-7">
-              {WOCHENTAGE.map((tag) => {
-                const aktiv = geplantFuer === tag
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {(['aktienanalyse', 'aktienduell', 'quarterly_earnings'] as AgentLongformModell[]).map((id) => {
+                const m = MODELL_META[id]
+                const aktiv = modell === id
                 return (
                   <button
-                    key={tag}
+                    key={id}
                     type="button"
-                    onClick={() => setGeplantFuer(tag)}
-                    className={`rounded-xl px-2.5 py-2 text-xs font-medium transition-colors ${
+                    onClick={() => setModell(id)}
+                    className={`rounded-xl border p-3 text-left transition-colors ${
                       aktiv
-                        ? 'bg-red-600 text-white'
-                        : 'border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                        ? 'border-red-500 bg-red-500/10 text-[var(--app-text)]'
+                        : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
                     }`}
                   >
-                    {tag}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-[var(--app-text)]">{m.titel}</span>
+                      <span className="rounded-md border border-[var(--app-border)] px-1.5 py-0.5 text-[10px]">
+                        {m.dauer}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs leading-relaxed opacity-85">{m.beschreibung}</div>
                   </button>
                 )
               })}
             </div>
           </div>
 
-          <div>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
-              2. Video-Format wählen
+          {/* 2. Aktie(n), Thema & Hinweise */}
+          <div className="space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              2. {modell === 'aktienduell' ? 'Beide Duell-Aktien, Thema & Hinweise' : 'Aktie, Thema & Hinweise'}
             </div>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <button
-                type="button"
-                onClick={() => setFormat('longform')}
-                className={`rounded-xl border p-3 text-left transition-colors ${
-                  format === 'longform'
-                    ? 'border-red-500 bg-red-500/10 text-[var(--app-text)]'
-                    : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
-                }`}
-              >
-                <div className="text-sm font-semibold">Longform (ca. 13–14 Min · 16:9 · 1,1×)</div>
-                <div className="mt-0.5 text-xs opacity-80">Komplette 7-Kapitel-Analyse inkl. Moat, Bewertung & Kaufzone</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormat('short')}
-                className={`rounded-xl border p-3 text-left transition-colors ${
-                  format === 'short'
-                    ? 'border-red-500 bg-red-500/10 text-[var(--app-text)]'
-                    : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
-                }`}
-              >
-                <div className="text-sm font-semibold">Short · Moat-Check (ca. 35 Sek)</div>
-                <div className="mt-0.5 text-xs opacity-80">Schneller Burggraben-Check mit Score, Crack & Loop</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormat('stock_race')}
-                className={`rounded-xl border p-3 text-left transition-colors ${
-                  format === 'stock_race'
-                    ? 'border-cyan-500 bg-cyan-500/10 text-[var(--app-text)]'
-                    : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
-                }`}
-              >
-                <div className="text-sm font-semibold">Short · Aktienkursentwicklung (20 Sek)</div>
-                <div className="mt-0.5 text-xs opacity-80">10-Jahres-Duell $10k vs. $10k zweier Aktien (A vs B)</div>
-              </button>
-            </div>
-          </div>
 
-          <div>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
-              {format === 'stock_race' ? '3. Zwei Aktien für das Kurs-Duell auswählen' : '3. Aktie auswählen'}
-            </div>
-            <div className={format === 'stock_race' ? 'grid gap-3 sm:grid-cols-2' : undefined}>
+            <div className={modell === 'aktienduell' ? 'grid gap-3 sm:grid-cols-2' : undefined}>
               <div>
-                {format === 'stock_race' ? <div className="mb-1 text-[11px] font-medium text-[var(--app-text-muted)]">Aktie A</div> : null}
+                {modell === 'aktienduell' ? (
+                  <div className="mb-1 text-[11px] font-medium text-[var(--app-text-muted)]">Aktie A</div>
+                ) : null}
                 {gewaehlt ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5">
                     <div>
@@ -450,11 +646,11 @@ export function YoutubeWochenplan() {
                         {gewaehlt.firmenname} <span className="text-emerald-300">({gewaehlt.ticker})</span>
                       </div>
                       <div className="text-xs text-[var(--app-text-muted)]">
-                        {gewaehlt.isin ? `ISIN: ${gewaehlt.isin} · ` : ''}Live-Daten werden beim Produktionsstart frisch geholt
+                        {gewaehlt.isin ? `ISIN: ${gewaehlt.isin} · ` : ''}Live-Daten &amp; SEC-Filings werden beim Start frisch geladen
                       </div>
                     </div>
                     <button type="button" className={LF_KNOPF} onClick={() => setGewaehlt(null)}>
-                      Andere Aktie
+                      Ändern
                     </button>
                   </div>
                 ) : (
@@ -463,27 +659,28 @@ export function YoutubeWochenplan() {
                     kompakt
                     fehler={sucheFehler}
                     onFehler={setSucheFehler}
-                    placeholder="Firmenname, Ticker oder ISIN tippen (z. B. Alphabet, S&P Global)…"
-                    onAuswahl={(auswahl) => {
-                      uebernehmeAktie(auswahl)
+                    placeholder="Firmenname, Ticker oder ISIN suchen (z. B. Visa, S&P Global, ASML)…"
+                    onAuswahl={(a) => {
+                      setGewaehlt(zuAuswahl(a))
+                      setSucheFehler(null)
                     }}
                   />
                 )}
               </div>
 
-              {format === 'stock_race' ? (
+              {modell === 'aktienduell' ? (
                 <div>
                   <div className="mb-1 text-[11px] font-medium text-[var(--app-text-muted)]">Aktie B (Gegner)</div>
                   {gewaehltB ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2.5">
                       <div>
                         <div className="text-sm font-semibold text-[var(--app-text)]">
-                          {gewaehltB.firmenname} <span className="text-cyan-300">({gewaehltB.ticker})</span>
+                          {gewaehltB.firmenname} <span className="text-sky-300">({gewaehltB.ticker})</span>
                         </div>
-                        <div className="text-xs text-[var(--app-text-muted)]">Live-Kursvergleich 10 Jahre</div>
+                        <div className="text-xs text-[var(--app-text-muted)]">Direkter Duell-Gegner</div>
                       </div>
                       <button type="button" className={LF_KNOPF} onClick={() => setGewaehltB(null)}>
-                        Andere Aktie
+                        Ändern
                       </button>
                     </div>
                   ) : (
@@ -492,69 +689,193 @@ export function YoutubeWochenplan() {
                       kompakt
                       fehler={sucheFehlerB}
                       onFehler={setSucheFehlerB}
-                      placeholder="Zweite Aktie suchen (z. B. Microsoft, Meta, Moody's)…"
-                      onAuswahl={(auswahl) => {
-                        uebernehmeAktieB(auswahl)
+                      placeholder="Zweite Aktie suchen (z. B. Mastercard, Alphabet, Moody's)…"
+                      onAuswahl={(a) => {
+                        setGewaehltB(zuAuswahl(a))
+                        setSucheFehlerB(null)
                       }}
                     />
                   )}
                 </div>
               ) : null}
             </div>
-          </div>
 
-          <details className="rounded-xl border border-[var(--app-border)] px-3 py-2 text-xs">
-            <summary className="cursor-pointer select-none font-medium text-[var(--app-text-muted)] hover:text-[var(--app-text)]">
-              Optionale Einstellungen (Fokus/Thema & Sichtbarkeit: {PRIVACY_LABEL[privacy]})
-            </summary>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {modell === 'quarterly_earnings' ? (
               <label className="block text-xs text-[var(--app-text-muted)]">
-                Fokus / Winkel (optional)
+                Quartal (optional — leer lassen für automatische Erkennung des neuesten Berichts)
+                <input
+                  value={quartal}
+                  onChange={(e) => setQuartal(e.target.value)}
+                  placeholder="z. B. Q4 2025 oder Q1 2026"
+                  className={`${LF_FELD} mt-1`}
+                />
+              </label>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs text-[var(--app-text-muted)]">
+                Thema / Leitfrage
                 <input
                   value={thema}
                   onChange={(e) => setThema(e.target.value)}
-                  placeholder="z. B. Fokus auf Preismacht & Bewertung"
+                  placeholder={metaAktiv.themaPlaceholder}
                   className={`${LF_FELD} mt-1`}
                 />
               </label>
               <label className="block text-xs text-[var(--app-text-muted)]">
-                YouTube-Sichtbarkeit nach Upload
-                <select
-                  value={privacy}
-                  onChange={(e) => setPrivacy(e.target.value as YoutubePrivacy)}
+                Optionale Hinweise für den Analysten-Agenten
+                <textarea
+                  value={hinweise}
+                  onChange={(e) => setHinweise(e.target.value)}
+                  rows={2}
+                  placeholder={metaAktiv.hinweisePlaceholder}
                   className={`${LF_FELD} mt-1`}
-                >
-                  <option value="private">Privat (Empfohlen — erst prüfen, dann freischalten)</option>
-                  <option value="unlisted">Unlisted — nur mit Link</option>
-                  <option value="public">Öffentlich</option>
-                </select>
+                />
               </label>
             </div>
-          </details>
+          </div>
+
+          {/* 3. Exakter Produktionsstart (Wochentag + Uhrzeit) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+                3. Wann soll der Agent exakt mit der Produktion beginnen?
+              </span>
+              <div className="inline-flex rounded-xl border border-[var(--app-border)] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setStartModus('termin')}
+                  className={`rounded-lg px-3 py-1 font-medium ${
+                    startModus === 'termin' ? 'bg-red-600 text-white' : 'text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  Wochentag &amp; Uhrzeit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStartModus('sofort')}
+                  className={`rounded-lg px-3 py-1 font-medium ${
+                    startModus === 'sofort' ? 'bg-red-600 text-white' : 'text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  Sofort starten
+                </button>
+              </div>
+            </div>
+
+            {startModus === 'termin' ? (
+              <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-7">
+                  {AGENT_WOCHENTAGE.map((tag) => {
+                    const aktiv = wochentag === tag
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setWochentag(tag)}
+                        className={`rounded-xl px-2.5 py-2 text-xs font-medium transition-colors ${
+                          aktiv
+                            ? 'bg-red-600 text-white'
+                            : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-[200px_1fr_240px] sm:items-end">
+                  <label className="block text-xs text-[var(--app-text-muted)]">
+                    Genaue Uhrzeit ({AGENT_STANDARD_ZEITZONE})
+                    <input
+                      type="time"
+                      value={uhrzeit}
+                      onChange={(e) => setUhrzeit(e.target.value || '18:00')}
+                      className={`${LF_FELD} mt-1 font-mono`}
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SCHNELL_ZEITEN.map((z) => (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => setUhrzeit(z)}
+                        className={`rounded-lg border px-2.5 py-1.5 font-mono text-xs ${
+                          uhrzeit === z
+                            ? 'border-red-500 bg-red-500/15 text-red-200'
+                            : 'border-[var(--app-border)] text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                        }`}
+                      >
+                        {z}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="block text-xs text-[var(--app-text-muted)]">
+                    YouTube-Sichtbarkeit
+                    <select
+                      value={privacy}
+                      onChange={(e) => setPrivacy(e.target.value as YoutubePrivacy)}
+                      className={`${LF_FELD} mt-1`}
+                    >
+                      <option value="private">Privat (Empfohlen)</option>
+                      <option value="unlisted">Unlisted — nur mit Link</option>
+                      <option value="public">Öffentlich</option>
+                    </select>
+                  </label>
+                </div>
+
+                {berechneterStart ? (
+                  <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
+                    Produktion startet exakt am <strong>{berechneterStart.anzeigeLabel}</strong> ({AGENT_STANDARD_ZEITZONE}) ·{' '}
+                    <span className="font-mono text-sky-300">{formatCountdown(berechneterStart.startAmIso, jetztMs)}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="grid gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 sm:grid-cols-[1fr_240px] sm:items-center">
+                <p className="text-xs text-emerald-100">
+                  Der Auftrag wird sofort als fällig markiert und startet beim nächsten Durchlauf des PC-Workers.
+                </p>
+                <label className="block text-xs text-[var(--app-text-muted)]">
+                  YouTube-Sichtbarkeit
+                  <select
+                    value={privacy}
+                    onChange={(e) => setPrivacy(e.target.value as YoutubePrivacy)}
+                    className={`${LF_FELD} mt-1`}
+                  >
+                    <option value="private">Privat (Empfohlen)</option>
+                    <option value="unlisted">Unlisted — nur mit Link</option>
+                    <option value="public">Öffentlich</option>
+                  </select>
+                </label>
+              </div>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-[var(--app-text-muted)]">
-              {format === 'stock_race'
-                ? gewaehlt && gewaehltB
-                  ? `Auswahl: ${geplantFuer} · Short Kursvergleich · ${gewaehlt.ticker} vs ${gewaehltB.ticker}`
-                  : 'Oben Tag, Format und beide Aktien wählen — dann einplanen.'
-                : gewaehlt
-                  ? `Auswahl: ${geplantFuer} · ${format === 'short' ? 'Short Moat-Check' : 'Longform'} · ${gewaehlt.firmenname} (${gewaehlt.ticker})`
-                  : 'Oben Tag, Format und Aktie wählen — dann einplanen.'}
+              {gewaehlt
+                ? `${metaAktiv.titel} · ${gewaehlt.ticker}${modell === 'aktienduell' && gewaehltB ? ` vs ${gewaehltB.ticker}` : ''} · ${PRIVACY_LABEL[privacy]}`
+                : 'Oben Modell, Aktie(n) und Startzeitpunkt festlegen.'}
             </span>
             <button
               type="button"
               className={LF_KNOPF_PRIMAER}
-              disabled={speichert || !gewaehlt || (format === 'stock_race' && !gewaehltB)}
-              onClick={() => void aktieEinplanen()}
+              disabled={speichert || !gewaehlt || (modell === 'aktienduell' && !gewaehltB)}
+              onClick={() => void videoEinplanen()}
             >
-              {speichert ? 'Speichert…' : `+ Für ${geplantFuer} einplanen`}
+              {speichert
+                ? 'Speichert…'
+                : startModus === 'sofort'
+                  ? '+ Sofort einreihen'
+                  : `+ Für ${wochentag} ${uhrzeit} planen`}
             </button>
           </div>
 
           <details className="border-t border-[var(--app-border)] pt-3 text-xs">
             <summary className="cursor-pointer select-none text-[var(--app-text-muted)] hover:text-[var(--app-text)]">
-              Profi-Option: Mehrere Videos gleichzeitig per Text-Liste einfügen
+              Profi-Option: Mehrere Longform-Videos per Text-Liste planen
             </summary>
             <div className="mt-3 space-y-2">
               <div className="flex items-center justify-between">
@@ -579,7 +900,7 @@ export function YoutubeWochenplan() {
                   type="button"
                   className={LF_KNOPF}
                   disabled={speichert || geparsterPlan.length === 0}
-                  onClick={() => void wochenplanEinreihen()}
+                  onClick={() => void batchEinreihen()}
                 >
                   Liste einreihen ({geparsterPlan.length})
                 </button>
@@ -589,50 +910,78 @@ export function YoutubeWochenplan() {
         </div>
       </section>
 
+      {/* Produktions-Queue */}
       <section className="app-section-shell">
         <div className="app-surface-card-header flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5">
-          <h3 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Dein Wochenplan ({auftraege.length})</h3>
+          <h3 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
+            Produktionsplan &amp; Analysten-Berichte ({auftraege.length})
+          </h3>
           <button type="button" className={`${LF_KNOPF} ml-auto`} disabled={laedt} onClick={() => void ladeAuftraege()}>
             {laedt ? 'Lädt…' : 'Aktualisieren'}
           </button>
         </div>
+
         <div className="space-y-3 px-4 py-3 sm:px-5 sm:py-4">
-          {fehler ? <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">{fehler}</p> : null}
+          {fehler ? (
+            <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">{fehler}</p>
+          ) : null}
           {!laedt && !fehler && sortierteAuftraege.length === 0 ? (
             <p className="text-sm text-[var(--app-text-muted)]">
-              Dein Wochenplan ist noch leer. Wähle oben Wochentag, Format und Aktie aus.
+              Noch keine Videos eingeplant. Wähle oben ein Longform-Modell, Thema und genauen Produktionsstart.
             </p>
           ) : null}
 
           {sortierteAuftraege.map((a) => {
-            const st = statusAnzeige(a)
+            const st = statusAnzeige(a, jetztMs)
+            const mMeta = MODELL_META[a.typ]
             const qa = a.qaBericht
-            const zeigeQa = Boolean(offenQa[a.id])
-            const racePair = a.typ === 'short' ? parseStockRacePair(a.ticker) : null
-            const formatLabel = a.typ === 'longform' ? 'Longform' : racePair ? 'Short · Kursvergleich' : 'Short · Moat-Check'
-            const displayTicker = racePair ? `${racePair.tickerA} vs ${racePair.tickerB}` : a.ticker
+            const ab = a.analystBericht
+            const zeigeBericht = Boolean(offenBericht[a.id])
+            const displayTicker = a.tickerB ? `${a.ticker} vs ${a.tickerB}` : a.ticker
+            const displayName = a.tickerB
+              ? `${a.firmenname ?? a.ticker} vs. ${a.firmennameB ?? a.tickerB}`
+              : a.firmenname
+                ? `${a.firmenname} (${a.ticker})`
+                : a.ticker
             const kannWiederholen =
               a.status === 'fehler' || a.status === 'qa_fehler' || a.status === 'fertig' || a.status === 'qa_warnung'
+
             return (
               <div key={a.id} className="space-y-2 rounded-xl border border-[var(--app-border)] p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-28 text-xs font-semibold text-[var(--app-text)]">{a.geplantFuer}</span>
-                  <span
-                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                      racePair
-                        ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                        : 'border-[var(--app-border)] text-[var(--app-text-muted)]'
-                    }`}
-                  >
-                    {formatLabel}
+                  <span className="min-w-32 text-xs font-semibold text-[var(--app-text)]">{a.geplantFuer}</span>
+                  <span className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${mMeta.badgeKlasse}`}>
+                    {mMeta.titel}
                   </span>
                   <span className="text-sm font-semibold text-[var(--app-text)]">
-                    {a.firmenname ? `${a.firmenname} (${displayTicker})` : displayTicker}
+                    {displayName}
+                    {a.tickerB ? <span className="ml-1.5 text-xs text-[var(--app-text-muted)]">({displayTicker})</span> : null}
                   </span>
-                  <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${st.klasse}`}>{st.text}</span>
+                  {a.quartal ? (
+                    <span className="rounded-md border border-[var(--app-border)] px-1.5 py-0.5 text-[11px] text-[var(--app-text-muted)]">
+                      {a.quartal}
+                    </span>
+                  ) : null}
+                  <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${st.klasse}`}>
+                    {st.text}
+                  </span>
                   <span className="text-xs text-[var(--app-text-muted)]">· {PRIVACY_LABEL[a.privacy]}</span>
 
                   <div className="ml-auto flex flex-wrap items-center gap-2">
+                    {a.status === 'wartend' && a.startAm && Date.parse(a.startAm) > jetztMs ? (
+                      <button type="button" className={LF_KNOPF} onClick={() => void sofortStarten(a.id)}>
+                        Jetzt starten
+                      </button>
+                    ) : null}
+                    {a.status === 'wartend' ? (
+                      <button
+                        type="button"
+                        className={LF_KNOPF}
+                        onClick={() => (editId === a.id ? setEditId(null) : oeffneEditor(a))}
+                      >
+                        {editId === a.id ? 'Abbrechen' : 'Bearbeiten'}
+                      </button>
+                    ) : null}
                     {a.studioUrl ? (
                       <a
                         href={a.studioUrl}
@@ -648,18 +997,29 @@ export function YoutubeWochenplan() {
                         Video öffnen
                       </a>
                     ) : null}
-                    {qa ? (
+                    {ab?.packaging?.pinnedComment ? (
                       <button
                         type="button"
                         className={LF_KNOPF}
-                        onClick={() => setOffenQa((p) => ({ ...p, [a.id]: !p[a.id] }))}
+                        onClick={() => void kopiereText(ab.packaging!.pinnedComment!, 'Pinned Comment kopiert')}
                       >
-                        Prüfbericht: {qa.gesamtStatus} ({qa.vision.uebersprungen ? 'ohne Vision' : `${qa.vision.score}/100`})
+                        Pinned Comment
+                      </button>
+                    ) : null}
+                    {qa || ab ? (
+                      <button
+                        type="button"
+                        className={LF_KNOPF}
+                        onClick={() => setOffenBericht((p) => ({ ...p, [a.id]: !p[a.id] }))}
+                      >
+                        Experten-Bericht
+                        {ab?.scriptReview ? ` · Analyst ${ab.scriptReview.gesamtScore}/100` : ''}
+                        {qa ? ` · QA ${qa.gesamtStatus}` : ''}
                       </button>
                     ) : null}
                     {kannWiederholen ? (
-                      <button type="button" className={LF_KNOPF} onClick={() => void erneutStarten(a.id)}>
-                        Nochmal versuchen
+                      <button type="button" className={LF_KNOPF} onClick={() => void erneutStarten(a.id, true)}>
+                        Neu produzieren
                       </button>
                     ) : null}
                     {a.status !== 'laeuft' ? (
@@ -670,7 +1030,91 @@ export function YoutubeWochenplan() {
                   </div>
                 </div>
 
-                {a.thema ? <p className="text-xs text-[var(--app-text-muted)]">Fokus: {a.thema}</p> : null}
+                {a.thema ? <p className="text-xs text-[var(--app-text)]">Thema: {a.thema}</p> : null}
+                {a.hinweise ? <p className="text-xs text-[var(--app-text-muted)]">Hinweise: {a.hinweise}</p> : null}
+
+                {editId === a.id ? (
+                  <div className="space-y-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <label className="block text-[var(--app-text-muted)]">
+                        Thema
+                        <input
+                          value={editThema}
+                          onChange={(e) => setEditThema(e.target.value)}
+                          className={`${LF_FELD} mt-1`}
+                        />
+                      </label>
+                      <label className="block text-[var(--app-text-muted)]">
+                        Hinweise
+                        <input
+                          value={editHinweise}
+                          onChange={(e) => setEditHinweise(e.target.value)}
+                          className={`${LF_FELD} mt-1`}
+                        />
+                      </label>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-4">
+                      <label className="block text-[var(--app-text-muted)]">
+                        Wochentag
+                        <select
+                          value={editWochentag}
+                          onChange={(e) => setEditWochentag(e.target.value as AgentWochentag)}
+                          className={`${LF_FELD} mt-1`}
+                        >
+                          {AGENT_WOCHENTAGE.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-[var(--app-text-muted)]">
+                        Uhrzeit
+                        <input
+                          type="time"
+                          value={editUhrzeit}
+                          onChange={(e) => setEditUhrzeit(e.target.value || '18:00')}
+                          className={`${LF_FELD} mt-1 font-mono`}
+                        />
+                      </label>
+                      <label className="block text-[var(--app-text-muted)]">
+                        Sichtbarkeit
+                        <select
+                          value={editPrivacy}
+                          onChange={(e) => setEditPrivacy(e.target.value as YoutubePrivacy)}
+                          className={`${LF_FELD} mt-1`}
+                        >
+                          <option value="private">Privat</option>
+                          <option value="unlisted">Unlisted</option>
+                          <option value="public">Öffentlich</option>
+                        </select>
+                      </label>
+                      {a.typ === 'quarterly_earnings' ? (
+                        <label className="block text-[var(--app-text-muted)]">
+                          Quartal
+                          <input
+                            value={editQuartal}
+                            onChange={(e) => setEditQuartal(e.target.value)}
+                            className={`${LF_FELD} mt-1`}
+                          />
+                        </label>
+                      ) : null}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" className={LF_KNOPF} onClick={() => setEditId(null)}>
+                        Abbrechen
+                      </button>
+                      <button
+                        type="button"
+                        className={LF_KNOPF_PRIMAER}
+                        disabled={speichert}
+                        onClick={() => void speichereEdit(a.id)}
+                      >
+                        Änderungen speichern
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
 
                 {a.status === 'laeuft' ? (
                   <LiveRenderFortschritt
@@ -680,44 +1124,105 @@ export function YoutubeWochenplan() {
                     labelKlasse="text-[var(--app-text-muted)]"
                   />
                 ) : a.status === 'wartend' ? (
-                  <p className="text-xs text-[var(--app-text-muted)]">
-                    Gespeichert — startet automatisch, sobald <code>npm run youtube:agent</code> auf deinem PC läuft.
-                  </p>
+                  <p className="text-xs text-[var(--app-text-muted)]">{a.schritt}</p>
                 ) : null}
 
                 {a.fehler ? <p className="text-xs text-red-300">{a.fehler}</p> : null}
 
-                {qa && zeigeQa ? (
-                  <div className="space-y-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 text-xs">
-                    <div className="flex flex-wrap gap-4 text-[var(--app-text-muted)]">
-                      <span>Datenstand: {new Date(qa.datenStand).toLocaleString('de-DE')}</span>
-                      <span>Dauer: {qa.audio.messung.dauerSek.toFixed(1)}s</span>
-                      <span>
-                        Lautstärke:{' '}
-                        {qa.audio.messung.meanVolumeDb != null ? `${qa.audio.messung.meanVolumeDb.toFixed(1)} dB` : 'n/a'}
-                      </span>
-                      <span>Stille-Lücken: {qa.audio.messung.stilleLuecken.length}</span>
-                    </div>
-                    {qa.content.kritischeFehler.concat(qa.audio.kritischeFehler).map((err, i) => (
-                      <div key={i} className="text-red-300">
-                        Kritisch: {err}
-                      </div>
-                    ))}
-                    {qa.content.warnungen.concat(qa.audio.warnungen).map((w, i) => (
-                      <div key={i} className="text-amber-300">
-                        Hinweis: {w}
-                      </div>
-                    ))}
-                    <div className="text-[var(--app-text)]">{qa.vision.zusammenfassung}</div>
-                    {qa.vision.befunde.filter((b) => b.status !== 'ok').length ? (
-                      <div className="space-y-1">
-                        {qa.vision.befunde
-                          .filter((b) => b.status !== 'ok')
-                          .map((b) => (
-                            <div key={b.frameId} className={b.status === 'fehler' ? 'text-red-300' : 'text-amber-200'}>
-                              [{b.sekunden}s · {b.label} · {b.problemtyp}] {b.beschreibung}
+                {(qa || ab) && zeigeBericht ? (
+                  <div className="space-y-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    {ab ? (
+                      <div className="space-y-2 border-b border-[var(--app-border)] pb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[var(--app-text)]">
+                            Daten-Audit &amp; Selbstreparatur ({ab.datenAuditVorher.score} → {ab.datenAuditNachher.score}/100)
+                          </span>
+                          {ab.quellenLog?.length ? (
+                            <span className="text-[11px] text-[var(--app-text-muted)]">
+                              Quellen: {ab.quellenLog.slice(0, 4).join(' · ')}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {ab.reparaturen.length > 0 ? (
+                          <div className="space-y-1">
+                            {ab.reparaturen.map((r, i) => (
+                              <div key={i} className={r.erfolgreich ? 'text-emerald-300' : 'text-amber-300'}>
+                                [Auto-Fix · {r.aktion}] {r.problem} → {r.loesung}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-[var(--app-text-muted)]">Keine Daten-Reparaturen nötig.</div>
+                        )}
+
+                        {ab.analystBriefing.length > 0 ? (
+                          <div className="space-y-0.5 text-[var(--app-text-muted)]">
+                            <div className="font-medium text-[var(--app-text)]">Analysten-Pre-Flight-Briefing:</div>
+                            {ab.analystBriefing.map((b, i) => (
+                              <div key={i}>• {b}</div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {ab.scriptReview ? (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="font-semibold text-[var(--app-text)]">
+                              Senior-Analyst Skript-Review: {ab.scriptReview.gesamtScore}/100 (Runden:{' '}
+                              {ab.scriptReview.revisionsRunden})
                             </div>
-                          ))}
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-6">
+                              <div>Zahlen: {ab.scriptReview.dimensionen.zahlenIntegritaet}</div>
+                              <div>Tiefe: {ab.scriptReview.dimensionen.boersenTiefe}</div>
+                              <div>Thema/Hinw.: {ab.scriptReview.dimensionen.themaHinweise}</div>
+                              <div>Spannung: {ab.scriptReview.dimensionen.spannungsbogen}</div>
+                              <div>TTS: {ab.scriptReview.dimensionen.ttsSprechbarkeit}</div>
+                              <div>Visuals: {ab.scriptReview.dimensionen.visualSync}</div>
+                            </div>
+                            {ab.scriptReview.behobeneProbleme.length > 0 ? (
+                              <div className="text-emerald-300">
+                                Selbstkorrektur behoben: {ab.scriptReview.behobeneProbleme.join(' | ')}
+                              </div>
+                            ) : null}
+                            <div className="text-[var(--app-text-muted)]">{ab.scriptReview.fazit}</div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {qa ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-4 text-[var(--app-text-muted)]">
+                          <span>Datenstand: {new Date(qa.datenStand).toLocaleString('de-DE')}</span>
+                          <span>Dauer: {qa.audio.messung.dauerSek.toFixed(1)}s</span>
+                          <span>
+                            Lautstärke:{' '}
+                            {qa.audio.messung.meanVolumeDb != null ? `${qa.audio.messung.meanVolumeDb.toFixed(1)} dB` : 'n/a'}
+                          </span>
+                          <span>Stille-Lücken: {qa.audio.messung.stilleLuecken.length}</span>
+                        </div>
+                        {qa.content.kritischeFehler.concat(qa.audio.kritischeFehler).map((err, i) => (
+                          <div key={i} className="text-red-300">
+                            Kritisch: {err}
+                          </div>
+                        ))}
+                        {qa.content.warnungen.concat(qa.audio.warnungen).map((w, i) => (
+                          <div key={i} className="text-amber-300">
+                            Hinweis: {w}
+                          </div>
+                        ))}
+                        <div className="text-[var(--app-text)]">{qa.vision.zusammenfassung}</div>
+                        {qa.vision.befunde.filter((b) => b.status !== 'ok').length ? (
+                          <div className="space-y-1">
+                            {qa.vision.befunde
+                              .filter((b) => b.status !== 'ok')
+                              .map((b) => (
+                                <div key={b.frameId} className={b.status === 'fehler' ? 'text-red-300' : 'text-amber-200'}>
+                                  [{b.sekunden}s · {b.label} · {b.problemtyp}] {b.beschreibung}
+                                </div>
+                              ))}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
