@@ -1,14 +1,21 @@
 /**
- * Kapitel 4: Growth & Profitability Showdown (06:30 – 09:00)
- * - Parallelisierte Balken- und Liniencharts auf IDENTISCHER SKALA (Ticker A Cyan vs. Ticker B Amber)
- * - Prüft auf Einmaleffekte, CapEx-Sprünge und SBC-Verwässerung
+ * Kapitel 4: Growth & Profitability Showdown
+ * - Screen 1: 5Y & 10Y Revenue/EPS Compounding + 2Y Consensus (progressiv auf Voiceover-Einsatz)
+ * - Screen 2: Margins, FCF Conversion & dynamischer Chart-Wechsel (Operating Margin Trend -> FCF Comparison)
+ * - Screen 3: Earnings Quality Audit in 4 Schritten (CapEx -> SBC/Share Count -> Forensic Checks A/B -> Ch05 Outro)
  */
 import { useMemo } from 'react'
-import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { computeCh04SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
-import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
+import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { buildProseCompanyNames } from '../../../lib/youtube/duel/duel-ch02-sync'
+import {
+  buildForensicCheckBullets,
+  computeCh04SyncPlan,
+} from '../../../lib/youtube/duel/duel-scene-sync'
+import type { DuelCompanyData, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
+import { DuelBrandLogo } from '../components/DuelBrandLogo'
 import {
   DUEL_BORDER,
+  DUEL_BORDER_STRONG,
   DUEL_CARD,
   DUEL_CARD_ELEVATED,
   LONG_DISPLAY,
@@ -21,10 +28,20 @@ import {
   LONG_SERIF,
   LONG_TEXT,
   duelColorsOf,
+  fmtMoneyM,
   fmtPct,
   mitAlpha,
 } from '../duel-look'
-import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
+import { type TimedDuelBeat } from '../duel-timeline'
+
+function shortRivalLabel(co: DuelCompanyData): string {
+  const prose = buildProseCompanyNames(co)[0] ?? co.companyName ?? co.ticker
+  const tokens = prose
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.toLowerCase() !== 'the')
+  return (tokens[0] || co.ticker).toUpperCase()
+}
 
 export function Ch04DuelGrowthProfitability({
   plan,
@@ -43,61 +60,122 @@ export function Ch04DuelGrowthProfitability({
   const b = plan.comparison.companyB
   const ga = a.growthProfitability
   const gb = b.growthProfitability
-  const { beat } = activeDuelBeatAt(beats, frame)
-  const focus = beat?.focusTarget ?? ''
+  const shortA = shortRivalLabel(a)
+  const shortB = shortRivalLabel(b)
 
   const sync = useMemo(
     () => computeCh04SyncPlan({ plan, beats, durationInFrames }),
     [plan, beats, durationInFrames],
   )
   const mode = sync.modeAt(frame)
-  const modeStartFrame = sync.modeStartFrameAt(frame)
-  const anim = spring({
-    frame: Math.max(0, frame - modeStartFrame),
-    fps,
-    config: { damping: 18, mass: 0.85 },
-  })
 
-  // Gemeinsame Skala für Wachstums-Balken (0..maxGrowth)
+  // Screen 1: 5 Zeilen mit progressivem Voiceover-Reveal
   const cagrRows = [
-    { label: '5Y Revenue CAGR', va: ga.revCagr5yPct, vb: gb.revCagr5yPct },
-    { label: '10Y Revenue CAGR', va: ga.revCagr10yPct, vb: gb.revCagr10yPct },
-    { label: '5Y EPS CAGR', va: ga.epsCagr5yPct, vb: gb.epsCagr5yPct },
-    { label: '10Y EPS CAGR', va: ga.epsCagr10yPct, vb: gb.epsCagr10yPct },
-    { label: '2Y Consensus Growth', va: ga.consensusGrowth2yPct, vb: gb.consensusGrowth2yPct },
+    { label: '5Y Revenue CAGR', va: ga.revCagr5yPct, vb: gb.revCagr5yPct, revealAt: sync.revCagrStart, group: 'rev' as const },
+    { label: '10Y Revenue CAGR', va: ga.revCagr10yPct, vb: gb.revCagr10yPct, revealAt: sync.revCagrStart + 10, group: 'rev' as const },
+    { label: '5Y EPS CAGR', va: ga.epsCagr5yPct, vb: gb.epsCagr5yPct, revealAt: sync.epsCagrStart, group: 'eps' as const },
+    { label: '10Y EPS CAGR', va: ga.epsCagr10yPct, vb: gb.epsCagr10yPct, revealAt: sync.epsCagrStart + 10, group: 'eps' as const },
+    { label: '2Y Consensus Growth', va: ga.consensusGrowth2yPct, vb: gb.consensusGrowth2yPct, revealAt: sync.consensusStart, group: 'consensus' as const },
   ]
   const cagrScaleMax = Math.max(
     25,
     ...cagrRows.flatMap((r) => [Math.abs(r.va ?? 0), Math.abs(r.vb ?? 0)]),
   )
+  const activeCagrGroup: 'intro' | 'rev' | 'eps' | 'consensus' =
+    frame >= sync.consensusStart
+      ? 'consensus'
+      : frame >= sync.epsCagrStart
+        ? 'eps'
+        : frame >= sync.revCagrStart
+          ? 'rev'
+          : 'intro'
+  const cagrIntroOpacity =
+    frame < sync.revCagrStart
+      ? interpolate(frame, [Math.max(0, sync.revCagrStart - 10), sync.revCagrStart], [1, 0], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : 0
 
-  // Gemeinsame Skala für Margen- & FCF-Conversion-Balken
-  const marginRows = [
+  // Screen 2: Gruppe 1 (Profitabilität) + Gruppe 2 (FCF Margin & Conversion)
+  const marginGroup1 = [
     ...(excludeGrossMargin ? [] : [{ label: 'Gross Margin', va: ga.grossMarginPct, vb: gb.grossMarginPct }]),
     { label: 'Operating Margin', va: ga.operatingMarginPct, vb: gb.operatingMarginPct },
     { label: 'Net Margin', va: ga.netMarginPct, vb: gb.netMarginPct },
+  ]
+  const marginGroup2 = [
     { label: 'FCF Margin', va: ga.fcfMarginPct, vb: gb.fcfMarginPct },
     { label: 'FCF Conversion (FCF / NI)', va: ga.fcfConversionPct, vb: gb.fcfConversionPct },
   ]
-  const marginScaleMax = Math.max(
+  const group1ScaleMax = Math.max(
+    80,
+    ...marginGroup1.flatMap((r) => [r.va ?? 0, r.vb ?? 0]),
+  )
+  const group2ScaleMax = Math.max(
     100,
-    ...marginRows.flatMap((r) => [r.va ?? 0, r.vb ?? 0]),
+    ...marginGroup2.flatMap((r) => [r.va ?? 0, r.vb ?? 0]),
   )
 
-  // Gemeinsame Operating-Margin-Zeitreihe auf identischer Y-Skala
+  const opMarginAnim =
+    frame >= sync.opNetMarginsStart
+      ? spring({ frame: frame - sync.opNetMarginsStart, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const fcfMarginAnim =
+    frame >= sync.fcfMarginsStart
+      ? spring({ frame: frame - sync.fcfMarginsStart, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const showFcfRightPanel = frame >= sync.fcfMarginsStart
+  const opLineReveal = Math.min(1, Math.max(0.03, (frame - sync.opNetMarginsStart) / 45))
+  const fcfLineReveal = Math.min(1, Math.max(0.03, (frame - sync.fcfMarginsStart) / 36))
+
+  // Operating-Margin-Zeitreihe auf gemeinsamer Y-Skala
   const opSeriesA = ga.series.filter((p) => p.operatingMarginPct != null).slice(-8)
   const opSeriesB = gb.series.filter((p) => p.operatingMarginPct != null).slice(-8)
-  const years = [...new Set([...opSeriesA.map((x) => x.year), ...opSeriesB.map((x) => x.year)])].sort((x, y) => x - y)
-  const lineVals = [...opSeriesA.map((x) => x.operatingMarginPct!), ...opSeriesB.map((x) => x.operatingMarginPct!)]
-  const lineMax = Math.max(45, ...(lineVals.length ? lineVals : [30])) * 1.12
-  const lineMin = Math.min(0, ...(lineVals.length ? lineVals : [0]))
+  const opYears = [...new Set([...opSeriesA.map((x) => x.year), ...opSeriesB.map((x) => x.year)])].sort((x, y) => x - y)
+  const opVals = [...opSeriesA.map((x) => x.operatingMarginPct!), ...opSeriesB.map((x) => x.operatingMarginPct!)]
+  const opLineMax = Math.max(45, ...(opVals.length ? opVals : [30])) * 1.12
+  const opLineMin = Math.min(0, ...(opVals.length ? opVals : [0]))
+
+  // FCF-Margin-Zeitreihe für dynamischen rechten Panel-Wechsel ab sync.fcfMarginsStart
+  const fcfSeriesA = ga.series.filter((p) => p.fcfMarginPct != null).slice(-6)
+  const fcfSeriesB = gb.series.filter((p) => p.fcfMarginPct != null).slice(-6)
+  const fcfYears = [...new Set([...fcfSeriesA.map((x) => x.year), ...fcfSeriesB.map((x) => x.year)])].sort((x, y) => x - y)
+  const fcfVals = [...fcfSeriesA.map((x) => x.fcfMarginPct!), ...fcfSeriesB.map((x) => x.fcfMarginPct!)]
+  const fcfLineMax = Math.max(40, ...(fcfVals.length ? fcfVals : [30])) * 1.12
+  const fcfLineMin = Math.min(0, ...(fcfVals.length ? fcfVals : [0]))
+
+  // Screen 3: 4 Stufen (CapEx -> SBC/Share Count -> Forensic Checks A/B -> Ch05 Outro)
+  const capexAnim =
+    frame >= sync.capexStart
+      ? spring({ frame: frame - sync.capexStart, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const sbcAnim =
+    frame >= sync.sbcStart
+      ? spring({ frame: frame - sync.sbcStart, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const checkAnimA =
+    frame >= sync.forensicCheckStartA
+      ? spring({ frame: frame - sync.forensicCheckStartA, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const checkAnimB =
+    frame >= sync.forensicCheckStartB
+      ? spring({ frame: frame - sync.forensicCheckStartB, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const outroAnim =
+    frame >= sync.outroTeaserStart
+      ? spring({ frame: frame - sync.outroTeaserStart, fps, config: { damping: 16, mass: 0.9 } })
+      : 0
+
+  const bulletsA = useMemo(() => buildForensicCheckBullets(ga.oneTimeAnomalyNote), [ga.oneTimeAnomalyNote])
+  const bulletsB = useMemo(() => buildForensicCheckBullets(gb.oneTimeAnomalyNote), [gb.oneTimeAnomalyNote])
 
   return (
-    <AbsoluteFill style={{ padding: '74px 96px 52px' }}>
+    <AbsoluteFill style={{ padding: '72px 96px 50px', display: 'flex', flexDirection: 'column' }}>
+      {/* Header (ohne "· IDENTICAL SCALE") */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 24 }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
-            GROWTH &amp; PROFITABILITY SHOWDOWN · IDENTICAL SCALE
+            GROWTH &amp; PROFITABILITY SHOWDOWN
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
             {mode === 'cagr'
@@ -108,26 +186,145 @@ export function Ch04DuelGrowthProfitability({
           </div>
         </div>
 
-        {/* Legende */}
-        <div style={{ display: 'flex', gap: 16 }}>
-          <div style={{ background: DUEL_CARD, border: `1px solid ${mitAlpha(colorA, 0.55)}`, borderRadius: 12, padding: '8px 16px' }}>
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorA }}>● {a.ticker}</span>
+        {/* Legende mit SVG-Logos */}
+        <div style={{ display: 'flex', gap: 14 }}>
+          <div
+            style={{
+              background: DUEL_CARD,
+              border: `1px solid ${mitAlpha(colorA, 0.55)}`,
+              borderRadius: 12,
+              padding: '8px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={18} idSuffix="ch04-leg-a" />
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorA }}>{a.ticker}</span>
           </div>
-          <div style={{ background: DUEL_CARD, border: `1px solid ${mitAlpha(colorB, 0.55)}`, borderRadius: 12, padding: '8px 16px' }}>
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorB }}>● {b.ticker}</span>
+          <div
+            style={{
+              background: DUEL_CARD,
+              border: `1px solid ${mitAlpha(colorB, 0.55)}`,
+              borderRadius: 12,
+              padding: '8px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={18} idSuffix="ch04-leg-b" />
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorB }}>{b.ticker}</span>
           </div>
         </div>
       </div>
 
+      {/* ================================================================= */}
+      {/* SCREEN 1: 5Y & 10Y Revenue & EPS Compounding                      */}
+      {/* ================================================================= */}
       {mode === 'cagr' && (
-        <div style={{ background: DUEL_CARD, border: `1px solid ${DUEL_BORDER}`, borderRadius: 22, padding: '28px 34px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-around' }}>
+        <div
+          style={{
+            background: DUEL_CARD,
+            border: `1px solid ${DUEL_BORDER}`,
+            borderRadius: 22,
+            padding: '26px 34px',
+            flex: 1,
+            position: 'relative',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-around',
+          }}
+        >
+          {cagrIntroOpacity > 0.01 && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 20,
+                opacity: cagrIntroOpacity,
+                pointerEvents: 'none',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
+                <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={46} idSuffix="ch04-s1-a" />
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: LONG_MUTED }}>VS</span>
+                <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={46} idSuffix="ch04-s1-b" />
+              </div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.8, color: LONG_MUTED }}>
+                5Y &amp; 10Y REVENUE · EPS COMPOUNDING · 2Y CONSENSUS
+              </div>
+            </div>
+          )}
+
           {cagrRows.map((row) => {
-            const wA = row.va != null ? (Math.max(0, row.va) / cagrScaleMax) * 100 * anim : 0
-            const wB = row.vb != null ? (Math.max(0, row.vb) / cagrScaleMax) * 100 * anim : 0
+            const revealed = frame >= row.revealAt
+            const rowAnim = revealed
+              ? spring({ frame: frame - row.revealAt, fps, config: { damping: 18, mass: 0.85 } })
+              : 0
+            const wA = row.va != null ? (Math.max(0, row.va) / cagrScaleMax) * 100 * rowAnim : 0
+            const wB = row.vb != null ? (Math.max(0, row.vb) / cagrScaleMax) * 100 * rowAnim : 0
+            const isActiveGroup = activeCagrGroup === row.group
+            const rowOpacity = !revealed ? 0 : isActiveGroup ? rowAnim : rowAnim * 0.84
+
+            const showConsensusLead =
+              row.group === 'consensus' &&
+              revealed &&
+              row.va != null &&
+              row.vb != null &&
+              Math.abs(row.va - row.vb) >= 0.3
+            const consensusLeaderShort =
+              showConsensusLead && row.va! > row.vb! ? shortA : shortB
+
             return (
-              <div key={row.label} style={{ display: 'grid', gridTemplateColumns: '260px 1fr 180px', alignItems: 'center', gap: 24 }}>
-                <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>{row.label}</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div
+                key={row.label}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '320px 1fr 170px',
+                  alignItems: 'center',
+                  gap: 24,
+                  opacity: rowOpacity,
+                  transform: `translateY(${((1 - rowAnim) * 14).toFixed(1)}px)`,
+                  padding: '10px 14px',
+                  borderRadius: 14,
+                  background:
+                    revealed && isActiveGroup ? 'rgba(243, 241, 236, 0.03)' : 'transparent',
+                  borderLeft:
+                    revealed && isActiveGroup
+                      ? `3px solid ${showConsensusLead ? LONG_GRUEN : 'rgba(243,241,236,0.35)'}`
+                      : '3px solid transparent',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 21, color: LONG_TEXT }}>
+                    {row.label}
+                  </div>
+                  {showConsensusLead && (
+                    <div
+                      style={{
+                        alignSelf: 'flex-start',
+                        fontFamily: LONG_MONO,
+                        fontWeight: 800,
+                        fontSize: 12,
+                        letterSpacing: 1.3,
+                        color: LONG_GRUEN,
+                        background: mitAlpha(LONG_GRUEN, 0.14),
+                        border: `1px solid ${mitAlpha(LONG_GRUEN, 0.45)}`,
+                        borderRadius: 999,
+                        padding: '3px 10px',
+                      }}
+                    >
+                      ▲ {consensusLeaderShort} LEAD
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div style={{ height: 18, borderRadius: 6, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                     <div style={{ height: '100%', width: `${wA}%`, background: colorA, borderRadius: 6 }} />
                   </div>
@@ -135,9 +332,14 @@ export function Ch04DuelGrowthProfitability({
                     <div style={{ height: '100%', width: `${wB}%`, background: colorB, borderRadius: 6 }} />
                   </div>
                 </div>
+
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 19, color: colorA }}>{fmtPct(row.va)}</span>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 19, color: colorB }}>{fmtPct(row.vb)}</span>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: colorA }}>
+                    {fmtPct(row.va)}
+                  </span>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: colorB }}>
+                    {fmtPct(row.vb)}
+                  </span>
                 </div>
               </div>
             )
@@ -145,173 +347,816 @@ export function Ch04DuelGrowthProfitability({
         </div>
       )}
 
+      {/* ================================================================= */}
+      {/* SCREEN 2: Margins, FCF Conversion & dynamischer Chart-Wechsel     */}
+      {/* ================================================================= */}
       {mode === 'margins' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: 26, flex: 1 }}>
-          {/* Links: Parallele Balken auf identischer Skala */}
-          <div style={{ background: DUEL_CARD, border: `1px solid ${DUEL_BORDER}`, borderRadius: 22, padding: '26px 30px', display: 'flex', flexDirection: 'column', justifyContent: 'space-around' }}>
-            {marginRows.map((row) => (
-              <div key={row.label}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT }}>{row.label}</span>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 16 }}>
-                    <span style={{ color: colorA, fontWeight: 800 }}>{fmtPct(row.va)}</span>
-                    <span style={{ color: LONG_MUTED }}> vs </span>
-                    <span style={{ color: colorB, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)' }}>
-                    <div style={{ height: '100%', width: `${Math.min(100, ((row.va ?? 0) / marginScaleMax) * 100) * anim}%`, background: colorA, borderRadius: 5 }} />
-                  </div>
-                  <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)' }}>
-                    <div style={{ height: '100%', width: `${Math.min(100, ((row.vb ?? 0) / marginScaleMax) * 100) * anim}%`, background: colorB, borderRadius: 5 }} />
-                  </div>
-                </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.08fr 0.92fr', gap: 26, flex: 1 }}>
+          {/* Links: Gruppe 1 (Operating & Net Margin ab opNetMarginsStart) -> Gruppe 2 (FCF Margin & Conversion ab fcfMarginsStart) */}
+          <div
+            style={{
+              background: DUEL_CARD,
+              border: `1px solid ${DUEL_BORDER}`,
+              borderRadius: 22,
+              padding: '22px 28px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: excludeGrossMargin ? 24 : 16 }}>
+              <div
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontSize: 12,
+                  letterSpacing: 1.6,
+                  color: showFcfRightPanel ? LONG_MUTED : LONG_TEXT,
+                }}
+              >
+                PROFITABILITY MARGINS
               </div>
-            ))}
+              {marginGroup1.map((row) => (
+                <div
+                  key={row.label}
+                  style={{
+                    opacity: showFcfRightPanel ? 0.82 : 1,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+                      {row.label}
+                    </span>
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
+                      <span style={{ color: colorA, fontWeight: 800 }}>{fmtPct(row.va)}</span>
+                      <span style={{ color: LONG_MUTED }}> vs </span>
+                      <span style={{ color: colorB, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.min(100, Math.max(0, ((row.va ?? 0) / group1ScaleMax) * 100)) * opMarginAnim}%`,
+                          background: colorA,
+                          borderRadius: 5,
+                        }}
+                      />
+                    </div>
+                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.min(100, Math.max(0, ((row.vb ?? 0) / group1ScaleMax) * 100)) * opMarginAnim}%`,
+                          background: colorB,
+                          borderRadius: 5,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div
+              style={{
+                borderTop: `1px solid ${DUEL_BORDER}`,
+                paddingTop: 18,
+                marginTop: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: excludeGrossMargin ? 20 : 14,
+                opacity: fcfMarginAnim,
+                transform: `translateY(${((1 - fcfMarginAnim) * 16).toFixed(1)}px)`,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: LONG_GRUEN }}>
+                  FREE CASH FLOW &amp; CONVERSION
+                </span>
+              </div>
+              {marginGroup2.map((row) => (
+                <div key={row.label}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+                      {row.label}
+                    </span>
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
+                      <span style={{ color: colorA, fontWeight: 800 }}>{fmtPct(row.va)}</span>
+                      <span style={{ color: LONG_MUTED }}> vs </span>
+                      <span style={{ color: colorB, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.min(100, Math.max(0, ((row.va ?? 0) / group2ScaleMax) * 100)) * fcfMarginAnim}%`,
+                          background: colorA,
+                          borderRadius: 5,
+                        }}
+                      />
+                    </div>
+                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.min(100, Math.max(0, ((row.vb ?? 0) / group2ScaleMax) * 100)) * fcfMarginAnim}%`,
+                          background: colorB,
+                          borderRadius: 5,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
-          {/* Rechts: Parallelisierter Operating-Margin-Linienchart (identische Skala) */}
-          <div style={{ background: DUEL_CARD, border: `1px solid ${DUEL_BORDER}`, borderRadius: 22, padding: '24px 26px', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.5, marginBottom: 10 }}>
-              OPERATING MARGIN TREND (SHARED AXIS)
-            </div>
-            <svg width={700} height={600} style={{ width: '100%', height: '100%' }}>
-              {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
-                const v = lineMin + (lineMax - lineMin) * t
-                const yy = 540 - t * 480
-                return (
-                  <g key={idx}>
-                    <line x1={60} y1={yy} x2={670} y2={yy} stroke={LONG_LINIE} strokeWidth={1.2} />
-                    <text x={50} y={yy + 5} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={14}>
-                      {Math.round(v)}%
-                    </text>
-                  </g>
-                )
-              })}
-              {years.length >= 2 && (
-                <>
-                  <path
-                    d={opSeriesA
-                      .map((p, i) => {
-                        const xi = years.indexOf(p.year)
-                        const x = 75 + (xi / Math.max(1, years.length - 1)) * 580
-                        const y = 540 - ((p.operatingMarginPct! - lineMin) / Math.max(1, lineMax - lineMin)) * 480
-                        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                      })
-                      .join(' ')}
-                    fill="none"
-                    stroke={colorA}
-                    strokeWidth={4.5}
-                  />
-                  <path
-                    d={opSeriesB
-                      .map((p, i) => {
-                        const xi = years.indexOf(p.year)
-                        const x = 75 + (xi / Math.max(1, years.length - 1)) * 580
-                        const y = 540 - ((p.operatingMarginPct! - lineMin) / Math.max(1, lineMax - lineMin)) * 480
-                        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                      })
-                      .join(' ')}
-                    fill="none"
-                    stroke={colorB}
-                    strokeWidth={4.5}
-                  />
-                  {years.map((yr, idx) => (
-                    <text
-                      key={yr}
-                      x={75 + (idx / Math.max(1, years.length - 1)) * 580}
-                      y={574}
-                      textAnchor="middle"
-                      fill={LONG_MUTED}
-                      fontFamily={LONG_MONO}
-                      fontSize={13}
-                    >
-                      {yr}
-                    </text>
-                  ))}
-                </>
-              )}
-            </svg>
+          {/* Rechts: Operating Margin Trend (vor fcfMarginsStart) -> FCF Margin vs. Conversion (ab fcfMarginsStart) */}
+          <div
+            style={{
+              background: DUEL_CARD,
+              border: `1px solid ${showFcfRightPanel ? mitAlpha(LONG_GRUEN, 0.35) : DUEL_BORDER}`,
+              borderRadius: 22,
+              padding: '24px 26px',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {!showFcfRightPanel ? (
+              <>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.5, marginBottom: 10 }}>
+                  OPERATING MARGIN TREND
+                </div>
+                <svg width={700} height={600} viewBox="0 0 700 600" style={{ width: '100%', height: '100%' }}>
+                  <defs>
+                    <clipPath id="ch04-op-clip">
+                      <rect x={60} y={20} width={630 * opLineReveal} height={540} />
+                    </clipPath>
+                  </defs>
+                  {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
+                    const v = opLineMin + (opLineMax - opLineMin) * t
+                    const yy = 540 - t * 480
+                    return (
+                      <g key={idx}>
+                        <line x1={60} y1={yy} x2={670} y2={yy} stroke={LONG_LINIE} strokeWidth={1.2} />
+                        <text x={50} y={yy + 5} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={14}>
+                          {Math.round(v)}%
+                        </text>
+                      </g>
+                    )
+                  })}
+                  {opYears.length >= 2 && (
+                    <>
+                      <g clipPath="url(#ch04-op-clip)">
+                        <path
+                          d={opSeriesA
+                            .map((p, i) => {
+                              const xi = opYears.indexOf(p.year)
+                              const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
+                              const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
+                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                            })
+                            .join(' ')}
+                          fill="none"
+                          stroke={colorA}
+                          strokeWidth={4.5}
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d={opSeriesB
+                            .map((p, i) => {
+                              const xi = opYears.indexOf(p.year)
+                              const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
+                              const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
+                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                            })
+                            .join(' ')}
+                          fill="none"
+                          stroke={colorB}
+                          strokeWidth={4.5}
+                          strokeLinecap="round"
+                        />
+                      </g>
+                      {opLineReveal > 0.85 &&
+                        [
+                          { pts: opSeriesA, color: colorA, dy: 14 },
+                          { pts: opSeriesB, color: colorB, dy: -10 },
+                        ].map(({ pts, color, dy }, sIdx) => {
+                          const last = pts[pts.length - 1]
+                          if (!last || last.operatingMarginPct == null) return null
+                          const xi = opYears.indexOf(last.year)
+                          const cx = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
+                          const cy = 540 - ((last.operatingMarginPct - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
+                          return (
+                            <g key={sIdx}>
+                              <circle cx={cx} cy={cy} r={6} fill={color} />
+                              <text
+                                x={cx - 6}
+                                y={cy + dy}
+                                textAnchor="end"
+                                fill={color}
+                                fontFamily={LONG_MONO}
+                                fontWeight={800}
+                                fontSize={14}
+                              >
+                                {fmtPct(last.operatingMarginPct)}
+                              </text>
+                            </g>
+                          )
+                        })}
+                      {opYears.map((yr, idx) => (
+                        <text
+                          key={yr}
+                          x={75 + (idx / Math.max(1, opYears.length - 1)) * 580}
+                          y={574}
+                          textAnchor="middle"
+                          fill={LONG_MUTED}
+                          fontFamily={LONG_MONO}
+                          fontSize={13}
+                        >
+                          {yr}
+                        </text>
+                      ))}
+                    </>
+                  )}
+                </svg>
+              </>
+            ) : (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  height: '100%',
+                  gap: 18,
+                  opacity: fcfMarginAnim,
+                  transform: `translateY(${((1 - fcfMarginAnim) * 14).toFixed(1)}px)`,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_GRUEN, letterSpacing: 1.5 }}>
+                    FCF MARGIN VS. CONVERSION
+                  </div>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+                    CASH REALITY CHECK
+                  </div>
+                </div>
+
+                {/* Top: Zwei kompakte Vergleichskarten */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                  {[
+                    {
+                      title: 'FCF MARGIN',
+                      va: ga.fcfMarginPct,
+                      vb: gb.fcfMarginPct,
+                      sub: 'Free Cash Flow / Revenue',
+                    },
+                    {
+                      title: 'FCF CONVERSION',
+                      va: ga.fcfConversionPct,
+                      vb: gb.fcfConversionPct,
+                      sub: `${a.ticker}: $${((ga.fcfConversionPct ?? 0) / 100).toFixed(2)} · ${b.ticker}: $${((gb.fcfConversionPct ?? 0) / 100).toFixed(2)} per $1 NI`,
+                    },
+                  ].map((card) => {
+                    const diff =
+                      card.va != null && card.vb != null ? Math.abs(card.va - card.vb) : null
+                    const leader =
+                      card.va != null && card.vb != null && diff != null && diff >= 0.2
+                        ? card.va > card.vb
+                          ? shortA
+                          : shortB
+                        : null
+                    const localMax = Math.max(100, card.va ?? 0, card.vb ?? 0)
+                    return (
+                      <div
+                        key={card.title}
+                        style={{
+                          background: DUEL_CARD_ELEVATED,
+                          border: `1px solid ${DUEL_BORDER}`,
+                          borderRadius: 16,
+                          padding: '16px 18px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.2 }}>
+                            {card.title}
+                          </span>
+                          {leader && diff != null && (
+                            <span
+                              style={{
+                                fontFamily: LONG_MONO,
+                                fontSize: 11,
+                                fontWeight: 800,
+                                color: LONG_GRUEN,
+                                background: mitAlpha(LONG_GRUEN, 0.14),
+                                borderRadius: 999,
+                                padding: '2px 8px',
+                              }}
+                            >
+                              ▲ {leader} +{diff.toFixed(1)}pp
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, marginBottom: 4 }}>
+                              <span style={{ color: colorA, fontWeight: 800 }}>{a.ticker}</span>
+                              <span style={{ color: LONG_TEXT, fontWeight: 800 }}>{fmtPct(card.va)}</span>
+                            </div>
+                            <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${Math.min(100, Math.max(0, ((card.va ?? 0) / localMax) * 100)) * fcfMarginAnim}%`,
+                                  background: colorA,
+                                  borderRadius: 5,
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, marginBottom: 4 }}>
+                              <span style={{ color: colorB, fontWeight: 800 }}>{b.ticker}</span>
+                              <span style={{ color: LONG_TEXT, fontWeight: 800 }}>{fmtPct(card.vb)}</span>
+                            </div>
+                            <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${Math.min(100, Math.max(0, ((card.vb ?? 0) / localMax) * 100)) * fcfMarginAnim}%`,
+                                  background: colorB,
+                                  borderRadius: 5,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ fontFamily: LONG_SANS, fontSize: 13, color: LONG_MUTED }}>
+                          {card.sub}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {/* Bottom: Multi-Year FCF Margin Trajectory Sparkline oder Cash Durability Takeaway */}
+                <div
+                  style={{
+                    background: DUEL_CARD_ELEVATED,
+                    border: `1px solid ${DUEL_BORDER}`,
+                    borderRadius: 16,
+                    padding: '16px 18px',
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.3, marginBottom: 8 }}>
+                    MULTI-YEAR FCF MARGIN TRAJECTORY
+                  </div>
+                  {fcfYears.length >= 2 && fcfSeriesA.length >= 2 && fcfSeriesB.length >= 2 ? (
+                    <svg width={640} height={260} viewBox="0 0 640 260" style={{ width: '100%', height: '100%' }}>
+                      <defs>
+                        <clipPath id="ch04-fcf-clip">
+                          <rect x={54} y={12} width={570 * fcfLineReveal} height={225} />
+                        </clipPath>
+                      </defs>
+                      {[0, 0.5, 1].map((t, idx) => {
+                        const v = fcfLineMin + (fcfLineMax - fcfLineMin) * t
+                        const yy = 216 - t * 184
+                        return (
+                          <g key={idx}>
+                            <line x1={54} y1={yy} x2={610} y2={yy} stroke={LONG_LINIE} strokeWidth={1.1} />
+                            <text x={46} y={yy + 4} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={12}>
+                              {Math.round(v)}%
+                            </text>
+                          </g>
+                        )
+                      })}
+                      <g clipPath="url(#ch04-fcf-clip)">
+                        <path
+                          d={fcfSeriesA
+                            .map((p, i) => {
+                              const xi = fcfYears.indexOf(p.year)
+                              const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
+                              const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
+                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                            })
+                            .join(' ')}
+                          fill="none"
+                          stroke={colorA}
+                          strokeWidth={4}
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d={fcfSeriesB
+                            .map((p, i) => {
+                              const xi = fcfYears.indexOf(p.year)
+                              const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
+                              const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
+                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                            })
+                            .join(' ')}
+                          fill="none"
+                          stroke={colorB}
+                          strokeWidth={4}
+                          strokeLinecap="round"
+                        />
+                      </g>
+                      {fcfYears.map((yr, idx) => (
+                        <text
+                          key={yr}
+                          x={68 + (idx / Math.max(1, fcfYears.length - 1)) * 524}
+                          y={246}
+                          textAnchor="middle"
+                          fill={LONG_MUTED}
+                          fontFamily={LONG_MONO}
+                          fontSize={12}
+                        >
+                          {yr}
+                        </text>
+                      ))}
+                    </svg>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, flex: 1, alignItems: 'center' }}>
+                      {[
+                        { co: a, gp: ga, color: colorA },
+                        { co: b, gp: gb, color: colorB },
+                      ].map(({ co, gp, color }) => (
+                        <div
+                          key={co.ticker}
+                          style={{
+                            borderLeft: `3px solid ${color}`,
+                            paddingLeft: 14,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}
+                        >
+                          <div style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 800, color }}>{co.ticker}</div>
+                          <div style={{ fontFamily: LONG_DISPLAY, fontSize: 28, fontWeight: 800, color: LONG_TEXT }}>
+                            {fmtPct(gp.fcfMarginPct)} FCF Margin
+                          </div>
+                          <div style={{ fontFamily: LONG_SANS, fontSize: 14, color: LONG_MUTED }}>
+                            Converts {fmtPct(gp.fcfConversionPct, 0)} of GAAP earnings into free cash flow.
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
+      {/* ================================================================= */}
+      {/* SCREEN 3: Earnings Quality in 4 Stufen + Ch05 Outro Teaser        */}
+      {/* ================================================================= */}
       {mode === 'forensic' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28, flex: 1 }}>
-          {[
-            { co: a, gp: ga, color: colorA },
-            { co: b, gp: gb, color: colorB },
-          ].map(({ co, gp, color }) => (
-            <div
-              key={co.ticker}
-              style={{
-                background: DUEL_CARD,
-                border: `1.5px solid ${mitAlpha(color, 0.55)}`,
-                borderRadius: 22,
-                padding: '28px 30px',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div>
-                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color, marginBottom: 18 }}>
-                  {co.ticker} · EARNINGS QUALITY AUDIT
-                </div>
+        <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column' }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 28,
+              flex: 1,
+              opacity: 1 - outroAnim * 0.84,
+            }}
+          >
+            {[
+              {
+                co: a,
+                gp: ga,
+                color: colorA,
+                bullets: bulletsA,
+                checkAnim: checkAnimA,
+                checkActive:
+                  frame >= sync.forensicCheckStartA && frame < sync.forensicCheckStartB,
+                checkRevealed: frame >= sync.forensicCheckStartA,
+                idSuffix: 'ch04-f-a',
+              },
+              {
+                co: b,
+                gp: gb,
+                color: colorB,
+                bullets: bulletsB,
+                checkAnim: checkAnimB,
+                checkActive:
+                  frame >= sync.forensicCheckStartB && frame < sync.outroTeaserStart,
+                checkRevealed: frame >= sync.forensicCheckStartB,
+                idSuffix: 'ch04-f-b',
+              },
+            ].map(({ co, gp, color, bullets, checkAnim, checkActive, checkRevealed, idSuffix }) => {
+              const sbcSpotlight = frame >= sync.sbcStart && frame < sync.forensicCheckStartA
+              const capexSpotlight = frame < sync.sbcStart
+              const cardDim =
+                frame >= sync.forensicCheckStartA && !checkActive && frame < sync.outroTeaserStart
+                  ? frame >= sync.forensicCheckStartB
+                    ? 0.84
+                    : 0.72
+                  : 1
+              const dollarCapex = fmtMoneyM(co.capitalBalance.capexTtmM, co.currency)
+              const hasSbcPct = gp.sbcPctOfRev != null
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                  <div style={{ background: DUEL_CARD_ELEVATED, borderRadius: 16, padding: '16px 20px' }}>
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>CAPEX % OF REVENUE</div>
-                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 34, color: LONG_TEXT, marginTop: 4 }}>
-                      {fmtPct(gp.capexPctOfRev)}
+              return (
+                <div
+                  key={co.ticker}
+                  style={{
+                    background: DUEL_CARD,
+                    border: `1.5px solid ${
+                      checkActive ? color : mitAlpha(color, 0.55)
+                    }`,
+                    boxShadow: checkActive
+                      ? `0 0 28px ${mitAlpha(color, 0.16)}`
+                      : 'none',
+                    borderRadius: 22,
+                    padding: '26px 28px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 18,
+                    opacity: cardDim,
+                  }}
+                >
+                  <div>
+                    {/* Header mit Brand Logo */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginBottom: 18,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                        <DuelBrandLogo
+                          ticker={co.ticker}
+                          companyName={co.companyName}
+                          color={color}
+                          size={28}
+                          idSuffix={idSuffix}
+                        />
+                        <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color }}>
+                          {co.ticker} · {shortRivalLabel(co)}
+                        </div>
+                      </div>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.4, color: LONG_MUTED }}>
+                        EARNINGS QUALITY
+                      </div>
                     </div>
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: (gp.capexYoYPct ?? 0) > 25 ? LONG_ROT : LONG_MUTED, marginTop: 4 }}>
-                      YoY CapEx: {fmtPct(gp.capexYoYPct, 1, true)}
+
+                    {/* KPI-Kacheln: Step 1 (CapEx) & Step 2 (SBC / Share Count) */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                      {/* Step 1: CapEx % of Rev / Dollar CapEx */}
+                      <div
+                        style={{
+                          background: DUEL_CARD_ELEVATED,
+                          borderRadius: 16,
+                          padding: '16px 20px',
+                          border: `1px solid ${capexSpotlight ? mitAlpha(color, 0.65) : DUEL_BORDER}`,
+                          opacity: capexAnim,
+                          transform: `translateY(${((1 - capexAnim) * 14).toFixed(1)}px)`,
+                        }}
+                      >
+                        <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1 }}>
+                          CAPEX % OF REV / DOLLAR CAPEX
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginTop: 6 }}>
+                          <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 36, color: LONG_TEXT }}>
+                            {fmtPct(gp.capexPctOfRev)}
+                          </span>
+                          <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 20, color }}>
+                            {dollarCapex}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontFamily: LONG_MONO,
+                            fontSize: 13,
+                            color: (gp.capexYoYPct ?? 0) > 25 ? LONG_ROT : LONG_MUTED,
+                            marginTop: 6,
+                          }}
+                        >
+                          {gp.capexYoYPct != null
+                            ? `TTM CapEx · YoY: ${fmtPct(gp.capexYoYPct, 1, true)}`
+                            : 'TTM Capital Expenditures'}
+                        </div>
+                      </div>
+
+                      {/* Step 2: SBC % Rev / Share Count */}
+                      <div
+                        style={{
+                          background: DUEL_CARD_ELEVATED,
+                          borderRadius: 16,
+                          padding: '16px 20px',
+                          border: `1px solid ${sbcSpotlight ? mitAlpha(color, 0.65) : DUEL_BORDER}`,
+                          opacity: sbcAnim,
+                          transform: `translateY(${((1 - sbcAnim) * 14).toFixed(1)}px)`,
+                        }}
+                      >
+                        <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1 }}>
+                          SBC % REV / SHARE COUNT
+                        </div>
+                        {hasSbcPct ? (
+                          <>
+                            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 36, color: LONG_TEXT, marginTop: 6 }}>
+                              {fmtPct(gp.sbcPctOfRev)}
+                            </div>
+                            <div
+                              style={{
+                                fontFamily: LONG_MONO,
+                                fontWeight: 700,
+                                fontSize: 14,
+                                color: (gp.shareCountCagrPct ?? 0) <= 0 ? LONG_GRUEN : LONG_ROT,
+                                marginTop: 6,
+                              }}
+                            >
+                              Net Share Δ: {fmtPct(gp.shareCountCagrPct, 1, true)}/yr
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div
+                              style={{
+                                fontFamily: LONG_DISPLAY,
+                                fontWeight: 800,
+                                fontSize: 34,
+                                color: (gp.shareCountCagrPct ?? 0) <= 0 ? LONG_GRUEN : LONG_ROT,
+                                marginTop: 6,
+                              }}
+                            >
+                              {fmtPct(gp.shareCountCagrPct, 1, true)}/yr
+                            </div>
+                            <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, marginTop: 6 }}>
+                              Net Share Δ (Buybacks vs. SBC)
+                            </div>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div style={{ background: DUEL_CARD_ELEVATED, borderRadius: 16, padding: '16px 20px' }}>
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>SBC % REV / SHARE CAGR</div>
-                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 34, color: LONG_TEXT, marginTop: 4 }}>
-                      {fmtPct(gp.sbcPctOfRev)}
-                    </div>
+                  {/* Step 3: ONE-TIME & REPORTING CHECKS (ohne doppeltes Zitat, größere Bullets) */}
+                  <div
+                    style={{
+                      background: DUEL_CARD_ELEVATED,
+                      borderLeft: `4px solid ${color}`,
+                      borderRadius: 16,
+                      padding: '20px 24px',
+                      flex: 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'center',
+                      opacity: checkRevealed ? checkAnim : 0,
+                      transform: `translateY(${((1 - checkAnim) * 18).toFixed(1)}px)`,
+                    }}
+                  >
                     <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 14,
+                      }}
+                    >
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 800, color, letterSpacing: 1.4 }}>
+                        ONE-TIME &amp; REPORTING CHECKS
+                      </span>
+                      {gp.anomalySourceLabel && (
+                        <span style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>
+                          {gp.anomalySourceLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      {bullets.map((bullet, idx) => (
+                        <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                          <span
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: 999,
+                              background: color,
+                              marginTop: 10,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <div style={{ fontFamily: LONG_SANS, fontSize: 20, color: LONG_TEXT, lineHeight: 1.42 }}>
+                            {bullet}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Step 4: Outro-Teaser für Kapitel 5 (Balance Sheet & Capital Efficiency) */}
+          {frame >= sync.outroTeaserStart && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+                opacity: outroAnim,
+                transform: `translateY(${((1 - outroAnim) * 20).toFixed(1)}px)`,
+              }}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  maxWidth: 1180,
+                  background: DUEL_CARD_ELEVATED,
+                  border: `1.5px solid ${DUEL_BORDER_STRONG}`,
+                  boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
+                  borderRadius: 24,
+                  padding: '42px 48px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 20,
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: LONG_MONO,
+                    fontSize: 14,
+                    fontWeight: 800,
+                    letterSpacing: 2.6,
+                    color: LONG_GRUEN,
+                    background: mitAlpha(LONG_GRUEN, 0.14),
+                    border: `1px solid ${mitAlpha(LONG_GRUEN, 0.45)}`,
+                    borderRadius: 999,
+                    padding: '6px 18px',
+                  }}
+                >
+                  NEXT · CHAPTER 05
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 22 }}>
+                  <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={40} idSuffix="ch04-out-a" />
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>VS</span>
+                  <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={40} idSuffix="ch04-out-b" />
+                </div>
+
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 44, color: LONG_TEXT, lineHeight: 1.15 }}>
+                  Balance Sheet &amp; Capital Efficiency
+                </div>
+
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  {['ROIC vs. WACC Spread', 'Net Debt & Liquidity', 'Buybacks & Dividends'].map((pill) => (
+                    <span
+                      key={pill}
                       style={{
                         fontFamily: LONG_MONO,
                         fontSize: 13,
-                        color: (gp.shareCountCagrPct ?? 0) <= 0 ? LONG_GRUEN : LONG_ROT,
-                        marginTop: 4,
+                        color: LONG_TEXT,
+                        background: 'rgba(243, 241, 236, 0.06)',
+                        border: `1px solid ${DUEL_BORDER}`,
+                        borderRadius: 999,
+                        padding: '6px 14px',
                       }}
                     >
-                      Shares/yr: {fmtPct(gp.shareCountCagrPct, 1, true)}
-                    </div>
-                  </div>
+                      {pill}
+                    </span>
+                  ))}
                 </div>
-              </div>
 
-              <div
-                style={{
-                  background: DUEL_CARD_ELEVATED,
-                  borderLeft: `3px solid ${color}`,
-                  borderRadius: 14,
-                  padding: '18px 20px',
-                }}
-              >
-                <div style={{ fontFamily: LONG_MONO, fontSize: 12, color, letterSpacing: 1.4, marginBottom: 6 }}>
-                  ONE-TIME &amp; ACCOUNTING CHECK
+                <div
+                  style={{
+                    fontFamily: LONG_SANS,
+                    fontSize: 21,
+                    color: LONG_MUTED,
+                    lineHeight: 1.45,
+                    maxWidth: 920,
+                    marginTop: 4,
+                  }}
+                >
+                  {sync.outroTeaserText ||
+                    'Generating pristine cash margins is only half the equation — next we test how efficiently both compound capital.'}
                 </div>
-                <div style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT, lineHeight: 1.4 }}>
-                  {gp.oneTimeAnomalyNote || 'No material GAAP-to-cash distortion flagged; verify ongoing CapEx intensity against FCF conversion.'}
-                </div>
-                {gp.anomalyEvidenceQuote && (
-                  <div style={{ fontFamily: LONG_SANS, fontStyle: 'italic', fontSize: 14, color: LONG_MUTED, marginTop: 8 }}>
-                    “{gp.anomalyEvidenceQuote}”
-                  </div>
-                )}
               </div>
             </div>
-          ))}
+          )}
         </div>
       )}
     </AbsoluteFill>

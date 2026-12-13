@@ -16,6 +16,7 @@ import {
 } from '@/lib/youtube/duel/duel-ch02-sync'
 import {
   buildCompactMoatPillarBullets,
+  buildForensicCheckBullets,
   computeCh01SyncPlan,
   computeCh03RunningScore,
   computeCh03SyncPlan,
@@ -1172,6 +1173,86 @@ test('Kapitel 3 Spannungsbogen (kein Spoiler vor Schluss), max. 2 kurze Bullets 
   // 3. DEFAULT_DUEL_PLAN Ch03 spoilert die Gesamt-Scores nicht in den ersten beiden Sätzen
   const demoOpening = DEFAULT_DUEL_PLAN.chapters[2]!.scriptText.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')
   assert.equal(/9\s+out\s+of\s+10|8\.5\s+out\s+of\s+10/i.test(demoOpening), false, demoOpening)
+})
+
+test('Kapitel 4 progressive Voiceover-Synchronisation (Screen 1-3) & Forensic-Bullet-Aufbereitung', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.ticker = 'MA'
+  maV.comparison.companyA.companyName = 'Mastercard Incorporated'
+  maV.comparison.companyB.ticker = 'V'
+  maV.comparison.companyB.companyName = 'Visa Inc.'
+
+  const ch4Idx = maV.chapters.findIndex((c) => c.id === 'ch04_growth_profitability')
+  const ch4 = maV.chapters[ch4Idx]!
+  const sents = [
+    { text: 'Growth durability separates great businesses from merely good ones.', videoSec: 0 },
+    { text: 'Over the past 5 years, Mastercard compounded revenue at 16.5% versus 13.7% for Visa.', videoSec: 8 },
+    { text: 'That top line edge flowed directly into 5 year earnings per share compounding at 18.5% against 13.8%.', videoSec: 28 },
+    { text: 'On the other hand, two year consensus growth puts Visa ahead at 22.0% versus 15.7%.', videoSec: 46 },
+    { text: 'When we shift from expansion speed to profitability, operating margin reaches 57.6% vs 66.3%.', videoSec: 60 },
+    { text: 'However, free cash flow tells a slightly more nuanced story on cash conversion.', videoSec: 82 },
+    { text: 'That conversion gap stems partly from capital intensity, with CapEx at 1.5% versus 3.6% of revenue.', videoSec: 100 },
+    { text: 'Furthermore, neither operator allows stock-based compensation to dilute shareholders.', videoSec: 120 },
+    { text: 'Forensic scrutiny of recent filings shows no structural accounting distortion.', videoSec: 135 },
+    { text: 'Mastercard recorded minor litigation adjustments without affecting underlying FCF generation.', videoSec: 138 },
+    { text: 'Visa absorbed routine settlement charges in U.S. courts while maintaining pristine conversion.', videoSec: 160 },
+    { text: 'Yet generating pristine cash margins is only half the equation — how efficiently do they reinvest it on the balance sheet?', videoSec: 175 },
+  ]
+  ch4.scriptText = sents.map((s) => s.text).join(' ')
+  ch4.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch4.durationMs = Math.round(186 * 1000 * 1.1)
+  ch4.beats = [
+    { id: 'c4-1', anchorPhrase: 'Growth durability separates', visualType: 'growth_cagr_parallel', focusTarget: 'rev_eps_cagr' },
+    { id: 'c4-2', anchorPhrase: 'When we shift', visualType: 'margins_fcf_parallel', focusTarget: 'margins_fcf' },
+    { id: 'c4-3', anchorPhrase: 'That conversion gap', visualType: 'forensic_quality_check', focusTarget: 'capex_sbc' },
+  ]
+
+  const dur = 186 * 30
+  const sync4 = computeCh04SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch4, dur, 1.1),
+    durationInFrames: dur,
+  })
+
+  // Alle 10 zeitgesteuerten Übergänge exakt auf dem jeweiligen Voiceover-Einsatz (<= 6 Frames Abweichung)
+  assert.ok(Math.abs(sync4.revCagrStart - 8 * 30) <= 6, `revCagrStart=${sync4.revCagrStart}`)
+  assert.ok(Math.abs(sync4.epsCagrStart - 28 * 30) <= 6, `epsCagrStart=${sync4.epsCagrStart}`)
+  assert.ok(Math.abs(sync4.consensusStart - 46 * 30) <= 6, `consensusStart=${sync4.consensusStart}`)
+  assert.ok(Math.abs(sync4.marginsStart - 60 * 30) <= 6, `marginsStart=${sync4.marginsStart}`)
+  assert.ok(Math.abs(sync4.fcfMarginsStart - 82 * 30) <= 6, `fcfMarginsStart=${sync4.fcfMarginsStart}`)
+  assert.ok(Math.abs(sync4.forensicStart - 100 * 30) <= 6, `forensicStart=${sync4.forensicStart}`)
+  assert.ok(Math.abs(sync4.sbcStart - 120 * 30) <= 6, `sbcStart=${sync4.sbcStart}`)
+  assert.ok(Math.abs(sync4.forensicCheckStartA - 138 * 30) <= 6, `forensicCheckStartA=${sync4.forensicCheckStartA}`)
+  assert.ok(Math.abs(sync4.forensicCheckStartB - 160 * 30) <= 6, `forensicCheckStartB=${sync4.forensicCheckStartB}`)
+  assert.ok(Math.abs(sync4.outroTeaserStart - 175 * 30) <= 6, `outroTeaserStart=${sync4.outroTeaserStart}`)
+
+  // Strikte Monotonie
+  assert.ok(sync4.revCagrStart < sync4.epsCagrStart)
+  assert.ok(sync4.epsCagrStart < sync4.consensusStart)
+  assert.ok(sync4.consensusStart < sync4.marginsStart)
+  assert.ok(sync4.opNetMarginsStart < sync4.fcfMarginsStart)
+  assert.ok(sync4.fcfMarginsStart < sync4.forensicStart)
+  assert.ok(sync4.capexStart < sync4.sbcStart)
+  assert.ok(sync4.sbcStart < sync4.forensicCheckStartA)
+  assert.ok(sync4.forensicCheckStartA < sync4.forensicCheckStartB)
+  assert.ok(sync4.forensicCheckStartB < sync4.outroTeaserStart)
+
+  // Outro-Teaser-Text aus Abschlusssatz extrahiert
+  assert.ok(sync4.outroTeaserText && /balance sheet/i.test(sync4.outroTeaserText))
+
+  // buildForensicCheckBullets: Abkürzungen/Beträge erhalten, saubere Aufspaltung & Fallback
+  const bullets = buildForensicCheckBullets(
+    'U.S. interchange litigation charges totaled $1.7B in FY25. Core processing margins remained unaffected; management guided clean FY26 comparability.',
+  )
+  assert.equal(bullets.length, 3)
+  assert.ok(bullets[0]!.includes('U.S.'))
+  assert.ok(bullets[0]!.includes('$1.7B'))
+  assert.equal(bullets.every((b) => b.trim().length > 10), true)
+
+  const fallbackBullets = buildForensicCheckBullets(null)
+  assert.equal(fallbackBullets.length, 2)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

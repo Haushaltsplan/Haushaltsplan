@@ -708,8 +708,73 @@ export type Ch04Mode = 'cagr' | 'margins' | 'forensic'
 export type Ch04SyncPlan = {
   marginsStart: number
   forensicStart: number
+  // Screen 1 progressive reveals (0 .. marginsStart)
+  revCagrStart: number
+  epsCagrStart: number
+  consensusStart: number
+  // Screen 2 progressive reveals (marginsStart .. forensicStart)
+  opNetMarginsStart: number
+  fcfMarginsStart: number
+  // Screen 3 progressive reveals (forensicStart .. durationInFrames)
+  capexStart: number
+  sbcStart: number
+  forensicCheckStartA: number
+  forensicCheckStartB: number
+  outroTeaserStart: number
+  outroTeaserText: string | null
   modeAt: (frame: number) => Ch04Mode
   modeStartFrameAt: (frame: number) => number
+}
+
+const FORENSIC_ABBREV_MAP: [RegExp, string][] = [
+  [/\bU\.S\./g, 'U\u0000S\u0000'],
+  [/\bInc\./g, 'Inc\u0000'],
+  [/\bCorp\./g, 'Corp\u0000'],
+  [/\be\.g\./gi, 'e\u0000g\u0000'],
+  [/\bi\.e\./gi, 'i\u0000e\u0000'],
+  [/\bvs\./gi, 'vs\u0000'],
+]
+
+/**
+ * Zerlegt `oneTimeAnomalyNote` in 2–3 kurze, gut lesbare Bullet-Points für Screen 3,
+ * ohne Abkürzungen (`U.S.`, `Inc.`) oder Zahlen (`$1.7B`) auseinanderzureißen.
+ */
+export function buildForensicCheckBullets(note: string | null | undefined): string[] {
+  const raw = (note ?? '').replace(/\s+/g, ' ').trim()
+  if (!raw) {
+    return [
+      'No material GAAP-to-cash distortion flagged in recent filings.',
+      'Ongoing CapEx intensity tracks cleanly with cash conversion.',
+    ]
+  }
+
+  let safe = raw
+  for (const [re, token] of FORENSIC_ABBREV_MAP) {
+    safe = safe.replace(re, token)
+  }
+
+  const restore = (s: string) => s.replace(/\u0000/g, '.').trim()
+
+  const parts = safe
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9$€£])|;\s+/)
+    .map(restore)
+    .filter((p) => p.length > 0)
+
+  if (parts.length === 1 && parts[0]!.length > 125) {
+    const single = parts[0]!
+    const clauseMatch =
+      single.match(/^(.{35,}?)\s+(?:—|–)\s+(.{25,})$/) ??
+      single.match(/^(.{35,}?),\s+(?:while|whereas|and)\s+(.{25,})$/i)
+    if (clauseMatch) {
+      const second = clauseMatch[2]!.trim()
+      return [
+        clauseMatch[1]!.trim(),
+        second.charAt(0).toUpperCase() + second.slice(1),
+      ]
+    }
+  }
+
+  return parts.slice(0, 3)
 }
 
 export function computeCh04SyncPlan(opts: {
@@ -761,7 +826,7 @@ export function computeCh04SyncPlan(opts: {
     (s) =>
       s.startFrame >= forensicMin &&
       s.startFrame <= Math.round(durationInFrames * 0.92) &&
-      /\b(?:earnings\s+quality|forensic|capex|capital\s+expenditure|stock[-\s]based\s+compensation|sbc|dilution|one[-\s]time|accounting|anomal|quality\s+check)\b/i.test(
+      /\b(?:earnings\s+quality|forensic|capex|capital\s+expenditure|capital\s+intensity|capital[-\s]light|reinvestment\s+intensity|stock[-\s]based\s+compensation|sbc|dilution|one[-\s]time|accounting|anomal|quality\s+check)\b/i.test(
         s.text,
       ),
   )
@@ -771,9 +836,199 @@ export function computeCh04SyncPlan(opts: {
       Math.max(marginsStart + 120, Math.round(durationInFrames * 0.68)),
   )
 
+  // Screen 1: 5Y & 10Y Revenue/EPS Compounding + 2Y Consensus (0 .. marginsStart)
+  const revCagrMax = Math.round(marginsStart * 0.45)
+  const revCagrSent = sentences.find(
+    (s) =>
+      s.startFrame <= revCagrMax &&
+      /\b(?:(?:5|five|10|ten)[-\s]?year(?:s)?\s+(?:revenue|top[-\s]?line)|over\s+the\s+past\s+(?:5|five|10|ten)\s+years?|compounded\s+revenue|revenue\s+cagr|revenue\s+at\s+\d)\b/i.test(
+        s.text,
+      ),
+  )
+  const revCagrFallback = Math.min(Math.max(0, marginsStart - 90), Math.round(marginsStart * 0.12))
+  const revCagrStart = Math.max(
+    0,
+    Math.min(revCagrSent?.startFrame ?? revCagrFallback, Math.max(0, marginsStart - 75)),
+  )
+
+  const epsMin = Math.min(Math.max(0, marginsStart - 50), revCagrStart + 30)
+  const epsMax = Math.max(epsMin, marginsStart - 25)
+  const epsCagrSent = sentences.find(
+    (s) =>
+      s.startFrame >= epsMin &&
+      s.startFrame <= epsMax &&
+      /\b(?:eps|earnings\s+per\s+share|(?:5|five|10|ten)[-\s]?year\s+earnings|earnings\s+growth|earnings\s+cagr|bottom[-\s]?line|per[-\s]?share\s+earnings)\b/i.test(
+        s.text,
+      ),
+  )
+  const epsFallback = Math.max(epsMin, Math.min(epsMax, Math.round(marginsStart * 0.46)))
+  const epsCagrStart = Math.max(epsMin, Math.min(epsMax, epsCagrSent?.startFrame ?? epsFallback))
+
+  const consMin = Math.min(Math.max(0, marginsStart - 25), epsCagrStart + 25)
+  const consMax = Math.max(consMin, marginsStart - 15)
+  const consensusSent = sentences.find(
+    (s) =>
+      s.startFrame >= consMin &&
+      s.startFrame <= consMax &&
+      /\b(?:consensus|(?:2|two)[-\s]?year\s+(?:consensus|forward|expected|projected|growth)|forward\s+growth|looking\s+ahead|street\s+expects|analysts?\s+(?:expect|project|forecast))\b/i.test(
+        s.text,
+      ),
+  )
+  const consFallback = Math.max(consMin, Math.min(consMax, Math.round(marginsStart * 0.76)))
+  const consensusStart = Math.max(consMin, Math.min(consMax, consensusSent?.startFrame ?? consFallback))
+
+  // Screen 2: Margins vs. FCF Conversion + Dynamic Chart Swap (marginsStart .. forensicStart)
+  const opNetMarginsStart = marginsStart
+  const fcfMin = Math.min(Math.max(marginsStart, forensicStart - 25), marginsStart + 35)
+  const fcfMax = Math.max(fcfMin, forensicStart - 25)
+  const fcfSent = sentences.find(
+    (s) =>
+      s.startFrame >= fcfMin &&
+      s.startFrame <= fcfMax &&
+      /\b(?:free\s+cash\s+flow|\bfcf\b|cash\s+conversion|cash[-\s]?flow\s+(?:margin|conversion|tells))\b/i.test(
+        s.text,
+      ),
+  )
+  const fcfFallback = Math.max(
+    fcfMin,
+    Math.min(fcfMax, marginsStart + Math.round((forensicStart - marginsStart) * 0.54)),
+  )
+  const fcfMarginsStart = Math.max(fcfMin, Math.min(fcfMax, fcfSent?.startFrame ?? fcfFallback))
+
+  // Screen 3: CapEx -> SBC/Share Count -> Forensic Checks (A then B) -> Ch05 Outro Teaser
+  const capexStart = forensicStart
+  const sbcMin = Math.min(Math.max(forensicStart, durationInFrames - 120), forensicStart + 35)
+  const sbcMax = Math.max(sbcMin, durationInFrames - 120)
+  const sbcSent = sentences.find(
+    (s) =>
+      s.startFrame >= sbcMin &&
+      s.startFrame <= sbcMax &&
+      /\b(?:stock[-\s]?based\s+compensation|\bsbc\b|share\s+count|dilut(?:ion|ive|ing)|buybacks?\s+shrink|net\s+share)\b/i.test(
+        s.text,
+      ),
+  )
+  const sbcFallback = Math.max(
+    sbcMin,
+    Math.min(sbcMax, forensicStart + Math.round((durationInFrames - forensicStart) * 0.24)),
+  )
+  const sbcStart = Math.max(sbcMin, Math.min(sbcMax, sbcSent?.startFrame ?? sbcFallback))
+
+  const outroMin = Math.min(
+    Math.max(sbcStart + 60, Math.round(durationInFrames * 0.78)),
+    Math.max(sbcStart + 60, durationInFrames - 45),
+  )
+  const outroMax = Math.max(outroMin, durationInFrames - 45)
+  const outroBeat = beats.find(
+    (bt) =>
+      bt.localFrom >= outroMin &&
+      bt.localFrom <= outroMax &&
+      ((bt.focusTarget ?? '').includes('bridge') || (bt.focusTarget ?? '').includes('outro')),
+  )
+  const outroSent = sentences.find(
+    (s) =>
+      s.startFrame >= outroMin &&
+      s.startFrame <= outroMax &&
+      (/\b(?:balance\s+sheet|capital\s+efficiency|roic|wacc|reinvest(?:ed|ing)|only\s+half|next\s+chapter|capital\s+allocation|how\s+efficiently)\b/i.test(
+        s.text,
+      ) ||
+        s.text.trim().endsWith('?')),
+  )
+  const outroFallback = Math.max(
+    outroMin,
+    Math.min(outroMax, Math.max(sbcStart + 90, durationInFrames - Math.round(11 * DUEL_FPS))),
+  )
+  const outroTeaserStart = Math.max(
+    outroMin,
+    Math.min(outroMax, earliestFrame([outroBeat?.localFrom, outroSent?.startFrame]) ?? outroFallback),
+  )
+  const outroSents = outroSent
+    ? sentences.filter((s) => s.startFrame >= outroSent.startFrame)
+    : outroBeat
+      ? sentences.filter((s) => s.startFrame >= outroBeat.localFrom)
+      : []
+  const joinedOutro = outroSents.map((s) => s.text.trim()).filter(Boolean).join(' ').trim()
+  const outroTeaserText = joinedOutro
+    ? joinedOutro.length > 200
+      ? `${joinedOutro.slice(0, 197).replace(/[\s,;:.]+$/, '')}…`
+      : joinedOutro
+    : null
+
+  const auditMin = Math.min(Math.max(sbcStart + 30, sbcStart), Math.max(sbcStart, outroTeaserStart - 45))
+  const auditMax = Math.max(auditMin, outroTeaserStart - 20)
+  const auditIntroSent = sentences.find(
+    (s) =>
+      s.startFrame >= auditMin &&
+      s.startFrame <= Math.max(auditMin, outroTeaserStart - 45) &&
+      /\b(?:forensic|recent\s+filings?|one[-\s]?time|accounting|reporting\s+check|anomal|litigation|settlement|restructuring|scrutiny|non[-\s]?recurring|adjustments?)\b/i.test(
+        s.text,
+      ),
+  )
+  const auditFallback = Math.max(
+    auditMin,
+    Math.min(auditMax, sbcStart + Math.round((outroTeaserStart - sbcStart) * 0.28)),
+  )
+  const forensicAuditStart = Math.max(
+    auditMin,
+    Math.min(auditMax, auditIntroSent?.startFrame ?? auditFallback),
+  )
+  const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
+  const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
+  const auditSentences = sentences.filter(
+    (s) => s.startFrame >= forensicAuditStart && s.startFrame < outroTeaserStart - 20,
+  )
+  const sentA =
+    auditSentences.find((s) => isCompanyLeadInSentence(s.text, proseNamesA, proseNamesB)) ??
+    auditSentences.find(
+      (s) => mentionsCompany(s.text, proseNamesA) && !mentionsCompany(s.text, proseNamesB),
+    ) ??
+    auditSentences.find(
+      (s) =>
+        mentionsCompany(s.text, proseNamesA) &&
+        !isCompanyLeadInSentence(s.text, proseNamesB, proseNamesA),
+    )
+  const sentBSearch = sentA
+    ? auditSentences.filter((s) => s.startFrame > sentA.startFrame)
+    : auditSentences
+  const sentB =
+    sentBSearch.find((s) => isCompanyLeadInSentence(s.text, proseNamesB, proseNamesA)) ??
+    sentBSearch.find(
+      (s) => mentionsCompany(s.text, proseNamesB) && !mentionsCompany(s.text, proseNamesA),
+    ) ??
+    sentBSearch.find(
+      (s) =>
+        mentionsCompany(s.text, proseNamesB) &&
+        !isCompanyLeadInSentence(s.text, proseNamesA, proseNamesB),
+    )
+  const forensicCheckStartA = Math.max(
+    forensicAuditStart,
+    Math.min(auditMax, sentA?.startFrame ?? forensicAuditStart),
+  )
+  const forensicCheckStartB = Math.max(
+    forensicCheckStartA,
+    Math.min(
+      auditMax,
+      sentB?.startFrame ??
+        Math.min(
+          auditMax,
+          forensicCheckStartA + Math.round((outroTeaserStart - forensicCheckStartA) * 0.48),
+        ),
+    ),
+  )
+
   return {
     marginsStart,
     forensicStart,
+    revCagrStart,
+    epsCagrStart,
+    consensusStart,
+    opNetMarginsStart,
+    fcfMarginsStart,
+    capexStart,
+    sbcStart,
+    forensicCheckStartA,
+    forensicCheckStartB,
+    outroTeaserStart,
+    outroTeaserText,
     modeAt: (frame: number) =>
       frame >= forensicStart ? 'forensic' : frame >= marginsStart ? 'margins' : 'cagr',
     modeStartFrameAt: (frame: number) =>
