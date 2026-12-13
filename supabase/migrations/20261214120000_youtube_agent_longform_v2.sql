@@ -1,11 +1,8 @@
 -- Upgrade YouTube-Agent auf reinen Longform-Betrieb (Aktienanalyse, Aktienduell, Quarterly Earnings)
 -- mit exaktem Produktionszeitplan (Wochentag + Uhrzeit), optionalen Hinweisen, Analysten-Bericht & Worker-Heartbeat.
 
-DELETE FROM public.youtube_agent_auftrag WHERE typ = 'short';
-
-UPDATE public.youtube_agent_auftrag
-SET typ = 'aktienanalyse'
-WHERE typ = 'longform';
+ALTER TABLE public.youtube_agent_auftrag
+  DROP CONSTRAINT IF EXISTS youtube_agent_auftrag_typ_check;
 
 DO $$
 DECLARE
@@ -16,11 +13,17 @@ BEGIN
     FROM pg_constraint
     WHERE conrelid = 'public.youtube_agent_auftrag'::regclass
       AND contype = 'c'
-      AND pg_get_constraintdef(oid) ~* '\btyp\b'
+      AND pg_get_constraintdef(oid) ~* '\ytyp\y'
   LOOP
     EXECUTE format('ALTER TABLE public.youtube_agent_auftrag DROP CONSTRAINT %I', c.conname);
   END LOOP;
 END $$;
+
+DELETE FROM public.youtube_agent_auftrag WHERE typ = 'short';
+
+UPDATE public.youtube_agent_auftrag
+SET typ = 'aktienanalyse'
+WHERE typ = 'longform';
 
 ALTER TABLE public.youtube_agent_auftrag
   ADD CONSTRAINT youtube_agent_auftrag_typ_check
