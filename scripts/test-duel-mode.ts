@@ -15,8 +15,10 @@ import {
   resolveStrategicTradeoff,
 } from '@/lib/youtube/duel/duel-ch02-sync'
 import {
+  buildCh07CompanyKpiBadges,
   buildCompactMoatPillarBullets,
   buildForensicCheckBullets,
+  buildGuardrailBullets,
   computeCh01SyncPlan,
   computeCh03RunningScore,
   computeCh03SyncPlan,
@@ -24,6 +26,7 @@ import {
   computeCh05SyncPlan,
   computeCh06SyncPlan,
   computeCh07SyncPlan,
+  resolvePortfolioDisclosureLine,
   sharesEvidenceFact,
 } from '@/lib/youtube/duel/duel-scene-sync'
 import {
@@ -1613,26 +1616,133 @@ test('Kapitel 7 Zero-Spoiler Scorecard (Zeile & Firma) -> Total Winner Reveal ->
     durationInFrames: dur,
   })
 
-  // Teil A: alle 5 Kategorien monoton & firmengetrennt (inkl. Visa zuerst bei Profitability!)
-  assert.equal(sync7.categoryReveals.length, 5)
-  const [rMoat, rGrowth, rProf, rCap, rVal] = sync7.categoryReveals
+  // Teil A: alle 5 Kategorien monoton & firmengetrennt (Unentschieden deckt beide gleichzeitig auf!)
+  maV.comparison.companyA.scorecard100.categories = [
+    { id: 'moat', label: 'Economic Moat', score: 17, maxScore: 20, metricSummary: '8.5/10' },
+    { id: 'growth', label: 'Growth & Durability', score: 17, maxScore: 20, metricSummary: '+16.5%' },
+    { id: 'profitability', label: 'Profitability & Cash', score: 18, maxScore: 20, metricSummary: '57.6% OpM' },
+    { id: 'capital', label: 'Capital Efficiency', score: 18, maxScore: 20, metricSummary: '66.9% ROIC' },
+    { id: 'valuation', label: 'Valuation & 5Y Return', score: 12, maxScore: 20, metricSummary: '33.0x Fwd' },
+  ]
+  maV.comparison.companyB.scorecard100.categories = [
+    { id: 'moat', label: 'Economic Moat', score: 18, maxScore: 20, metricSummary: '8.8/10' },
+    { id: 'growth', label: 'Growth & Durability', score: 15, maxScore: 20, metricSummary: '+13.7%' },
+    { id: 'profitability', label: 'Profitability & Cash', score: 19, maxScore: 20, metricSummary: '66.3% OpM' },
+    { id: 'capital', label: 'Capital Efficiency', score: 18, maxScore: 20, metricSummary: '40.3% ROIC' },
+    { id: 'valuation', label: 'Valuation & 5Y Return', score: 15, maxScore: 20, metricSummary: '28.5x Fwd' },
+  ]
+  const sync7Explicit = computeCh07SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch7, dur, 1.1),
+    durationInFrames: dur,
+  })
+  assert.equal(sync7Explicit.categoryReveals.length, 5)
+  const [rMoat, rGrowth, rProf, rCap, rVal] = sync7Explicit.categoryReveals
   assert.ok(rMoat!.revealA > 0 && rMoat!.revealA < rMoat!.revealB)
   assert.ok(rMoat!.revealB < rGrowth!.revealA && rGrowth!.revealA < rGrowth!.revealB)
   assert.ok(rGrowth!.revealB < rProf!.revealB && rProf!.revealB < rProf!.revealA, 'Bei Profitability wird Visa zuerst genannt')
-  assert.ok(rProf!.revealA < rCap!.revealA && rCap!.revealA < rCap!.revealB)
+  assert.ok(rProf!.revealA < rCap!.revealA && rCap!.revealA === rCap!.revealB, 'Gleichstand deckt beide Balken gleichzeitig auf')
   assert.ok(rCap!.revealB < rVal!.revealB && rVal!.revealB < rVal!.revealA, 'Bei Valuation wird Visa zuerst genannt')
-  assert.ok(rVal!.revealA < sync7.totalRevealStart)
-  assert.ok(Math.abs(sync7.totalRevealStart - 58 * 30) <= 6, `totalRevealStart=${sync7.totalRevealStart}`)
-  assert.ok(sync7.totalRevealStart < sync7.guardrailsStart)
-  assert.ok(Math.abs(sync7.guardrailsStart - 70 * 30) <= 6, `guardrailsStart=${sync7.guardrailsStart}`)
+  assert.ok(rVal!.revealA < sync7Explicit.totalRevealStart)
+  assert.ok(Math.abs(sync7Explicit.totalRevealStart - 58 * 30) <= 6, `totalRevealStart=${sync7Explicit.totalRevealStart}`)
+  assert.ok(sync7Explicit.totalRevealStart < sync7Explicit.guardrailsStart)
+  assert.ok(Math.abs(sync7Explicit.guardrailsStart - 70 * 30) <= 6, `guardrailsStart=${sync7Explicit.guardrailsStart}`)
 
   // Teil B: Guardrails pro Firma & Bullet (Choose -> Holds If -> Exit Trigger) + Disclosure Neutralität
-  assert.ok(sync7.guardrailsStart < sync7.fitStartA)
-  assert.ok(sync7.fitStartA < sync7.holdsIfStartA && sync7.holdsIfStartA < sync7.exitTriggerStartA)
-  assert.ok(sync7.exitTriggerStartA < sync7.fitStartB)
-  assert.ok(sync7.fitStartB < sync7.holdsIfStartB && sync7.holdsIfStartB < sync7.exitTriggerStartB)
-  assert.ok(sync7.disclosureStart != null && sync7.exitTriggerStartB < sync7.disclosureStart)
-  assert.equal(sync7.activeCompanyAt(sync7.disclosureStart!, 'choose_b'), 'both')
+  assert.ok(sync7Explicit.guardrailsStart < sync7Explicit.fitStartA)
+  assert.ok(sync7Explicit.fitStartA < sync7Explicit.holdsIfStartA && sync7Explicit.holdsIfStartA < sync7Explicit.exitTriggerStartA)
+  assert.ok(sync7Explicit.exitTriggerStartA < sync7Explicit.fitStartB)
+  assert.ok(sync7Explicit.fitStartB < sync7Explicit.holdsIfStartB && sync7Explicit.holdsIfStartB < sync7Explicit.exitTriggerStartB)
+  assert.ok(sync7Explicit.disclosureStart != null && sync7Explicit.exitTriggerStartB < sync7Explicit.disclosureStart)
+  assert.equal(sync7Explicit.activeCompanyAt(sync7Explicit.disclosureStart!, 'choose_b'), 'both')
+})
+
+test('Kapitel 7 Feinschliff: Gleichstand 17vs17 gemeinsam, 3-Stufen-KPI/Bullets, Disclosure & Ch07-Subscribe-Banner', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.ticker = 'MA'
+  maV.comparison.companyA.companyName = 'Mastercard'
+  maV.comparison.companyA.owned = null
+  maV.comparison.companyB.ticker = 'V'
+  maV.comparison.companyB.companyName = 'Visa'
+  maV.comparison.companyB.owned = null
+  maV.comparison.companyA.scorecard100.categories[4] = {
+    id: 'valuation',
+    label: 'Valuation & 5Y Return',
+    score: 17,
+    maxScore: 20,
+    metricSummary: '33.0x Fwd',
+  }
+  maV.comparison.companyB.scorecard100.categories[4] = {
+    id: 'valuation',
+    label: 'Valuation & 5Y Return',
+    score: 17,
+    maxScore: 20,
+    metricSummary: '28.5x Fwd',
+  }
+
+  const ch7Only = maV.chapters[6]!
+  const valSents = [
+    { text: 'On the 100-point scorecard we test five categories.', videoSec: 0 },
+    { text: 'Moat goes 18 to 19.', videoSec: 10 },
+    { text: 'Growth goes 18 to 15.', videoSec: 20 },
+    { text: 'Profitability lands at 17 versus 18.', videoSec: 30 },
+    { text: 'Capital efficiency finishes 15 against 17.', videoSec: 38 },
+    { text: 'Valuation finishes tied at 17 versus 17.', videoSec: 46 },
+    { text: 'Final score finishes 86 out of 100 over 85 out of 100.', videoSec: 50 },
+    { text: 'Choose Mastercard for affluent cross-border and VAS growth.', videoSec: 66 },
+    { text: 'Choose Visa for 69B quarterly transactions and buybacks.', videoSec: 90 },
+    { text: 'I hold shares in both MasterCard and Visa in my personal portfolio.', videoSec: 115 },
+  ]
+  ch7Only.scriptText = valSents.map((s) => s.text).join(' ')
+  ch7Only.wordTimings = buildSentenceTimingsAt(valSents, 1.1)
+  ch7Only.durationMs = Math.round(124 * 1000 * 1.1)
+
+  const sync = computeCh07SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch7Only, 124 * 30, 1.1),
+    durationInFrames: 124 * 30,
+  })
+  const valRev = sync.categoryReveals[4]!
+  assert.equal(valRev.revealA, valRev.revealB, '17 vs 17 muss gemeinsam erscheinen')
+
+  // Guardrail-Bullet-Aufspaltung
+  assert.deepEqual(
+    buildGuardrailBullets('Switched Tx Growth > 9% and Organic VAS Growth ~18%'),
+    ['Switched Tx Growth > 9%', 'Organic VAS Growth ~18%'],
+  )
+  assert.deepEqual(
+    buildGuardrailBullets('Middle East Conflict into H2 or Switched Tx < 9%'),
+    ['Middle East Conflict into H2', 'Switched Tx < 9%'],
+  )
+
+  // KPI-Badges immer genau 2 Stück pro Firma
+  maV.comparison.companyA.businessModel.segments = [
+    { name: 'Payment network', sharePct: 59.4, revenueUsdM: 17000, growthPct: 12, operatingMarginPct: null },
+    { name: 'Value-Added Services', sharePct: 40.6, revenueUsdM: 11600, growthPct: 18, operatingMarginPct: null },
+  ]
+  maV.comparison.companyA.guardrail.chooseIf = 'You want VAS compounding and affluent cross-border exposure.'
+  const maBadges = buildCh07CompanyKpiBadges(maV.comparison.companyA, maV.comparison.companyB)
+  assert.equal(maBadges.length, 2)
+  assert.ok(maBadges.some((k) => /40\.6%/.test(k.value)))
+  assert.ok(maBadges.some((k) => /Affluent/i.test(k.value)))
+
+  // Disclosure erkennt "hold shares in both" dynamisch aus Skript
+  const discLine = resolvePortfolioDisclosureLine({
+    tickerA: 'MA',
+    tickerB: 'V',
+    ownedA: null,
+    ownedB: null,
+    ch07ScriptText: ch7Only.scriptText,
+  })
+  assert.ok(discLine.includes('both $MA and $V'))
+
+  // Standalone Ch07 blendet kein 00:55-Subscribe-Overlay mitten im Scorecard-Teil ein
+  const standalonePlan = structuredClone(maV)
+  standalonePlan.chapters = [ch7Only]
+  const standaloneTl = computeDuelTimeline(standalonePlan)
+  assert.equal(standaloneTl.silentBanner.durationInFrames, 0)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

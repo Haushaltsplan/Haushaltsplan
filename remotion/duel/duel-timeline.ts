@@ -738,12 +738,16 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
 
   const outroFrom = Math.max(DUEL_FPS * 3, cursor)
   const durationInFrames = outroFrom + DUEL_DISCLAIMER_OUTRO_FRAMES
+  const isStandaloneCh07 =
+    chapters.length === 1 && chapters[0]?.id === 'ch07_scorecard_verdict'
   const bannerFrom = Math.max(DUEL_FPS * 10, Math.round(outroFrom * 0.45))
 
   return {
     durationInFrames,
     chapters,
-    silentBanner: { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+    silentBanner: isStandaloneCh07
+      ? { from: 0, durationInFrames: 0 }
+      : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
     disclaimerOutro: { from: outroFrom, durationInFrames: DUEL_DISCLAIMER_OUTRO_FRAMES },
   }
 }

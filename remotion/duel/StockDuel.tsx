@@ -276,11 +276,14 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
           <DuelDisclaimerOutro
             tickerA={plan.tickerA}
             tickerB={plan.tickerB}
+            companyNameA={plan.comparison.companyA.companyName}
+            companyNameB={plan.comparison.companyB.companyName}
             colorA={colorA}
             colorB={colorB}
             ownedA={plan.comparison.companyA.owned}
             ownedB={plan.comparison.companyB.owned}
             kanalName={plan.kanalName || 'DailyMoat'}
+            ch07ScriptText={plan.chapters.find((c) => c.id === 'ch07_scorecard_verdict')?.scriptText}
           />
         </Sequence>
       )}

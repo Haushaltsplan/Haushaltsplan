@@ -2439,6 +2439,29 @@ export function computeCh07SyncPlan(opts: {
       fallbackA: wStart,
       fallbackB: Math.min(wEnd, wStart + 16),
     })
+    const catA = plan.comparison.companyA.scorecard100.categories.find((c) => c.id === spec.id)
+    const catB = plan.comparison.companyB.scorecard100.categories.find((c) => c.id === spec.id)
+    const windowText = sentences
+      .filter((s) => s.startFrame >= wStart - 3 && s.startFrame <= wEnd)
+      .map((s) => s.text)
+      .join(' ')
+    const hasKnownUnequalScore = catA != null && catB != null && catA.score !== catB.score
+    const hasTieWord =
+      !/\b(?:break(?:s|ing)?\s+the\s+tie|tie[-\s]?breaker|no\s+tie)\b/i.test(windowText) &&
+      /\b(?:tie|tied|deadlock|deadlocked|apiece|even|identical|both\s+(?:earn|score|finish|land))\b/i.test(
+        windowText,
+      )
+    const isTieRow =
+      (catA != null && catB != null && catA.score === catB.score) ||
+      (!hasKnownUnequalScore && hasTieWord)
+    if (isTieRow) {
+      const simFrame = Math.min(pair.frameA, pair.frameB)
+      return {
+        id: spec.id,
+        revealA: simFrame,
+        revealB: simFrame,
+      }
+    }
     return {
       id: spec.id,
       revealA: pair.frameA,
@@ -2550,4 +2573,204 @@ export function computeCh07SyncPlan(opts: {
     exitTriggerStartB: guardB.exitTriggerStart,
     disclosureStart,
   }
+}
+
+export type Ch07KpiBadge = {
+  value: string
+  label: string
+}
+
+/**
+ * Zerlegt `thesisHoldsIf` oder `exitTriggerIf` in 1–3 knackige, mobil lesbare Bullet-Points.
+ */
+export function buildGuardrailBullets(text: string | null | undefined): string[] {
+  const raw = (text ?? '').replace(/\s+/g, ' ').trim()
+  if (!raw) return []
+
+  let safe = raw
+  for (const [re, token] of FORENSIC_ABBREV_MAP) {
+    safe = safe.replace(re, token)
+  }
+  const restore = (s: string) =>
+    s
+      .replace(/\u0000/g, '.')
+      .replace(/\.+$/, '')
+      .trim()
+
+  const primary = safe
+    .split(/\s*[;|]\s*|\s+\+\s+|(?<=[.!?])\s+(?=[A-Z0-9$€£])/)
+    .map(restore)
+    .filter((p) => p.length > 0)
+
+  const out: string[] = []
+  for (const seg of primary) {
+    if (seg.length >= 26) {
+      const conjMatch =
+        seg.match(/^(.{10,}?)(?:,\s+(?:while|whereas|and|or)\s+|\s+(?:and|or)\s+)(.{10,})$/i)
+      if (conjMatch) {
+        const left = restore(conjMatch[1]!)
+        const right = restore(conjMatch[2]!)
+        if (left.length >= 10 && right.length >= 10) {
+          out.push(left.charAt(0).toUpperCase() + left.slice(1))
+          out.push(right.charAt(0).toUpperCase() + right.slice(1))
+          continue
+        }
+      }
+    }
+    out.push(seg.charAt(0).toUpperCase() + seg.slice(1))
+  }
+
+  return out.slice(0, 3)
+}
+
+function compactSegTitle(name: string): string {
+  const cleaned = name
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\bValue[- ]Added Services\b/i, 'VAS')
+    .replace(/\bInternational transaction\b/i, 'Cross-Border')
+    .trim()
+  return cleaned.length > 22 ? cleaned.split(/\s+/).slice(0, 2).join(' ') : cleaned
+}
+
+/**
+ * Liefert dynamisch 2 verifizierte High-Impact KPI-Badges pro Unternehmen für die Ch07-Entscheidungskarten.
+ */
+export function buildCh07CompanyKpiBadges(
+  co: DuelCompanyData,
+  rival: DuelCompanyData,
+): Ch07KpiBadge[] {
+  const out: Ch07KpiBadge[] = []
+  const seenLabels = new Set<string>()
+  const pushUnique = (value: string, label: string) => {
+    const key = label.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (!value || !label || seenLabels.has(key)) return
+    seenLabels.add(key)
+    out.push({ value, label })
+  }
+
+  const chooseIf = co.guardrail?.chooseIf ?? ''
+  const insightText = `${co.businessModel.filingInsight?.headline ?? ''} ${co.businessModel.filingInsight?.detail ?? ''}`
+
+  // 1. Transaktions- / Mengen-Skala aus verifiziertem Text (z. B. "69B quarterly transactions")
+  const txMatch =
+    `${chooseIf} ${insightText}`.match(
+      /(\d+(?:\.\d+)?)\s*(B|billion|M|million|T|trillion)\+?\s+(quarterly\s+|annual\s+)?transactions?\b/i,
+    )
+  if (txMatch) {
+    const unit = txMatch[2]!.toUpperCase().startsWith('B')
+      ? 'B'
+      : txMatch[2]!.toUpperCase().startsWith('T')
+        ? 'T'
+        : 'M'
+    const freq = txMatch[3] ? `${txMatch[3].trim().replace(/^./, (c) => c.toUpperCase())} ` : ''
+    pushUnique(`${txMatch[1]}${unit}`, `${freq}Transactions`)
+  }
+
+  // 2. Wachstumsstarker Fokus-Segment-Anteil (z. B. "40.6% VAS Revenue Mix") oder hohes Segment-Wachstum
+  const vasOrGrowthSeg = co.businessModel.segments.find(
+    (s) =>
+      /vas|value[- ]added|services|cloud|software/i.test(s.name) && s.sharePct >= 15,
+  )
+  const insightGrowth = insightText.match(/(\d+(?:\.\d+)?)\s*%[^.]{0,30}\bgrowth\b|\bgrew\s+(\d+(?:\.\d+)?)\s*%/i)
+  if (vasOrGrowthSeg) {
+    if (
+      /vas|services/i.test(vasOrGrowthSeg.name) &&
+      insightGrowth &&
+      co.businessModel.segments.length >= 3
+    ) {
+      const gVal = insightGrowth[1] ?? insightGrowth[2]
+      if (gVal) pushUnique(`${gVal}%`, `${compactSegTitle(vasOrGrowthSeg.name)} Growth`)
+    }
+    pushUnique(
+      `${vasOrGrowthSeg.sharePct.toFixed(1)}%`,
+      `${compactSegTitle(vasOrGrowthSeg.name)} Revenue Mix`,
+    )
+  }
+
+  // 3. Qualitativer Fokus aus chooseIf (z. B. "Affluent Cross-Border Focus")
+  if (/cross[-\s]?border/i.test(chooseIf) && out.length < 2) {
+    pushUnique(
+      /affluent/i.test(chooseIf) ? 'Affluent' : 'Global',
+      'Cross-Border Focus',
+    )
+  }
+
+  // 4. Deterministische KPI-Fallbacks nach Stärke gegenüber dem Rivalen
+  const cb = co.capitalBalance
+  const gp = co.growthProfitability
+  const rCb = rival.capitalBalance
+  const rGp = rival.growthProfitability
+
+  if (
+    gp.shareCountCagrPct != null &&
+    gp.shareCountCagrPct <= -1.0 &&
+    (rGp.shareCountCagrPct == null || gp.shareCountCagrPct <= rGp.shareCountCagrPct)
+  ) {
+    pushUnique(`${gp.shareCountCagrPct.toFixed(1)}%/yr`, 'Annual Share Count Δ')
+  }
+  if (cb.roicPct != null && (rCb.roicPct == null || cb.roicPct >= rCb.roicPct)) {
+    pushUnique(`${cb.roicPct.toFixed(1)}%`, 'Return on Capital (ROIC)')
+  }
+  if (
+    gp.operatingMarginPct != null &&
+    (rGp.operatingMarginPct == null || gp.operatingMarginPct >= rGp.operatingMarginPct)
+  ) {
+    pushUnique(`${gp.operatingMarginPct.toFixed(1)}%`, 'Operating Margin')
+  }
+  if (co.valuation.implied5y != null) {
+    pushUnique(
+      `${co.valuation.implied5y.baseCagrPct.toFixed(1)}%`,
+      'Base 5Y Implied CAGR',
+    )
+  }
+  if (gp.revCagr5yPct != null) {
+    pushUnique(`${gp.revCagr5yPct.toFixed(1)}%`, '5Y Revenue CAGR')
+  }
+  if (co.businessModel.segments[0]) {
+    pushUnique(
+      `${co.businessModel.segments[0].sharePct.toFixed(1)}%`,
+      `${compactSegTitle(co.businessModel.segments[0].name)} Mix`,
+    )
+  }
+
+  return out.slice(0, 2)
+}
+
+/**
+ * Erzeugt eine einheitliche Portfolio-Disclosure-Zeile aus `ownedA`/`ownedB` und optionalem Skript-Kontext.
+ */
+export function resolvePortfolioDisclosureLine(opts: {
+  tickerA: string
+  tickerB: string
+  ownedA: boolean | null
+  ownedB: boolean | null
+  ch07ScriptText?: string
+}): string {
+  let { ownedA, ownedB } = opts
+  const script = opts.ch07ScriptText ?? ''
+
+  if (ownedA == null || ownedB == null) {
+    if (/\bhold(?:s)?\s+(?:long\s+)?(?:shares|positions?)\s+in\s+both\b|\bboth\s+in\s+my\s+(?:personal\s+)?portfolio\b/i.test(script)) {
+      ownedA = ownedA ?? true
+      ownedB = ownedB ?? true
+    } else if (/\bno\s+(?:direct\s+)?(?:shares|positions?)\s+in\s+either\b|\bneither\b/i.test(script)) {
+      ownedA = ownedA ?? false
+      ownedB = ownedB ?? false
+    }
+  }
+
+  const tail = 'For informational purposes only, not financial advice.'
+  if (ownedA === true && ownedB === true) {
+    return `Author holds long positions in both $${opts.tickerA} and $${opts.tickerB} · ${tail}`
+  }
+  if (ownedA === true) {
+    return `Author holds a long position in $${opts.tickerA} (no position in $${opts.tickerB}) · ${tail}`
+  }
+  if (ownedB === true) {
+    return `Author holds a long position in $${opts.tickerB} (no position in $${opts.tickerA}) · ${tail}`
+  }
+  if (ownedA === false && ownedB === false) {
+    return `Author holds no direct positions in $${opts.tickerA} or $${opts.tickerB} · ${tail}`
+  }
+  return `Independent equity research on $${opts.tickerA} vs. $${opts.tickerB} · ${tail}`
 }
