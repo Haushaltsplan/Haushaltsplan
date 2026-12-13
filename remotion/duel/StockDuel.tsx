@@ -180,7 +180,12 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
             {audioUrl && (
               <Audio
                 src={audioUrl}
-                volume={1}
+                trimAfter={ch.audioTrimAfterFrames}
+                volume={(f) =>
+                  f >= ch.durationInFrames - 4
+                    ? Math.max(0, (ch.durationInFrames - f) / 4)
+                    : 1
+                }
                 playbackRate={tempo}
                 preservePitch={tempo !== 1}
               />

@@ -11,6 +11,7 @@ import {
   extractFilingCalloutBanner,
   extractStrategicTradeoff,
   resolveSegmentDisplayMetrics,
+  resolveStrategicTradeoff,
 } from '@/lib/youtube/duel/duel-ch02-sync'
 import {
   badgeTextColor,
@@ -51,10 +52,11 @@ import {
   waehleEinstiegsPerspektive,
   waehleVariiertenDuelDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import { bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_DUEL_PLAN, DEMO_CORPUS_A, DEMO_CORPUS_B } from '@/remotion/duel/demo-duel-plan'
 import { computeCleanDollarScale, createTimeXScale, extractCleanYearTicks, fmtUsdAxis } from '@/remotion/duel/duel-look'
-import { computeDuelTimeline, resolveDuelChapterBeats } from '@/remotion/duel/duel-timeline'
+import { computeDuelTimeline, computeCleanChapterAudioEndMs, resolveDuelChapterBeats } from '@/remotion/duel/duel-timeline'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '@/remotion/longform/long-look'
 
 let passed = 0
@@ -541,13 +543,15 @@ test('Stock-Duel Musikbibliothek (7 Kapitel ohne Wiederholung, Fallback & reduzi
   assert.equal(LONG_MUSIK_FREI, 0.09)
 })
 
-test('Kapitel 2: Q1/2026 TTS-Fix, Wortwiederholung, 4-Phasen-Sync, Trade-Off & Segment-YoY-Extraktion', () => {
-  // 1. TTS-Fix für Q1/2026 & Wortwiederholung über Satzpunkt
+test('Kapitel 2: Q1/2026 & "of. the" TTS-Fix, Audio-Überhang-Trim, verifizierte YoY, Trade-Offs & 4-Phasen-Sync', () => {
+  // 1. TTS-Fix für Q1/2026, "13.9% of. the pie" & Wortwiederholung über Satzpunkt
   const ttsQ = formatiereDuelFuerElevenLabs(
-    'Per the Q1/2026 earnings call, Visa expanded 28%, while crossing national. national borders stays asset-light in 2026-Q1.',
+    'Per the Q1/2026 earnings call, Visa captures 13.9% of. the pie while crossing national. national borders stays asset-light in 2026-Q1.',
   )
   assert.ok(ttsQ.includes('first quarter 2026 earnings call'), ttsQ)
   assert.equal(/per\s+2026/i.test(ttsQ), false, ttsQ)
+  assert.equal(bereinigeDoppelteArtikel('Visa captures 13.9% of. the pie.'), 'Visa captures 13.9% of the pie.')
+  assert.ok(ttsQ.includes('13 point 9 percent of the pie'), ttsQ)
   assert.ok(ttsQ.includes('crossing national borders'), ttsQ)
   assert.equal(/national\.\s+national/i.test(ttsQ), false, ttsQ)
   assert.equal(pruefeDuelTtsSanity(ttsQ).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsQ)))
@@ -559,12 +563,21 @@ test('Kapitel 2: Q1/2026 TTS-Fix, Wortwiederholung, 4-Phasen-Sync, Trade-Off & S
   const payPlan = structuredClone(DEFAULT_DUEL_PLAN)
   payPlan.tickerA = 'MA'
   payPlan.tickerB = 'V'
+  payPlan.comparison.companyA.companyName = 'Mastercard'
+  payPlan.comparison.companyB.companyName = 'Visa'
   payPlan.comparison.companyA.industry = 'Transaction & Payment Processing Services'
   payPlan.comparison.companyB.industry = 'Transaction & Payment Processing Services'
   payPlan.comparison.companyA.businessModel.segments = [
     { name: 'Payment network', sharePct: 59.4, revenueUsdM: 17000, growthPct: 12.1, operatingMarginPct: null },
     { name: 'Value-Added Services', sharePct: 40.6, revenueUsdM: 11600, growthPct: 18.0, operatingMarginPct: null },
   ]
+  payPlan.comparison.companyA.businessModel.filingInsight = {
+    headline: 'Value-Added Services Drive 18% Organic Growth',
+    detail: 'Value-Added Services now account for roughly 40% of total revenue and grew 18% currency-neutral in Q1 2026.',
+    evidenceQuote: 'Value-Added Services grew 18% currency-neutral in Q1 2026.',
+    sourceLabel: 'EARNINGS CALL 2026-Q1',
+    groundingStatus: 'verified',
+  }
   payPlan.comparison.companyB.businessModel.segments = [
     { name: 'Service', sharePct: 38.2, revenueUsdM: 15000, growthPct: null, operatingMarginPct: null },
     { name: 'International transaction', sharePct: 31.5, revenueUsdM: 12300, growthPct: null, operatingMarginPct: null },
@@ -581,44 +594,80 @@ test('Kapitel 2: Q1/2026 TTS-Fix, Wortwiederholung, 4-Phasen-Sync, Trade-Off & S
   payPlan.chapters[ch02Idx]!.scriptText =
     'Both networks collect a toll between cardholder, merchant, and issuing bank with zero consumer credit risk. ' +
     'On the Mastercard side, Payment network contributes 59.4% and Value-Added Services makes up 40.6%. ' +
-    'On one hand, pricing scales cleanly with volume, on the other hand, cross-border regulation remains a constant watch item. ' +
-    'Contrast that with Visa, where Service revenues rose 9.4%, International transaction revenues grew 14.2%, and Other revenues climbed 21.5% alongside Q1 2026 VAS strength. ' +
+    'On one hand, pricing scales cleanly with global payment volume, on the other hand, cross-border regulation and merchant fee caps remain a constant watch item. ' +
+    'Contrast that with Visa, where Service, International transaction, and Other revenues reflect deep cross-border scale alongside Q1 2026 VAS momentum. ' +
     'So whose competitive moat actually protects these tollbooths best?'
 
   const payFlow = buildSharedBusinessFlow(payPlan)
   assert.equal(payFlow.archetype, 'payment_rail')
   assert.equal(payFlow.primaryBadge, 'ZERO CONSUMER CREDIT RISK')
 
-  // 3. Fehlende Segment-YoY-Raten werden sauber aus Text ermittelt ohne Share-% zu verwechseln
+  // 3. Streng verifizierte Segment-YoY: keine unbestätigten Schätzwerte aus Fließtext
   const resolvedB = resolveSegmentDisplayMetrics(
     payPlan.comparison.companyB.businessModel.segments,
     payPlan.chapters[ch02Idx]!.scriptText,
     payPlan.comparison.companyB.businessModel.filingInsight,
   )
-  assert.equal(resolvedB[0]!.resolvedGrowthPct, 9.4)
-  assert.equal(resolvedB[1]!.resolvedGrowthPct, 14.2)
-  assert.equal(resolvedB[2]!.resolvedGrowthPct, 21.5)
+  assert.equal(resolvedB[0]!.resolvedGrowthPct, null)
+  assert.equal(resolvedB[1]!.resolvedGrowthPct, null)
+  assert.equal(resolvedB[2]!.resolvedGrowthPct, null)
 
-  // 4. Filing Hero Callout Banner, Strategic Trade-Off & Transition Question
+  // 4. Hero Callout Banners (MA & V), vollständige Trade-Offs ohne "..." & Transition Question
+  assert.equal(
+    extractFilingCalloutBanner(payPlan.comparison.companyA.businessModel.filingInsight),
+    '+18% ORGANIC VAS GROWTH · ~40% OF REVENUE',
+  )
   assert.equal(
     extractFilingCalloutBanner(payPlan.comparison.companyB.businessModel.filingInsight),
     '+28% VAS GROWTH · ~50% OF TOTAL GROWTH',
   )
-  const tradeoff = extractStrategicTradeoff(payPlan.chapters[ch02Idx]!.scriptText)
-  assert.ok(tradeoff)
-  assert.ok(tradeoff.pro.toLowerCase().includes('pricing scales cleanly'))
-  assert.ok(tradeoff.con.toLowerCase().includes('cross-border regulation'))
+
+  const tradeoffA = extractStrategicTradeoff(payPlan.chapters[ch02Idx]!.scriptText)
+  assert.ok(tradeoffA)
+  assert.equal(tradeoffA.pro.includes('…'), false)
+  assert.equal(tradeoffA.con.includes('…'), false)
+
+  const tradeoffB = resolveStrategicTradeoff(
+    'Contrast that with Visa cross-border strength.',
+    payPlan.comparison.companyB,
+    payPlan.comparison.companyA,
+  )
+  assert.ok(tradeoffB.pro.length > 10 && tradeoffB.con.length > 10)
+  assert.equal(tradeoffB.pro.includes('…'), false)
+  assert.equal(tradeoffB.con.includes('…'), false)
+
   assert.equal(
     extractCh02TransitionQuestion(payPlan.chapters[ch02Idx]!.scriptText),
     'Whose competitive moat actually protects these tollbooths best?',
   )
 
-  // 5. Chronologische 4-Phasen-Timeline & Segment-Sync
+  // 5. Audio-Überhang am Kapitelende (z. B. "Yet, generating toll...") wird sauber abgeschnitten
+  const bleedCh = structuredClone(payPlan.chapters[ch02Idx]!)
+  bleedCh.durationMs = 153_200
+  bleedCh.wordTimings = [
+    { text: 'Both', startMs: 0, endMs: 250 },
+    { text: 'networks', startMs: 260, endMs: 600 },
+    { text: 'collect', startMs: 610, endMs: 900 },
+    { text: 'a', startMs: 910, endMs: 1000 },
+    { text: 'toll', startMs: 1010, endMs: 1300 },
+    { text: 'these', startMs: 150_000, endMs: 150_300 },
+    { text: 'tollbooths', startMs: 150_310, endMs: 150_900 },
+    { text: 'best?', startMs: 150_910, endMs: 151_350 },
+    { text: 'Yet,', startMs: 151_800, endMs: 152_100 },
+    { text: 'generating', startMs: 152_120, endMs: 152_600 },
+    { text: 'toll', startMs: 152_620, endMs: 153_000 },
+  ]
+  const cleanEnd = computeCleanChapterAudioEndMs(bleedCh)
+  assert.ok(cleanEnd != null && cleanEnd > 151_350 && cleanEnd < 151_700, `Erwartet Trim nach "best?", erhalten: ${cleanEnd}`)
+
+  // 6. Chronologische 4-Phasen-Timeline & Phase-1-FlowSteps
   const dur = 4200
   const timedBeats = resolveDuelChapterBeats(payPlan.chapters[ch02Idx]!, dur, 1.1)
   const phasePlan = computeCh02PhasePlan({ plan: payPlan, beats: timedBeats, durationInFrames: dur })
   assert.ok(phasePlan.phase1End > 0 && phasePlan.phase1End < phasePlan.phase2End)
   assert.ok(phasePlan.phase2End < phasePlan.phase3End && phasePlan.phase3End < dur)
+  assert.equal(phasePlan.flowStepAt(0), 0)
+  assert.equal(phasePlan.flowStepAt(phasePlan.phase1End - 2), 3)
   assert.equal(phasePlan.activePhaseAt(0), 1)
   assert.equal(phasePlan.activePhaseAt(phasePlan.phase2Start), 2)
   assert.equal(phasePlan.activePhaseAt(phasePlan.phase3Start), 3)

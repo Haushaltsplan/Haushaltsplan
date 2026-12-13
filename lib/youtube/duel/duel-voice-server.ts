@@ -137,11 +137,28 @@ async function rufeElevenLabsChunk(opts: {
 
   const align = j.alignment?.characters?.length ? j.alignment : j.normalized_alignment
   const ends = align?.character_end_times_seconds ?? []
-  const wordTimings = woerterAusZeichen(align?.characters ?? [], align?.character_start_times_seconds ?? [], ends)
+  let wordTimings = woerterAusZeichen(align?.characters ?? [], align?.character_start_times_seconds ?? [], ends)
   const mp3 = Buffer.from(j.audio_base64, 'base64')
   const fileMs = mp3DauerMs(mp3)
-  const alignMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 60
-  return { mp3, durationMs: Math.max(alignMs, fileMs ?? 0), wordTimings }
+  const rawAlignMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 60
+
+  // Falls ElevenLabs am Chunk-Ende über den letzten Text-Token hinaus spricht, Timing sauber kappen
+  const normTok = (w: string) => w.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const inputWords = opts.text.split(/\s+/).map(normTok).filter(Boolean)
+  let cleanDurationMs = Math.max(rawAlignMs, fileMs ?? 0)
+  if (wordTimings.length >= 6 && inputWords.length >= 4) {
+    const lastTwo = inputWords.slice(-2)
+    for (let i = wordTimings.length - 1; i >= Math.max(1, wordTimings.length - 12); i--) {
+      if (normTok(wordTimings[i]!.text) === lastTwo[1] && normTok(wordTimings[i - 1]!.text) === lastTwo[0]) {
+        if (i < wordTimings.length - 1) {
+          wordTimings = wordTimings.slice(0, i + 1)
+          cleanDurationMs = Math.round(wordTimings[i]!.endMs + 120)
+        }
+        break
+      }
+    }
+  }
+  return { mp3, durationMs: cleanDurationMs, wordTimings }
 }
 
 async function signiereSingleAudio(pfad: string | null): Promise<string | null> {
@@ -271,8 +288,9 @@ export async function vertoneDuelKapitelMitCache(opts: {
 
   for (let c = 0; c < chunks.length; c++) {
     const chunkText = chunks[c]!
-    const prevContext = c > 0 ? chunks[c - 1] : opts.prevTtsText
-    const nextContext = c < chunks.length - 1 ? chunks[c + 1] : opts.nextTtsText
+    // Nur innerhalb desselben Kapitels kontextualisieren, damit ElevenLabs nie Sätze des Folgekapitels einspricht
+    const prevContext = c > 0 ? chunks[c - 1] : undefined
+    const nextContext = c < chunks.length - 1 ? chunks[c + 1] : undefined
     const res = await rufeElevenLabsChunk({
       text: chunkText,
       previousText: prevContext,

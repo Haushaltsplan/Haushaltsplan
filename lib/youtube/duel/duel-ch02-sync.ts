@@ -60,6 +60,7 @@ export type Ch02PhasePlan = {
   segTimelineB: { index: number; startFrame: number }[]
   phaseTextA: string
   phaseTextB: string
+  flowStepAt: (frame: number) => 0 | 1 | 2 | 3
   activePhaseAt: (frame: number) => 1 | 2 | 3 | 4
   activeSegmentIdxA: (frame: number) => number | null
   activeSegmentIdxB: (frame: number) => number | null
@@ -161,10 +162,6 @@ const SEG_GENERIC_WORDS = new Set([
   'consolidated',
 ])
 
-const GROWTH_VERB_RE =
-  /\b(grew|grow|growing|rose|rising|expanded|expanding|increased|increasing|climbed|jumped|surged|up|gained|advanced|declined|fell|dropped|down|shrank|contracted)\b/i
-const NEG_GROWTH_RE = /\b(declined|fell|dropped|down|shrank|contracted)\b/i
-
 function segmentKeywords(name: string): string[] {
   const toks = name
     .toLowerCase()
@@ -173,90 +170,15 @@ function segmentKeywords(name: string): string[] {
   return toks.length ? toks : [name.trim().toLowerCase()].filter(Boolean)
 }
 
-function extractGrowthFromSentences(
-  sentences: string[],
-  seg: DuelSegmentSlice,
-): number | null {
-  const keys = segmentKeywords(seg.name)
-  if (!keys.length) return null
-
-  const escapedName = seg.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const exactWordRe = escapedName ? new RegExp(`\\b${escapedName}\\b`, 'i') : null
-
-  const matchesSeg = (sentLow: string): boolean => {
-    if (keys.length === 1 && keys[0] === 'service') {
-      // "Service" nicht mit "Value-Added Services" verwechseln
-      if (/\bvalue[-\s]?added\s+services?\b/i.test(sentLow) && !/\bservice\s+revenues?\b/i.test(sentLow)) {
-        return false
-      }
-    }
-    if (exactWordRe?.test(sentLow)) return true
-    const hits = keys.filter((k) => new RegExp(`\\b${k}\\b`, 'i').test(sentLow)).length
-    return hits >= Math.min(2, keys.length)
-  }
-
-  const findVerbOrYoyPct = (chunk: string): number | null => {
-    // Muster 1: Verb + optional Vorzeichen + Zahl% (z. B. "grew 12%", "rose 8.5%", "fell 4%")
-    // Hinweis: "makes up X%" / "made up X%" ist ein Umsatzanteil, kein YoY-Wachstum!
-    const verbPctRe =
-      /\b(?:grew|grow|growing|rose|rising|expanded|expanding|increased|increasing|climbed|jumped|surged|(?<!makes\s)(?<!made\s)up|gained|advanced|declined|fell|dropped|down|shrank|contracted)(?:\s+(?:by|roughly|about|nearly|around|over))?\s+([+-]?\d+(?:\.\d+)?)\s*%/gi
-    for (const m of chunk.matchAll(verbPctRe)) {
-      const val = Number(m[1])
-      if (!Number.isFinite(val)) continue
-      if (Math.abs(val - seg.sharePct) < 0.15) continue
-      const neg = NEG_GROWTH_RE.test(m[0])
-      return Math.round((neg ? -Math.abs(val) : val) * 10) / 10
-    }
-
-    // Muster 2: Zahl% + YoY / year-over-year / growth
-    const pctYoyRe = /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:yoy|year-over-year|annual\s+growth|growth)\b/gi
-    for (const m of chunk.matchAll(pctYoyRe)) {
-      const val = Number(m[1])
-      if (!Number.isFinite(val)) continue
-      if (Math.abs(val - seg.sharePct) < 0.15) continue
-      const isNeg = m[1]!.startsWith('-') || (GROWTH_VERB_RE.test(chunk) && NEG_GROWTH_RE.test(chunk))
-      return Math.round((isNeg ? -Math.abs(val) : val) * 10) / 10
-    }
-    return null
-  }
-
-  for (const sent of sentences) {
-    const low = sent.toLowerCase()
-    if (!matchesSeg(low)) continue
-
-    // Erst in feinen Satz-Teilstücken suchen, damit mehrere Segmente in einem Satz nicht vermischt werden
-    const clauses = sent.split(/\s*(?:;|,\s*(?:and\s+|while\s+)?|\bwhile\s+|\band\s+)\s*/i).filter(Boolean)
-    for (const clause of clauses) {
-      if (!matchesSeg(clause.toLowerCase())) continue
-      const hit = findVerbOrYoyPct(clause)
-      if (hit != null) return hit
-    }
-
-    const wholeHit = findVerbOrYoyPct(sent)
-    if (wholeHit != null) return wholeHit
-  }
-  return null
-}
-
-/** Liefert für jedes Segment belastbare YoY-Wachstumsraten (aus Fakten oder Skript/Filing-Text). */
+/**
+ * Liefert für jedes Segment ausschließlich verifizierte YoY-Wachstumsraten aus den strukturierten Daten.
+ * Unbestätigte Schätzungen werden niemals aus Fließtext geraten.
+ */
 export function resolveSegmentDisplayMetrics(
   segments: DuelSegmentSlice[],
-  scriptText: string,
-  filingInsight?: DuelGroundedQuote | null,
+  _scriptText?: string,
+  _filingInsight?: DuelGroundedQuote | null,
 ): ResolvedSegmentDisplay[] {
-  const combinedText = [
-    scriptText,
-    filingInsight?.headline ?? '',
-    filingInsight?.detail ?? '',
-    filingInsight?.evidenceQuote ?? '',
-  ]
-    .filter(Boolean)
-    .join('. ')
-  const sentences = combinedText
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-
   return segments.map((seg) => {
     if (seg.growthPct != null && Number.isFinite(seg.growthPct)) {
       return {
@@ -265,36 +187,33 @@ export function resolveSegmentDisplayMetrics(
         growthSource: 'data',
       }
     }
-    const inferred = extractGrowthFromSentences(sentences, seg)
     return {
       ...seg,
-      resolvedGrowthPct: inferred,
-      growthSource: inferred != null ? 'script' : null,
+      resolvedGrowthPct: null,
+      growthSource: null,
     }
   })
 }
 
-function cleanClause(raw: string, maxLen = 88): string {
+function cleanClause(raw: string): string {
   const cleaned = raw
     .replace(/^[,:;\s-]+/, '')
     .replace(/\s+/g, ' ')
     .replace(/[,;:\s]+$/, '')
     .trim()
   if (!cleaned) return ''
-  const cap = `${cleaned[0]!.toUpperCase()}${cleaned.slice(1)}`
-  if (cap.length <= maxLen) return cap
-  return `${cap.slice(0, maxLen - 1).trimEnd()}…`
+  return `${cleaned[0]!.toUpperCase()}${cleaned.slice(1)}`
 }
 
-/** Extrahiert den „On one hand / On the other hand“-Trade-off aus dem jeweiligen Unternehmensabschnitt. */
+/** Extrahiert den vollständigen „On one hand / On the other hand“-Trade-off ohne Abschneiden (`…`). */
 export function extractStrategicTradeoff(textSlice: string): StrategicTradeoff | null {
   if (!textSlice) return null
   const re =
-    /\bon\s+(?:the\s+)?one\s+hand[,:\s]+([^.!?\n]{10,160}?)[,.;\s]+(?:while\s+|and\s+|yet\s+|but\s+)?on\s+the\s+other\s+hand[,:\s]+([^.!?\n]{10,160})/i
+    /\bon\s+(?:the\s+)?one\s+hand[,:\s]+([^.!?\n]{10,280}?)[,.;\s]+(?:while\s+|and\s+|yet\s+|but\s+)?on\s+the\s+other\s+hand[,:\s]+([^.!?\n]{10,280})/i
   const m = re.exec(textSlice)
   if (!m) return null
-  const pro = cleanClause(m[1]!, 86)
-  const con = cleanClause(m[2]!, 86)
+  const pro = cleanClause(m[1]!)
+  const con = cleanClause(m[2]!)
   if (!pro || !con) return null
   return {
     pro,
@@ -303,19 +222,75 @@ export function extractStrategicTradeoff(textSlice: string): StrategicTradeoff |
   }
 }
 
-/** Baut einen prägnanten Kennzahlen-Banner aus dem Filing-Insight (z. B. "+28% VAS GROWTH · ~50% OF TOTAL GROWTH"). */
+/**
+ * Liefert für BEIDE Rivalen eine vollständige, faktengestützte `STRATEGIC TRADE-OFF`-Box (PRO / CON)
+ * ohne Textkürzung (`…`) — bevorzugt direkt aus dem Skript, sonst aus verifizierten Segment-/Filing-Fakten.
+ */
+export function resolveStrategicTradeoff(
+  textSlice: string,
+  company: DuelCompanyData,
+  rival: DuelCompanyData,
+): StrategicTradeoff {
+  const fromScript = extractStrategicTradeoff(textSlice)
+  if (fromScript) return fromScript
+
+  const segs = company.businessModel.segments
+  const topSeg = segs[0]
+  const rivalVas = rival.businessModel.segments.find((s) =>
+    /value[-\s]?added|cloud|software|services/i.test(s.name),
+  )
+  const selfVas = segs.find((s) => /value[-\s]?added|cloud|software|services/i.test(s.name))
+  const intSeg = segs.find((s) => /international|cross[-\s]?border/i.test(s.name))
+  const insight = company.businessModel.filingInsight
+
+  const pro = intSeg
+    ? `${intSeg.name} (${intSeg.sharePct.toFixed(1)}% of sales) + ${insight.headline}`
+    : topSeg
+      ? `${topSeg.name} anchors ${topSeg.sharePct.toFixed(1)}% of sales; ${insight.headline}`
+      : insight.headline
+
+  let con: string
+  if (rivalVas && (!selfVas || rivalVas.sharePct > selfVas.sharePct + 3)) {
+    con = `Smaller disclosed diversified services share (${selfVas ? `${selfVas.sharePct.toFixed(1)}%` : 'not separately split'}) than ${rival.companyName} (${rivalVas.sharePct.toFixed(1)}% ${rivalVas.name})`
+  } else if (company.guardrail.exitTriggerIf?.trim()) {
+    con = cleanClause(company.guardrail.exitTriggerIf.replace(/^(exit|thesis breaks)\s+if\s+/i, ''))
+  } else if (topSeg) {
+    con = `High revenue dependence on ${topSeg.name} (${topSeg.sharePct.toFixed(1)}% mix) during volume slowdowns`
+  } else {
+    con = `Must sustain pricing power and operating leverage against direct network rivals`
+  }
+
+  return {
+    pro: cleanClause(pro),
+    con: cleanClause(con),
+    triggerPhrase: 'deterministic_tradeoff',
+  }
+}
+
+/** Baut einen prägnanten Kennzahlen-Banner aus dem Filing-Insight (z. B. "+18% ORGANIC VAS GROWTH · ~40% OF REVENUE"). */
 export function extractFilingCalloutBanner(insight: DuelGroundedQuote): string | null {
   const txt = `${insight.headline}. ${insight.detail}`
 
-  // Spezieller High-Signal-Check für VAS / Segment Growth + Anteil am Gesamtwachstum
+  // Spezieller High-Signal-Check für VAS / Segment Growth + Anteil am Gesamtwachstum (z. B. Visa Q1 2026)
   const vasGrowth =
-    /\b(?:vas|value[-\s]?added\s+services?)\b[^.]{0,45}?(?:surges?|grew|expanded|rose|up|growth)\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*%/i.exec(txt)
+    /\b(?:vas|value[-\s]?added\s+services?)\b[^.]{0,55}?(?:surges?|grew|expanded|rose|up|growth(?:\s+of)?|drive)\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*%/i.exec(
+      txt,
+    )
   const growthSharePct =
     /(?:contributing|driving|accounting\s+for|roughly|nearly|about|half)\s+(?:roughly\s+|nearly\s+|about\s+)?(\d+(?:\.\d+)?)\s*%\s+of\s+(?:overall\s+|quarterly\s+|total\s+)?(?:revenue\s+)?growth/i.exec(
       txt,
     ) ?? (/\bhalf\s+of\s+(?:overall\s+|total\s+|quarterly\s+)?growth/i.test(txt) ? ['half', '50'] : null)
   if (vasGrowth && growthSharePct) {
     return `+${vasGrowth[1]}% VAS GROWTH · ~${growthSharePct[1]}% OF TOTAL GROWTH`
+  }
+
+  // Spezieller High-Signal-Check für VAS Organic Growth + Revenue Share (z. B. Mastercard Q1 2026)
+  const revShare = /(\d+(?:\.\d+)?)\s*%\s+of\s+(?:total\s+|consolidated\s+)?revenue/i.exec(txt)
+  const organicGrowth =
+    /\borganic\s+growth\b[^.]{0,45}?(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s+organic\s+growth/i.exec(txt)
+  if (vasGrowth && revShare) {
+    const isOrg = /\borganic\b/i.test(txt)
+    return `+${vasGrowth[1]}% ${isOrg ? 'ORGANIC ' : ''}VAS GROWTH · ~${revShare[1]}% OF REVENUE`
   }
 
   const badges: string[] = []
@@ -327,17 +302,21 @@ export function extractFilingCalloutBanner(insight: DuelGroundedQuote): string |
     )
   }
 
-  const revShare = /(\d+(?:\.\d+)?)\s*%\s+of\s+(?:total\s+|consolidated\s+)?revenue/i.exec(txt)
-  if (revShare && badges.length < 2) {
-    badges.push(`${revShare[1]}% OF REVENUE`)
+  const orgPct = organicGrowth?.[1] ?? organicGrowth?.[2]
+  if (orgPct) {
+    badges.push(`+${orgPct}% ORGANIC GROWTH`)
+  } else {
+    const growthMatch =
+      /(?:grew|expanded|surges?|rose|increased|up|growth(?:\s+of)?)\s+(?:roughly\s+|about\s+)?(\d+(?:\.\d+)?)\s*%/i.exec(
+        txt,
+      )
+    if (growthMatch && badges.length < 2) {
+      badges.push(`+${growthMatch[1]}% YOY GROWTH`)
+    }
   }
 
-  const growthMatch =
-    /(?:grew|expanded|surges?|rose|increased|up|growth(?:\s+of)?)\s+(?:roughly\s+|about\s+)?(\d+(?:\.\d+)?)\s*%/i.exec(
-      txt,
-    )
-  if (growthMatch && badges.length < 2) {
-    badges.push(`+${growthMatch[1]}% YOY GROWTH`)
+  if (revShare && badges.length < 2) {
+    badges.push(`${revShare[1]}% OF REVENUE`)
   }
 
   const marginMatch = /(\d+(?:\.\d+)?)\s*%\s+(?:operating\s+)?margin/i.exec(txt)
@@ -679,6 +658,45 @@ export function computeCh02PhasePlan(opts: {
     return 4
   }
 
+  // Synchronisierte Stationen in Phase 1 (0..3: Cardholder -> Network Rail -> Merchant/Bank -> Zero Credit Risk)
+  const flowCue1 =
+    findPhraseFrame({
+      wordTimings,
+      scriptText,
+      phrases: ['network rail', 'tollbooth', 'every swipe', 'collects a toll', 'between'],
+      durationInFrames,
+      tempo,
+      minFrame: Math.round(phase2Start * 0.15),
+      maxFrame: Math.round(phase2Start * 0.6),
+    }) ?? Math.round(phase2Start * 0.25)
+  const flowCue2 =
+    findPhraseFrame({
+      wordTimings,
+      scriptText,
+      phrases: ['merchant', 'issuing bank', 'acquiring bank', 'settlement'],
+      durationInFrames,
+      tempo,
+      minFrame: Math.max(flowCue1 + 20, Math.round(phase2Start * 0.42)),
+      maxFrame: Math.round(phase2Start * 0.8),
+    }) ?? Math.round(phase2Start * 0.5)
+  const flowCue3 =
+    findPhraseFrame({
+      wordTimings,
+      scriptText,
+      phrases: ['credit risk', 'never take', 'balance sheet', 'zero consumer'],
+      durationInFrames,
+      tempo,
+      minFrame: Math.max(flowCue2 + 20, Math.round(phase2Start * 0.65)),
+      maxFrame: Math.max(flowCue2 + 25, phase2Start - 15),
+    }) ?? Math.round(phase2Start * 0.74)
+
+  const flowStepAt = (frame: number): 0 | 1 | 2 | 3 => {
+    if (frame >= flowCue3) return 3
+    if (frame >= flowCue2) return 2
+    if (frame >= flowCue1) return 1
+    return 0
+  }
+
   const activeFromTimeline = (timeline: { index: number; startFrame: number }[], frame: number): number | null => {
     for (let i = timeline.length - 1; i >= 0; i--) {
       if (frame >= timeline[i]!.startFrame) return timeline[i]!.index
@@ -701,6 +719,7 @@ export function computeCh02PhasePlan(opts: {
     segTimelineB,
     phaseTextA,
     phaseTextB,
+    flowStepAt,
     activePhaseAt,
     activeSegmentIdxA: (frame) => activeFromTimeline(segTimelineA, frame),
     activeSegmentIdxB: (frame) => activeFromTimeline(segTimelineB, frame),

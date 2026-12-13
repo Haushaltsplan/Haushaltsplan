@@ -27,6 +27,7 @@ export type TimedDuelChapter = {
   from: number
   durationInFrames: number
   audioPath: string | null
+  audioTrimAfterFrames?: number
   beats: TimedDuelBeat[]
 }
 
@@ -46,16 +47,58 @@ function normWord(w: string): string {
   return w.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-function estimateChapterMs(ch: DuelChapterPlan, tempo: 1 | 1.1, allowEmptyPreview = false): number {
+/**
+ * Erkennt und beschneidet versehentlichen Audio-Überhang am Kapitelende
+ * (z. B. wenn ElevenLabs erste Wörter des nächsten Kapitels wie "Yet, generating toll..." mitgesprochen hat).
+ */
+export function computeCleanChapterAudioEndMs(ch: DuelChapterPlan): number | null {
+  if (!ch.scriptText.trim() || ch.wordTimings.length < 8) return null
+  const scriptTokens = ch.scriptText.split(/\s+/).map(normWord).filter(Boolean)
+  if (scriptTokens.length < 6) return null
+  const lastTwo = scriptTokens.slice(-2)
+  const wLen = ch.wordTimings.length
+  const searchFloor = Math.max(1, wLen - 14)
+
+  // Wenn die letzten beiden gesprochenen Wörter bereits zum Skriptende passen, nichts abschneiden
+  if (normWord(ch.wordTimings[wLen - 1]!.text) === lastTwo[1] && normWord(ch.wordTimings[wLen - 2]!.text) === lastTwo[0]) {
+    return null
+  }
+
+  for (let i = wLen - 2; i >= searchFloor; i--) {
+    const cur = normWord(ch.wordTimings[i]!.text)
+    const prev = normWord(ch.wordTimings[i - 1]!.text)
+    if (cur === lastTwo[1] && prev === lastTwo[0]) {
+      const trailingCount = wLen - 1 - i
+      if (trailingCount >= 1 && trailingCount <= 12) {
+        return Math.round(ch.wordTimings[i]!.endMs + 140)
+      }
+      break
+    }
+  }
+  return null
+}
+
+function estimateChapterMs(
+  ch: DuelChapterPlan,
+  tempo: 1 | 1.1,
+  allowEmptyPreview = false,
+): { durationMs: number; rawTrimEndMs: number | null } {
   const words = ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length
   if (allowEmptyPreview && words === 0 && !(ch.durationMs && ch.durationMs > 500)) {
-    return 10_000
+    return { durationMs: 10_000, rawTrimEndMs: null }
   }
-  const rawMs =
-    ch.durationMs && ch.durationMs > 500
-      ? ch.durationMs
-      : Math.round((Math.max(10, words) / 2.5) * 1000)
-  return Math.max(1000, Math.round(rawMs / tempo))
+  const cleanEndMs = ch.durationMs && ch.durationMs > 500 ? computeCleanChapterAudioEndMs(ch) : null
+  const effectiveRawMs =
+    cleanEndMs != null && cleanEndMs > 1000 && (!ch.durationMs || cleanEndMs < ch.durationMs)
+      ? cleanEndMs
+      : ch.durationMs && ch.durationMs > 500
+        ? ch.durationMs
+        : Math.round((Math.max(10, words) / 2.5) * 1000)
+
+  return {
+    durationMs: Math.max(1000, Math.round(effectiveRawMs / tempo)),
+    rawTrimEndMs: cleanEndMs,
+  }
 }
 
 function findAnchorFrame(
@@ -122,8 +165,10 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
 
   for (const ch of plan.chapters) {
-    const ms = estimateChapterMs(ch, tempo, isSinglePreview)
+    const { durationMs: ms, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
     const durFrames = Math.max(DUEL_FPS * 3, Math.ceil((ms / 1000) * DUEL_FPS))
+    const audioTrimAfterFrames =
+      rawTrimEndMs != null ? Math.max(DUEL_FPS, Math.ceil((rawTrimEndMs / 1000) * DUEL_FPS)) : undefined
     const beats = resolveDuelChapterBeats(ch, durFrames, tempo)
     chapters.push({
       id: ch.id,
@@ -132,6 +177,7 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
       from: cursor,
       durationInFrames: durFrames,
       audioPath: ch.audioPath,
+      audioTrimAfterFrames,
       beats,
     })
     cursor += durFrames + (isSinglePreview ? 0 : GAP_FRAMES)

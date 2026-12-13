@@ -60,6 +60,8 @@ export function bereinigeDoppelteArtikel(text: string): string {
     return `${prefix}${normSecond}`
   })
   t = t.replace(/\b([a-z]{4,})\.\s+\1\b/gi, '$1')
+  // Versehentliche Satzpunkte vor Kleinschreibung nach kurzen Funktionswörtern entfernen (z. B. "13.9% of. the pie")
+  t = t.replace(/\b(of|in|to|for|with|from|at|by|on|as|and|or|the|a|an)\.\s+([a-z])/g, '$1 $2')
   // Quartals-Schreibweisen mit Schrägstrich bereinigen (z. B. "Q1/2026" -> "Q1 2026")
   t = t.replace(/\bQ([1-4])\s*\/\s*(\d{4})\b/gi, 'Q$1 $2')
   t = t.replace(/\b(\d{4})\s*\/\s*Q([1-4])\b/gi, 'Q$2 $1')
