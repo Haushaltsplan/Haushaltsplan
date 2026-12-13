@@ -1,8 +1,8 @@
 /**
  * Kapitel 4: Growth & Profitability Showdown
- * - Screen 1: 5Y & 10Y Revenue/EPS Compounding + 2Y Consensus (progressiv auf Voiceover-Einsatz)
- * - Screen 2: Margins, FCF Conversion & dynamischer Chart-Wechsel (Operating Margin Trend -> FCF Comparison)
- * - Screen 3: Earnings Quality Audit in 4 Schritten (CapEx -> SBC/Share Count -> Forensic Checks A/B -> Ch05 Outro)
+ * - Screen 1: 5Y & 10Y Revenue/EPS Compounding + 2Y Consensus (firmengetrennter Voiceover-Reveal)
+ * - Screen 2: Margins, FCF Conversion & dynamischer Chart-Wechsel (getrennte Linien & Balken je Firma)
+ * - Screen 3: Earnings Quality Audit (firmengetrennte CapEx-, SBC- & Forensic-Aufdeckung + Ch05 Outro)
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
@@ -69,43 +69,118 @@ export function Ch04DuelGrowthProfitability({
   )
   const mode = sync.modeAt(frame)
 
-  // Screen 1: 5 Zeilen mit progressivem Voiceover-Reveal
+  // Legenden starten in Screen 1 neutral vor erster Firmennennung
+  const firstCompanyRevealS1 = Math.min(sync.rev5yA, sync.rev5yB)
+  const neutralLegendS1 = mode === 'cagr' && frame < firstCompanyRevealS1
+
+  // Screen 1: 5 Zeilen mit firmengetrenntem Voiceover-Reveal
   const cagrRows = [
-    { label: '5Y Revenue CAGR', va: ga.revCagr5yPct, vb: gb.revCagr5yPct, revealAt: sync.revCagrStart, group: 'rev' as const },
-    { label: '10Y Revenue CAGR', va: ga.revCagr10yPct, vb: gb.revCagr10yPct, revealAt: sync.revCagrStart + 10, group: 'rev' as const },
-    { label: '5Y EPS CAGR', va: ga.epsCagr5yPct, vb: gb.epsCagr5yPct, revealAt: sync.epsCagrStart, group: 'eps' as const },
-    { label: '10Y EPS CAGR', va: ga.epsCagr10yPct, vb: gb.epsCagr10yPct, revealAt: sync.epsCagrStart + 10, group: 'eps' as const },
-    { label: '2Y Consensus Growth', va: ga.consensusGrowth2yPct, vb: gb.consensusGrowth2yPct, revealAt: sync.consensusStart, group: 'consensus' as const },
+    {
+      label: '5Y Revenue CAGR',
+      va: ga.revCagr5yPct,
+      vb: gb.revCagr5yPct,
+      revealA: sync.rev5yA,
+      revealB: sync.rev5yB,
+      group: 'rev' as const,
+    },
+    {
+      label: '10Y Revenue CAGR',
+      va: ga.revCagr10yPct,
+      vb: gb.revCagr10yPct,
+      revealA: sync.rev10yA,
+      revealB: sync.rev10yB,
+      group: 'rev' as const,
+    },
+    {
+      label: '5Y EPS CAGR',
+      va: ga.epsCagr5yPct,
+      vb: gb.epsCagr5yPct,
+      revealA: sync.eps5yA,
+      revealB: sync.eps5yB,
+      group: 'eps' as const,
+    },
+    {
+      label: '10Y EPS CAGR',
+      va: ga.epsCagr10yPct,
+      vb: gb.epsCagr10yPct,
+      revealA: sync.eps10yA,
+      revealB: sync.eps10yB,
+      group: 'eps' as const,
+    },
+    {
+      label: '2Y Consensus Growth',
+      va: ga.consensusGrowth2yPct,
+      vb: gb.consensusGrowth2yPct,
+      revealA: sync.consensusA,
+      revealB: sync.consensusB,
+      group: 'consensus' as const,
+    },
   ]
   const cagrScaleMax = Math.max(
     25,
     ...cagrRows.flatMap((r) => [Math.abs(r.va ?? 0), Math.abs(r.vb ?? 0)]),
   )
   const activeCagrGroup: 'intro' | 'rev' | 'eps' | 'consensus' =
-    frame >= sync.consensusStart
+    frame >= Math.min(sync.consensusA, sync.consensusB)
       ? 'consensus'
-      : frame >= sync.epsCagrStart
+      : frame >= Math.min(sync.eps5yA, sync.eps5yB)
         ? 'eps'
-        : frame >= sync.revCagrStart
+        : frame >= firstCompanyRevealS1
           ? 'rev'
           : 'intro'
   const cagrIntroOpacity =
-    frame < sync.revCagrStart
-      ? interpolate(frame, [Math.max(0, sync.revCagrStart - 10), sync.revCagrStart], [1, 0], {
-          extrapolateLeft: 'clamp',
-          extrapolateRight: 'clamp',
-        })
+    frame < firstCompanyRevealS1
+      ? interpolate(
+          frame,
+          [Math.max(0, firstCompanyRevealS1 - 10), firstCompanyRevealS1],
+          [1, 0],
+          { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
+        )
       : 0
 
-  // Screen 2: Gruppe 1 (Profitabilität) + Gruppe 2 (FCF Margin & Conversion)
+  // Screen 2: Gruppe 1 (Profitabilität) + Gruppe 2 (FCF Margin & Conversion, getrennt je Firma)
   const marginGroup1 = [
-    ...(excludeGrossMargin ? [] : [{ label: 'Gross Margin', va: ga.grossMarginPct, vb: gb.grossMarginPct }]),
-    { label: 'Operating Margin', va: ga.operatingMarginPct, vb: gb.operatingMarginPct },
-    { label: 'Net Margin', va: ga.netMarginPct, vb: gb.netMarginPct },
+    ...(excludeGrossMargin
+      ? []
+      : [
+          {
+            label: 'Gross Margin',
+            va: ga.grossMarginPct,
+            vb: gb.grossMarginPct,
+            revealA: sync.opNetMarginA,
+            revealB: sync.opNetMarginB,
+          },
+        ]),
+    {
+      label: 'Operating Margin',
+      va: ga.operatingMarginPct,
+      vb: gb.operatingMarginPct,
+      revealA: sync.opNetMarginA,
+      revealB: sync.opNetMarginB,
+    },
+    {
+      label: 'Net Margin',
+      va: ga.netMarginPct,
+      vb: gb.netMarginPct,
+      revealA: sync.opNetMarginA,
+      revealB: sync.opNetMarginB,
+    },
   ]
   const marginGroup2 = [
-    { label: 'FCF Margin', va: ga.fcfMarginPct, vb: gb.fcfMarginPct },
-    { label: 'FCF Conversion (FCF / NI)', va: ga.fcfConversionPct, vb: gb.fcfConversionPct },
+    {
+      label: 'FCF Margin',
+      va: ga.fcfMarginPct,
+      vb: gb.fcfMarginPct,
+      revealA: sync.fcfMarginA,
+      revealB: sync.fcfMarginB,
+    },
+    {
+      label: 'FCF Conversion (FCF / NI)',
+      va: ga.fcfConversionPct,
+      vb: gb.fcfConversionPct,
+      revealA: sync.fcfConvA,
+      revealB: sync.fcfConvB,
+    },
   ]
   const group1ScaleMax = Math.max(
     80,
@@ -116,17 +191,27 @@ export function Ch04DuelGrowthProfitability({
     ...marginGroup2.flatMap((r) => [r.va ?? 0, r.vb ?? 0]),
   )
 
-  const opMarginAnim =
-    frame >= sync.opNetMarginsStart
-      ? spring({ frame: frame - sync.opNetMarginsStart, fps, config: { damping: 18, mass: 0.85 } })
+  const opGroupStart = Math.min(sync.opNetMarginA, sync.opNetMarginB)
+  const showFcfRightPanel = frame >= sync.fcfRightPanelStart
+  const fcfPanelAnim = showFcfRightPanel
+    ? spring({ frame: frame - sync.fcfRightPanelStart, fps, config: { damping: 18, mass: 0.85 } })
+    : 0
+  const opRevealA =
+    frame >= sync.opNetMarginA
+      ? Math.min(1, Math.max(0.03, (frame - sync.opNetMarginA) / 42))
       : 0
-  const fcfMarginAnim =
-    frame >= sync.fcfMarginsStart
-      ? spring({ frame: frame - sync.fcfMarginsStart, fps, config: { damping: 18, mass: 0.85 } })
+  const opRevealB =
+    frame >= sync.opNetMarginB
+      ? Math.min(1, Math.max(0.03, (frame - sync.opNetMarginB) / 42))
       : 0
-  const showFcfRightPanel = frame >= sync.fcfMarginsStart
-  const opLineReveal = Math.min(1, Math.max(0.03, (frame - sync.opNetMarginsStart) / 45))
-  const fcfLineReveal = Math.min(1, Math.max(0.03, (frame - sync.fcfMarginsStart) / 36))
+  const fcfLineRevealA =
+    frame >= sync.fcfMarginA
+      ? Math.min(1, Math.max(0.03, (frame - sync.fcfMarginA) / 36))
+      : 0
+  const fcfLineRevealB =
+    frame >= sync.fcfMarginB
+      ? Math.min(1, Math.max(0.03, (frame - sync.fcfMarginB) / 36))
+      : 0
 
   // Operating-Margin-Zeitreihe auf gemeinsamer Y-Skala
   const opSeriesA = ga.series.filter((p) => p.operatingMarginPct != null).slice(-8)
@@ -136,7 +221,7 @@ export function Ch04DuelGrowthProfitability({
   const opLineMax = Math.max(45, ...(opVals.length ? opVals : [30])) * 1.12
   const opLineMin = Math.min(0, ...(opVals.length ? opVals : [0]))
 
-  // FCF-Margin-Zeitreihe für dynamischen rechten Panel-Wechsel ab sync.fcfMarginsStart
+  // FCF-Margin-Zeitreihe
   const fcfSeriesA = ga.series.filter((p) => p.fcfMarginPct != null).slice(-6)
   const fcfSeriesB = gb.series.filter((p) => p.fcfMarginPct != null).slice(-6)
   const fcfYears = [...new Set([...fcfSeriesA.map((x) => x.year), ...fcfSeriesB.map((x) => x.year)])].sort((x, y) => x - y)
@@ -144,14 +229,22 @@ export function Ch04DuelGrowthProfitability({
   const fcfLineMax = Math.max(40, ...(fcfVals.length ? fcfVals : [30])) * 1.12
   const fcfLineMin = Math.min(0, ...(fcfVals.length ? fcfVals : [0]))
 
-  // Screen 3: 4 Stufen (CapEx -> SBC/Share Count -> Forensic Checks A/B -> Ch05 Outro)
-  const capexAnim =
-    frame >= sync.capexStart
-      ? spring({ frame: frame - sync.capexStart, fps, config: { damping: 18, mass: 0.85 } })
+  // Screen 3: Firmengetrennte Stufen
+  const capexAnimA =
+    frame >= sync.capexStartA
+      ? spring({ frame: frame - sync.capexStartA, fps, config: { damping: 18, mass: 0.85 } })
       : 0
-  const sbcAnim =
-    frame >= sync.sbcStart
-      ? spring({ frame: frame - sync.sbcStart, fps, config: { damping: 18, mass: 0.85 } })
+  const capexAnimB =
+    frame >= sync.capexStartB
+      ? spring({ frame: frame - sync.capexStartB, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const sbcAnimA =
+    frame >= sync.sbcStartA
+      ? spring({ frame: frame - sync.sbcStartA, fps, config: { damping: 18, mass: 0.85 } })
+      : 0
+  const sbcAnimB =
+    frame >= sync.sbcStartB
+      ? spring({ frame: frame - sync.sbcStartB, fps, config: { damping: 18, mass: 0.85 } })
       : 0
   const checkAnimA =
     frame >= sync.forensicCheckStartA
@@ -186,41 +279,61 @@ export function Ch04DuelGrowthProfitability({
           </div>
         </div>
 
-        {/* Legende mit SVG-Logos */}
+        {/* Legende mit SVG-Logos (startet vor erster Nennung in Screen 1 neutral) */}
         <div style={{ display: 'flex', gap: 14 }}>
           <div
             style={{
               background: DUEL_CARD,
-              border: `1px solid ${mitAlpha(colorA, 0.55)}`,
+              border: `1px solid ${neutralLegendS1 ? DUEL_BORDER : mitAlpha(colorA, 0.55)}`,
               borderRadius: 12,
               padding: '8px 16px',
               display: 'flex',
               alignItems: 'center',
               gap: 10,
+              opacity: neutralLegendS1 ? 0.68 : 1,
             }}
           >
             <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={18} idSuffix="ch04-leg-a" />
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorA }}>{a.ticker}</span>
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontWeight: 800,
+                fontSize: 15,
+                color: neutralLegendS1 ? LONG_MUTED : colorA,
+              }}
+            >
+              {a.ticker}
+            </span>
           </div>
           <div
             style={{
               background: DUEL_CARD,
-              border: `1px solid ${mitAlpha(colorB, 0.55)}`,
+              border: `1px solid ${neutralLegendS1 ? DUEL_BORDER : mitAlpha(colorB, 0.55)}`,
               borderRadius: 12,
               padding: '8px 16px',
               display: 'flex',
               alignItems: 'center',
               gap: 10,
+              opacity: neutralLegendS1 ? 0.68 : 1,
             }}
           >
             <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={18} idSuffix="ch04-leg-b" />
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: colorB }}>{b.ticker}</span>
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontWeight: 800,
+                fontSize: 15,
+                color: neutralLegendS1 ? LONG_MUTED : colorB,
+              }}
+            >
+              {b.ticker}
+            </span>
           </div>
         </div>
       </div>
 
       {/* ================================================================= */}
-      {/* SCREEN 1: 5Y & 10Y Revenue & EPS Compounding                      */}
+      {/* SCREEN 1: 5Y & 10Y Revenue & EPS Compounding (getrennt je Firma)  */}
       {/* ================================================================= */}
       {mode === 'cagr' && (
         <div
@@ -262,23 +375,36 @@ export function Ch04DuelGrowthProfitability({
           )}
 
           {cagrRows.map((row) => {
-            const revealed = frame >= row.revealAt
-            const rowAnim = revealed
-              ? spring({ frame: frame - row.revealAt, fps, config: { damping: 18, mass: 0.85 } })
+            const firstAt = Math.min(row.revealA, row.revealB)
+            const rowRevealed = frame >= firstAt
+            const rowAppear = rowRevealed
+              ? spring({ frame: frame - firstAt, fps, config: { damping: 18, mass: 0.85 } })
               : 0
-            const wA = row.va != null ? (Math.max(0, row.va) / cagrScaleMax) * 100 * rowAnim : 0
-            const wB = row.vb != null ? (Math.max(0, row.vb) / cagrScaleMax) * 100 * rowAnim : 0
-            const isActiveGroup = activeCagrGroup === row.group
-            const rowOpacity = !revealed ? 0 : isActiveGroup ? rowAnim : rowAnim * 0.84
 
-            const showConsensusLead =
+            const revealedA = frame >= row.revealA
+            const revealedB = frame >= row.revealB
+            const animA = revealedA
+              ? spring({ frame: frame - row.revealA, fps, config: { damping: 18, mass: 0.85 } })
+              : 0
+            const animB = revealedB
+              ? spring({ frame: frame - row.revealB, fps, config: { damping: 18, mass: 0.85 } })
+              : 0
+
+            const wA = revealedA && row.va != null ? (Math.max(0, row.va) / cagrScaleMax) * 100 * animA : 0
+            const wB = revealedB && row.vb != null ? (Math.max(0, row.vb) / cagrScaleMax) * 100 * animB : 0
+
+            const isActiveGroup = activeCagrGroup === row.group
+            const rowOpacity = !rowRevealed ? 0 : isActiveGroup ? rowAppear : rowAppear * 0.84
+
+            const hasConsensusGap =
               row.group === 'consensus' &&
-              revealed &&
               row.va != null &&
               row.vb != null &&
               Math.abs(row.va - row.vb) >= 0.3
-            const consensusLeaderShort =
-              showConsensusLead && row.va! > row.vb! ? shortA : shortB
+            const leaderIsA = hasConsensusGap && row.va! > row.vb!
+            const showConsensusLead =
+              hasConsensusGap && (leaderIsA ? revealedA : revealedB)
+            const consensusLeaderShort = leaderIsA ? shortA : shortB
 
             return (
               <div
@@ -289,13 +415,13 @@ export function Ch04DuelGrowthProfitability({
                   alignItems: 'center',
                   gap: 24,
                   opacity: rowOpacity,
-                  transform: `translateY(${((1 - rowAnim) * 14).toFixed(1)}px)`,
+                  transform: `translateY(${((1 - rowAppear) * 14).toFixed(1)}px)`,
                   padding: '10px 14px',
                   borderRadius: 14,
                   background:
-                    revealed && isActiveGroup ? 'rgba(243, 241, 236, 0.03)' : 'transparent',
+                    rowRevealed && isActiveGroup ? 'rgba(243, 241, 236, 0.03)' : 'transparent',
                   borderLeft:
-                    revealed && isActiveGroup
+                    rowRevealed && isActiveGroup
                       ? `3px solid ${showConsensusLead ? LONG_GRUEN : 'rgba(243,241,236,0.35)'}`
                       : '3px solid transparent',
                 }}
@@ -325,20 +451,50 @@ export function Ch04DuelGrowthProfitability({
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                  <div style={{ height: 18, borderRadius: 6, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: 18,
+                      borderRadius: 6,
+                      background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
+                      overflow: 'hidden',
+                    }}
+                  >
                     <div style={{ height: '100%', width: `${wA}%`, background: colorA, borderRadius: 6 }} />
                   </div>
-                  <div style={{ height: 18, borderRadius: 6, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: 18,
+                      borderRadius: 6,
+                      background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
+                      overflow: 'hidden',
+                    }}
+                  >
                     <div style={{ height: '100%', width: `${wB}%`, background: colorB, borderRadius: 6 }} />
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: colorA }}>
-                    {fmtPct(row.va)}
+                  <span
+                    style={{
+                      fontFamily: LONG_MONO,
+                      fontWeight: 800,
+                      fontSize: 20,
+                      color: revealedA ? colorA : LONG_MUTED,
+                      opacity: revealedA ? 1 : 0.28,
+                    }}
+                  >
+                    {revealedA ? fmtPct(row.va) : '—'}
                   </span>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: colorB }}>
-                    {fmtPct(row.vb)}
+                  <span
+                    style={{
+                      fontFamily: LONG_MONO,
+                      fontWeight: 800,
+                      fontSize: 20,
+                      color: revealedB ? colorB : LONG_MUTED,
+                      opacity: revealedB ? 1 : 0.28,
+                    }}
+                  >
+                    {revealedB ? fmtPct(row.vb) : '—'}
                   </span>
                 </div>
               </div>
@@ -352,7 +508,7 @@ export function Ch04DuelGrowthProfitability({
       {/* ================================================================= */}
       {mode === 'margins' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1.08fr 0.92fr', gap: 26, flex: 1 }}>
-          {/* Links: Gruppe 1 (Operating & Net Margin ab opNetMarginsStart) -> Gruppe 2 (FCF Margin & Conversion ab fcfMarginsStart) */}
+          {/* Links: Alle Zeilen starten bei 01:00 leer und fahren je Firma separat aus */}
           <div
             style={{
               background: DUEL_CARD,
@@ -371,110 +527,192 @@ export function Ch04DuelGrowthProfitability({
                   fontSize: 12,
                   letterSpacing: 1.6,
                   color: showFcfRightPanel ? LONG_MUTED : LONG_TEXT,
+                  opacity: frame >= opGroupStart ? 1 : 0,
                 }}
               >
                 PROFITABILITY MARGINS
               </div>
-              {marginGroup1.map((row) => (
-                <div
-                  key={row.label}
-                  style={{
-                    opacity: showFcfRightPanel ? 0.82 : 1,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
-                      {row.label}
-                    </span>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
-                      <span style={{ color: colorA, fontWeight: 800 }}>{fmtPct(row.va)}</span>
-                      <span style={{ color: LONG_MUTED }}> vs </span>
-                      <span style={{ color: colorB, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+
+              {marginGroup1.map((row) => {
+                const firstAt = Math.min(row.revealA, row.revealB)
+                const rowRevealed = frame >= firstAt
+                const rowAppear = rowRevealed
+                  ? spring({ frame: frame - firstAt, fps, config: { damping: 18, mass: 0.85 } })
+                  : 0
+                const revealedA = frame >= row.revealA
+                const revealedB = frame >= row.revealB
+                const animA = revealedA
+                  ? spring({ frame: frame - row.revealA, fps, config: { damping: 18, mass: 0.85 } })
+                  : 0
+                const animB = revealedB
+                  ? spring({ frame: frame - row.revealB, fps, config: { damping: 18, mass: 0.85 } })
+                  : 0
+
+                return (
+                  <div
+                    key={row.label}
+                    style={{
+                      opacity: !rowRevealed ? 0 : showFcfRightPanel ? rowAppear * 0.82 : rowAppear,
+                      transform: `translateY(${((1 - rowAppear) * 12).toFixed(1)}px)`,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+                        {row.label}
+                      </span>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
+                        <span style={{ color: revealedA ? colorA : LONG_MUTED, fontWeight: 800, opacity: revealedA ? 1 : 0.28 }}>
+                          {revealedA ? fmtPct(row.va) : '—'}
+                        </span>
+                        <span style={{ color: LONG_MUTED }}> vs </span>
+                        <span style={{ color: revealedB ? colorB : LONG_MUTED, fontWeight: 800, opacity: revealedB ? 1 : 0.28 }}>
+                          {revealedB ? fmtPct(row.vb) : '—'}
+                        </span>
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div
                         style={{
-                          height: '100%',
-                          width: `${Math.min(100, Math.max(0, ((row.va ?? 0) / group1ScaleMax) * 100)) * opMarginAnim}%`,
-                          background: colorA,
+                          height: 13,
                           borderRadius: 5,
+                          background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
+                          overflow: 'hidden',
                         }}
-                      />
-                    </div>
-                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                      >
+                        <div
+                          style={{
+                            height: '100%',
+                            width: `${revealedA ? Math.min(100, Math.max(0, ((row.va ?? 0) / group1ScaleMax) * 100)) * animA : 0}%`,
+                            background: colorA,
+                            borderRadius: 5,
+                          }}
+                        />
+                      </div>
                       <div
                         style={{
-                          height: '100%',
-                          width: `${Math.min(100, Math.max(0, ((row.vb ?? 0) / group1ScaleMax) * 100)) * opMarginAnim}%`,
-                          background: colorB,
+                          height: 13,
                           borderRadius: 5,
+                          background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
+                          overflow: 'hidden',
                         }}
-                      />
+                      >
+                        <div
+                          style={{
+                            height: '100%',
+                            width: `${revealedB ? Math.min(100, Math.max(0, ((row.vb ?? 0) / group1ScaleMax) * 100)) * animB : 0}%`,
+                            background: colorB,
+                            borderRadius: 5,
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
 
             <div
               style={{
-                borderTop: `1px solid ${DUEL_BORDER}`,
+                borderTop: `1px solid ${frame >= sync.fcfRightPanelStart ? DUEL_BORDER : 'transparent'}`,
                 paddingTop: 18,
                 marginTop: 12,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: excludeGrossMargin ? 20 : 14,
-                opacity: fcfMarginAnim,
-                transform: `translateY(${((1 - fcfMarginAnim) * 16).toFixed(1)}px)`,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: LONG_GRUEN }}>
-                  FREE CASH FLOW &amp; CONVERSION
-                </span>
+              <div
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontSize: 12,
+                  letterSpacing: 1.6,
+                  color: LONG_GRUEN,
+                  opacity: frame >= sync.fcfRightPanelStart ? 1 : 0,
+                }}
+              >
+                FREE CASH FLOW &amp; CONVERSION
               </div>
-              {marginGroup2.map((row) => (
-                <div key={row.label}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
-                      {row.label}
-                    </span>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
-                      <span style={{ color: colorA, fontWeight: 800 }}>{fmtPct(row.va)}</span>
-                      <span style={{ color: LONG_MUTED }}> vs </span>
-                      <span style={{ color: colorB, fontWeight: 800 }}>{fmtPct(row.vb)}</span>
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+
+              {marginGroup2.map((row) => {
+                const firstAt = Math.min(row.revealA, row.revealB)
+                const rowRevealed = frame >= firstAt
+                const rowAppear = rowRevealed
+                  ? spring({ frame: frame - firstAt, fps, config: { damping: 18, mass: 0.85 } })
+                  : 0
+                const revealedA = frame >= row.revealA
+                const revealedB = frame >= row.revealB
+                const animA = revealedA
+                  ? spring({ frame: frame - row.revealA, fps, config: { damping: 18, mass: 0.85 } })
+                  : 0
+                const animB = revealedB
+                  ? spring({ frame: frame - row.revealB, fps, config: { damping: 18, mass: 0.85 } })
+                  : 0
+
+                return (
+                  <div
+                    key={row.label}
+                    style={{
+                      opacity: rowRevealed ? rowAppear : 0,
+                      transform: `translateY(${((1 - rowAppear) * 14).toFixed(1)}px)`,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+                        {row.label}
+                      </span>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
+                        <span style={{ color: revealedA ? colorA : LONG_MUTED, fontWeight: 800, opacity: revealedA ? 1 : 0.28 }}>
+                          {revealedA ? fmtPct(row.va) : '—'}
+                        </span>
+                        <span style={{ color: LONG_MUTED }}> vs </span>
+                        <span style={{ color: revealedB ? colorB : LONG_MUTED, fontWeight: 800, opacity: revealedB ? 1 : 0.28 }}>
+                          {revealedB ? fmtPct(row.vb) : '—'}
+                        </span>
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div
                         style={{
-                          height: '100%',
-                          width: `${Math.min(100, Math.max(0, ((row.va ?? 0) / group2ScaleMax) * 100)) * fcfMarginAnim}%`,
-                          background: colorA,
+                          height: 13,
                           borderRadius: 5,
+                          background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
+                          overflow: 'hidden',
                         }}
-                      />
-                    </div>
-                    <div style={{ height: 13, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                      >
+                        <div
+                          style={{
+                            height: '100%',
+                            width: `${revealedA ? Math.min(100, Math.max(0, ((row.va ?? 0) / group2ScaleMax) * 100)) * animA : 0}%`,
+                            background: colorA,
+                            borderRadius: 5,
+                          }}
+                        />
+                      </div>
                       <div
                         style={{
-                          height: '100%',
-                          width: `${Math.min(100, Math.max(0, ((row.vb ?? 0) / group2ScaleMax) * 100)) * fcfMarginAnim}%`,
-                          background: colorB,
+                          height: 13,
                           borderRadius: 5,
+                          background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
+                          overflow: 'hidden',
                         }}
-                      />
+                      >
+                        <div
+                          style={{
+                            height: '100%',
+                            width: `${revealedB ? Math.min(100, Math.max(0, ((row.vb ?? 0) / group2ScaleMax) * 100)) * animB : 0}%`,
+                            background: colorB,
+                            borderRadius: 5,
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 
-          {/* Rechts: Operating Margin Trend (vor fcfMarginsStart) -> FCF Margin vs. Conversion (ab fcfMarginsStart) */}
+          {/* Rechts: Operating Margin Trend (getrennte Linien) -> FCF Margin vs. Conversion */}
           <div
             style={{
               background: DUEL_CARD,
@@ -492,8 +730,11 @@ export function Ch04DuelGrowthProfitability({
                 </div>
                 <svg width={700} height={600} viewBox="0 0 700 600" style={{ width: '100%', height: '100%' }}>
                   <defs>
-                    <clipPath id="ch04-op-clip">
-                      <rect x={60} y={20} width={630 * opLineReveal} height={540} />
+                    <clipPath id="ch04-op-clip-a">
+                      <rect x={60} y={20} width={630 * opRevealA} height={540} />
+                    </clipPath>
+                    <clipPath id="ch04-op-clip-b">
+                      <rect x={60} y={20} width={630 * opRevealB} height={540} />
                     </clipPath>
                   </defs>
                   {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
@@ -510,63 +751,69 @@ export function Ch04DuelGrowthProfitability({
                   })}
                   {opYears.length >= 2 && (
                     <>
-                      <g clipPath="url(#ch04-op-clip)">
-                        <path
-                          d={opSeriesA
-                            .map((p, i) => {
-                              const xi = opYears.indexOf(p.year)
-                              const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
-                              const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
-                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                            })
-                            .join(' ')}
-                          fill="none"
-                          stroke={colorA}
-                          strokeWidth={4.5}
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d={opSeriesB
-                            .map((p, i) => {
-                              const xi = opYears.indexOf(p.year)
-                              const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
-                              const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
-                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                            })
-                            .join(' ')}
-                          fill="none"
-                          stroke={colorB}
-                          strokeWidth={4.5}
-                          strokeLinecap="round"
-                        />
-                      </g>
-                      {opLineReveal > 0.85 &&
-                        [
-                          { pts: opSeriesA, color: colorA, dy: 14 },
-                          { pts: opSeriesB, color: colorB, dy: -10 },
-                        ].map(({ pts, color, dy }, sIdx) => {
-                          const last = pts[pts.length - 1]
-                          if (!last || last.operatingMarginPct == null) return null
-                          const xi = opYears.indexOf(last.year)
-                          const cx = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
-                          const cy = 540 - ((last.operatingMarginPct - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
-                          return (
-                            <g key={sIdx}>
-                              <circle cx={cx} cy={cy} r={6} fill={color} />
-                              <text
-                                x={cx - 6}
-                                y={cy + dy}
-                                textAnchor="end"
-                                fill={color}
-                                fontFamily={LONG_MONO}
-                                fontWeight={800}
-                                fontSize={14}
-                              >
-                                {fmtPct(last.operatingMarginPct)}
-                              </text>
-                            </g>
-                          )
-                        })}
+                      {opRevealA > 0 && (
+                        <g clipPath="url(#ch04-op-clip-a)">
+                          <path
+                            d={opSeriesA
+                              .map((p, i) => {
+                                const xi = opYears.indexOf(p.year)
+                                const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
+                                const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
+                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                              })
+                              .join(' ')}
+                            fill="none"
+                            stroke={colorA}
+                            strokeWidth={4.5}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      )}
+                      {opRevealB > 0 && (
+                        <g clipPath="url(#ch04-op-clip-b)">
+                          <path
+                            d={opSeriesB
+                              .map((p, i) => {
+                                const xi = opYears.indexOf(p.year)
+                                const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
+                                const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
+                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                              })
+                              .join(' ')}
+                            fill="none"
+                            stroke={colorB}
+                            strokeWidth={4.5}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      )}
+                      {[
+                        { pts: opSeriesA, color: colorA, dy: 14, reveal: opRevealA },
+                        { pts: opSeriesB, color: colorB, dy: -10, reveal: opRevealB },
+                      ].map(({ pts, color, dy, reveal }, sIdx) => {
+                        if (reveal <= 0.85) return null
+                        const last = pts[pts.length - 1]
+                        if (!last || last.operatingMarginPct == null) return null
+                        const xi = opYears.indexOf(last.year)
+                        const cx = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
+                        const cy = 540 - ((last.operatingMarginPct - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
+                        return (
+                          <g key={sIdx}>
+                            <circle cx={cx} cy={cy} r={6} fill={color} />
+                            <text
+                              x={cx - 6}
+                              y={cy + dy}
+                              textAnchor="end"
+                              fill={color}
+                              fontFamily={LONG_MONO}
+                              fontWeight={800}
+                              fontSize={14}
+                            >
+                              {fmtPct(last.operatingMarginPct)}
+                            </text>
+                          </g>
+                        )
+                      })}
                       {opYears.map((yr, idx) => (
                         <text
                           key={yr}
@@ -592,8 +839,8 @@ export function Ch04DuelGrowthProfitability({
                   justifyContent: 'space-between',
                   height: '100%',
                   gap: 18,
-                  opacity: fcfMarginAnim,
-                  transform: `translateY(${((1 - fcfMarginAnim) * 14).toFixed(1)}px)`,
+                  opacity: fcfPanelAnim,
+                  transform: `translateY(${((1 - fcfPanelAnim) * 14).toFixed(1)}px)`,
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -605,26 +852,43 @@ export function Ch04DuelGrowthProfitability({
                   </div>
                 </div>
 
-                {/* Top: Zwei kompakte Vergleichskarten */}
+                {/* Top: Zwei Vergleichskarten mit firmengetrennter Freischaltung */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                   {[
                     {
                       title: 'FCF MARGIN',
                       va: ga.fcfMarginPct,
                       vb: gb.fcfMarginPct,
-                      sub: 'Free Cash Flow / Revenue',
+                      revealA: sync.fcfMarginA,
+                      revealB: sync.fcfMarginB,
+                      subA: `${a.ticker} FCF / Rev`,
+                      subB: `${b.ticker} FCF / Rev`,
                     },
                     {
                       title: 'FCF CONVERSION',
                       va: ga.fcfConversionPct,
                       vb: gb.fcfConversionPct,
-                      sub: `${a.ticker}: $${((ga.fcfConversionPct ?? 0) / 100).toFixed(2)} · ${b.ticker}: $${((gb.fcfConversionPct ?? 0) / 100).toFixed(2)} per $1 NI`,
+                      revealA: sync.fcfConvA,
+                      revealB: sync.fcfConvB,
+                      subA: `${a.ticker}: $${((ga.fcfConversionPct ?? 0) / 100).toFixed(2)}/$1 NI`,
+                      subB: `${b.ticker}: $${((gb.fcfConversionPct ?? 0) / 100).toFixed(2)}/$1 NI`,
                     },
                   ].map((card) => {
+                    const revA = frame >= card.revealA
+                    const revB = frame >= card.revealB
+                    const animA = revA
+                      ? spring({ frame: frame - card.revealA, fps, config: { damping: 18, mass: 0.85 } })
+                      : 0
+                    const animB = revB
+                      ? spring({ frame: frame - card.revealB, fps, config: { damping: 18, mass: 0.85 } })
+                      : 0
+                    const cardVisible = revA || revB
                     const diff =
-                      card.va != null && card.vb != null ? Math.abs(card.va - card.vb) : null
+                      revA && revB && card.va != null && card.vb != null
+                        ? Math.abs(card.va - card.vb)
+                        : null
                     const leader =
-                      card.va != null && card.vb != null && diff != null && diff >= 0.2
+                      revA && revB && card.va != null && card.vb != null && diff != null && diff >= 0.2
                         ? card.va > card.vb
                           ? shortA
                           : shortB
@@ -642,6 +906,7 @@ export function Ch04DuelGrowthProfitability({
                           flexDirection: 'column',
                           justifyContent: 'space-between',
                           gap: 10,
+                          opacity: cardVisible ? 1 : 0.28,
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -668,14 +933,16 @@ export function Ch04DuelGrowthProfitability({
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                           <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, marginBottom: 4 }}>
-                              <span style={{ color: colorA, fontWeight: 800 }}>{a.ticker}</span>
-                              <span style={{ color: LONG_TEXT, fontWeight: 800 }}>{fmtPct(card.va)}</span>
+                              <span style={{ color: revA ? colorA : LONG_MUTED, fontWeight: 800 }}>{a.ticker}</span>
+                              <span style={{ color: revA ? LONG_TEXT : LONG_MUTED, fontWeight: 800, opacity: revA ? 1 : 0.35 }}>
+                                {revA ? fmtPct(card.va) : '—'}
+                              </span>
                             </div>
                             <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
                               <div
                                 style={{
                                   height: '100%',
-                                  width: `${Math.min(100, Math.max(0, ((card.va ?? 0) / localMax) * 100)) * fcfMarginAnim}%`,
+                                  width: `${revA ? Math.min(100, Math.max(0, ((card.va ?? 0) / localMax) * 100)) * animA : 0}%`,
                                   background: colorA,
                                   borderRadius: 5,
                                 }}
@@ -685,14 +952,16 @@ export function Ch04DuelGrowthProfitability({
 
                           <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, marginBottom: 4 }}>
-                              <span style={{ color: colorB, fontWeight: 800 }}>{b.ticker}</span>
-                              <span style={{ color: LONG_TEXT, fontWeight: 800 }}>{fmtPct(card.vb)}</span>
+                              <span style={{ color: revB ? colorB : LONG_MUTED, fontWeight: 800 }}>{b.ticker}</span>
+                              <span style={{ color: revB ? LONG_TEXT : LONG_MUTED, fontWeight: 800, opacity: revB ? 1 : 0.35 }}>
+                                {revB ? fmtPct(card.vb) : '—'}
+                              </span>
                             </div>
                             <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
                               <div
                                 style={{
                                   height: '100%',
-                                  width: `${Math.min(100, Math.max(0, ((card.vb ?? 0) / localMax) * 100)) * fcfMarginAnim}%`,
+                                  width: `${revB ? Math.min(100, Math.max(0, ((card.vb ?? 0) / localMax) * 100)) * animB : 0}%`,
                                   background: colorB,
                                   borderRadius: 5,
                                 }}
@@ -702,14 +971,14 @@ export function Ch04DuelGrowthProfitability({
                         </div>
 
                         <div style={{ fontFamily: LONG_SANS, fontSize: 13, color: LONG_MUTED }}>
-                          {card.sub}
+                          {[revA ? card.subA : null, revB ? card.subB : null].filter(Boolean).join(' · ') || 'Awaiting company readout'}
                         </div>
                       </div>
                     )
                   })}
                 </div>
 
-                {/* Bottom: Multi-Year FCF Margin Trajectory Sparkline oder Cash Durability Takeaway */}
+                {/* Bottom: Multi-Year FCF Margin Trajectory Sparkline mit getrennten Linien */}
                 <div
                   style={{
                     background: DUEL_CARD_ELEVATED,
@@ -727,8 +996,11 @@ export function Ch04DuelGrowthProfitability({
                   {fcfYears.length >= 2 && fcfSeriesA.length >= 2 && fcfSeriesB.length >= 2 ? (
                     <svg width={640} height={260} viewBox="0 0 640 260" style={{ width: '100%', height: '100%' }}>
                       <defs>
-                        <clipPath id="ch04-fcf-clip">
-                          <rect x={54} y={12} width={570 * fcfLineReveal} height={225} />
+                        <clipPath id="ch04-fcf-clip-a">
+                          <rect x={54} y={12} width={570 * fcfLineRevealA} height={225} />
+                        </clipPath>
+                        <clipPath id="ch04-fcf-clip-b">
+                          <rect x={54} y={12} width={570 * fcfLineRevealB} height={225} />
                         </clipPath>
                       </defs>
                       {[0, 0.5, 1].map((t, idx) => {
@@ -743,36 +1015,42 @@ export function Ch04DuelGrowthProfitability({
                           </g>
                         )
                       })}
-                      <g clipPath="url(#ch04-fcf-clip)">
-                        <path
-                          d={fcfSeriesA
-                            .map((p, i) => {
-                              const xi = fcfYears.indexOf(p.year)
-                              const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
-                              const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
-                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                            })
-                            .join(' ')}
-                          fill="none"
-                          stroke={colorA}
-                          strokeWidth={4}
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d={fcfSeriesB
-                            .map((p, i) => {
-                              const xi = fcfYears.indexOf(p.year)
-                              const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
-                              const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
-                              return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                            })
-                            .join(' ')}
-                          fill="none"
-                          stroke={colorB}
-                          strokeWidth={4}
-                          strokeLinecap="round"
-                        />
-                      </g>
+                      {fcfLineRevealA > 0 && (
+                        <g clipPath="url(#ch04-fcf-clip-a)">
+                          <path
+                            d={fcfSeriesA
+                              .map((p, i) => {
+                                const xi = fcfYears.indexOf(p.year)
+                                const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
+                                const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
+                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                              })
+                              .join(' ')}
+                            fill="none"
+                            stroke={colorA}
+                            strokeWidth={4}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      )}
+                      {fcfLineRevealB > 0 && (
+                        <g clipPath="url(#ch04-fcf-clip-b)">
+                          <path
+                            d={fcfSeriesB
+                              .map((p, i) => {
+                                const xi = fcfYears.indexOf(p.year)
+                                const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
+                                const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
+                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+                              })
+                              .join(' ')}
+                            fill="none"
+                            stroke={colorB}
+                            strokeWidth={4}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      )}
                       {fcfYears.map((yr, idx) => (
                         <text
                           key={yr}
@@ -790,25 +1068,28 @@ export function Ch04DuelGrowthProfitability({
                   ) : (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, flex: 1, alignItems: 'center' }}>
                       {[
-                        { co: a, gp: ga, color: colorA },
-                        { co: b, gp: gb, color: colorB },
-                      ].map(({ co, gp, color }) => (
+                        { co: a, gp: ga, color: colorA, rev: frame >= sync.fcfMarginA },
+                        { co: b, gp: gb, color: colorB, rev: frame >= sync.fcfMarginB },
+                      ].map(({ co, gp, color, rev }) => (
                         <div
                           key={co.ticker}
                           style={{
-                            borderLeft: `3px solid ${color}`,
+                            borderLeft: `3px solid ${rev ? color : LONG_MUTED}`,
                             paddingLeft: 14,
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 4,
+                            opacity: rev ? 1 : 0.25,
                           }}
                         >
-                          <div style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 800, color }}>{co.ticker}</div>
+                          <div style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 800, color: rev ? color : LONG_MUTED }}>
+                            {co.ticker}
+                          </div>
                           <div style={{ fontFamily: LONG_DISPLAY, fontSize: 28, fontWeight: 800, color: LONG_TEXT }}>
-                            {fmtPct(gp.fcfMarginPct)} FCF Margin
+                            {rev ? `${fmtPct(gp.fcfMarginPct)} FCF Margin` : '—'}
                           </div>
                           <div style={{ fontFamily: LONG_SANS, fontSize: 14, color: LONG_MUTED }}>
-                            Converts {fmtPct(gp.fcfConversionPct, 0)} of GAAP earnings into free cash flow.
+                            {rev ? `Converts ${fmtPct(gp.fcfConversionPct, 0)} of GAAP earnings into free cash flow.` : 'Awaiting margin cue'}
                           </div>
                         </div>
                       ))}
@@ -822,7 +1103,7 @@ export function Ch04DuelGrowthProfitability({
       )}
 
       {/* ================================================================= */}
-      {/* SCREEN 3: Earnings Quality in 4 Stufen + Ch05 Outro Teaser        */}
+      {/* SCREEN 3: Earnings Quality (getrennte Karten/Boxen je Firma)      */}
       {/* ================================================================= */}
       {mode === 'forensic' && (
         <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column' }}>
@@ -841,10 +1122,16 @@ export function Ch04DuelGrowthProfitability({
                 gp: ga,
                 color: colorA,
                 bullets: bulletsA,
-                checkAnim: checkAnimA,
-                checkActive:
-                  frame >= sync.forensicCheckStartA && frame < sync.forensicCheckStartB,
+                capexRevealed: frame >= sync.capexStartA,
+                capexAnim: capexAnimA,
+                sbcRevealed: frame >= sync.sbcStartA,
+                sbcAnim: sbcAnimA,
                 checkRevealed: frame >= sync.forensicCheckStartA,
+                checkAnim: checkAnimA,
+                capexAt: sync.capexStartA,
+                sbcAt: sync.sbcStartA,
+                checkAt: sync.forensicCheckStartA,
+                rivalCheckAt: sync.forensicCheckStartB,
                 idSuffix: 'ch04-f-a',
               },
               {
@@ -852,21 +1139,60 @@ export function Ch04DuelGrowthProfitability({
                 gp: gb,
                 color: colorB,
                 bullets: bulletsB,
-                checkAnim: checkAnimB,
-                checkActive:
-                  frame >= sync.forensicCheckStartB && frame < sync.outroTeaserStart,
+                capexRevealed: frame >= sync.capexStartB,
+                capexAnim: capexAnimB,
+                sbcRevealed: frame >= sync.sbcStartB,
+                sbcAnim: sbcAnimB,
                 checkRevealed: frame >= sync.forensicCheckStartB,
+                checkAnim: checkAnimB,
+                capexAt: sync.capexStartB,
+                sbcAt: sync.sbcStartB,
+                checkAt: sync.forensicCheckStartB,
+                rivalCheckAt: sync.forensicCheckStartA,
                 idSuffix: 'ch04-f-b',
               },
-            ].map(({ co, gp, color, bullets, checkAnim, checkActive, checkRevealed, idSuffix }) => {
-              const sbcSpotlight = frame >= sync.sbcStart && frame < sync.forensicCheckStartA
-              const capexSpotlight = frame < sync.sbcStart
-              const cardDim =
-                frame >= sync.forensicCheckStartA && !checkActive && frame < sync.outroTeaserStart
-                  ? frame >= sync.forensicCheckStartB
-                    ? 0.84
-                    : 0.72
-                  : 1
+            ].map(({
+              co,
+              gp,
+              color,
+              bullets,
+              capexRevealed,
+              capexAnim,
+              sbcRevealed,
+              sbcAnim,
+              checkRevealed,
+              checkAnim,
+              capexAt,
+              sbcAt,
+              checkAt,
+              rivalCheckAt,
+              idSuffix,
+            }) => {
+              const cardAwake = capexRevealed || sbcRevealed || checkRevealed
+              const capexActiveNow = frame >= capexAt && frame < Math.min(sync.sbcStartA, sync.sbcStartB) && (
+                (capexAt <= (co === a ? sync.capexStartB : sync.capexStartA) && frame < (co === a ? sync.capexStartB : sync.capexStartA)) ||
+                capexAt > (co === a ? sync.capexStartB : sync.capexStartA)
+              )
+              const sbcActiveNow = frame >= sbcAt && frame < Math.min(sync.forensicCheckStartA, sync.forensicCheckStartB) && (
+                (sbcAt <= (co === a ? sync.sbcStartB : sync.sbcStartA) && frame < (co === a ? sync.sbcStartB : sync.sbcStartA)) ||
+                sbcAt > (co === a ? sync.sbcStartB : sync.sbcStartA)
+              )
+              const checkActiveNow =
+                checkRevealed &&
+                frame < sync.outroTeaserStart &&
+                (checkAt >= rivalCheckAt || frame < rivalCheckAt)
+
+              // Abgedimmter Startzustand bei 01:40; sanftes Abdunkeln bei One-Time-Fokus des Rivalen
+              let cardOpacity = cardAwake ? 1 : 0.22
+              if (
+                frame < sync.outroTeaserStart &&
+                (frame >= sync.forensicCheckStartA || frame >= sync.forensicCheckStartB) &&
+                !checkActiveNow
+              ) {
+                cardOpacity = 0.58
+              }
+
+              const hasBorderGlow = capexActiveNow || sbcActiveNow || checkActiveNow
               const dollarCapex = fmtMoneyM(co.capitalBalance.capexTtmM, co.currency)
               const hasSbcPct = gp.sbcPctOfRev != null
 
@@ -876,9 +1202,9 @@ export function Ch04DuelGrowthProfitability({
                   style={{
                     background: DUEL_CARD,
                     border: `1.5px solid ${
-                      checkActive ? color : mitAlpha(color, 0.55)
+                      hasBorderGlow ? color : cardAwake ? mitAlpha(color, 0.45) : DUEL_BORDER
                     }`,
-                    boxShadow: checkActive
+                    boxShadow: hasBorderGlow
                       ? `0 0 28px ${mitAlpha(color, 0.16)}`
                       : 'none',
                     borderRadius: 22,
@@ -887,7 +1213,7 @@ export function Ch04DuelGrowthProfitability({
                     flexDirection: 'column',
                     justifyContent: 'space-between',
                     gap: 18,
-                    opacity: cardDim,
+                    opacity: cardOpacity,
                   }}
                 >
                   <div>
@@ -908,7 +1234,7 @@ export function Ch04DuelGrowthProfitability({
                           size={28}
                           idSuffix={idSuffix}
                         />
-                        <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color }}>
+                        <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: cardAwake ? color : LONG_MUTED }}>
                           {co.ticker} · {shortRivalLabel(co)}
                         </div>
                       </div>
@@ -917,16 +1243,15 @@ export function Ch04DuelGrowthProfitability({
                       </div>
                     </div>
 
-                    {/* KPI-Kacheln: Step 1 (CapEx) & Step 2 (SBC / Share Count) */}
+                    {/* KPI-Kacheln: Step 1 (CapEx) & Step 2 (SBC / Share Count) jeweils firmengetrennt */}
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                      {/* Step 1: CapEx % of Rev / Dollar CapEx */}
                       <div
                         style={{
                           background: DUEL_CARD_ELEVATED,
                           borderRadius: 16,
                           padding: '16px 20px',
-                          border: `1px solid ${capexSpotlight ? mitAlpha(color, 0.65) : DUEL_BORDER}`,
-                          opacity: capexAnim,
+                          border: `1px solid ${capexActiveNow ? mitAlpha(color, 0.65) : DUEL_BORDER}`,
+                          opacity: capexRevealed ? capexAnim : 0,
                           transform: `translateY(${((1 - capexAnim) * 14).toFixed(1)}px)`,
                         }}
                       >
@@ -955,14 +1280,13 @@ export function Ch04DuelGrowthProfitability({
                         </div>
                       </div>
 
-                      {/* Step 2: SBC % Rev / Share Count */}
                       <div
                         style={{
                           background: DUEL_CARD_ELEVATED,
                           borderRadius: 16,
                           padding: '16px 20px',
-                          border: `1px solid ${sbcSpotlight ? mitAlpha(color, 0.65) : DUEL_BORDER}`,
-                          opacity: sbcAnim,
+                          border: `1px solid ${sbcActiveNow ? mitAlpha(color, 0.65) : DUEL_BORDER}`,
+                          opacity: sbcRevealed ? sbcAnim : 0,
                           transform: `translateY(${((1 - sbcAnim) * 14).toFixed(1)}px)`,
                         }}
                       >

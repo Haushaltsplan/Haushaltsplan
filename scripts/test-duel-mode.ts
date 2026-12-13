@@ -1255,4 +1255,133 @@ test('Kapitel 4 progressive Voiceover-Synchronisation (Screen 1-3) & Forensic-Bu
   assert.equal(fallbackBullets.length, 2)
 })
 
+test('Kapitel 4 getrennte Firmen-Reveals exakt auf Firmennennung (MA vs. V Reihenfolgen)', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.ticker = 'MA'
+  maV.comparison.companyA.companyName = 'Mastercard Incorporated'
+  maV.comparison.companyB.ticker = 'V'
+  maV.comparison.companyB.companyName = 'Visa Inc.'
+
+  const ch4Idx = maV.chapters.findIndex((c) => c.id === 'ch04_growth_profitability')
+  const ch4 = maV.chapters[ch4Idx]!
+
+  // Realistische MA-vs-V-Satz- & Klauselabfolge (1,1x Tempo) inkl. gedrehter Reihenfolgen
+  const sents = [
+    { text: 'Growth durability separates great compounders from merely good businesses.', videoSec: 0 },
+    {
+      text: 'Over the past five years, MasterCard compounded revenue at 16.5% annually and 10 year sales at 13%, outpacing Visa 13.7% 5 year and 11.8% 10 year revenue trajectory.',
+      videoSec: 10,
+    },
+    {
+      text: 'That top line edge flowed directly into 5 year earnings per share growth of 18.5% for MasterCard versus 13.8% for Visa.',
+      videoSec: 28,
+    },
+    {
+      text: 'Although their 10 year earnings compounding sits nearly deadlocked at 14.7% and 14.6%.',
+      videoSec: 39,
+    },
+    {
+      text: 'On the other hand, 2 year consensus growth projections flip that dynamic, forecasting 22% expansion for Visa against 15.7% for MasterCard.',
+      videoSec: 46,
+    },
+    {
+      text: 'When we shift from expansion speed to profitability, structural margins come into view.',
+      videoSec: 60,
+    },
+    {
+      text: 'Visa generates a 66.3% operating margin and a 51.2% net margin, outclassing Mastercard 57.6% operating margin and 45.6% net margin.',
+      videoSec: 63,
+    },
+    {
+      text: 'However, free cash flow reveals an unexpected twist.',
+      videoSec: 82,
+    },
+    {
+      text: 'While Visa achieves a 94% free cash flow conversion rate compared to Mastercard 91%.',
+      videoSec: 85,
+    },
+    {
+      text: 'Mastercard actually posts a higher free cash flow margin of 52.3% against Visa 48.1%.',
+      videoSec: 91,
+    },
+    {
+      text: 'That conversion gap stems partly from capital intensity, where Mastercard spends just 1.5% of revenue or $489 million on capital expenditures, whereas Visa allocates 3.6% of sales or $1.7 billion.',
+      videoSec: 100,
+    },
+    {
+      text: 'Furthermore, neither operator allows stock-based compensation to dilute shareholders.',
+      videoSec: 120,
+    },
+    {
+      text: 'Visa retired shares at a 5.7% annual clip compared to MasterCard 2.1% yearly share count reduction.',
+      videoSec: 124,
+    },
+    {
+      text: 'Forensic scrutiny of recent filings shows clean underlying cash flow.',
+      videoSec: 135,
+    },
+    {
+      text: 'MasterCard recorded a $200 million restructuring charge while government grants added $135 million.',
+      videoSec: 140,
+    },
+    {
+      text: 'Meanwhile, Visa faces an elevated cost base from FIFA World Cup and Olympic sponsorships.',
+      videoSec: 161,
+    },
+    {
+      text: 'Yet generating pristine cash margins is only half the compounding equation.',
+      videoSec: 175,
+    },
+  ]
+
+  ch4.scriptText = sents.map((s) => s.text).join(' ')
+  ch4.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch4.durationMs = Math.round(186 * 1000 * 1.1)
+  ch4.beats = [
+    { id: 'c4-1', anchorPhrase: 'Growth durability separates', visualType: 'growth_cagr_parallel', focusTarget: 'rev_eps_cagr' },
+    { id: 'c4-2', anchorPhrase: 'When we shift', visualType: 'margins_fcf_parallel', focusTarget: 'margins_fcf' },
+    { id: 'c4-3', anchorPhrase: 'That conversion gap', visualType: 'forensic_quality_check', focusTarget: 'capex_sbc' },
+  ]
+
+  const dur = 186 * 30
+  const sync = computeCh04SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(ch4, dur, 1.1),
+    durationInFrames: dur,
+  })
+
+  // Screen 1: Rev A dann B; 5Y EPS A dann B dann 10Y EPS; Consensus V zuerst, MA danach!
+  assert.ok(Math.abs(sync.rev5yA - 10 * 30) <= 6, `rev5yA=${sync.rev5yA}`)
+  assert.ok(sync.rev5yA < sync.rev5yB, `rev5yA(${sync.rev5yA}) < rev5yB(${sync.rev5yB})`)
+  assert.ok(sync.rev10yA < sync.rev10yB, `rev10yA(${sync.rev10yA}) < rev10yB(${sync.rev10yB})`)
+  assert.ok(sync.eps5yA > sync.rev5yB && sync.eps5yA < sync.eps5yB, `eps5yA(${sync.eps5yA}) < eps5yB(${sync.eps5yB})`)
+  assert.ok(sync.eps5yB < sync.eps10yA && sync.eps10yA < sync.eps10yB, `10Y EPS nach 5Y EPS`)
+  assert.ok(Math.abs(sync.consensusB - 46 * 30) <= 6, `Visa Consensus zuerst (~46s), war ${sync.consensusB}`)
+  assert.ok(sync.consensusB < sync.consensusA, `consensusB(${sync.consensusB}) < consensusA(${sync.consensusA})`)
+
+  // Screen 2: leerer Start bei 60s -> erst Visa Op/Net Margin (~63s), dann MA (~72s)
+  assert.ok(sync.marginsStart < sync.opNetMarginB, `Start leer vor erstem Firmen-Reveal: marginsStart=${sync.marginsStart}, opNetMarginB=${sync.opNetMarginB}`)
+  assert.ok(Math.abs(sync.opNetMarginB - 63 * 30) <= 6, `opNetMarginB=${sync.opNetMarginB}`)
+  assert.ok(sync.opNetMarginB < sync.opNetMarginA, `Visa zuerst (${sync.opNetMarginB}) vor MA (${sync.opNetMarginA})`)
+
+  // Screen 2 FCF: Visa Conv -> MA Conv -> MA Margin -> Visa Margin
+  assert.ok(sync.fcfMarginsStart < sync.fcfConvB)
+  assert.ok(sync.fcfConvB < sync.fcfConvA, `fcfConvB(${sync.fcfConvB}) < fcfConvA(${sync.fcfConvA})`)
+  assert.ok(sync.fcfConvA < sync.fcfMarginA, `fcfConvA(${sync.fcfConvA}) < fcfMarginA(${sync.fcfMarginA})`)
+  assert.ok(sync.fcfMarginA < sync.fcfMarginB, `fcfMarginA(${sync.fcfMarginA}) < fcfMarginB(${sync.fcfMarginB})`)
+  assert.equal(sync.fcfRightPanelStart, sync.fcfConvB)
+
+  // Screen 3: leerer Start bei 100s -> MA CapEx zuerst -> Visa CapEx; dann Visa SBC zuerst -> MA SBC; dann Checks A -> B -> Outro
+  assert.ok(sync.forensicStart < sync.capexStartA, `Screen 3 leer vor MA CapEx: forensicStart=${sync.forensicStart}, capexStartA=${sync.capexStartA}`)
+  assert.ok(sync.capexStartA < sync.capexStartB, `capexStartA(${sync.capexStartA}) < capexStartB(${sync.capexStartB})`)
+  assert.ok(sync.capexStartB < sync.sbcStartB)
+  assert.ok(sync.sbcStartB < sync.sbcStartA, `Visa SBC (${sync.sbcStartB}) vor MA SBC (${sync.sbcStartA})`)
+  assert.ok(sync.sbcStartA < sync.forensicCheckStartA)
+  assert.ok(Math.abs(sync.forensicCheckStartA - 140 * 30) <= 6, `forensicCheckStartA=${sync.forensicCheckStartA}`)
+  assert.ok(Math.abs(sync.forensicCheckStartB - 161 * 30) <= 6, `forensicCheckStartB=${sync.forensicCheckStartB}`)
+  assert.ok(sync.forensicCheckStartB < sync.outroTeaserStart)
+})
+
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

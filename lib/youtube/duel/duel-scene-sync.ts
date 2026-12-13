@@ -712,18 +712,302 @@ export type Ch04SyncPlan = {
   revCagrStart: number
   epsCagrStart: number
   consensusStart: number
+  // Screen 1 per-company reveals
+  rev5yA: number
+  rev5yB: number
+  rev10yA: number
+  rev10yB: number
+  eps5yA: number
+  eps5yB: number
+  eps10yA: number
+  eps10yB: number
+  consensusA: number
+  consensusB: number
   // Screen 2 progressive reveals (marginsStart .. forensicStart)
   opNetMarginsStart: number
   fcfMarginsStart: number
+  // Screen 2 per-company reveals
+  opNetMarginA: number
+  opNetMarginB: number
+  fcfMarginA: number
+  fcfMarginB: number
+  fcfConvA: number
+  fcfConvB: number
+  fcfRightPanelStart: number
   // Screen 3 progressive reveals (forensicStart .. durationInFrames)
   capexStart: number
   sbcStart: number
+  capexStartA: number
+  capexStartB: number
+  sbcStartA: number
+  sbcStartB: number
   forensicCheckStartA: number
   forensicCheckStartB: number
   outroTeaserStart: number
   outroTeaserText: string | null
   modeAt: (frame: number) => Ch04Mode
   modeStartFrameAt: (frame: number) => number
+}
+
+type Ch04TimedWord = {
+  idx: number
+  text: string
+  norm: string
+  frame: number
+}
+
+const CONTRAST_PIVOT_RE =
+  /^(?:versus|vs|against|compared|outpacing|outclassing|outperforming|whereas|while|whilst|meanwhile|trailing|behind|ahead)$/i
+
+const SUBCLAUSE_OPENER_RE = /^(?:where|with|while|whereas|meanwhile|although)$/i
+
+function normWordToken(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function buildCh04TimedWords(
+  ch: Pick<DuelVideoPlan['chapters'][number], 'scriptText' | 'wordTimings'> | undefined,
+  durationInFrames: number,
+  tempo: 1 | 1.1,
+): Ch04TimedWord[] {
+  if (!ch) return []
+  const maxFrame = Math.max(0, durationInFrames - 1)
+  if (ch.wordTimings && ch.wordTimings.length > 0) {
+    return ch.wordTimings.map((w, idx) => ({
+      idx,
+      text: w.text,
+      norm: normWordToken(w.text),
+      frame: Math.max(0, Math.min(maxFrame, Math.round(((w.startMs / tempo) / 1000) * DUEL_FPS))),
+    }))
+  }
+  const script = ch.scriptText || ''
+  if (!script.trim()) return []
+  const out: Ch04TimedWord[] = []
+  const wordRe = /\S+/g
+  let m: RegExpExecArray | null
+  let idx = 0
+  while ((m = wordRe.exec(script)) !== null) {
+    out.push({
+      idx: idx++,
+      text: m[0]!,
+      norm: normWordToken(m[0]!),
+      frame: Math.max(0, Math.min(maxFrame, Math.round((m.index / Math.max(1, script.length)) * durationInFrames))),
+    })
+  }
+  return out
+}
+
+function buildCompanyWordRoots(co: DuelCompanyData): string[] {
+  const names = buildProseCompanyNames(co)
+  const roots = new Set<string>()
+  for (const name of names) {
+    const tokens = name
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.toLowerCase() !== 'the')
+    const first = normWordToken(tokens[0] ?? '')
+    if (first.length >= 3) roots.add(first)
+    const full = normWordToken(name)
+    if (full.length >= 3 && full.length <= 24) roots.add(full)
+  }
+  if (roots.size === 0) {
+    const tk = normWordToken(co.ticker)
+    if (tk) roots.add(tk)
+  }
+  return [...roots]
+}
+
+function findCompanyWordHits(
+  words: Ch04TimedWord[],
+  roots: string[],
+  minFrame: number,
+  maxFrame: number,
+): Ch04TimedWord[] {
+  if (!words.length || !roots.length) return []
+  const hits: Ch04TimedWord[] = []
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!
+    if (w.frame < minFrame - 3 || w.frame > maxFrame) continue
+    const next = words[i + 1]
+    const pairNorm = next ? w.norm + next.norm : ''
+    const matched = roots.some(
+      (r) =>
+        w.norm === r ||
+        w.norm === `${r}s` ||
+        (pairNorm.length >= r.length && (pairNorm === r || pairNorm === `${r}s`)),
+    )
+    if (matched) hits.push(w)
+  }
+  return hits
+}
+
+function backtrackToContrastPivot(words: Ch04TimedWord[], targetIdx: number, minIdx: number): number {
+  const floor = Math.max(minIdx + 1, targetIdx - 8)
+  for (let i = targetIdx - 1; i >= floor; i--) {
+    const w = words[i]
+    if (!w) continue
+    if (CONTRAST_PIVOT_RE.test(w.norm)) {
+      return w.frame
+    }
+  }
+  return words[targetIdx]!.frame
+}
+
+function resolveFirstCompanyStart(opts: {
+  words: Ch04TimedWord[]
+  sentences: TimedScriptSentence[]
+  firstHit: Ch04TimedWord
+  windowStart: number
+  preferSubclauseOpener?: boolean
+  epsPreambleSnap?: boolean
+}): number {
+  const { words, sentences, firstHit, windowStart, preferSubclauseOpener, epsPreambleSnap } = opts
+  let sent: TimedScriptSentence | null = null
+  for (let i = sentences.length - 1; i >= 0; i--) {
+    const s = sentences[i]!
+    if (s.startFrame <= firstHit.frame + 3) {
+      sent = s
+      break
+    }
+  }
+
+  if (preferSubclauseOpener && sent && firstHit.frame - sent.startFrame > 24) {
+    const openerFloor = Math.max(0, firstHit.idx - 4)
+    for (let i = firstHit.idx - 1; i >= openerFloor; i--) {
+      const w = words[i]
+      if (!w || w.frame < windowStart - 3) break
+      if (SUBCLAUSE_OPENER_RE.test(w.norm)) return w.frame
+    }
+    return firstHit.frame
+  }
+
+  if (sent && sent.startFrame >= windowStart - 3) {
+    if (epsPreambleSnap) {
+      // Snap z. B. "That top line edge flowed directly |into 5 year earnings... for MasterCard|" exakt auf "into"
+      const sentStartIdx = words.findIndex((w) => w.frame >= sent!.startFrame - 2)
+      if (sentStartIdx >= 0 && firstHit.idx - sentStartIdx >= 6) {
+        for (let i = sentStartIdx + 3; i < firstHit.idx - 2; i++) {
+          const w = words[i]
+          if (!w || w.frame < windowStart - 3) continue
+          if (w.norm === 'into') {
+            const lookAhead = words
+              .slice(i + 1, i + 5)
+              .map((x) => x.norm)
+              .join(' ')
+            if (/\b(?:5|five|eps|earnings)\b/.test(lookAhead)) {
+              return w.frame
+            }
+          }
+        }
+      }
+    }
+    if (firstHit.frame - sent.startFrame <= Math.round(9 * DUEL_FPS)) {
+      return Math.max(windowStart, sent.startFrame)
+    }
+  }
+
+  return Math.max(windowStart, firstHit.frame)
+}
+
+function resolvePairWindowFrames(opts: {
+  words: Ch04TimedWord[]
+  sentences: TimedScriptSentence[]
+  rootsA: string[]
+  rootsB: string[]
+  windowStart: number
+  windowEnd: number
+  fallbackA: number
+  fallbackB: number
+  preferSubclauseOpener?: boolean
+  epsPreambleSnap?: boolean
+}): { frameA: number; frameB: number } {
+  const {
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart,
+    windowEnd,
+    fallbackA,
+    fallbackB,
+    preferSubclauseOpener,
+    epsPreambleSnap,
+  } = opts
+  const safeEnd = Math.max(windowStart, windowEnd)
+  const hitsA = findCompanyWordHits(words, rootsA, windowStart, safeEnd)
+  const hitsB = findCompanyWordHits(words, rootsB, windowStart, safeEnd)
+
+  if (hitsA.length > 0 && hitsB.length > 0) {
+    const firstA = hitsA[0]!
+    const firstB = hitsB[0]!
+    if (firstA.idx <= firstB.idx) {
+      const fA = Math.min(
+        safeEnd,
+        resolveFirstCompanyStart({
+          words,
+          sentences,
+          firstHit: firstA,
+          windowStart,
+          preferSubclauseOpener,
+          epsPreambleSnap,
+        }),
+      )
+      const secondAfterA = hitsB.find((h) => h.idx > firstA.idx) ?? firstB
+      const rawB = backtrackToContrastPivot(words, secondAfterA.idx, firstA.idx)
+      const fB = Math.min(safeEnd, Math.max(fA + 6, rawB))
+      return { frameA: fA, frameB: fB }
+    }
+    const fB = Math.min(
+      safeEnd,
+      resolveFirstCompanyStart({
+        words,
+        sentences,
+        firstHit: firstB,
+        windowStart,
+        preferSubclauseOpener,
+        epsPreambleSnap,
+      }),
+    )
+    const secondAfterB = hitsA.find((h) => h.idx > firstB.idx) ?? firstA
+    const rawA = backtrackToContrastPivot(words, secondAfterB.idx, firstB.idx)
+    const fA = Math.min(safeEnd, Math.max(fB + 6, rawA))
+    return { frameA: fA, frameB: fB }
+  }
+
+  if (hitsA.length > 0) {
+    const fA = Math.min(
+      safeEnd,
+      resolveFirstCompanyStart({
+        words,
+        sentences,
+        firstHit: hitsA[0]!,
+        windowStart,
+        preferSubclauseOpener,
+        epsPreambleSnap,
+      }),
+    )
+    return { frameA: fA, frameB: Math.min(safeEnd, fA + 20) }
+  }
+
+  if (hitsB.length > 0) {
+    const fB = Math.min(
+      safeEnd,
+      resolveFirstCompanyStart({
+        words,
+        sentences,
+        firstHit: hitsB[0]!,
+        windowStart,
+        preferSubclauseOpener,
+        epsPreambleSnap,
+      }),
+    )
+    return { frameA: Math.min(safeEnd, fB + 20), frameB: fB }
+  }
+
+  return {
+    frameA: Math.max(windowStart, Math.min(safeEnd, fallbackA)),
+    frameB: Math.max(windowStart, Math.min(safeEnd, fallbackB)),
+  }
 }
 
 const FORENSIC_ABBREV_MAP: [RegExp, string][] = [
@@ -786,6 +1070,9 @@ export function computeCh04SyncPlan(opts: {
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
   const ch04 = plan.chapters.find((c) => c.id === 'ch04_growth_profitability')
   const sentences = ch04 ? splitSentencesWithFrames(ch04, durationInFrames, tempo) : []
+  const words = buildCh04TimedWords(ch04, durationInFrames, tempo)
+  const rootsA = buildCompanyWordRoots(plan.comparison.companyA)
+  const rootsB = buildCompanyWordRoots(plan.comparison.companyB)
 
   const marginsBeat = beats.find(
     (bt) =>
@@ -877,6 +1164,87 @@ export function computeCh04SyncPlan(opts: {
   const consFallback = Math.max(consMin, Math.min(consMax, Math.round(marginsStart * 0.76)))
   const consensusStart = Math.max(consMin, Math.min(consMax, consensusSent?.startFrame ?? consFallback))
 
+  // Screen 1 per-company word-level timing
+  const revEnd = Math.max(revCagrStart, epsCagrStart - 1)
+  const rev10ySent = sentences.find(
+    (s) =>
+      s.startFrame >= revCagrStart + 30 &&
+      s.startFrame <= epsCagrStart - 15 &&
+      /\b(?:10|ten)[-\s]?year(?:s)?\s+(?:revenue|sales|top[-\s]?line)\b/i.test(s.text),
+  )
+  const rev5yPair = resolvePairWindowFrames({
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart: revCagrStart,
+    windowEnd: rev10ySent ? Math.max(revCagrStart, rev10ySent.startFrame - 1) : revEnd,
+    fallbackA: revCagrStart,
+    fallbackB: Math.min(revEnd, revCagrStart + 18),
+  })
+  const rev10yPair = rev10ySent
+    ? resolvePairWindowFrames({
+        words,
+        sentences,
+        rootsA,
+        rootsB,
+        windowStart: rev10ySent.startFrame,
+        windowEnd: revEnd,
+        fallbackA: rev10ySent.startFrame,
+        fallbackB: Math.min(revEnd, rev10ySent.startFrame + 14),
+      })
+    : {
+        frameA: Math.min(revEnd, rev5yPair.frameA + 8),
+        frameB: Math.min(revEnd, rev5yPair.frameB + 8),
+      }
+
+  const eps10ySent = sentences.find(
+    (s) =>
+      s.startFrame >= epsCagrStart + 30 &&
+      s.startFrame <= consensusStart - 15 &&
+      /\b(?:10|ten)[-\s]?year(?:s)?\s+(?:eps|earnings|compounding)\b/i.test(s.text),
+  )
+  const eps5yEnd = Math.max(epsCagrStart, (eps10ySent?.startFrame ?? consensusStart) - 1)
+  const eps5yPair = resolvePairWindowFrames({
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart: epsCagrStart,
+    windowEnd: eps5yEnd,
+    fallbackA: epsCagrStart,
+    fallbackB: Math.min(eps5yEnd, epsCagrStart + 18),
+    epsPreambleSnap: true,
+  })
+  const eps10yEnd = Math.max(epsCagrStart, consensusStart - 1)
+  const eps10yPair = eps10ySent
+    ? resolvePairWindowFrames({
+        words,
+        sentences,
+        rootsA,
+        rootsB,
+        windowStart: eps10ySent.startFrame,
+        windowEnd: eps10yEnd,
+        fallbackA: eps10ySent.startFrame,
+        fallbackB: Math.min(eps10yEnd, eps10ySent.startFrame + 16),
+      })
+    : {
+        frameA: Math.min(eps10yEnd, eps5yPair.frameA + 8),
+        frameB: Math.min(eps10yEnd, eps5yPair.frameB + 8),
+      }
+
+  const consEnd = Math.max(consensusStart, marginsStart - 1)
+  const consensusPair = resolvePairWindowFrames({
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart: consensusStart,
+    windowEnd: consEnd,
+    fallbackA: consensusStart,
+    fallbackB: Math.min(consEnd, consensusStart + 18),
+  })
+
   // Screen 2: Margins vs. FCF Conversion + Dynamic Chart Swap (marginsStart .. forensicStart)
   const opNetMarginsStart = marginsStart
   const fcfMin = Math.min(Math.max(marginsStart, forensicStart - 25), marginsStart + 35)
@@ -895,6 +1263,95 @@ export function computeCh04SyncPlan(opts: {
   )
   const fcfMarginsStart = Math.max(fcfMin, Math.min(fcfMax, fcfSent?.startFrame ?? fcfFallback))
 
+  const opMarginEnd = Math.max(marginsStart, fcfMarginsStart - 1)
+  const opNetPair = resolvePairWindowFrames({
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart: marginsStart,
+    windowEnd: opMarginEnd,
+    fallbackA: marginsStart,
+    fallbackB: Math.min(opMarginEnd, marginsStart + 18),
+  })
+
+  const fcfWindowEnd = Math.max(fcfMarginsStart, forensicStart - 1)
+  const fcfWords = words.filter((w) => w.frame >= fcfMarginsStart - 3 && w.frame <= fcfWindowEnd)
+  const convAnchor = fcfWords.find((w) => /^conver/.test(w.norm))
+  const marginAnchor = fcfWords.find((w) => /^margin/.test(w.norm))
+  const fcfHitsA = findCompanyWordHits(words, rootsA, fcfMarginsStart, fcfWindowEnd)
+  const fcfHitsB = findCompanyWordHits(words, rootsB, fcfMarginsStart, fcfWindowEnd)
+  const allFcfHits = [...fcfHitsA, ...fcfHitsB].sort((x, y) => x.idx - y.idx)
+
+  let fcfConvPair: { frameA: number; frameB: number }
+  let fcfMarginPair: { frameA: number; frameB: number }
+  if (convAnchor && marginAnchor && allFcfHits.length >= 4) {
+    const secondHit = allFcfHits[1]!
+    const thirdHit = allFcfHits[2]!
+    const splitSent = sentences.find(
+      (s) => s.startFrame > secondHit.frame && s.startFrame <= thirdHit.frame,
+    )
+    let splitFrame = splitSent ? splitSent.startFrame : thirdHit.frame
+    if (!splitSent) {
+      for (let i = thirdHit.idx - 1; i >= Math.max(secondHit.idx + 1, thirdHit.idx - 4); i--) {
+        const w = words[i]
+        if (w && /^(?:while|whereas|yet|however|meanwhile|conversely)$/.test(w.norm)) {
+          splitFrame = w.frame
+          break
+        }
+      }
+    }
+    splitFrame = Math.max(fcfMarginsStart + 12, Math.min(fcfWindowEnd - 12, splitFrame))
+
+    const part1Pair = resolvePairWindowFrames({
+      words,
+      sentences,
+      rootsA,
+      rootsB,
+      windowStart: fcfMarginsStart,
+      windowEnd: splitFrame - 1,
+      fallbackA: fcfMarginsStart,
+      fallbackB: Math.min(splitFrame - 1, fcfMarginsStart + 16),
+    })
+    const part2Pair = resolvePairWindowFrames({
+      words,
+      sentences,
+      rootsA,
+      rootsB,
+      windowStart: splitFrame,
+      windowEnd: fcfWindowEnd,
+      fallbackA: splitFrame,
+      fallbackB: Math.min(fcfWindowEnd, splitFrame + 16),
+    })
+
+    if (convAnchor.idx < marginAnchor.idx) {
+      fcfConvPair = part1Pair
+      fcfMarginPair = part2Pair
+    } else {
+      fcfMarginPair = part1Pair
+      fcfConvPair = part2Pair
+    }
+  } else {
+    const singlePair = resolvePairWindowFrames({
+      words,
+      sentences,
+      rootsA,
+      rootsB,
+      windowStart: fcfMarginsStart,
+      windowEnd: fcfWindowEnd,
+      fallbackA: fcfMarginsStart,
+      fallbackB: Math.min(fcfWindowEnd, fcfMarginsStart + 18),
+    })
+    fcfMarginPair = singlePair
+    fcfConvPair = singlePair
+  }
+  const fcfRightPanelStart = Math.min(
+    fcfConvPair.frameA,
+    fcfConvPair.frameB,
+    fcfMarginPair.frameA,
+    fcfMarginPair.frameB,
+  )
+
   // Screen 3: CapEx -> SBC/Share Count -> Forensic Checks (A then B) -> Ch05 Outro Teaser
   const capexStart = forensicStart
   const sbcMin = Math.min(Math.max(forensicStart, durationInFrames - 120), forensicStart + 35)
@@ -912,6 +1369,19 @@ export function computeCh04SyncPlan(opts: {
     Math.min(sbcMax, forensicStart + Math.round((durationInFrames - forensicStart) * 0.24)),
   )
   const sbcStart = Math.max(sbcMin, Math.min(sbcMax, sbcSent?.startFrame ?? sbcFallback))
+
+  const capexEnd = Math.max(forensicStart, sbcStart - 1)
+  const capexPair = resolvePairWindowFrames({
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart: forensicStart,
+    windowEnd: capexEnd,
+    fallbackA: forensicStart,
+    fallbackB: Math.min(capexEnd, forensicStart + 24),
+    preferSubclauseOpener: true,
+  })
 
   const outroMin = Math.min(
     Math.max(sbcStart + 60, Math.round(durationInFrames * 0.78)),
@@ -971,6 +1441,19 @@ export function computeCh04SyncPlan(opts: {
     auditMin,
     Math.min(auditMax, auditIntroSent?.startFrame ?? auditFallback),
   )
+
+  const sbcEnd = Math.max(sbcStart, forensicAuditStart - 1)
+  const sbcPair = resolvePairWindowFrames({
+    words,
+    sentences,
+    rootsA,
+    rootsB,
+    windowStart: sbcStart,
+    windowEnd: sbcEnd,
+    fallbackA: sbcStart,
+    fallbackB: Math.min(sbcEnd, sbcStart + 18),
+  })
+
   const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
   const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
   const auditSentences = sentences.filter(
@@ -1021,10 +1504,31 @@ export function computeCh04SyncPlan(opts: {
     revCagrStart,
     epsCagrStart,
     consensusStart,
+    rev5yA: rev5yPair.frameA,
+    rev5yB: rev5yPair.frameB,
+    rev10yA: rev10yPair.frameA,
+    rev10yB: rev10yPair.frameB,
+    eps5yA: eps5yPair.frameA,
+    eps5yB: eps5yPair.frameB,
+    eps10yA: eps10yPair.frameA,
+    eps10yB: eps10yPair.frameB,
+    consensusA: consensusPair.frameA,
+    consensusB: consensusPair.frameB,
     opNetMarginsStart,
     fcfMarginsStart,
+    opNetMarginA: opNetPair.frameA,
+    opNetMarginB: opNetPair.frameB,
+    fcfMarginA: fcfMarginPair.frameA,
+    fcfMarginB: fcfMarginPair.frameB,
+    fcfConvA: fcfConvPair.frameA,
+    fcfConvB: fcfConvPair.frameB,
+    fcfRightPanelStart,
     capexStart,
     sbcStart,
+    capexStartA: capexPair.frameA,
+    capexStartB: capexPair.frameB,
+    sbcStartA: sbcPair.frameA,
+    sbcStartB: sbcPair.frameB,
     forensicCheckStartA,
     forensicCheckStartB,
     outroTeaserStart,
