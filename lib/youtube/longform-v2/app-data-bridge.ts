@@ -135,26 +135,68 @@ function extrahiereAusExportJson(
   const erw = ((tabs.strukturUndDaten?.erweitert ?? roh.erweitert ?? {}) as Record<string, unknown>)
 
   // 1. Produkt- UND Geo-Segmente gleichzeitig aus secStruktur + secSegmentHistorie mit strenger Umsatz-Abstimmung
-  const secStr = (erw.secStruktur ?? {}) as { segmente?: RohSegment[]; segmenteProdukt?: RohSegment[]; segmenteGeo?: RohSegment[] }
+  const secStr = (erw.secStruktur ?? {}) as {
+    berichtJahr?: number | null
+    segmente?: RohSegment[]
+    segmenteProdukt?: RohSegment[]
+    segmenteGeo?: RohSegment[]
+  }
   const secHist = (erw.secSegmentHistorie ?? {}) as {
-    produkt?: { jahre?: { segmente?: RohSegment[] }[] }
-    geo?: { jahre?: { segmente?: RohSegment[] }[] }
+    produkt?: { jahre?: { jahr?: number; segmente?: RohSegment[] }[] }
+    geo?: { jahre?: { jahr?: number; segmente?: RohSegment[] }[] }
   }
   const prodJahre = secHist.produkt?.jahre ?? []
   const geoJahre = secHist.geo?.jahre ?? []
+  const pLast = prodJahre[prodJahre.length - 1]
+  const pPrev = prodJahre.length >= 2 ? prodJahre[prodJahre.length - 2] : undefined
+  const gLast = geoJahre[geoJahre.length - 1]
+  const gPrev = geoJahre.length >= 2 ? geoJahre[geoJahre.length - 2] : undefined
   const segments = waehleVerifizierteSegmente({
     kandidaten: [
-      { quelle: 'export.segmente', liste: secStr.segmente, vorjahr: prodJahre[prodJahre.length - 2]?.segmente },
-      { quelle: 'export.segmenteProdukt', liste: secStr.segmenteProdukt, vorjahr: prodJahre[prodJahre.length - 2]?.segmente },
-      { quelle: 'export.hist.produkt', liste: prodJahre[prodJahre.length - 1]?.segmente, vorjahr: prodJahre[prodJahre.length - 2]?.segmente },
+      {
+        quelle: 'export.segmente',
+        liste: secStr.segmente,
+        vorjahr: pPrev?.segmente,
+        aktuellJahr: secStr.berichtJahr ?? pLast?.jahr ?? null,
+        vorjahrJahr: pPrev?.jahr ?? null,
+        vorjahrReferenzAktuell: pLast?.segmente,
+      },
+      {
+        quelle: 'export.segmenteProdukt',
+        liste: secStr.segmenteProdukt,
+        vorjahr: pPrev?.segmente,
+        aktuellJahr: secStr.berichtJahr ?? pLast?.jahr ?? null,
+        vorjahrJahr: pPrev?.jahr ?? null,
+        vorjahrReferenzAktuell: pLast?.segmente,
+      },
+      {
+        quelle: 'export.hist.produkt',
+        liste: pLast?.segmente,
+        vorjahr: pPrev?.segmente,
+        aktuellJahr: pLast?.jahr ?? null,
+        vorjahrJahr: pPrev?.jahr ?? null,
+      },
     ],
     totalUmsatzMio,
     art: 'produkt',
   }).eintraege
   const geographies = waehleVerifizierteSegmente({
     kandidaten: [
-      { quelle: 'export.segmenteGeo', liste: secStr.segmenteGeo, vorjahr: geoJahre[geoJahre.length - 2]?.segmente },
-      { quelle: 'export.hist.geo', liste: geoJahre[geoJahre.length - 1]?.segmente, vorjahr: geoJahre[geoJahre.length - 2]?.segmente },
+      {
+        quelle: 'export.segmenteGeo',
+        liste: secStr.segmenteGeo,
+        vorjahr: gPrev?.segmente,
+        aktuellJahr: secStr.berichtJahr ?? gLast?.jahr ?? null,
+        vorjahrJahr: gPrev?.jahr ?? null,
+        vorjahrReferenzAktuell: gLast?.segmente,
+      },
+      {
+        quelle: 'export.hist.geo',
+        liste: gLast?.segmente,
+        vorjahr: gPrev?.segmente,
+        aktuellJahr: gLast?.jahr ?? null,
+        vorjahrJahr: gPrev?.jahr ?? null,
+      },
     ],
     totalUmsatzMio,
     art: 'geo',

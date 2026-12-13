@@ -752,6 +752,7 @@ def build_10y_race(ticker: str, raw_price_currency: str = "USD") -> dict[str, An
     max_dd_pct = 0.0
     max_dd_peak_date = None
     max_dd_trough_date = None
+    max_dd_peak_usd = 10000.0
     max_dd_trough_usd = 10000.0
     max_dd_peak_idx = 0
     max_dd_trough_idx = 0
@@ -775,6 +776,7 @@ def build_10y_race(ticker: str, raw_price_currency: str = "USD") -> dict[str, An
         if dd < max_dd_pct:
             max_dd_pct = dd
             max_dd_peak_date = running_peak_date
+            max_dd_peak_usd = running_peak
             max_dd_trough_date = date_str
             max_dd_trough_usd = st_usd
             max_dd_peak_idx = running_peak_idx
@@ -803,6 +805,7 @@ def build_10y_race(ticker: str, raw_price_currency: str = "USD") -> dict[str, An
             "peakDate": max_dd_peak_date,
             "troughDate": max_dd_trough_date,
             "pct": round(max_dd_pct, 1),
+            "peakPortfolioUsd": round(max_dd_peak_usd, 0),
             "troughPortfolioUsd": round(max_dd_trough_usd, 0),
             "peakIndex": max_dd_peak_idx,
             "troughIndex": max_dd_trough_idx,
@@ -1838,7 +1841,9 @@ def build_fundamentals_json(ticker: str, app_export_path: Path | None = None) ->
     add_fact("ch1.spy_cagr", "S&P 500 CAGR", race["spyCagrPct"], fmt_pct(race["spyCagrPct"]), "pct")
     if race["maxDrawdown"]:
         add_fact("ch1.drawdown_pct", "Largest historical drawdown", race["maxDrawdown"]["pct"], fmt_pct(race["maxDrawdown"]["pct"]), "pct")
-        add_fact("ch1.drawdown_usd", "Portfolio value at drawdown trough", race["maxDrawdown"]["troughPortfolioUsd"], fmt_usd(race["maxDrawdown"]["troughPortfolioUsd"]), "usd")
+        if race["maxDrawdown"].get("peakPortfolioUsd"):
+            add_fact("ch1.drawdown_peak_usd", "Peak portfolio value before drawdown", race["maxDrawdown"]["peakPortfolioUsd"], fmt_usd(race["maxDrawdown"]["peakPortfolioUsd"]), "usd")
+        add_fact("ch1.drawdown_usd", "Portfolio value at drawdown trough (down from peak)", race["maxDrawdown"]["troughPortfolioUsd"], fmt_usd(race["maxDrawdown"]["troughPortfolioUsd"]), "usd")
 
     for i, seg in enumerate(edgar_meta["segments"]):
         add_fact(f"ch2.seg.{i}", f"Segment share: {seg['name']}", seg["sharePct"], fmt_pct(seg["sharePct"]), "pct")

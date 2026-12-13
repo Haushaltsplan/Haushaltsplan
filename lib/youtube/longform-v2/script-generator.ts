@@ -168,7 +168,8 @@ ${perspektive.promptAnweisung}
 
 INSTRUCTIONS:
 - Start IMMEDIATELY at 00:00 following the Opening Perspective above (no separate intro, no "Welcome back", and DO NOT start with the boilerplate phrase "Imagine investing $10,000 into...").
-- Naturally weave in the ${yrs.toFixed(1)}-year $10,000 total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_usd) as a reality check.
+- Naturally weave in the ${yrs.toFixed(1)}-year $10,000 total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_peak_usd, ch1.drawdown_usd) as a reality check.
+- PEAK-BEFORE-TROUGH RULE: Whenever stating the trough portfolio dollar value (ch1.drawdown_usd), ALWAYS state the reached peak value (ch1.drawdown_peak_usd) FIRST before describing the drop (e.g., "After growing from $10,000 to a peak of [peak], the position compressed down to [trough]..."). Never say "your original $10,000 position compressed down to $XX,XXX" when the trough is higher than $10,000.
 - End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) tailored to this company that creates an open loop for the rest of the video (and make sure the very last sentence of scriptText IS that question ending with "?").
 - Visual beats (6 to 8 beats, chronological across "split_race_10y" and "drawdown_pause" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
   ${perspektive.visualFokusHinweis}`,
@@ -398,7 +399,7 @@ ${factBlock(data, 'ch5.')}
 INSTRUCTIONS:
 - Capital Allocation (~115–155 words depending on relevance): Share count trajectory (ch5.share_cagr): buybacks (ch5.buybacks_ttm) vs stock-based compensation dilution (ch5.sbc_ttm). VisualType: "share_count_area" (focusTargets: "share_trend", "buyback_badge", "sbc_vs_buyback").
 - Balance Sheet Check (~75–125 words depending on leverage risk): Total Debt vs Cash, Net Debt / EBITDA (ch5.net_debt_ebitda), and Interest Coverage (ch5.interest_cov). VisualType: "balance_sheet_pill" (focusTargets: "debt_vs_cash", "net_debt_ebitda", "interest_coverage").
-- Ownership Reality Check (~40–50 words, 2 sentences): Institutional vs insider ownership from ch5.inst_pct / ch5.insider_pct and top holders if available. VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
+- Ownership Reality Check (~40–50 words, 2 sentences): Institutional vs insider ownership from ch5.inst_pct / ch5.insider_pct and top holders if available. If discussing insider sales at large-cap or Big Tech companies, clarify that routine executive sales are typically pre-scheduled Rule 10b5-1 plans tied to stock-based compensation rather than panic selling. VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
 - Include one sharp analytical trade-off (e.g., gross buybacks vs. net share-count impact after SBC, or reinvestment vs. capital return), vary your highlightBadge phrasing, and end with a unique contrast bridge into valuation (NO boilerplate "Now let's look at valuation").
 - Produce 8 to 10 beats spaced every 25–35 words.`,
         schema: {

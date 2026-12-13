@@ -759,31 +759,46 @@ export function baueDeterministischeGuardrails(fb: LongformFaktenblatt): Longfor
   const exit1 = topSeg
     ? `${topSeg.name} growth < ${revSchwelle}% for 2 quarters`
     : `Revenue growth < ${revSchwelle}% for 2 quarters`
+  const hold1Spoken = topSeg
+    ? `${topSeg.name} growth remains above ${revSchwelle}%`
+    : `revenue growth remains above ${revSchwelle}%`
+  const exit1Spoken = topSeg
+    ? `${topSeg.name} growth drops below ${revSchwelle}% for two consecutive quarters`
+    : `revenue growth drops below ${revSchwelle}% for two consecutive quarters`
 
   let hold2 = 'Operating margin stays stable'
   let exit2 = 'Operating margin compresses meaningfully'
+  let hold2Spoken = 'operating margin stays stable'
+  let exit2Spoken = 'operating margin compresses meaningfully'
   if (lastRoic != null && wacc != null && lastRoic > wacc) {
+    const waccLabel = runde1(wacc)
     const roicFloor = Math.max(Math.round(wacc + 2), Math.min(20, Math.round(lastRoic * 0.75)))
-    hold2 = `ROIC stays above ${roicFloor}% (vs ${runde1(wacc)}% WACC)`
-    exit2 = `ROIC falls below ${Math.round(wacc + 1)}% cost of capital`
+    hold2 = `ROIC > ${roicFloor}% (vs ${waccLabel}% WACC)`
+    exit2 = `ROIC falls below ${waccLabel}% WACC`
+    hold2Spoken = `ROIC stays above ${roicFloor}% against a ${waccLabel}% WACC`
+    exit2Spoken = `ROIC falls below its ${waccLabel}% cost of capital`
   } else if (lastOpMargin != null && lastOpMargin > 8) {
     const floor = Math.max(5, Math.floor(lastOpMargin - 4))
     hold2 = `Operating margin holds >= ${floor}%`
     exit2 = `Operating margin drops below ${floor}%`
+    hold2Spoken = `operating margin stays at or above ${floor}%`
+    exit2Spoken = `operating margin drops below ${floor}%`
   } else {
     const nd = fb.fakten.find((f) => f.id === 'km.net_debt_ebitda')?.wert ?? null
     if (nd != null && Number.isFinite(nd)) {
       const cap = Math.max(2, Math.ceil(nd + 1))
       hold2 = `Net debt / EBITDA < ${cap}x`
       exit2 = `Net debt / EBITDA rises > ${cap}x`
+      hold2Spoken = `net debt to EBITDA stays below ${cap}x`
+      exit2Spoken = `net debt to EBITDA rises above ${cap}x`
     }
   }
 
   return {
     holdsIf: [hold1, hold2],
     exitIf: [exit1, exit2],
-    holdsVoiceover: `The investment thesis stays intact as long as ${hold1.toLowerCase()} and ${hold2.toLowerCase()}.`,
-    exitVoiceover: `The exit trigger fires if ${exit1.toLowerCase()} or ${exit2.toLowerCase()}.`,
+    holdsVoiceover: `The investment thesis stays intact as long as ${hold1Spoken} and ${hold2Spoken}.`,
+    exitVoiceover: `The exit trigger fires if ${exit1Spoken} or ${exit2Spoken}.`,
     sourceEvidence: 'Deterministic company KPI thresholds',
     sourceLabel: 'Financial KPIs',
   }
@@ -953,6 +968,7 @@ export function formatiereForensicFuerPrompt(
     if (guardrails) {
       bloecke.push(
         `THESIS GUARDRAILS CLOSING (end Chapter 7 right before the disclaimer — replace generic wrap-up sentences):`,
+        `- Always turn compact operators (>, <, >=) into complete, grammatical spoken English clauses with verbs (e.g., "remains above 8%", "drops below 8% for two consecutive quarters") and keep the WACC figure identical to Chapter 4 across both triggers.`,
         `- Sentence A (scene: "fazit_antwort", fokus: "guardrails_hold"): "${guardrails.holdsVoiceover}" (On-screen THESIS HOLDS IF: ${guardrails.holdsIf.join(' & ')})`,
         `- Sentence B (scene: "fazit_antwort", fokus: "guardrails_exit"): "${guardrails.exitVoiceover}" (On-screen EXIT TRIGGER IF: ${guardrails.exitIf.join(' or ')})`,
       )

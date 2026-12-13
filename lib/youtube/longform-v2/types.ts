@@ -104,6 +104,7 @@ export type Chapter1Data = {
     peakDate: string
     troughDate: string
     pct: number
+    peakPortfolioUsd?: number | null
     troughPortfolioUsd: number
     peakIndex: number
     troughIndex: number

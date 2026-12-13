@@ -514,16 +514,18 @@ export function faktenAusReihen(reihen: LongformJahresreihe[], paket: Fundamenta
           ),
         )
       }
-      const ltm = paket.keyMetrics.find((k) => k.id === 'ltm_value_spread')?.zahl
-      if (ltm != null && Number.isFinite(ltm)) {
-        out.push({
-          id: 'reihe.roic.spread.ltm',
-          label: 'Latest published value spread. The current figure, not one year of the chart.',
-          wert: ltm,
-          text: pct(ltm, { vorzeichen: true }),
-          einheit: 'pct',
-          quelle: 'keyMetrics.ltm_value_spread',
-        })
+      if (reihe.wacc == null) {
+        const ltm = paket.keyMetrics.find((k) => k.id === 'ltm_value_spread')?.zahl
+        if (ltm != null && Number.isFinite(ltm)) {
+          out.push({
+            id: 'reihe.roic.spread.ltm',
+            label: 'Latest published value spread. The current figure, not one year of the chart.',
+            wert: ltm,
+            text: pct(ltm, { vorzeichen: true }),
+            einheit: 'pct',
+            quelle: 'keyMetrics.ltm_value_spread',
+          })
+        }
       }
       continue
     }

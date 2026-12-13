@@ -140,9 +140,13 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     if (c.drawdown) {
       add({ id: 'k10.drawdown', label: 'Last correction before the rise', wert: c.drawdown.pct, text: pct(c.drawdown.pct), einheit: 'pct' }, s)
       add({ id: 'k10.drawdown_hoch', label: 'Correction started', wert: null, text: monatJahr(c.drawdown.hochDatum), einheit: 'text' }, s)
+      const hochWert = c.punkte.reduce((m, p) => (p.d <= c.drawdown!.hochDatum ? p.aktie : m), c.punkte[0]?.aktie ?? 0)
+      if (hochWert > 0) {
+        add({ id: 'k10.drawdown_hoch_wert', label: 'Peak portfolio value before drawdown', wert: hochWert, text: usd(hochWert), einheit: 'usd' }, s)
+      }
       add({ id: 'k10.drawdown_tief', label: 'Low of that correction', wert: null, text: monatJahr(c.drawdown.tiefDatum), einheit: 'text' }, s)
       const tiefWert = c.punkte.reduce((m, p) => (p.d <= c.drawdown!.tiefDatum ? p.aktie : m), c.punkte[0]?.aktie ?? 0)
-      add({ id: 'k10.drawdown_wert', label: 'Your $10,000 at that low', wert: tiefWert, text: usd(tiefWert), einheit: 'usd' }, s)
+      add({ id: 'k10.drawdown_wert', label: 'Portfolio value at drawdown low (down from peak)', wert: tiefWert, text: usd(tiefWert), einheit: 'usd' }, s)
     }
     if (c.waehrung !== 'USD') hinweise.push(`Kurse in ${c.waehrung}, für die 10.000-$-Rechnung tagesgenau in USD umgerechnet.`)
   } else {
@@ -535,6 +539,7 @@ function wachstumYoY(historie: SecSegmentHistorie | null | undefined, name: stri
   if (jahre.length < 2) return null
   const neu = jahre[jahre.length - 1]!
   const alt = jahre[jahre.length - 2]!
+  if (neu.jahr - alt.jahr !== 1) return null
   const gleich = (s: SecSegmentEintrag) => s.name.trim().toLowerCase() === name.trim().toLowerCase()
   const n = neu.segmente.find(gleich)
   const a = alt.segmente.find(gleich)
@@ -546,7 +551,10 @@ function wachstumYoY(historie: SecSegmentHistorie | null | undefined, name: stri
     if (ratio < 0.55 || ratio > 1.75) return null
   }
   const yoy = Math.round(((n.umsatzMio - a.umsatzMio) / a.umsatzMio) * 1000) / 10
-  if (yoy < -50 || yoy > 120) return null
+  if (yoy < -25 || yoy > 80) {
+    console.warn(`[Sanity-Check] Unplausibles Segment-Wachstum bei "${name}": ${yoy}% (-25% bis +80%)`)
+  }
+  if (yoy < -45 || yoy > 100) return null
   return yoy
 }
 
@@ -609,9 +617,29 @@ function beideSegmenteAus(paket: FundamentaldatenPaket): {
 
   const prodRes = waehleVerifizierteSegmente({
     kandidaten: [
-      { quelle: 'secStruktur.segmente', liste: st?.segmente, vorjahr: pPrev?.segmente },
-      { quelle: 'secStruktur.segmenteProdukt', liste: st?.segmenteProdukt, vorjahr: pPrev?.segmente },
-      { quelle: 'secSegmentHistorie.produkt', liste: pLast?.segmente, vorjahr: pPrev?.segmente },
+      {
+        quelle: 'secStruktur.segmente',
+        liste: st?.segmente,
+        vorjahr: pPrev?.segmente,
+        aktuellJahr: st?.berichtJahr ?? pLast?.jahr ?? null,
+        vorjahrJahr: pPrev?.jahr ?? null,
+        vorjahrReferenzAktuell: pLast?.segmente,
+      },
+      {
+        quelle: 'secStruktur.segmenteProdukt',
+        liste: st?.segmenteProdukt,
+        vorjahr: pPrev?.segmente,
+        aktuellJahr: st?.berichtJahr ?? pLast?.jahr ?? null,
+        vorjahrJahr: pPrev?.jahr ?? null,
+        vorjahrReferenzAktuell: pLast?.segmente,
+      },
+      {
+        quelle: 'secSegmentHistorie.produkt',
+        liste: pLast?.segmente,
+        vorjahr: pPrev?.segmente,
+        aktuellJahr: pLast?.jahr ?? null,
+        vorjahrJahr: pPrev?.jahr ?? null,
+      },
     ],
     totalUmsatzMio,
     art: 'produkt',
@@ -619,8 +647,21 @@ function beideSegmenteAus(paket: FundamentaldatenPaket): {
 
   const geoRes = waehleVerifizierteSegmente({
     kandidaten: [
-      { quelle: 'secStruktur.segmenteGeo', liste: st?.segmenteGeo, vorjahr: gPrev?.segmente },
-      { quelle: 'secSegmentHistorie.geo', liste: gLast?.segmente, vorjahr: gPrev?.segmente },
+      {
+        quelle: 'secStruktur.segmenteGeo',
+        liste: st?.segmenteGeo,
+        vorjahr: gPrev?.segmente,
+        aktuellJahr: st?.berichtJahr ?? gLast?.jahr ?? null,
+        vorjahrJahr: gPrev?.jahr ?? null,
+        vorjahrReferenzAktuell: gLast?.segmente,
+      },
+      {
+        quelle: 'secSegmentHistorie.geo',
+        liste: gLast?.segmente,
+        vorjahr: gPrev?.segmente,
+        aktuellJahr: gLast?.jahr ?? null,
+        vorjahrJahr: gPrev?.jahr ?? null,
+      },
     ],
     totalUmsatzMio,
     art: 'geo',

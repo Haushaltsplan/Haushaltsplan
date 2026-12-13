@@ -25,7 +25,7 @@ const BEKANNTE_TAGS = new Set([
 ])
 
 const TAG_SKIP =
-  /policy|accounting|critical|estimate|assumption|fairvalue|derivative|pension|lease|stock|compensation|debt|tax|risk|contingenc|subsequent|recent|goodwill|intangible|impairment|cashflow|balancesheet|equity|share|warrant|convertible|maturity|collateral|credit|allowance|inventory|receivable|payable|footnote/i
+  /policy|accounting|critical|estimate|assumption|fairvalue|derivative|pension|lease|stock|compensation|debt|tax|risk|contingenc|subsequent|recent|goodwill|intangible|impairment|cashflow|balancesheet|equity|share|warrant|convertible|maturity|collateral|credit|allowance|inventory|receivable|payable|footnote|liabilit|unearned|deferred|backlog|remainingperformance|contractasset|operatingincome|operatingprofit|segmentincome|segmentprofit|depreciation|amortization|capex|capitalexpenditure/i
 
 const TAG_INCLUDE =
   /segment|revenue|geograph|product|disaggregat|service|customer|operating|area|franchis|business|channel|brand|reportable/i

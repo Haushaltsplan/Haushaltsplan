@@ -70,7 +70,7 @@ import {
 
 const CACHE_MS = 24 * 60 * 60 * 1000
 /** Parser-Version — bei Extraktions-Fixes erhöhen (invalidiert Server- + Cloud-Cache). */
-export const SEC_SEGMENT_HISTORIE_CACHE_VERSION = 35
+export const SEC_SEGMENT_HISTORIE_CACHE_VERSION = 36
 const CACHE_VERSION = SEC_SEGMENT_HISTORIE_CACHE_VERSION
 /** Ziel: mindestens 12 Geschäftsjahre Segmentdaten. */
 const ZIEL_JAHRE = 12
@@ -308,6 +308,14 @@ function sammleProduktQuellen(kategorien: SecSegmentHistorieKategorie[]): SecSeg
   const quellen: SecSegmentJahrEintrag[][] = []
   for (const k of kategorien) {
     if (k.metrik !== 'umsatz') continue
+    if (
+      k.id.startsWith('dyn_') &&
+      /liabilit|unearned|deferred|backlog|rpo|contractwithcustomer|asset|operatingincome|operatingprofit|expense|cost/i.test(
+        `${k.id} ${k.titel}`,
+      )
+    ) {
+      continue
+    }
     if (k.id === 'umsatz_detail' || k.id === 'franchise_umsatz' || (k.id.startsWith('dyn_') && /disaggregat/i.test(k.id))) {
       const split = teileUmsatzDetailInProduktUndGeo(k.historie.jahre)
       if (split.produkt.length >= 1) quellen.push(filterJahreNachArt(split.produkt, 'produkt'))

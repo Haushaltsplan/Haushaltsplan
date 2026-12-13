@@ -8,7 +8,15 @@ import { baueDeterministischeGuardrails, forensicZahlenTexte, zahlenImTextBelegt
 import type { LongformFakt, LongformFaktenblatt, LongformPruefHinweis, LongformSatz, LongformSkript } from '@/lib/youtube/longform/longform-types'
 
 /** Zahlen, die in Eigennamen stecken und keine Behauptung sind. */
-const EIGENNAMEN_ZAHLEN = [/S&P\s*500/gi, /Nasdaq[-\s]*100/gi, /Dow\s*30/gi, /Fortune\s*500/gi, /\b(?:19|20)\d{2}\b/g]
+const EIGENNAMEN_ZAHLEN = [
+  /S&P\s*500/gi,
+  /Nasdaq[-\s]*100/gi,
+  /Dow\s*30/gi,
+  /Fortune\s*500/gi,
+  /\b(?:Rule\s+)?10b5-1\b/gi,
+  /\b(?:Office|Microsoft|Dynamics)\s+365\b/gi,
+  /\b(?:19|20)\d{2}\b/g,
+]
 
 export const FLOSKELN: RegExp[] = [
   /\blet'?s dive (?:in|into)\b/i,

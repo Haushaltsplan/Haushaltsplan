@@ -120,14 +120,53 @@ function berechneMarge(x: RohSegmentEingabe): number | null {
   return null
 }
 
+export const LARGE_CAP_YOY_MIN_PCT = -25
+export const LARGE_CAP_YOY_MAX_PCT = 80
+
+export type SegmentKandidatEingabe = {
+  quelle: string
+  liste: RohSegmentEingabe[] | null | undefined
+  vorjahr?: RohSegmentEingabe[] | null | undefined
+  aktuellJahr?: number | null
+  vorjahrJahr?: number | null
+  vorjahrReferenzAktuell?: RohSegmentEingabe[] | null
+}
+
+function normalisiereAnteilFürVergleich(
+  liste: { name: string; umsatzMio: number | null; anteilRoh: number | null }[],
+): Map<string, number> {
+  const out = new Map<string, number>()
+  const sumMio = liste.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
+  const sumPct = liste.reduce((s, x) => s + (x.anteilRoh ?? 0), 0)
+  for (const x of liste) {
+    const anteil =
+      sumMio > 0 && x.umsatzMio != null
+        ? (x.umsatzMio / sumMio) * 100
+        : sumPct > 0 && x.anteilRoh != null
+          ? (x.anteilRoh / sumPct) * 100
+          : null
+    if (anteil != null) out.set(x.name.toLowerCase(), anteil)
+  }
+  return out
+}
+
 function baueKandidat(
   roh: RohSegmentEingabe[] | null | undefined,
   vorjahr: RohSegmentEingabe[] | null | undefined,
   totalUmsatzMio: number | null,
   art: 'produkt' | 'geo',
-): { eintraege: VerifiziertesSegment[]; sumMio: number | null; fehler?: string } {
+  opts?: {
+    quelle?: string
+    aktuellJahr?: number | null
+    vorjahrJahr?: number | null
+    vorjahrReferenzAktuell?: RohSegmentEingabe[] | null
+    isLargeCap?: boolean
+    hatMaFlag?: boolean
+  },
+): { eintraege: VerifiziertesSegment[]; sumMio: number | null; warnungen: string[]; fehler?: string } {
+  const warnungen: string[] = []
   if (!Array.isArray(roh) || roh.length === 0) {
-    return { eintraege: [], sumMio: null, fehler: 'Keine Einträge' }
+    return { eintraege: [], sumMio: null, warnungen, fehler: 'Keine Einträge' }
   }
 
   let rejected = 0
@@ -173,44 +212,134 @@ function baueKandidat(
     })
   }
 
-  // Vorjahr-YoY nur verwenden, wenn Periodenskalen zusammenpassen (verhindert Quartal-vs.-Jahr-Ausreißer)
-  if (Array.isArray(vorjahr) && vorjahr.length > 0) {
-    let currMatchedSum = 0
-    let prevMatchedSum = 0
-    const prevMap = new Map<string, number>()
-    for (const p of vorjahr) {
-      if (typeof p?.name !== 'string') continue
-      const pUmsatz = Number(p.umsatzMio)
-      if (!Number.isFinite(pUmsatz) || pUmsatz <= 0) continue
-      const pKey = bereinigeSegmentLabel(p.name).toLowerCase()
-      prevMap.set(pKey, pUmsatz)
+  const isLargeCap = opts?.isLargeCap ?? (totalUmsatzMio == null || totalUmsatzMio >= 5000)
+  const hatMaFlag = opts?.hatMaFlag ?? false
+
+  // 1. Perioden-Abstand prüfen (immer FY vs. FY / aufeinanderfolgende Jahre)
+  const jahrAkt = opts?.aktuellJahr ?? null
+  const jahrPrev = opts?.vorjahrJahr ?? null
+  const periodenKonsekutiv = jahrAkt == null || jahrPrev == null || jahrAkt - jahrPrev === 1
+  if (Array.isArray(vorjahr) && vorjahr.length > 0 && !periodenKonsekutiv) {
+    warnungen.push(
+      `Segment-YoY übersprungen (${opts?.quelle ?? art}): Perioden-Abstand ${jahrPrev} -> ${jahrAkt} ist nicht 1 Jahr.`,
+    )
+  }
+
+  // 2. Cross-Source-Konsistenz prüfen, wenn aktuell & vorjahr aus verschiedenen Quellen stammen
+  let crossSourceOk = true
+  if (Array.isArray(vorjahr) && vorjahr.length > 0 && Array.isArray(opts?.vorjahrReferenzAktuell) && opts!.vorjahrReferenzAktuell.length > 0) {
+    const refCleaned: { name: string; umsatzMio: number | null; anteilRoh: number | null }[] = []
+    for (const r of opts!.vorjahrReferenzAktuell) {
+      if (typeof r?.name !== 'string') continue
+      const rName = bereinigeSegmentLabel(r.name)
+      if (!rName || istUngueltigerSegmentName(rName)) continue
+      const rUmsatz = r.umsatzMio != null && Number.isFinite(Number(r.umsatzMio)) && Number(r.umsatzMio) > 0 ? Number(r.umsatzMio) : null
+      const rAnteil = r.anteilPct != null && Number.isFinite(Number(r.anteilPct)) && Number(r.anteilPct) > 0 ? Number(r.anteilPct) : null
+      if (rUmsatz == null && rAnteil == null) continue
+      refCleaned.push({ name: rName, umsatzMio: rUmsatz, anteilRoh: rAnteil })
     }
+    const currShares = normalisiereAnteilFürVergleich(sauber)
+    const refShares = normalisiereAnteilFürVergleich(refCleaned)
+    const refMap = new Map(refCleaned.map((r) => [r.name.toLowerCase(), r]))
+
+    let matched = 0
     for (const s of sauber) {
-      const pUmsatz = prevMap.get(s.name.toLowerCase())
-      if (s.umsatzMio != null && s.umsatzMio > 0 && pUmsatz != null && pUmsatz > 0) {
-        currMatchedSum += s.umsatzMio
-        prevMatchedSum += pUmsatz
+      const k = s.name.toLowerCase()
+      const ref = refMap.get(k)
+      if (!ref) continue
+      matched += 1
+      if (s.umsatzMio != null && s.umsatzMio > 0 && ref.umsatzMio != null && ref.umsatzMio > 0) {
+        const revRatio = ref.umsatzMio / s.umsatzMio
+        if (revRatio < 0.9 || revRatio > 1.1) {
+          crossSourceOk = false
+          break
+        }
+      }
+      const sc = currShares.get(k)
+      const sr = refShares.get(k)
+      if (sc != null && sr != null && Math.abs(sc - sr) > 3.0) {
+        crossSourceOk = false
+        break
       }
     }
+    if (matched < 2) crossSourceOk = false
+    if (!crossSourceOk) {
+      warnungen.push(
+        `[Sanity-Check] Segment-YoY übersprungen (${opts?.quelle ?? art}): Aktuelles Jahr und Vorjahres-Historie weichen in ihrer Segment-Basis ab (z. B. Umgliederung oder fremde Tabelle).`,
+      )
+    }
+  }
+
+  // Vorjahr-YoY nur verwenden, wenn Periodenabstand = 1 Jahr, Quellenbasis konsistent und Periodenskalen zusammenpassen
+  let maxShareJumpPp = 0
+  if (Array.isArray(vorjahr) && vorjahr.length > 0 && periodenKonsekutiv && crossSourceOk) {
+    let currMatchedSum = 0
+    let prevMatchedSum = 0
+    const prevMap = new Map<string, { umsatzMio: number; anteilRoh: number | null }>()
+    let prevTotalMio = 0
+    for (const p of vorjahr) {
+      if (typeof p?.name !== 'string') continue
+      const pName = bereinigeSegmentLabel(p.name)
+      if (!pName || istUngueltigerSegmentName(pName)) continue
+      const pUmsatz = Number(p.umsatzMio)
+      if (!Number.isFinite(pUmsatz) || pUmsatz <= 0) continue
+      const pKey = pName.toLowerCase()
+      prevMap.set(pKey, {
+        umsatzMio: pUmsatz,
+        anteilRoh: p.anteilPct != null && Number.isFinite(Number(p.anteilPct)) ? Number(p.anteilPct) : null,
+      })
+      prevTotalMio += pUmsatz
+    }
+    for (const s of sauber) {
+      const pEntry = prevMap.get(s.name.toLowerCase())
+      if (s.umsatzMio != null && s.umsatzMio > 0 && pEntry != null && pEntry.umsatzMio > 0) {
+        currMatchedSum += s.umsatzMio
+        prevMatchedSum += pEntry.umsatzMio
+      }
+    }
+    const currShares = normalisiereAnteilFürVergleich(sauber)
+    for (const s of sauber) {
+      const k = s.name.toLowerCase()
+      const pEntry = prevMap.get(k)
+      const currShare = currShares.get(k)
+      const prevShare = prevTotalMio > 0 && pEntry ? (pEntry.umsatzMio / prevTotalMio) * 100 : pEntry?.anteilRoh ?? null
+      if (currShare != null && prevShare != null) {
+        maxShareJumpPp = Math.max(maxShareJumpPp, Math.abs(currShare - prevShare))
+      }
+    }
+
     const ratio = currMatchedSum > 0 ? prevMatchedSum / currMatchedSum : 0
     if (currMatchedSum > 0 && ratio >= 0.55 && ratio <= 1.75) {
       for (const s of sauber) {
         if (s.wachstumPct != null || s.umsatzMio == null) continue
-        const pUmsatz = prevMap.get(s.name.toLowerCase())
-        if (pUmsatz != null && pUmsatz > 0) {
-          s.wachstumPct = Math.round(((s.umsatzMio - pUmsatz) / pUmsatz) * 1000) / 10
+        const pEntry = prevMap.get(s.name.toLowerCase())
+        if (pEntry != null && pEntry.umsatzMio > 0) {
+          s.wachstumPct = Math.round(((s.umsatzMio - pEntry.umsatzMio) / pEntry.umsatzMio) * 1000) / 10
         }
       }
     }
   }
 
-  // Plausibilitäts-Filter für Segment-YoY: erst Spread prüfen (Reorg-Sprünge blenden alle YoYs der Tabelle aus), danach Einzel-Bounds
-  const rawGrowths = sauber.map((s) => s.wachstumPct).filter((g): g is number => g != null)
-  if (rawGrowths.length >= 2 && Math.max(...rawGrowths) - Math.min(...rawGrowths) > 150) {
-    for (const s of sauber) s.wachstumPct = null
-  } else {
+  // 3. Large-Cap Plausibilitätsprüfung (Sanity Check: < -25% oder > +80% ohne M&A-Flag) + Reorg-Filter
+  if (!hatMaFlag && isLargeCap) {
     for (const s of sauber) {
-      if (s.wachstumPct != null && (s.wachstumPct < -50 || s.wachstumPct > 120)) {
+      if (s.wachstumPct != null && (s.wachstumPct < LARGE_CAP_YOY_MIN_PCT || s.wachstumPct > LARGE_CAP_YOY_MAX_PCT)) {
+        const msg = `[Sanity-Check] Unplausibles Segment-Wachstum bei "${s.name}": ${s.wachstumPct > 0 ? '+' : ''}${s.wachstumPct}% (Large-Cap-Korridor ohne M&A-Flag: ${LARGE_CAP_YOY_MIN_PCT}% bis +${LARGE_CAP_YOY_MAX_PCT}%) — bitte Vorjahresvergleich prüfen.`
+        warnungen.push(msg)
+        console.warn(msg)
+      }
+    }
+  }
+
+  const rawGrowths = sauber.map((s) => s.wachstumPct).filter((g): g is number => g != null)
+  if (!hatMaFlag && ((rawGrowths.length >= 2 && Math.max(...rawGrowths) - Math.min(...rawGrowths) > 100) || maxShareJumpPp > 20)) {
+    warnungen.push(
+      `[Sanity-Check] Segment-YoY in ${opts?.quelle ?? art} verworfen (Spread > 100 Prozentpunkte oder Anteils-Sprung ${maxShareJumpPp.toFixed(1)} pp deutet auf Segment-Umgliederung hin).`,
+    )
+    for (const s of sauber) s.wachstumPct = null
+  } else if (!hatMaFlag) {
+    for (const s of sauber) {
+      if (s.wachstumPct != null && (s.wachstumPct < -45 || s.wachstumPct > 100)) {
         s.wachstumPct = null
       }
     }
@@ -218,11 +347,11 @@ function baueKandidat(
 
   // Wenn >= 40 % der Tabelle aus Header-/Kosten-/SBC-Müll bestand, gesamte Tabelle verwerfen!
   if (rejected / Math.max(1, roh.length) >= 0.4) {
-    return { eintraege: [], sumMio: null, fehler: `Zu viele Nicht-Umsatz-Zeilen (${rejected}/${roh.length})` }
+    return { eintraege: [], sumMio: null, warnungen, fehler: `Zu viele Nicht-Umsatz-Zeilen (${rejected}/${roh.length})` }
   }
 
   if (art === 'produkt' && istGeoSegmentListe(sauber)) {
-    return { eintraege: [], sumMio: null, fehler: 'Enthält überwiegend Geografien statt Produktsegmente' }
+    return { eintraege: [], sumMio: null, warnungen, fehler: 'Enthält überwiegend Geografien statt Produktsegmente' }
   }
 
   // Falls Produkt-Tabelle versehentlich einzelne Geo-Zeilen mit einsammelt und Summe dadurch > 118% liegt: Geo-Zeilen abstreifen
@@ -240,7 +369,7 @@ function baueKandidat(
   }
 
   if (sauber.length < 2) {
-    return { eintraege: [], sumMio: null, fehler: 'Weniger als 2 gültige Segmente' }
+    return { eintraege: [], sumMio: null, warnungen, fehler: 'Weniger als 2 gültige Segmente' }
   }
 
   // Prüfe Umsatz-Abstimmung gegen Gesamtumsatz (verhindert Doppelzählung wie ASML/TMO/ZTS/V)
@@ -255,6 +384,7 @@ function baueKandidat(
         return {
           eintraege: [],
           sumMio: null,
+          warnungen,
           fehler: `Doppelzählung (${Math.round(ratio * 100)}% des Gesamtumsatzes)`,
         }
       }
@@ -262,6 +392,7 @@ function baueKandidat(
         return {
           eintraege: [],
           sumMio: null,
+          warnungen,
           fehler: `Unvollständige Teilmenge (${Math.round(ratio * 100)}% des Gesamtumsatzes)`,
         }
       }
@@ -312,13 +443,13 @@ function baueKandidat(
   // Sicherstellen, dass die Summe exakt ~100 % beträgt
   const shareSum = eintraege.reduce((s, x) => s + x.sharePct, 0)
   if (shareSum < 85 || shareSum > 115) {
-    return { eintraege: [], sumMio: null, fehler: `Summe der Anteile unplausibel (${shareSum.toFixed(1)}%)` }
+    return { eintraege: [], sumMio: null, warnungen, fehler: `Summe der Anteile unplausibel (${shareSum.toFixed(1)}%)` }
   }
   if (Math.abs(100 - shareSum) > 0.2 && eintraege.length > 0) {
     eintraege[0]!.sharePct = Math.round((eintraege[0]!.sharePct + (100 - shareSum)) * 10) / 10
   }
 
-  return { eintraege, sumMio }
+  return { eintraege, sumMio, warnungen }
 }
 
 /**
@@ -326,9 +457,11 @@ function baueKandidat(
  * Verwirft automatisch Header-Müll, Kosten-/SBC-Tabellen und doppelt gezählte Hierarchien (> 118 % vom Gesamtumsatz).
  */
 export function waehleVerifizierteSegmente(opts: {
-  kandidaten: { quelle: string; liste: RohSegmentEingabe[] | null | undefined; vorjahr?: RohSegmentEingabe[] | null | undefined }[]
+  kandidaten: SegmentKandidatEingabe[]
   totalUmsatzMio: number | null
   art: 'produkt' | 'geo'
+  isLargeCap?: boolean
+  hatMaFlag?: boolean
 }): SegmentWahlErgebnis {
   const warnungen: string[] = []
   const verworfen: string[] = []
@@ -338,6 +471,7 @@ export function waehleVerifizierteSegmente(opts: {
     quelle: string
     eintraege: VerifiziertesSegment[]
     sumMio: number
+    warnungen: string[]
   }
   const treffer: Treffer[] = []
 
@@ -347,7 +481,14 @@ export function waehleVerifizierteSegmente(opts: {
   for (const k of opts.kandidaten) {
     if (!Array.isArray(k.liste) || k.liste.length === 0) continue
     hatteDaten = true
-    const res = baueKandidat(k.liste, k.vorjahr, opts.totalUmsatzMio, opts.art)
+    const res = baueKandidat(k.liste, k.vorjahr, opts.totalUmsatzMio, opts.art, {
+      quelle: k.quelle,
+      aktuellJahr: k.aktuellJahr,
+      vorjahrJahr: k.vorjahrJahr,
+      vorjahrReferenzAktuell: k.vorjahrReferenzAktuell,
+      isLargeCap: opts.isLargeCap,
+      hatMaFlag: opts.hatMaFlag,
+    })
     if (!res.eintraege.length) {
       if (res.fehler) verworfen.push(`${k.quelle}: ${res.fehler}`)
       continue
@@ -357,6 +498,7 @@ export function waehleVerifizierteSegmente(opts: {
       quelle: k.quelle,
       eintraege: res.eintraege,
       sumMio: res.sumMio ?? 0,
+      warnungen: res.warnungen,
     })
   }
 
@@ -380,6 +522,9 @@ export function waehleVerifizierteSegmente(opts: {
     return b.sumMio - a.sumMio
   })
   const gewinner = treffer[0]!
+  for (const w of gewinner.warnungen) {
+    if (!warnungen.includes(w)) warnungen.push(w)
+  }
 
   // Fehlende Margen/Growth aus anderem verifizierten Kandidaten bei Namensgleichheit ergänzen
   const angereichert = gewinner.eintraege.map((e) => {
@@ -421,13 +566,20 @@ export function pruefeDatenQualitaetV2(data: FundamentalsPayload): DatenQualitae
   const seg = data.chapter2.segments
   const segSum = seg.reduce((s, x) => s + x.sharePct, 0)
   const segHasJunk = seg.some((x) => istUngueltigerSegmentName(x.name))
+  const segGrowthOutlier = seg.find(
+    (x) => x.growthPct != null && (x.growthPct < LARGE_CAP_YOY_MIN_PCT || x.growthPct > LARGE_CAP_YOY_MAX_PCT),
+  )
   const segOk = seg.length === 0 || (!segHasJunk && segSum >= 95 && segSum <= 105)
   checks.push({
     id: 'segments',
     label: 'Produktsegmente (Umsatzmix)',
-    ok: segOk && seg.length >= 2,
-    severity: !segOk ? 'error' : seg.length >= 2 ? 'ok' : 'warn',
-    detail: seg.length >= 2 ? `${seg.length} verifizierte Segmente (Summe ${segSum.toFixed(1)}%)` : 'Keine saubere Produkt-Aufteilung (optional)',
+    ok: segOk && seg.length >= 2 && !segGrowthOutlier,
+    severity: !segOk ? 'error' : segGrowthOutlier || seg.length < 2 ? 'warn' : 'ok',
+    detail: segGrowthOutlier
+      ? `Sanity-Warnung bei "${segGrowthOutlier.name}": YoY ${segGrowthOutlier.growthPct}% außerhalb -25% bis +80%`
+      : seg.length >= 2
+        ? `${seg.length} verifizierte Segmente (Summe ${segSum.toFixed(1)}%)`
+        : 'Keine saubere Produkt-Aufteilung (optional)',
   })
 
   const geo = data.chapter2.geographies
@@ -511,13 +663,20 @@ export function pruefeDatenQualitaetFaktenblatt(fb: LongformFaktenblatt): DatenQ
   const seg = fb.segmente?.eintraege ?? []
   const segSum = seg.reduce((s, x) => s + x.anteilPct, 0)
   const segJunk = seg.some((x) => istUngueltigerSegmentName(x.name))
+  const segGrowthOutlier = seg.find(
+    (x) => x.wachstumPct != null && (x.wachstumPct < LARGE_CAP_YOY_MIN_PCT || x.wachstumPct > LARGE_CAP_YOY_MAX_PCT),
+  )
   const segOk = seg.length >= 2 && !segJunk && segSum >= 95 && segSum <= 105
   checks.push({
     id: 'segments',
     label: 'Produktsegmente',
-    ok: segOk,
-    severity: segJunk ? 'error' : segOk ? 'ok' : 'warn',
-    detail: seg.length >= 2 ? `${seg.length} Bereiche (${segSum.toFixed(1)}%)` : 'Keine verifizierte Aufteilung',
+    ok: segOk && !segGrowthOutlier,
+    severity: segJunk ? 'error' : segGrowthOutlier || !segOk ? 'warn' : 'ok',
+    detail: segGrowthOutlier
+      ? `Sanity-Warnung bei "${segGrowthOutlier.name}": YoY ${segGrowthOutlier.wachstumPct}% außerhalb -25% bis +80%`
+      : seg.length >= 2
+        ? `${seg.length} Bereiche (${segSum.toFixed(1)}%)`
+        : 'Keine verifizierte Aufteilung',
   })
 
   const geo = fb.geografien?.eintraege ?? []

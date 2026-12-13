@@ -331,7 +331,7 @@ CRITICAL ANTI-HALLUCINATION RULES:
    - bullInsight.headlineMetric / riskInsight.headlineMetric: max 6 words in UPPERCASE (e.g. "~30% LOWER AI COMPUTE COST", "$205B CAPEX WAVE").
    - bullInsight.detailText / riskInsight.detailText: 1 short two-line factual sentence (max 22 words).
    - thesisGuardrails.holdsIf / exitIf: arrays of exactly 2 crisp, measurable KPI condition strings (max 10 words each, e.g. "Search growth > 5%", "Operating margin < 28%").
-   - voiceoverFact / holdsVoiceover / exitVoiceover: 1 crisp English sentence (10-22 words) suitable for TTS narration.`
+   - voiceoverFact / holdsVoiceover / exitVoiceover: 1 crisp English sentence (10-22 words) suitable for TTS narration. For holdsVoiceover and exitVoiceover, ALWAYS spell out comparison conditions as complete English sentences with real verbs (e.g. "...as long as Search growth remains above 5%..." / "...if growth drops below 5%...") — NEVER output raw ">" or "<" operators, and always keep WACC consistent with Chapter 4.`
 
     const nutzer = [
       `COMPANY: ${faktenblatt.firmenname} (${ticker})`,
