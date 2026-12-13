@@ -15,12 +15,14 @@ import {
   resolveStrategicTradeoff,
 } from '@/lib/youtube/duel/duel-ch02-sync'
 import {
+  buildCompactMoatPillarBullets,
   computeCh01SyncPlan,
   computeCh03SyncPlan,
   computeCh04SyncPlan,
   computeCh05SyncPlan,
   computeCh06SyncPlan,
   computeCh07SyncPlan,
+  sharesEvidenceFact,
 } from '@/lib/youtube/duel/duel-scene-sync'
 import {
   badgeTextColor,
@@ -965,6 +967,124 @@ test('Satzstart-Synchronisation in allen Kapiteln (Ch01, Ch03, Ch04, Ch05, Ch06,
   assert.equal(c7Sync.activeCompanyAt(65 * 30, 'guardrails'), 'a')
   assert.equal(c7Sync.activeCompanyAt(85 * 30, 'guardrails'), 'b')
   assert.equal(c7Sync.activeCompanyAt(105 * 30, 'choose_b'), 'both')
+})
+
+test('Kapitel 3 Spannungsbogen (kein Spoiler vor Schluss), max. 2 kurze Bullets & Evidence-Deduplizierung', () => {
+  const maV = structuredClone(DEFAULT_DUEL_PLAN)
+  maV.tickerA = 'MA'
+  maV.tickerB = 'V'
+  maV.comparison.companyA.companyName = 'Mastercard'
+  maV.comparison.companyB.companyName = 'Visa'
+  maV.comparison.companyA.growthProfitability.operatingMarginPct = 57.6
+  maV.comparison.companyA.growthProfitability.grossMarginPct = 76.2
+  maV.comparison.companyA.businessModel.segments = [
+    { name: 'Payment network', sharePct: 59.4, revenueUsdM: 17000, growthPct: 12.1, operatingMarginPct: null },
+    { name: 'Value-Added Services', sharePct: 40.6, revenueUsdM: 11600, growthPct: 18.0, operatingMarginPct: null },
+  ]
+  maV.comparison.companyA.moat.averageScore = 8.5
+  maV.comparison.companyA.moat.evidenceQuote =
+    'Mastercard expanded acceptance locations by over 70% over five years, pulling in new network participants.'
+  maV.comparison.companyA.moat.pillars = [
+    {
+      id: 'pricing_power',
+      label: 'Pricing Power',
+      score: 8,
+      note: 'Strong fee expansion despite European interchange caps and DOJ regulatory monitoring over debit routing.',
+    },
+    {
+      id: 'barriers_to_replication',
+      label: 'Barriers to Replication',
+      score: 9,
+      note: 'Global four-party payment network built across decades with BVNK and Pismo expansion rails.',
+    },
+    {
+      id: 'switching_costs',
+      label: 'Switching Costs',
+      score: 9,
+      note: 'Issuing banks face high re-carding friction and Capital One contract migrations take years.',
+    },
+    {
+      id: 'market_control',
+      label: 'Market Control / Network',
+      score: 8,
+      note: 'acceptance locations +70% across global merchants alongside rising real-time account rails.',
+    },
+  ]
+
+  // 1. Bullet-Distiller: max 2 Bullets, <= 40 Zeichen, kein "...", keine Dopplung zu Evidence & kein Gross Margin wenn excluded
+  for (const pil of maV.comparison.companyA.moat.pillars) {
+    const bullets = buildCompactMoatPillarBullets({
+      company: maV.comparison.companyA,
+      pillar: pil,
+      evidenceQuote: maV.comparison.companyA.moat.evidenceQuote,
+      excludeGrossMargin: true,
+    })
+    assert.ok(bullets.length >= 1 && bullets.length <= 2, `Erwartet 1-2 Bullets für ${pil.id}, erhalten ${bullets.length}`)
+    for (const b of bullets) {
+      assert.ok(b.length <= 40, `Bullet zu lang (${b.length}): ${b}`)
+      assert.equal(b.includes('…'), false)
+      assert.equal(/\bgross\s+margin\b/i.test(b), false, `Gross Margin darf nicht erscheinen: ${b}`)
+      assert.equal(
+        sharesEvidenceFact(b, maV.comparison.companyA.moat.evidenceQuote),
+        false,
+        `Bullet dupliziert Evidence: ${b}`,
+      )
+    }
+  }
+  const mcBullets = buildCompactMoatPillarBullets({
+    company: maV.comparison.companyA,
+    pillar: maV.comparison.companyA.moat.pillars[3]!,
+    evidenceQuote: maV.comparison.companyA.moat.evidenceQuote,
+    excludeGrossMargin: true,
+  })
+  assert.equal(
+    mcBullets.some((b) => /70\s*%|acceptance\s+locations/i.test(b)),
+    false,
+    `Dopplung zu Evidence erwartet entfernt: ${JSON.stringify(mcBullets)}`,
+  )
+
+  // 2. No-Spoiler Ablauf: Start "? / 10", Runden 1 -> 2 -> 3 -> 4 schrittweise, Gesamtscore erst bei finalRevealFrame
+  const ch3Idx = maV.chapters.findIndex((c) => c.id === 'ch03_moat_edge')
+  const sents = [
+    { text: 'Before declaring a winner, we grade both networks across four structural pillars and reveal the final score at the end.', videoSec: 0 },
+    { text: 'Round 1 is Pricing Power, where both Mastercard and Visa score 8 out of 10.', videoSec: 25 },
+    { text: 'Round 2 moves to Barriers to Replication with both networks scoring 9 out of 10.', videoSec: 50 },
+    { text: 'Round 3 tests Switching Costs at 9 out of 10 apiece.', videoSec: 75 },
+    { text: 'Round 4 examines Market Control and Network Effects at 8 versus 9 out of 10.', videoSec: 100 },
+    { text: 'Add those four pillars together and Visa edges out Mastercard 8.8 to 8.5 out of 10.', videoSec: 122 },
+  ]
+  maV.chapters[ch3Idx]!.scriptText = sents.map((s) => s.text).join(' ')
+  maV.chapters[ch3Idx]!.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  maV.chapters[ch3Idx]!.durationMs = Math.round(135 * 1000 * 1.1)
+  maV.chapters[ch3Idx]!.beats = [
+    { id: 'm1', anchorPhrase: 'Before declaring a winner', visualType: 'moat_comparison_cards', focusTarget: 'intro' },
+    { id: 'm2', anchorPhrase: 'Round 1 is Pricing', visualType: 'moat_comparison_cards', focusTarget: 'pricing_power' },
+    { id: 'm3', anchorPhrase: 'Round 2 moves to', visualType: 'moat_comparison_cards', focusTarget: 'barriers_to_replication' },
+    { id: 'm4', anchorPhrase: 'Round 3 tests Switching', visualType: 'moat_comparison_cards', focusTarget: 'switching_costs' },
+    { id: 'm5', anchorPhrase: 'Round 4 examines Market', visualType: 'moat_comparison_cards', focusTarget: 'market_control' },
+    { id: 'm6', anchorPhrase: 'Add those four pillars', visualType: 'moat_comparison_cards', focusTarget: 'final_score' },
+  ]
+
+  const dur = 135 * 30
+  const sync3 = computeCh03SyncPlan({
+    plan: maV,
+    beats: resolveDuelChapterBeats(maV.chapters[ch3Idx]!, dur, 1.1),
+    durationInFrames: dur,
+  })
+  assert.equal(sync3.isPillarRevealedAt('pricing_power', 0), false)
+  assert.equal(sync3.isFinalRevealedAt(0), false)
+  assert.equal(sync3.activeRoundLabelAt(0), 'INTRO · 4 PILLARS')
+  assert.ok(sync3.pillarRevealFrames.pricing_power < sync3.pillarRevealFrames.barriers_to_replication)
+  assert.ok(sync3.pillarRevealFrames.barriers_to_replication < sync3.pillarRevealFrames.switching_costs)
+  assert.ok(sync3.pillarRevealFrames.switching_costs < sync3.pillarRevealFrames.market_control)
+  assert.ok(sync3.pillarRevealFrames.market_control < sync3.finalRevealFrame)
+  assert.equal(sync3.isFinalRevealedAt(sync3.pillarRevealFrames.market_control), false)
+  assert.equal(sync3.isFinalRevealedAt(sync3.finalRevealFrame), true)
+  assert.equal(sync3.activeRoundLabelAt(sync3.finalRevealFrame), 'FINAL MOAT VERDICT')
+
+  // 3. DEFAULT_DUEL_PLAN Ch03 spoilert die Gesamt-Scores nicht in den ersten beiden Sätzen
+  const demoOpening = DEFAULT_DUEL_PLAN.chapters[2]!.scriptText.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')
+  assert.equal(/9\s+out\s+of\s+10|8\.5\s+out\s+of\s+10/i.test(demoOpening), false, demoOpening)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

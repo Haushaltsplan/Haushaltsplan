@@ -12,6 +12,7 @@ import { buildProseCompanyNames, isCompanyLeadInSentence } from './duel-ch02-syn
 import {
   DUEL_FPS,
   resolveDuelTempo,
+  type DuelCompanyData,
   type DuelMoatPillar,
   type DuelVideoPlan,
 } from './duel-types'
@@ -125,8 +126,237 @@ export type Ch03PillarId = DuelMoatPillar['id']
 
 export type Ch03SyncPlan = {
   sentences: (TimedScriptSentence & { tag: Ch03PillarId | 'overlap' | 'quotes' | null })[]
+  pillarRevealFrames: Record<Ch03PillarId, number>
+  finalRevealFrame: number
+  evidenceRevealFrame: number
+  isPillarRevealedAt: (id: Ch03PillarId, frame: number) => boolean
+  isFinalRevealedAt: (frame: number) => boolean
+  activeRoundLabelAt: (frame: number) => string
   activePillarAt: (frame: number, beatFocus: string) => Ch03PillarId | null
   activeCompanyAt: (frame: number, beatFocus: string) => 'a' | 'b' | 'both'
+}
+
+const BULLET_STOPWORDS = new Set([
+  'with',
+  'from',
+  'over',
+  'more',
+  'than',
+  'that',
+  'this',
+  'their',
+  'both',
+  'very',
+  'into',
+  'also',
+  'years',
+  'year',
+  'through',
+  'across',
+  'while',
+  'though',
+  'although',
+  'against',
+  'every',
+  'about',
+  'roughly',
+  'nearly',
+  'around',
+  'under',
+  'growth',
+  'scale',
+  'high',
+  'strong',
+  'global',
+  'percent',
+  'million',
+  'billion',
+  'total',
+])
+
+function extractNumericTokens(text: string): string[] {
+  return text.toLowerCase().match(/\d+(?:\.\d+)?/g) ?? []
+}
+
+function extractContentWords(text: string): string[] {
+  const words = text.toLowerCase().match(/[a-z]{4,}/g) ?? []
+  return [...new Set(words.filter((w) => !BULLET_STOPWORDS.has(w)))]
+}
+
+/**
+ * Prüft, ob ein Stichpunkt bereits identisch in der EVIDENCE-Box belegt wird
+ * (z. B. "acceptance locations +70%" vs. Quote "...expanded acceptance locations by over 70%").
+ */
+export function sharesEvidenceFact(bullet: string, evidenceQuote: string): boolean {
+  if (!bullet.trim() || !evidenceQuote.trim()) return false
+  const quoteWords = new Set(extractContentWords(evidenceQuote))
+  const bulletWords = extractContentWords(bullet)
+  const wordOverlap = bulletWords.filter((w) => quoteWords.has(w)).length
+
+  const quoteNums = new Set(extractNumericTokens(evidenceQuote))
+  const bulletNums = extractNumericTokens(bullet)
+  const numOverlap = bulletNums.some((n) => quoteNums.has(n))
+
+  if (numOverlap && wordOverlap >= 1) return true
+  if (bulletWords.length >= 2 && wordOverlap / bulletWords.length >= 0.5) return true
+  return false
+}
+
+function compactBulletText(raw: string): string {
+  let t = raw
+    .replace(/^[\s•\-*·\d.)]+/, '')
+    .replace(/^[“”"'`]+|[“”"'`.,;:]+$/g, '')
+    .replace(
+      /^(?:both\s+firms?|management|the\s+company|company|it|this)\s+(?:demonstrates?|continues?\s+to|remains?|provides?|creates?|delivers?|captures?)\s+/i,
+      '',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (t.length < 4) return ''
+  t = `${t[0]!.toUpperCase()}${t.slice(1)}`
+  if (t.length <= 40) return t
+  const cut = t.slice(0, 41)
+  const sp = cut.lastIndexOf(' ')
+  const clean = (sp >= 14 ? cut.slice(0, sp) : t.slice(0, 40)).replace(/[,;:\-]+$/, '').trim()
+  return clean.length >= 4 ? clean : ''
+}
+
+function shortSegLabel(name: string): string {
+  if (/value[-\s]?added\s+services/i.test(name)) return 'VAS'
+  if (/international\s+transaction/i.test(name)) return 'Cross-Border'
+  if (/payment\s+network/i.test(name)) return 'Payment Net'
+  if (/intelligent\s+cloud/i.test(name)) return 'Cloud'
+  if (/productivity/i.test(name)) return 'Productivity'
+  if (/personal\s+computing/i.test(name)) return 'Personal PC'
+  if (/google\s+services/i.test(name)) return 'Services'
+  if (/google\s+cloud/i.test(name)) return 'Cloud'
+  const clean = name.replace(/\s*\([^)]*\)/g, '').trim()
+  if (clean.length <= 16) return clean
+  const sp = clean.slice(0, 17).lastIndexOf(' ')
+  return sp >= 6 ? clean.slice(0, sp) : clean.slice(0, 16)
+}
+
+function fmtShortCap(marketCapUsdM: number | null | undefined): string {
+  if (marketCapUsdM == null || !Number.isFinite(marketCapUsdM) || marketCapUsdM <= 0) return ''
+  if (marketCapUsdM >= 1_000_000) return `$${(marketCapUsdM / 1_000_000).toFixed(1)}T`
+  if (marketCapUsdM >= 1_000) return `$${Math.round(marketCapUsdM / 1_000)}B`
+  return `$${Math.round(marketCapUsdM)}M`
+}
+
+function buildPillarKpiPool(
+  company: DuelCompanyData,
+  pillarId: Ch03PillarId,
+  excludeGrossMargin: boolean,
+): string[] {
+  const gp = company.growthProfitability
+  const cb = company.capitalBalance
+  const segs = company.businessModel.segments
+  const topSeg = segs[0]
+  const vasSeg =
+    segs.find((s) => /value[-\s]?added|services|cloud|software/i.test(s.name)) ?? segs[1] ?? topSeg
+  const out: string[] = []
+
+  if (pillarId === 'pricing_power') {
+    if (!excludeGrossMargin && gp.grossMarginPct != null && gp.grossMarginPct >= 55) {
+      out.push(`${gp.grossMarginPct.toFixed(1)}% Gross Margin`)
+    }
+    if (gp.operatingMarginPct != null) out.push(`${gp.operatingMarginPct.toFixed(1)}% Operating Margin`)
+    if (vasSeg) {
+      if (vasSeg.growthPct != null && Math.abs(vasSeg.growthPct) >= 5) {
+        out.push(`${vasSeg.growthPct > 0 ? '+' : ''}${vasSeg.growthPct.toFixed(0)}% ${shortSegLabel(vasSeg.name)} Growth`)
+      } else {
+        out.push(`${vasSeg.sharePct.toFixed(0)}% ${shortSegLabel(vasSeg.name)} Mix`)
+      }
+    }
+    if (gp.fcfMarginPct != null) out.push(`${gp.fcfMarginPct.toFixed(1)}% FCF Margin`)
+    if (gp.netMarginPct != null) out.push(`${gp.netMarginPct.toFixed(1)}% Net Margin`)
+  } else if (pillarId === 'barriers_to_replication') {
+    if (cb.roicPct != null) {
+      out.push(
+        cb.valueSpreadPp != null && cb.roicPct >= 15
+          ? `${cb.roicPct.toFixed(1)}% ROIC (+${cb.valueSpreadPp.toFixed(0)}pp)`
+          : `${cb.roicPct.toFixed(1)}% ROIC`,
+      )
+    }
+    const cap = fmtShortCap(company.marketCapUsdM)
+    if (gp.capexPctOfRev != null && gp.capexPctOfRev >= 10) {
+      out.push(`${gp.capexPctOfRev.toFixed(1)}% CapEx / Revenue`)
+    } else if (cap) {
+      out.push(`${cap} Global Scale`)
+    }
+    out.push('Multi-Decade Rail Network')
+  } else if (pillarId === 'switching_costs') {
+    if (company.businessModel.revenueModelTag) {
+      out.push(`${company.businessModel.revenueModelTag} Revenue Model`)
+    }
+    if (gp.fcfConversionPct != null) out.push(`${gp.fcfConversionPct.toFixed(0)}% FCF Conversion`)
+    if (topSeg) out.push(`${topSeg.sharePct.toFixed(0)}% ${shortSegLabel(topSeg.name)} Core`)
+  } else {
+    if (topSeg) out.push(`${topSeg.sharePct.toFixed(1)}% ${shortSegLabel(topSeg.name)} Mix`)
+    if (gp.fcfMarginPct != null) out.push(`${gp.fcfMarginPct.toFixed(1)}% FCF Margin`)
+    if (cb.roicPct != null) out.push(`${cb.roicPct.toFixed(1)}% Capital Return`)
+    out.push('Global Scale & Network Reach')
+  }
+
+  return out.map(compactBulletText).filter(Boolean)
+}
+
+/**
+ * Erzeugt maximal 2 kurze, knackige Daten-Bullets (<= 40 Zeichen, kein Fließtext, kein "...")
+ * pro Moat-Kriterium und verhindert Dopplungen zur EVIDENCE-Box.
+ */
+export function buildCompactMoatPillarBullets(opts: {
+  company: DuelCompanyData
+  pillar: DuelMoatPillar
+  evidenceQuote: string
+  excludeGrossMargin?: boolean
+}): string[] {
+  const { company, pillar, evidenceQuote, excludeGrossMargin = false } = opts
+  const note = pillar.note?.trim() ?? ''
+  const isStructured = /[|•\n]/.test(note)
+
+  const rawParts = isStructured
+    ? note.split(/[|•\n]+/)
+    : note.split(/[;—–]|,\s+(?:while|though|although|yet|but|and|plus|with|despite)\b/i)
+
+  const cleanNotes = rawParts
+    .map((p) => compactBulletText(p))
+    .filter(
+      (b) =>
+        Boolean(b) &&
+        !sharesEvidenceFact(b, evidenceQuote) &&
+        !(excludeGrossMargin && /\bgross\s+margin\b/i.test(b)),
+    )
+
+  const kpiPool = buildPillarKpiPool(company, pillar.id, excludeGrossMargin).filter(
+    (b) =>
+      !sharesEvidenceFact(b, evidenceQuote) &&
+      !(excludeGrossMargin && /\bgross\s+margin\b/i.test(b)),
+  )
+
+  const chosen: string[] = []
+  const pushUnique = (cand: string | undefined) => {
+    if (!cand || chosen.length >= 2) return
+    if (chosen.some((existing) => sharesEvidenceFact(cand, existing) || existing.toLowerCase() === cand.toLowerCase())) {
+      return
+    }
+    chosen.push(cand)
+  }
+
+  if (isStructured && cleanNotes.length >= 2) {
+    pushUnique(cleanNotes[0])
+    pushUnique(cleanNotes[1])
+  } else {
+    // 1. Harte Kennzahl aus KPI-Pool (falls vorhanden), ergänzt um strukturellen Bullet
+    pushUnique(kpiPool[0])
+    pushUnique(cleanNotes[0])
+    pushUnique(kpiPool[1])
+    pushUnique(cleanNotes[1])
+    pushUnique(kpiPool[2])
+  }
+
+  if (!chosen.length && kpiPool[0]) chosen.push(kpiPool[0])
+  return chosen.slice(0, 2)
 }
 
 function classifyCh03Sentence(text: string): Ch03PillarId | 'overlap' | 'quotes' | null {
@@ -172,7 +402,7 @@ export function computeCh03SyncPlan(opts: {
   beats: TimedDuelBeat[]
   durationInFrames: number
 }): Ch03SyncPlan {
-  const { plan, durationInFrames } = opts
+  const { plan, beats, durationInFrames } = opts
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
   const ch03 = plan.chapters.find((c) => c.id === 'ch03_moat_edge')
   const rawSentences = ch03 ? splitSentencesWithFrames(ch03, durationInFrames, tempo) : []
@@ -180,6 +410,140 @@ export function computeCh03SyncPlan(opts: {
     ...s,
     tag: classifyCh03Sentence(s.text),
   }))
+
+  // 4-Runden-Spannungsbogen: alle Kriterien bleiben bis zu ihrem jeweiligen Einleitungssatz verborgen,
+  // und der Gesamt-Score wird erst ganz am Ende bei finalRevealFrame aufgelöst.
+  const r1Beat = beats.find((b) => (b.focusTarget ?? '').toLowerCase().includes('pricing'))
+  const r1Sent = sentences.find(
+    (s) =>
+      s.startFrame >= Math.round(durationInFrames * 0.05) &&
+      s.startFrame <= Math.round(durationInFrames * 0.42) &&
+      /\b(?:pricing\s+power|round\s+(?:one|1)|first\s+pillar)\b/i.test(s.text),
+  )
+  const r1 = Math.max(
+    Math.round(durationInFrames * 0.05),
+    Math.min(
+      Math.round(durationInFrames * 0.42),
+      earliestFrame([r1Beat?.localFrom, r1Sent?.startFrame]) ?? Math.round(durationInFrames * 0.16),
+    ),
+  )
+
+  const r2Min = r1 + 30
+  const r2Max = Math.max(r2Min, Math.round(durationInFrames * 0.65))
+  const r2Beat = beats.find(
+    (b) => b.localFrom >= r2Min && (b.focusTarget ?? '').toLowerCase().includes('barrier'),
+  )
+  const r2Sent = sentences.find(
+    (s) =>
+      s.startFrame >= r2Min &&
+      s.startFrame <= r2Max &&
+      /\b(?:barriers?\s+to\s+replication|round\s+(?:two|2)|second\s+pillar|replicat)\b/i.test(s.text),
+  )
+  const r2 = Math.max(
+    r2Min,
+    Math.min(
+      r2Max,
+      earliestFrame([r2Beat?.localFrom, r2Sent?.startFrame]) ??
+        Math.round(r1 + (durationInFrames - r1) * 0.24),
+    ),
+  )
+
+  const r3Min = r2 + 30
+  const r3Max = Math.max(r3Min, Math.round(durationInFrames * 0.80))
+  const r3Beat = beats.find(
+    (b) => b.localFrom >= r3Min && (b.focusTarget ?? '').toLowerCase().includes('switching'),
+  )
+  const r3Sent = sentences.find(
+    (s) =>
+      s.startFrame >= r3Min &&
+      s.startFrame <= r3Max &&
+      /\b(?:switching\s+costs?|round\s+(?:three|3)|third\s+pillar|lock[-\s]?in)\b/i.test(s.text),
+  )
+  const r3 = Math.max(
+    r3Min,
+    Math.min(
+      r3Max,
+      earliestFrame([r3Beat?.localFrom, r3Sent?.startFrame]) ??
+        Math.round(r2 + (durationInFrames - r2) * 0.34),
+    ),
+  )
+
+  const r4Min = r3 + 30
+  const r4Max = Math.max(r4Min, durationInFrames - 120)
+  const r4Beat = beats.find(
+    (b) =>
+      b.localFrom >= r4Min &&
+      ((b.focusTarget ?? '').toLowerCase().includes('market_control') ||
+        (b.focusTarget ?? '').toLowerCase().includes('network')),
+  )
+  const r4Sent = sentences.find(
+    (s) =>
+      s.startFrame >= r4Min &&
+      s.startFrame <= r4Max &&
+      /\b(?:market\s+control|network\s+effects?|round\s+(?:four|4)|fourth\s+pillar|final\s+pillar)\b/i.test(
+        s.text,
+      ),
+  )
+  const r4 = Math.max(
+    r4Min,
+    Math.min(
+      r4Max,
+      earliestFrame([r4Beat?.localFrom, r4Sent?.startFrame]) ??
+        Math.round(r3 + (durationInFrames - r3) * 0.45),
+    ),
+  )
+
+  const finalMin = r4 + 45
+  const finalMax = Math.max(finalMin, durationInFrames - 60)
+  const finalBeat = beats.find(
+    (b) =>
+      b.localFrom > r4 &&
+      /final|verdict|tally|total|winner|summary/i.test(b.focusTarget ?? ''),
+  )
+  const finalSent = sentences.find(
+    (s) =>
+      s.startFrame >= Math.max(r4 + 30, Math.round(durationInFrames * 0.68)) &&
+      s.startFrame <= Math.max(r4 + 60, durationInFrames - 45) &&
+      /\b(?:tally|overall\s+moat|final\s+(?:moat\s+)?score|average\s+(?:moat\s+)?score|adds?\s+up\s+to|edges?\s+out|takes?\s+the\s+moat|wins?\s+the\s+moat|overall\s+score|total\s+score)\b/i.test(
+        s.text,
+      ),
+  )
+  const finalRevealFrame = Math.max(
+    finalMin,
+    Math.min(
+      finalMax,
+      earliestFrame([finalBeat?.localFrom, finalSent?.startFrame]) ??
+        Math.max(r4 + 75, Math.round(durationInFrames * 0.84)),
+    ),
+  )
+
+  const quotesBeat = beats.find(
+    (b) =>
+      (b.focusTarget ?? '').toLowerCase().includes('quote') ||
+      (b.focusTarget ?? '').toLowerCase().includes('evidence'),
+  )
+  const quotesSent = sentences.find(
+    (s) =>
+      s.startFrame >= r1 &&
+      s.startFrame <= finalRevealFrame &&
+      /\b(?:earnings\s+call|10-k|filing|verbatim|evidence|tokens?|acceptance\s+locations?|management\s+noted)\b/i.test(
+        s.text,
+      ),
+  )
+  const evidenceRevealFrame = Math.max(
+    r1,
+    Math.min(
+      finalRevealFrame,
+      earliestFrame([quotesBeat?.localFrom, quotesSent?.startFrame]) ?? r4,
+    ),
+  )
+
+  const pillarRevealFrames: Record<Ch03PillarId, number> = {
+    pricing_power: r1,
+    barriers_to_replication: r2,
+    switching_costs: r3,
+    market_control: r4,
+  }
 
   const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
   const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
@@ -228,8 +592,23 @@ export function computeCh03SyncPlan(opts: {
     return 'both'
   }
 
+  const activeRoundLabelAt = (frame: number): string => {
+    if (frame >= finalRevealFrame) return 'FINAL MOAT VERDICT'
+    if (frame >= r4) return 'ROUND 4 / 4 · MARKET CONTROL'
+    if (frame >= r3) return 'ROUND 3 / 4 · SWITCHING COSTS'
+    if (frame >= r2) return 'ROUND 2 / 4 · BARRIERS'
+    if (frame >= r1) return 'ROUND 1 / 4 · PRICING POWER'
+    return 'INTRO · 4 PILLARS'
+  }
+
   return {
     sentences,
+    pillarRevealFrames,
+    finalRevealFrame,
+    evidenceRevealFrame,
+    isPillarRevealedAt: (id, frame) => frame >= pillarRevealFrames[id],
+    isFinalRevealedAt: (frame) => frame >= finalRevealFrame,
+    activeRoundLabelAt,
     activePillarAt,
     activeCompanyAt,
   }

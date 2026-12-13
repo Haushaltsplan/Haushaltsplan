@@ -181,7 +181,7 @@ MANDATORY PEER & DUOPOLY CONSISTENCY:
    - "different_models": Distinct sectors or moat structures.
 2. When "peerSimilarity" is "near_identical_duopoly", anchor BOTH companies to the SAME structural industry baseline first, then differentiate pillars ONLY by small, evidence-backed nuances (typically 0 to 1 point per pillar — e.g. Visa's larger global volume & US scale vs. Mastercard's faster cross-border / VAS mix). NEVER score one duopoly twin 10/10 and its near-twin 6–7/10.
 3. For EVERY company, honestly reflect real constraints on its weakest pillar (regulation, antitrust, alternative rails, customer pushback, or substitution risk). Credibility beats cheerleading.
-4. All "note" strings and "calibrationNote" MUST be crisp, institutional ENGLISH (each "note" <= 135 characters).`
+4. Each pillar "note" MUST be strictly formatted as 2 ultra-concise English data bullets separated by " | " (max 36 characters per bullet, e.g. "57.6% Operating Margin | 40% VAS Revenue Mix" or "Global Cloud Footprint | $88.2B Annual CapEx"), NEVER long prose sentences, and NEVER duplicating metrics already present in the company's filing insight / evidence quote. Save narrative context for calibrationNote (1 crisp sentence <= 135 chars).`
 
   const prompt = [
     buildCompanyDossier('COMPANY A', opts.companyA, excludeGrossMargin, opts.corpusA),

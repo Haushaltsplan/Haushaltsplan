@@ -241,9 +241,11 @@ FACT SHEET:
 ${factLines(cmp, ['a.moat.', 'b.moat.'])}
 
 INSTRUCTIONS:
-- Compare all 4 moat pillars (Pricing Power, Barriers to Replication, Switching Costs, Market Control/Network Effects), explain honestly where each rival is vulnerable, and clarify where they directly collide vs. occupy separate lanes.
-${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- End with a contrast bridge into Growth & Profitability.
-- Visual beats (7–9 chronological beats using "moat_comparison_cards" with distinct focusTargets: "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "overlap", "quotes").`,
+- NO-SPOILER SUSPENSE ARC (MANDATORY):
+  - Opening (00:00 – 00:30): DO NOT state the overall average moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) or declare the winner upfront. Instead, frame the competitive overlap and introduce the 4-pillar test (Pricing Power, Barriers to Replication, Switching Costs, Market Control), explicitly noting that the final score will only be tallied at the end.
+  - Rounds 1 → 4: Walk chronologically through Pricing Power, Barriers to Replication, Switching Costs, and Market Control / Network Effects, revealing both rivals' pillar scores round by round alongside key nuance (regulatory scrutiny, antitrust, legislation, acquisitions, or substitution risk) in the spoken script.
+  - Final Reveal (end of chapter): ONLY at the end, tally the four rounds to unveil the overall moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) and name the moat winner before closing with a contrast bridge into Growth & Profitability.
+${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- Visual beats (7–9 chronological beats using "moat_comparison_cards" with distinct focusTargets: "intro", "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "overlap", "quotes", "final_score").`,
         schema: {
           type: 'object',
           properties: {
