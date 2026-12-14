@@ -6,7 +6,9 @@ import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { KOMMENTAR_HANDLE_ERSETZEN, KOMMENTAR_KANAL_HANDLES } from '@/lib/youtube/kommentare/handles'
 import type {
   KommentarAnsicht,
+  KommentarEntwurfKey,
   KommentarEntwuerfe,
+  KommentarGepostet,
   KommentarKanal,
   KommentarStatusSichtbar,
   KommentarVideo,
@@ -331,4 +333,80 @@ export async function setzeKommentarStatus(videoId: string, status: KommentarSta
     .select('id')
   if (error) dbFehler('Status speichern', error.message)
   if (!data?.length) throw new Error('Video nicht gefunden.')
+}
+
+export async function ladeZuletztGeposteteVarianten(limit = 6): Promise<KommentarEntwurfKey[]> {
+  const owner = requireOwnerUserId()
+  const { data, error } = await createSupabaseAdmin()
+    .from(VIDEO)
+    .select('entwuerfe')
+    .eq('owner_user_id', owner)
+    .eq('status', 'kommentiert')
+    .order('aktualisiert_am', { ascending: false })
+    .limit(limit)
+  if (error) dbFehler('Letzte Varianten laden', error.message)
+  const out: KommentarEntwurfKey[] = []
+  for (const row of (data ?? []) as Array<{ entwuerfe: KommentarEntwuerfe | null }>) {
+    const key = row.entwuerfe?.posted?.variantKey ?? row.entwuerfe?.recommended_key
+    if (key === 'moat_insight' || key === 'risk_counterpoint' || key === 'concise_takeaway') {
+      out.push(key)
+    }
+  }
+  return out
+}
+
+export async function ladeKommentarVideo(videoId: string): Promise<KommentarVideo | null> {
+  const owner = requireOwnerUserId()
+  const { data, error } = await createSupabaseAdmin()
+    .from(VIDEO)
+    .select('id, video_id, kanal_name, titel, veroeffentlicht_am, status, quelle, entwuerfe, fehler')
+    .eq('owner_user_id', owner)
+    .eq('video_id', videoId)
+    .maybeSingle()
+  if (error) dbFehler('Video laden', error.message)
+  if (!data) return null
+  return videoAus(data as VideoZeile)
+}
+
+export async function speichereGepostetenKommentar(
+  videoId: string,
+  gepostet: KommentarGepostet,
+): Promise<KommentarVideo> {
+  const owner = requireOwnerUserId()
+  const admin = createSupabaseAdmin()
+  const { data: existingRow, error: readErr } = await admin
+    .from(VIDEO)
+    .select('id, video_id, kanal_name, titel, veroeffentlicht_am, status, quelle, entwuerfe, fehler')
+    .eq('owner_user_id', owner)
+    .eq('video_id', videoId)
+    .maybeSingle()
+  if (readErr) dbFehler('Video laden', readErr.message)
+  const zeile = existingRow as VideoZeile | null
+  if (!zeile) throw new Error('Video nicht gefunden.')
+
+  const nextEntwuerfe: KommentarEntwuerfe = {
+    moat_insight: zeile.entwuerfe?.moat_insight ?? '',
+    risk_counterpoint: zeile.entwuerfe?.risk_counterpoint ?? '',
+    concise_takeaway: zeile.entwuerfe?.concise_takeaway ?? '',
+    ...(zeile.entwuerfe?.recommended_key ? { recommended_key: zeile.entwuerfe.recommended_key } : {}),
+    ...(zeile.entwuerfe?.recommended_reason ? { recommended_reason: zeile.entwuerfe.recommended_reason } : {}),
+    posted: gepostet,
+  }
+
+  const { data: updated, error: updErr } = await admin
+    .from(VIDEO)
+    .update({
+      status: 'kommentiert',
+      entwuerfe: nextEntwuerfe,
+      fehler: null,
+      aktualisiert_am: new Date().toISOString(),
+    })
+    .eq('owner_user_id', owner)
+    .eq('video_id', videoId)
+    .select('id, video_id, kanal_name, titel, veroeffentlicht_am, status, quelle, entwuerfe, fehler')
+    .maybeSingle()
+  if (updErr) dbFehler('Kommentar speichern', updErr.message)
+  const video = updated ? videoAus(updated as VideoZeile) : null
+  if (!video) throw new Error('Aktualisiertes Video konnte nicht gelesen werden.')
+  return video
 }

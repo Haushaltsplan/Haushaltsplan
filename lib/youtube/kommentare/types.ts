@@ -2,10 +2,23 @@
 
 export type KommentarStatusSichtbar = 'offen' | 'kommentiert' | 'ignoriert'
 
+export type KommentarEntwurfKey = 'moat_insight' | 'risk_counterpoint' | 'concise_takeaway'
+
+export type KommentarGepostet = {
+  commentId: string
+  variantKey: KommentarEntwurfKey
+  text: string
+  postedAt: string
+  channelTitle?: string | null
+}
+
 export type KommentarEntwuerfe = {
   moat_insight: string
   risk_counterpoint: string
   concise_takeaway: string
+  recommended_key?: KommentarEntwurfKey | null
+  recommended_reason?: string | null
+  posted?: KommentarGepostet | null
 }
 
 export type KommentarKanal = {

@@ -2,10 +2,12 @@
 import 'server-only'
 
 import { analysiereVideo, geminiFreeKeyVorhanden } from '@/lib/youtube/kommentare/analyse-server'
+import { waehleEmpfohlenenEntwurf } from '@/lib/youtube/kommentare/entwurf'
 import { channelIdAusHandle, playlistIdAusChannelId } from '@/lib/youtube/kommentare/kanal-resolver'
 import {
   bekannteVideoIds,
   ladeWiederholungen,
+  ladeZuletztGeposteteVarianten,
   markiereInitialSync,
   speichereAnalyse,
   speichereGesehen,
@@ -110,6 +112,7 @@ async function pruefeGesperrt(start: number, bericht: SyncBericht): Promise<Sync
     return bericht
   }
 
+  const zuletztGenutzt = await ladeZuletztGeposteteVarianten(6)
   let letzterAufruf = 0
   let index = 0
   for (const auftrag of warteschlange) {
@@ -129,6 +132,7 @@ async function pruefeGesperrt(start: number, bericht: SyncBericht): Promise<Sync
         quelle: text.quelle,
         text: text.text,
         letzterAufruf,
+        zuletztGenutzt,
       })
       letzterAufruf = lauf.letzterAufruf
       if (!lauf.ergebnis.ok && lauf.ergebnis.keyFehlt) {
@@ -137,14 +141,20 @@ async function pruefeGesperrt(start: number, bericht: SyncBericht): Promise<Sync
         return bericht
       }
       if (lauf.ergebnis.ok) {
+        const recommendedKey = waehleEmpfohlenenEntwurf(lauf.ergebnis.entwuerfe, zuletztGenutzt)
+        const finaleEntwuerfe = {
+          ...lauf.ergebnis.entwuerfe,
+          recommended_key: recommendedKey,
+        }
         await speichereAnalyse({
           ...analyseBasis(auftrag),
           quelle: text.quelle,
-          entwuerfe: lauf.ergebnis.entwuerfe,
+          entwuerfe: finaleEntwuerfe,
           modell: lauf.ergebnis.modell,
           fehler: null,
           versuche: auftrag.versuche + 1,
         })
+        zuletztGenutzt.unshift(recommendedKey)
         bericht.analysiert += 1
         bericht.neue.push({
           videoId: auftrag.videoId,

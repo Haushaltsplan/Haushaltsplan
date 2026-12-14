@@ -7,7 +7,7 @@ import 'server-only'
 
 import { resolveGeminiFreeTierProvider, runCoachCompletion } from '@/lib/ki-coach-backend'
 import { KOMMENTAR_SCHEMA, KOMMENTAR_SYSTEM, normalisiereEntwuerfe, userPrompt } from '@/lib/youtube/kommentare/entwurf'
-import type { KommentarEntwuerfe } from '@/lib/youtube/kommentare/types'
+import type { KommentarEntwurfKey, KommentarEntwuerfe } from '@/lib/youtube/kommentare/types'
 
 const MODELLE = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'] as const
 export const GEMINI_PAUSE_MS = 3_000
@@ -32,6 +32,7 @@ export async function analysiereVideo(input: {
   quelle: 'transkript' | 'rss'
   text: string
   letzterAufruf: number
+  zuletztGenutzt?: KommentarEntwurfKey[]
 }): Promise<{ ergebnis: AnalyseErgebnis; letzterAufruf: number }> {
   const provider = resolveGeminiFreeTierProvider()
   if (!provider) {

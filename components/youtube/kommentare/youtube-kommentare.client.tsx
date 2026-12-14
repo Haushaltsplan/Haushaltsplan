@@ -10,7 +10,7 @@ import {
 } from '@/lib/youtube/kommentare/hinweis-client'
 import type {
   KommentarAnsicht,
-  KommentarEntwuerfe,
+  KommentarEntwurfKey,
   KommentarStatusSichtbar,
   KommentarVideo,
   SyncBericht,
@@ -25,7 +25,7 @@ const FILTER: Array<{ id: Filter; label: string }> = [
   { id: 'alle', label: 'Alle' },
 ]
 
-const ENTWUERFE: Array<{ key: keyof KommentarEntwuerfe; label: string }> = [
+const ENTWUERFE: Array<{ key: KommentarEntwurfKey; label: string }> = [
   { key: 'moat_insight', label: 'Burggraben' },
   { key: 'risk_counterpoint', label: 'Gegenpunkt' },
   { key: 'concise_takeaway', label: 'Einordnung' },
@@ -43,6 +43,10 @@ export function YoutubeKommentare() {
   const [kopiert, setKopiert] = useState<string | null>(null)
   const [hinweisAn, setHinweisAn] = useState(false)
   const [hinweisFehler, setHinweisFehler] = useState<string | null>(null)
+  const [ytStatus, setYtStatus] = useState<{ configured: boolean; connected: boolean; channelTitle: string | null } | null>(null)
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [editedDrafts, setEditedDrafts] = useState<Record<string, string>>({})
+  const [postingKey, setPostingKey] = useState<string | null>(null)
 
   const laden = useCallback(async () => {
     setLaedt(true)
@@ -65,6 +69,16 @@ export function YoutubeKommentare() {
 
   useEffect(() => {
     void laden()
+    void fetch('/api/youtube/auth/status', { cache: 'no-store' })
+      .then((r) => r.json() as Promise<{ configured?: boolean; connected?: boolean; channelTitle?: string | null }>)
+      .then((j) =>
+        setYtStatus({
+          configured: Boolean(j.configured),
+          connected: Boolean(j.connected),
+          channelTitle: j.channelTitle ?? null,
+        }),
+      )
+      .catch(() => setYtStatus(null))
   }, [laden])
 
   useEffect(() => {
@@ -129,6 +143,42 @@ export function YoutubeKommentare() {
     }
   }
 
+  async function verbindeYoutube() {
+    try {
+      const res = await fetch('/api/youtube/auth/start', { method: 'POST' })
+      const j = (await res.json()) as { url?: string; error?: string }
+      if (!res.ok || !j.url) throw new Error(j.error || 'OAuth-Start fehlgeschlagen.')
+      window.location.href = j.url
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'YouTube-Verbindung fehlgeschlagen.')
+    }
+  }
+
+  async function aufYoutubePosten(video: KommentarVideo, variantKey: KommentarEntwurfKey, text: string) {
+    const key = `${video.videoId}:${variantKey}`
+    setPostingKey(key)
+    try {
+      const res = await fetch('/api/youtube/kommentare/posten', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoId: video.videoId, variantKey, text }),
+      })
+      const json = (await lies(res)) as { ok?: boolean; fehler?: string; video?: KommentarVideo }
+      if (!res.ok || !json.ok || !json.video) {
+        throw new Error(json.fehler || 'Kommentar konnte nicht gepostet werden.')
+      }
+      setAnsicht((a) =>
+        a ? { ...a, videos: a.videos.map((v) => (v.videoId === video.videoId ? json.video! : v)) } : a,
+      )
+      setEditingKey((cur) => (cur === key ? null : cur))
+      toast.success('Kommentar gepostet & als „Kommentiert“ vermerkt!')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Kommentar-Versand fehlgeschlagen.')
+    } finally {
+      setPostingKey(null)
+    }
+  }
+
   const videos = ansicht?.videos ?? []
   const sichtbar = videos.filter((v) => filter === 'alle' || v.status === filter)
 
@@ -141,7 +191,20 @@ export function YoutubeKommentare() {
             Long-Form der beobachteten Kanäle, ohne Shorts. Entwürfe über gemini-3.8-flash.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {ytStatus?.connected ? (
+            <span className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300">
+              YouTube: {ytStatus.channelTitle || 'Verbunden'}
+            </span>
+          ) : ytStatus?.configured ? (
+            <button
+              type="button"
+              onClick={() => void verbindeYoutube()}
+              className="rounded-xl border border-sky-500/50 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/10"
+            >
+              YouTube verbinden (für 1-Klick-Posten)
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -240,71 +303,157 @@ export function YoutubeKommentare() {
           </p>
         ) : null}
         <div className="space-y-3">
-          {sichtbar.map((video) => (
-            <article key={video.id} className="rounded-xl border border-[var(--app-border)] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs text-[var(--app-text-muted)]">
-                    {video.kanalName || 'Kanal'} · {formatZeit(video.veroeffentlichtAm)}
-                    {video.quelle === 'rss' ? ' · nur Titel und Beschreibung' : ''}
-                  </p>
-                  <a
-                    href={video.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-1 block text-sm font-medium text-[var(--app-text)] underline-offset-2 hover:underline"
-                  >
-                    {video.titel}
-                  </a>
-                  <p className="mt-1 text-xs text-[var(--app-text-muted)]">{video.url}</p>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {STATUS.map((status) => (
-                    <button
-                      key={status}
-                      type="button"
-                      onClick={() => void statusSetzen(video, status)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                        video.status === status
-                          ? 'bg-red-600 text-white'
-                          : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
-                      }`}
+          {sichtbar.map((video, videoIdx) => {
+            const ent = video.entwuerfe
+            const recommendedKey: KommentarEntwurfKey | null = ent
+              ? (ent.recommended_key ?? ENTWUERFE[videoIdx % ENTWUERFE.length]!.key)
+              : null
+            const posted = ent?.posted ?? null
+            return (
+              <article key={video.id} className="rounded-xl border border-[var(--app-border)] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs text-[var(--app-text-muted)]">
+                      {video.kanalName || 'Kanal'} · {formatZeit(video.veroeffentlichtAm)}
+                      {video.quelle === 'rss' ? ' · nur Titel und Beschreibung' : ''}
+                    </p>
+                    <a
+                      href={video.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 block text-sm font-medium text-[var(--app-text)] underline-offset-2 hover:underline"
                     >
-                      {statusLabel(status)}
-                    </button>
-                  ))}
+                      {video.titel}
+                    </a>
+                    <p className="mt-1 text-xs text-[var(--app-text-muted)]">{video.url}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {STATUS.map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => void statusSetzen(video, status)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                          video.status === status
+                            ? 'bg-red-600 text-white'
+                            : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
+                        }`}
+                      >
+                        {statusLabel(status)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-              {video.fehler && !video.entwuerfe ? (
-                <p className="mt-3 text-sm text-red-600">{video.fehler}</p>
-              ) : null}
-              {video.entwuerfe ? (
-                <div className="mt-3 space-y-3">
-                  {ENTWUERFE.map((feld) => {
-                    const text = video.entwuerfe?.[feld.key] ?? ''
-                    const key = `${video.videoId}:${feld.key}`
-                    return (
-                      <div key={feld.key}>
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--app-text-muted)]">
-                            {feld.label}
-                          </h3>
-                          <button
-                            type="button"
-                            onClick={() => void kopiere(video.videoId, feld.key, text)}
-                            className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]"
-                          >
-                            {kopiert === key ? 'Kopiert' : 'Kopieren'}
-                          </button>
+                {video.fehler && !ent ? (
+                  <p className="mt-3 text-sm text-red-600">{video.fehler}</p>
+                ) : null}
+                {posted ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                    <span>
+                      ✓ Auf YouTube gepostet ({ENTWUERFE.find((e) => e.key === posted.variantKey)?.label ?? posted.variantKey} ·{' '}
+                      {formatZeit(posted.postedAt)})
+                    </span>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${video.videoId}&lc=${encodeURIComponent(posted.commentId)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-emerald-300 underline"
+                    >
+                      Kommentar auf YouTube ansehen
+                    </a>
+                  </div>
+                ) : null}
+                {ent ? (
+                  <div className="mt-3 space-y-3">
+                    {ENTWUERFE.map((feld) => {
+                      const key = `${video.videoId}:${feld.key}`
+                      const rawText = ent[feld.key] ?? ''
+                      const currentText = editedDrafts[key] ?? rawText
+                      const isRecommended = recommendedKey === feld.key
+                      const isEditing = editingKey === key
+                      const isPostingThis = postingKey === key
+                      const isBusyAny = Boolean(postingKey)
+                      return (
+                        <div
+                          key={feld.key}
+                          className={`rounded-xl border p-3 ${
+                            isRecommended
+                              ? 'border-emerald-500/50 bg-emerald-500/5'
+                              : 'border-[var(--app-border)]/70'
+                          }`}
+                        >
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--app-text-muted)]">
+                                {feld.label}
+                              </h3>
+                              {isRecommended ? (
+                                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                  Empfohlen{ent.recommended_reason ? ` · ${ent.recommended_reason}` : ''}
+                                </span>
+                              ) : null}
+                              {posted?.variantKey === feld.key ? (
+                                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                  Gepostet
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {!posted ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingKey(isEditing ? null : key)}
+                                  className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]"
+                                >
+                                  {isEditing ? 'Fertig' : 'Bearbeiten'}
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() => void kopiere(video.videoId, feld.key, currentText)}
+                                className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]"
+                              >
+                                {kopiert === key ? 'Kopiert' : 'Kopieren'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusyAny || Boolean(posted) || !ytStatus?.connected}
+                                title={
+                                  posted
+                                    ? 'Für dieses Video wurde bereits ein Kommentar gepostet.'
+                                    : !ytStatus?.connected
+                                      ? 'Bitte oben zuerst YouTube verbinden.'
+                                      : 'Diesen Kommentar über die offizielle YouTube Data API posten'
+                                }
+                                onClick={() => void aufYoutubePosten(video, feld.key, currentText)}
+                                className={`rounded-lg px-3 py-1 text-xs font-medium disabled:opacity-45 ${
+                                  isRecommended
+                                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                                    : 'bg-red-600 text-white hover:bg-red-500'
+                                }`}
+                              >
+                                {isPostingThis ? 'Poste…' : 'Auf YouTube posten'}
+                              </button>
+                            </div>
+                          </div>
+                          {isEditing ? (
+                            <textarea
+                              rows={3}
+                              value={currentText}
+                              onChange={(e) => setEditedDrafts((prev) => ({ ...prev, [key]: e.target.value }))}
+                              className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2 text-sm leading-relaxed text-[var(--app-text)]"
+                            />
+                          ) : (
+                            <p className="text-sm leading-relaxed break-words text-[var(--app-text)]">{currentText}</p>
+                          )}
                         </div>
-                        <p className="text-sm leading-relaxed break-words text-[var(--app-text)]">{text}</p>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : null}
-            </article>
-          ))}
+                      )
+                    })}
+                  </div>
+                ) : null}
+              </article>
+            )
+          })}
         </div>
       </div>
     </section>
