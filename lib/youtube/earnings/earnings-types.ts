@@ -1,5 +1,5 @@
 /**
- * Zentrale Typen für den eigenständigen „Quarterly Earnings“-Videomodus (6–8 Minuten / 900–1.150 Wörter).
+ * Zentrale Typen für den eigenständigen „Quarterly Earnings“-Videomodus (6–8 Minuten / 1.020–1.260 Wörter, 5 Kapitel).
  * Komplett unabhängig vom 14-Minuten-Deep-Dive und browser-sicher (kein `server-only`).
  */
 
@@ -7,26 +7,33 @@ export const EARNINGS_FPS = 30
 export const EARNINGS_WIDTH = 1920
 export const EARNINGS_HEIGHT = 1080
 export const EARNINGS_CHAPTER_GAP_MS = 400
+/** Dauerhafter Standard für Quarterly-Earnings-Exporte (identisch zu Aktienanalyse & StockDuel). Takes bleiben 1.0. */
+export const EARNINGS_STANDARD_TEMPO: 1 | 1.1 = 1.1
+
+export function resolveEarningsTempo(tempo?: number | null): 1 | 1.1 {
+  return tempo === 1 ? 1 : EARNINGS_STANDARD_TEMPO
+}
 
 export const EARNINGS_WORT_BUDGET = {
-  gesamtMin: 950,
-  gesamtMax: 1150,
-  zielMinutenMin: 6.5,
-  zielMinutenMax: 8,
+  gesamtMin: 1020,
+  gesamtMax: 1260,
+  zielMinutenMin: 6.0,
+  zielMinutenMax: 8.0,
 } as const
 
 export const EARNINGS_KAPITEL_IDS = [
   'ch01_verdict',
-  'ch02_kpis_margins',
-  'ch03_call_decoder',
-  'ch04_guidance_thesis',
+  'ch02_growth_kpis',
+  'ch03_margins_cash',
+  'ch04_call_decoder',
+  'ch05_guidance_thesis',
 ] as const
 
 export type EarningsKapitelId = (typeof EARNINGS_KAPITEL_IDS)[number]
 
 export type EarningsKapitelSpec = {
   id: EarningsKapitelId
-  nummer: 1 | 2 | 3 | 4
+  nummer: 1 | 2 | 3 | 4 | 5
   titel: string
   zielZeit: string
   zielWoerterMin: number
@@ -34,17 +41,23 @@ export type EarningsKapitelSpec = {
 }
 
 export const EARNINGS_KAPITEL_SPECS: readonly EarningsKapitelSpec[] = [
-  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat or Miss?', zielZeit: '00:00 – 01:30', zielWoerterMin: 200, zielWoerterMax: 245 },
-  { id: 'ch02_kpis_margins', nummer: 2, titel: 'Behind the Numbers & Key KPIs', zielZeit: '01:30 – 03:45', zielWoerterMin: 300, zielWoerterMax: 360 },
-  { id: 'ch03_call_decoder', nummer: 3, titel: 'Earnings Call Decoder', zielZeit: '03:45 – 06:00', zielWoerterMin: 260, zielWoerterMax: 310 },
-  { id: 'ch04_guidance_thesis', nummer: 4, titel: 'Guidance & Thesis Check', zielZeit: '06:00 – 07:30', zielWoerterMin: 190, zielWoerterMax: 235 },
+  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat, Miss & Market Reaction', zielZeit: '00:00 – 01:15', zielWoerterMin: 200, zielWoerterMax: 240 },
+  { id: 'ch02_growth_kpis', nummer: 2, titel: 'Growth Engine: Segments & Stock-Moving KPIs', zielZeit: '01:15 – 02:55', zielWoerterMin: 230, zielWoerterMax: 275 },
+  { id: 'ch03_margins_cash', nummer: 3, titel: 'Margins, Cash Flow & Forensic Check', zielZeit: '02:55 – 04:25', zielWoerterMin: 220, zielWoerterMax: 265 },
+  { id: 'ch04_call_decoder', nummer: 4, titel: 'Earnings Call Decoder: Management vs. Wall Street', zielZeit: '04:25 – 05:55', zielWoerterMin: 210, zielWoerterMax: 255 },
+  { id: 'ch05_guidance_thesis', nummer: 5, titel: 'Guidance, Valuation & What To Watch Next', zielZeit: '05:55 – 07:20', zielWoerterMin: 180, zielWoerterMax: 225 },
 ] as const
 
 export type EarningsVisualType =
   | 'estimate_vs_actual'
   | 'key_kpi_spotlight'
+  | 'segment_mix_panel'
+  | 'margins_ladder_panel'
+  | 'cash_capital_panel'
   | 'margins_cashflow_panel'
   | 'call_decoder'
+  | 'guidance_corridor'
+  | 'thesis_guardrails'
   | 'guidance_thesis_guardrails'
 
 export type EarningsVisualBeat = {
@@ -66,7 +79,7 @@ export type EarningsWordTiming = {
 
 export type AccountingBasis = 'GAAP' | 'Non-GAAP' | 'Mixed'
 export type BeatMissStatus = 'BEAT' | 'MISS' | 'IN-LINE'
-export type SourceDocumentKind = 'screenshot' | 'pdf' | 'transcript' | 'user_text'
+export type SourceDocumentKind = 'screenshot' | 'pdf' | 'excel' | 'pptx' | 'transcript' | 'user_text'
 export type GroundingStatus = 'verified' | 'screenshot_visual' | 'unverified'
 export type MetricUnit = 'money_m' | 'money_b' | 'eps' | 'pct' | 'other'
 
@@ -226,6 +239,67 @@ export type EarningsForensicQuality = {
   }
 }
 
+export type EarningsSegmentRow = {
+  id: string
+  name: string
+  actualValue: number | null
+  priorYearValue: number | null
+  unit: MetricUnit
+  actualUnit?: MetricUnit
+  priorYearUnit?: MetricUnit
+  actualDisplay: string
+  sharePct: number | null
+  yoyPct: number | null
+  yoyDisplay: string | null
+  note: string | null
+  sourceDoc: SourceDocumentKind
+  evidenceQuote: string
+  groundingStatus: GroundingStatus
+}
+
+export type EarningsBalanceSheet = {
+  cashM: number | null
+  debtM: number | null
+  netCashM: number | null
+  summary: string
+  sourceDoc: SourceDocumentKind
+  evidenceQuote: string
+  groundingStatus: GroundingStatus
+}
+
+export type PriorQuarterPromiseStatus = 'DELIVERED' | 'PARTIAL' | 'MISSED' | 'IN_PROGRESS'
+
+export type PriorQuarterPromiseCheck = {
+  id: string
+  priorQuarterLabel: string
+  promise: string
+  deliveryStatus: PriorQuarterPromiseStatus
+  outcomeDetail: string
+  evidenceQuote: string
+  sourceDoc: SourceDocumentKind
+  groundingStatus: GroundingStatus
+}
+
+export type PriorQuarterTrajectoryRow = {
+  quarterLabel: string
+  revenueDisplay: string | null
+  epsDisplay: string | null
+  operatingMarginPct: number | null
+  keyKpiSummary: string | null
+  evidenceQuote: string
+  sourceDoc: SourceDocumentKind
+  groundingStatus: GroundingStatus
+}
+
+export type EarningsPriorQuarterContext = {
+  quartersIncluded: string[]
+  sequentialTrendSummary: string
+  guidanceTrackRecord: string | null
+  toneShiftNote: string | null
+  promiseVsDelivery: PriorQuarterPromiseCheck[]
+  priorQuarterTrajectory: PriorQuarterTrajectoryRow[]
+}
+
 export type EarningsGuidanceData = {
   periodLabel: string
   metricLabel: string
@@ -235,6 +309,7 @@ export type EarningsGuidanceData = {
   consensusCurrency?: string | null
   currencyMismatch?: boolean
   normalizationWarning?: string | null
+  guidanceStatus?: 'NUMERIC_RANGE' | 'QUALITATIVE_ONLY' | 'NOT_PROVIDED'
   guidanceLow: number | null
   guidanceHigh: number | null
   guidanceMid: number | null
@@ -276,16 +351,27 @@ export type EarningsExtraction = {
   companyName: string
   quarterLabel: string
   currency: string
+  sector?: string | null
+  excludeGrossMargin?: boolean
+  hasTranscript?: boolean
   accountingBasisDefault: AccountingBasis
   stockReactionPct: number | null
   stockReactionSession: 'After-Hours' | 'Pre-Market' | 'Intraday' | 'Close'
   stockReactionSummary: string
+  stockReactionNote?: string | null
   headlineMetrics: EarningsMetricRow[]
   focusKpis: EarningsFocusKpi[]
+  segments?: EarningsSegmentRow[]
   marginCashflow: EarningsMarginCashflow
   callInsights: EarningsCallInsight[]
   guidance: EarningsGuidanceData
   forensicQuality?: EarningsForensicQuality
+  balanceSheet?: EarningsBalanceSheet
+  priorQuarterContext?: EarningsPriorQuarterContext | null
+  directives?: {
+    userNotes?: string
+    excludeGrossMargin?: boolean
+  }
   extractedAt: string
   warnings: string[]
   facts: Record<string, EarningsFact>
@@ -293,7 +379,7 @@ export type EarningsExtraction = {
 
 export type EarningsChapterPlan = {
   id: EarningsKapitelId
-  nummer: 1 | 2 | 3 | 4
+  nummer: 1 | 2 | 3 | 4 | 5
   titel: string
   targetWords: [number, number]
   wordCount: number
@@ -311,6 +397,13 @@ export type EarningsChapterPlan = {
   warnings?: string[]
 }
 
+export type EarningsMusicTrackEntry = {
+  trackId: string
+  stimmung: string
+  pfad: string
+  url?: string
+}
+
 export type EarningsVideoPlan = {
   schemaVersion: 1
   mode: 'quarterly_earnings'
@@ -326,7 +419,15 @@ export type EarningsVideoPlan = {
   updatedAt: string
   owned: boolean | null
   verdictHeadline: string
+  wiedergabeTempo?: 1 | 1.1
+  activeChapterId?: EarningsKapitelId
+  approvedChapters?: EarningsKapitelId[]
+  customAngle?: string
+  musicEnabled?: boolean
+  musicVolume?: number
   backgroundMusicSrc?: string | null
+  musicTracks?: Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>>
+  singleChapterPreview?: boolean
   extraction: EarningsExtraction
   chapters: EarningsChapterPlan[]
   youtubeChapters: { timestamp: string; title: string }[]

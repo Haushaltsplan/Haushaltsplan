@@ -1,5 +1,5 @@
 /**
- * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 900–1.150 Wörter).
+ * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 1.020–1.260 Wörter).
  * Kein `server-only` — nutzbar in API-Routen, UI-Studio und Unit-Tests.
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
@@ -7,7 +7,9 @@ import { zahlenImText } from '@/lib/youtube/longform/longform-format'
 import { pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
 import { pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import {
+  EARNINGS_KAPITEL_SPECS,
   EARNINGS_WORT_BUDGET,
+  resolveEarningsTempo,
   type EarningsChapterPlan,
   type EarningsFact,
   type EarningsVideoPlan,
@@ -90,9 +92,13 @@ export function pruefeEarningsAntiMonotonie(beats: EarningsVisualBeat[], scriptT
   return issues
 }
 
+const TROCKENE_UEBERGANG_MUSTER =
+  /\b(?:stepping\s+into|moving\s+(?:on\s+)?to|turning\s+to|in\s+summary|to\s+summarize)\b/i
+
 export function pruefeEarningsKapitel(
   ch: EarningsChapterPlan,
   facts: Record<string, EarningsFact>,
+  excludeGrossMargin = false,
 ): { errors: string[]; warnings: string[] } {
   const errors: string[] = []
   const warnings: string[] = []
@@ -116,6 +122,10 @@ export function pruefeEarningsKapitel(
     errors.push(`${prefix}: Text enthält deutsche Wörter (Skript muss 100 % Englisch sein).`)
   }
 
+  if (excludeGrossMargin && /\b(?:gross\s+margin|gross\s+profit)\b/i.test(ch.scriptText)) {
+    errors.push(`${prefix}: „Gross Margin“ erwähnt, obwohl Bruttomarge per Direktive/Sektor ausgeschlossen ist.`)
+  }
+
   let cleaned = ch.scriptText
   for (const re of EIGENNAMEN_ZAHLEN) cleaned = cleaned.replace(re, ' ')
   const allFacts = Object.values(facts)
@@ -131,6 +141,32 @@ export function pruefeEarningsKapitel(
     warnings.push(`${prefix}: ${issue}`)
   }
 
+  const dryTransitionMatch = ch.scriptText.match(TROCKENE_UEBERGANG_MUSTER)
+  if (dryTransitionMatch) {
+    warnings.push(
+      `${prefix}: Fließband-Übergang "${dryTransitionMatch[0]}" — besser über inhaltliche Kontrast-Brücke einsteigen.`,
+    )
+  }
+
+  if (/\bfirst,/i.test(ch.scriptText) && /\bsecond,/i.test(ch.scriptText) && /\bthird,/i.test(ch.scriptText)) {
+    warnings.push(
+      `${prefix}: Mechanische Vorlesungs-Aufzählung ("First / Second / Third") — besser dramaturgisch steigern statt abhaken.`,
+    )
+  }
+
+  const saetze = ch.scriptText
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (saetze.length >= 4) {
+    const avgWordsPerSentence = words / saetze.length
+    if (avgWordsPerSentence > 28) {
+      warnings.push(
+        `${prefix}: Monotoner Rhythmus (${avgWordsPerSentence.toFixed(1)} Wörter/Satz) — kurze 5–10-Wort-Kontrastsätze einstreuen.`,
+      )
+    }
+  }
+
   for (const issue of pruefeEarningsTtsSanity(ch.ttsText)) {
     warnings.push(`${prefix} [TTS]: ${issue.reason} ("${issue.token}")`)
   }
@@ -141,15 +177,19 @@ export function pruefeEarningsKapitel(
 export function pruefeEarningsVideoPlan(plan: EarningsVideoPlan): EarningsValidationReport {
   const errors: string[] = []
   const warnings: string[] = []
+  const expectedChapters = EARNINGS_KAPITEL_SPECS.length
 
-  if (plan.chapters.length !== 4) {
-    errors.push(`Erwartet exakt 4 Kapitel für Quarterly Earnings, gefunden: ${plan.chapters.length}.`)
+  if (plan.chapters.length !== expectedChapters) {
+    errors.push(`Erwartet exakt ${expectedChapters} Kapitel für Quarterly Earnings, gefunden: ${plan.chapters.length}.`)
   }
 
+  const excludeGm = Boolean(
+    plan.extraction.excludeGrossMargin || plan.extraction.directives?.excludeGrossMargin,
+  )
   let totalWords = 0
   for (const ch of plan.chapters) {
     totalWords += zaehleEarningsWoerter(ch.scriptText)
-    const r = pruefeEarningsKapitel(ch, plan.extraction.facts)
+    const r = pruefeEarningsKapitel(ch, plan.extraction.facts, excludeGm)
     errors.push(...r.errors)
     warnings.push(...r.warnings)
   }
@@ -163,7 +203,13 @@ export function pruefeEarningsVideoPlan(plan: EarningsVideoPlan): EarningsValida
   const ypp = pruefeYppAntiSchablonen(plan.chapters.map((c) => c.scriptText).join(' '))
   warnings.push(...ypp.warnings)
 
-  const estimatedMinutes = Math.round((totalWords / 152) * 10) / 10
+  const tempo = resolveEarningsTempo(plan.wiedergabeTempo)
+  const audioMsSum = plan.chapters.reduce((s, c) => s + (c.durationMs ?? 0), 0)
+  const estimatedMinutes =
+    audioMsSum > 5000
+      ? Math.round(((audioMsSum / tempo / 1000 + plan.chapters.length * 1.5 + 3) / 60) * 10) / 10
+      : Math.round(((totalWords / 152 / tempo + (plan.chapters.length * 1.5 + 3) / 60)) * 10) / 10
+
   return {
     ok: errors.length === 0,
     totalWords,

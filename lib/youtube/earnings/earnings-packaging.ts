@@ -19,7 +19,7 @@ function formatTs(seconds: number): string {
 export function computeRemotionYoutubeChapters(plan: EarningsVideoPlan): { timestamp: string; title: string }[] {
   const timeline = computeEarningsTimeline(plan)
   return timeline.chapters.map((ch, idx) => ({
-    timestamp: idx === 0 ? '00:00' : formatTs(ch.from / EARNINGS_FPS),
+    timestamp: idx === 0 ? '00:00' : formatTs(ch.bumperFrom / EARNINGS_FPS),
     title: ch.titel,
   }))
 }

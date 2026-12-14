@@ -1,7 +1,7 @@
 /**
  * Spezialisierte Komponente 1 (Kapitel 1): EstimateVsActualCard
- * Zwei-Spalten-Vergleichskarte mit Schätzwert (CONSENSUS), Ist-Wert (ACTUAL),
- * prozentualer/absoluter Abweichung und farbigem Status-Badge (BEAT / MISS / IN-LINE).
+ * Zwei-Spalten-Vergleichskarte mit animiertem Consensus-vs-Actual-Balken,
+ * Schätzwert (CONSENSUS), Ist-Wert (ACTUAL), Abweichung und Status-Badge (BEAT / MISS / IN-LINE).
  */
 import { spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { EarningsMetricRow } from '../../../lib/youtube/earnings/earnings-types'
@@ -22,6 +22,7 @@ import {
 export function EstimateVsActualCard({
   metric,
   index,
+  revealFrame = 0,
   isFocused,
   isDimmed,
   accentColor,
@@ -29,6 +30,7 @@ export function EstimateVsActualCard({
 }: {
   metric: EarningsMetricRow
   index: number
+  revealFrame?: number
   isFocused: boolean
   isDimmed: boolean
   accentColor: string
@@ -37,17 +39,27 @@ export function EstimateVsActualCard({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
 
+  const localFrame = Math.max(0, frame - Math.max(0, revealFrame))
   const enter = spring({
-    frame: Math.max(0, frame - index * 7),
+    frame: localFrame > 0 ? localFrame : Math.max(0, frame - index * 5),
     fps,
     config: { damping: 16, mass: 0.75 },
+  })
+  const barGrow = spring({
+    frame: Math.max(0, frame - Math.max(0, revealFrame) - 4),
+    fps,
+    config: { damping: 18, mass: 0.8 },
   })
 
   const statusColor =
     metric.status === 'BEAT' ? LONG_GRUEN : metric.status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
-  const borderColor = isFocused
-    ? mitAlpha(statusColor, 0.72)
-    : EARNINGS_BORDER
+  const borderColor = isFocused ? mitAlpha(statusColor, 0.78) : EARNINGS_BORDER
+
+  const conVal = metric.consensusValue ?? 0
+  const actVal = metric.actualValue ?? 0
+  const maxVal = Math.max(Math.abs(conVal), Math.abs(actVal), 0.0001)
+  const conPct = metric.consensusValue != null ? Math.max(12, Math.min(100, (Math.abs(conVal) / maxVal) * 86)) : 0
+  const actPct = metric.actualValue != null ? Math.max(12, Math.min(100, (Math.abs(actVal) / maxVal) * 86)) : 0
 
   return (
     <div
@@ -56,40 +68,37 @@ export function EstimateVsActualCard({
         background: EARNINGS_CARD,
         border: `1px solid ${borderColor}`,
         borderRadius: 20,
-        padding: '28px 30px',
+        padding: '24px 28px',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
         opacity: isDimmed ? 0.3 : enter,
-        transform: `translateY(${(1 - enter) * 22}px) scale(${isFocused ? 1.018 : 1})`,
-        boxShadow: isFocused ? `0 22px 60px ${mitAlpha(statusColor, 0.16)}` : '0 14px 40px rgba(0,0,0,0.42)',
-        transition: 'opacity 0.25s, transform 0.25s, border-color 0.25s',
+        transform: `translateY(${(1 - enter) * 20}px) scale(${isFocused ? 1.018 : 1})`,
+        boxShadow: isFocused ? `0 22px 60px ${mitAlpha(statusColor, 0.18)}` : '0 14px 40px rgba(0,0,0,0.42)',
         position: 'relative',
         overflow: 'hidden',
       }}
     >
-      {/* Dezente 2px Top-Akzentlinie */}
       <div
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
           top: 0,
-          height: 2,
+          height: 3,
           background: isFocused ? statusColor : mitAlpha(accentColor, 0.35),
         }}
       />
 
-      {/* Header: Titel + Accounting Basis + Status-Badge */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.6, color: LONG_MUTED }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: LONG_MUTED }}>
             {metric.accountingBasis.toUpperCase()}
             {qualityFlag ? (
               <span style={{ marginLeft: 8, color: accentColor }}>· {qualityFlag}</span>
             ) : null}
           </div>
-          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_TEXT, marginTop: 4 }}>
+          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 27, color: LONG_TEXT, marginTop: 4 }}>
             {metric.label}
           </div>
         </div>
@@ -112,58 +121,82 @@ export function EstimateVsActualCard({
         </div>
       </div>
 
-      {/* Zwei-Spalten-Vergleich: CONSENSUS vs ACTUAL */}
+      {/* Zwei-Spalten-Zahlen + Animierter Balkenvergleich */}
       <div
         style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 16,
-          marginTop: 28,
-          padding: '18px 20px',
+          marginTop: 18,
+          padding: '16px 18px',
           borderRadius: 14,
           background: 'rgba(243, 241, 236, 0.03)',
           border: `1px solid ${EARNINGS_BORDER}`,
         }}
       >
-        <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
-          <div
-            style={{
-              fontFamily: LONG_DISPLAY,
-              fontWeight: 700,
-              fontSize: 36,
-              color: 'rgba(243, 241, 236, 0.72)',
-              marginTop: 6,
-            }}
-          >
-            {metric.consensusDisplay}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
+            <div
+              style={{
+                fontFamily: LONG_DISPLAY,
+                fontWeight: 700,
+                fontSize: 34,
+                color: 'rgba(243, 241, 236, 0.72)',
+                marginTop: 4,
+              }}
+            >
+              {metric.consensusDisplay}
+            </div>
+          </div>
+
+          <div style={{ borderLeft: `1px solid ${EARNINGS_BORDER}`, paddingLeft: 16 }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: statusColor }}>ACTUAL</div>
+            <div
+              style={{
+                fontFamily: LONG_DISPLAY,
+                fontWeight: 900,
+                fontSize: 38,
+                color: LONG_TEXT,
+                marginTop: 2,
+              }}
+            >
+              {metric.actualDisplay}
+            </div>
           </div>
         </div>
 
-        <div style={{ borderLeft: `1px solid ${EARNINGS_BORDER}`, paddingLeft: 18 }}>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: statusColor }}>ACTUAL</div>
-          <div
-            style={{
-              fontFamily: LONG_DISPLAY,
-              fontWeight: 900,
-              fontSize: 40,
-              color: LONG_TEXT,
-              marginTop: 4,
-            }}
-          >
-            {metric.actualDisplay}
+        {/* Visuelle Balken-Gegenüberstellung */}
+        {metric.consensusValue != null && metric.actualValue != null && (
+          <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ height: 7, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${conPct * barGrow}%`,
+                  height: '100%',
+                  borderRadius: 4,
+                  background: 'rgba(243,241,236,0.34)',
+                }}
+              />
+            </div>
+            <div style={{ height: 9, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${actPct * barGrow}%`,
+                  height: '100%',
+                  borderRadius: 4,
+                  background: statusColor,
+                }}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Footer: Abweichung & YoY */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginTop: 22,
-          paddingTop: 16,
+          marginTop: 16,
+          paddingTop: 14,
           borderTop: `1px solid ${EARNINGS_BORDER}`,
         }}
       >

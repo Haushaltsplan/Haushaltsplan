@@ -1,23 +1,32 @@
 /**
- * High-End 6–8 Minuten Quarterly-Earnings-Composition.
- * - Einheitliche Dark-UI (#0A0A0C) mit dünnen 1px-Rahmen, Vektor-Grafiken und auto-geduckter Hintergrundmusik.
- * - Startet exakt bei Frame 0 mit Kapitel 1 ("The Verdict: Beat or Miss?").
+ * High-End 6–8 Minuten Quarterly-Earnings-Composition (5 Kapitel + Bumper + 1,1× Export-Tempo).
+ * - Einheitliche Dark-UI (#0A0A0C) mit dünnen 1px-Rahmen, echten Markenfarben & Markenlogos,
+ *   Vektor-Charts, Stotter-Cut-Bereinigung und auto-geduckter Kapitel-Musikbibliothek.
  */
 import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
-import type { EarningsVideoPlan } from '../../lib/youtube/earnings/earnings-types'
+import { badgeTextColor } from '../../lib/youtube/duel/duel-colors'
+import { resolveEarningsChapterMusicSrc } from '../../lib/youtube/earnings/earnings-music'
+import {
+  EARNINGS_KAPITEL_SPECS,
+  resolveEarningsTempo,
+  type EarningsVideoPlan,
+} from '../../lib/youtube/earnings/earnings-types'
 import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
+import { DuelBrandLogo } from '../duel/components/DuelBrandLogo'
 import { oeffentlichSrc } from '../longform/long-bausteine'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
+import { EarningsChapterBumper } from './components/EarningsChapterBumper'
 import { EarningsDisclaimerOutro } from './components/EarningsDisclaimerOutro'
-import { EARNINGS_BG, LONG_MONO, LONG_SANS, LONG_TEXT, LONG_MUTED, mitAlpha } from './earnings-look'
+import { EARNINGS_BG, LONG_MONO, LONG_MUTED, LONG_SANS, LONG_TEXT, mitAlpha } from './earnings-look'
 import { computeEarningsTimeline, type TimedEarningsChapter } from './earnings-timeline'
 import { Ch01VerdictBeatMiss } from './scenes/Ch01VerdictBeatMiss'
-import { Ch02BehindTheNumbers } from './scenes/Ch02BehindTheNumbers'
-import { Ch03CallDecoder } from './scenes/Ch03CallDecoder'
-import { Ch04GuidanceThesis } from './scenes/Ch04GuidanceThesis'
+import { Ch02GrowthDrivers } from './scenes/Ch02GrowthDrivers'
+import { Ch03MarginsCashForensic } from './scenes/Ch03MarginsCashForensic'
+import { Ch04CallDecoder } from './scenes/Ch04CallDecoder'
+import { Ch05GuidanceThesis } from './scenes/Ch05GuidanceThesis'
 
 function mediaSrc(src: string | null | undefined): string | null {
   if (!src) return null
@@ -29,12 +38,14 @@ function EarningsChapterScene({ plan, chapter }: { plan: EarningsVideoPlan; chap
   switch (chapter.id) {
     case 'ch01_verdict':
       return <Ch01VerdictBeatMiss plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
-    case 'ch02_kpis_margins':
-      return <Ch02BehindTheNumbers plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
-    case 'ch03_call_decoder':
-      return <Ch03CallDecoder plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
-    case 'ch04_guidance_thesis':
-      return <Ch04GuidanceThesis plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch02_growth_kpis':
+      return <Ch02GrowthDrivers plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch03_margins_cash':
+      return <Ch03MarginsCashForensic plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch04_call_decoder':
+      return <Ch04CallDecoder plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+    case 'ch05_guidance_thesis':
+      return <Ch05GuidanceThesis plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
   }
 }
 
@@ -51,9 +62,14 @@ function EarningsTopStatusBar({
 }) {
   const frame = useCurrentFrame()
   const accent = plan.accentColor || '#E9B44C'
+  const inBumper = chapters.some(
+    (c) => frame >= c.bumperFrom && frame < c.bumperFrom + c.bumperDurationInFrames,
+  )
+  if (inBumper) return null
+
   const isOutro = frame >= outroFrom
   const active =
-    chapters.find((c) => frame >= c.from && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
+    chapters.find((c) => frame >= c.bumperFrom && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
   const pct = Math.max(0, Math.min(100, (frame / Math.max(1, totalFrames - 1)) * 100))
 
   return (
@@ -67,17 +83,24 @@ function EarningsTopStatusBar({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '18px 96px 0',
-          opacity: 0.9,
+          padding: '16px 96px 0',
+          opacity: 0.92,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <DuelBrandLogo
+            ticker={plan.ticker}
+            companyName={plan.companyName}
+            color={accent}
+            size={24}
+            idSuffix="topbar"
+          />
           <span
             style={{
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 14,
-              color: '#0A0A0C',
+              fontSize: 13,
+              color: badgeTextColor(accent),
               background: accent,
               padding: '3px 9px',
               borderRadius: 6,
@@ -116,7 +139,7 @@ function EarningsTopStatusBar({
         ) : active ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: mitAlpha(accent, 0.92), letterSpacing: 1.5 }}>
-              0{active.nummer} / 04
+              0{active.nummer} / 05
             </span>
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
               {active.titel.toUpperCase()}
@@ -131,6 +154,7 @@ function EarningsTopStatusBar({
 export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
   const timeline = useMemo(() => computeEarningsTimeline(plan), [plan])
   const accent = plan.accentColor || '#E9B44C'
+  const tempo = resolveEarningsTempo(plan.wiedergabeTempo)
 
   const speechIntervals = useMemo<[number, number][]>(
     () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
@@ -138,18 +162,19 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
   )
 
   const musikTeile = useMemo(() => {
-    if (!plan.backgroundMusicSrc) return []
+    if (plan.musicEnabled === false) return []
+    const abschnitte = timeline.chapters.flatMap((c) => {
+      const src = resolveEarningsChapterMusicSrc(plan, c.id)
+      return src ? [{ from: c.bumperFrom, bis: c.from + c.durationInFrames, src }] : []
+    })
     return planeMusikSegmente({
-      abschnitte: timeline.chapters.map((c) => ({
-        from: c.from,
-        bis: c.from + c.durationInFrames,
-        src: plan.backgroundMusicSrc!,
-      })),
+      abschnitte,
       totalFrames: timeline.durationInFrames,
       maxDauerFrames: 5400,
       crossfadeFrames: 15,
     })
-  }, [plan.backgroundMusicSrc, timeline.chapters, timeline.durationInFrames])
+  }, [plan, timeline.chapters, timeline.durationInFrames])
+  const musicBasis = Math.max(0, Math.min(2, (plan.musicVolume ?? 50) / 50))
 
   return (
     <AbsoluteFill style={{ background: EARNINGS_BG }}>
@@ -165,29 +190,91 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
         }}
       />
 
-      {timeline.chapters.map((ch) => {
+      {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
-        return (
+        return [
+          <Sequence
+            key={`${ch.id}-bumper`}
+            from={ch.bumperFrom}
+            durationInFrames={ch.bumperDurationInFrames}
+          >
+            <EarningsChapterBumper
+              nummer={ch.nummer}
+              titel={ch.titel}
+              ticker={plan.ticker}
+              companyName={plan.companyName}
+              quarterLabel={plan.quarterLabel}
+              accentColor={accent}
+              gesamt={EARNINGS_KAPITEL_SPECS.length}
+              dauer={ch.bumperDurationInFrames}
+            />
+          </Sequence>,
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <EarningsChapterScene plan={plan} chapter={ch} />
-            {audioUrl && <Audio src={audioUrl} volume={1} />}
-          </Sequence>
-        )
+            {audioUrl &&
+              (ch.audioSegments.length <= 1 ? (
+                <Audio
+                  src={audioUrl}
+                  trimAfter={ch.audioTrimAfterFrames}
+                  volume={(f) =>
+                    f >= ch.durationInFrames - 4
+                      ? Math.max(0, (ch.durationInFrames - f) / 4)
+                      : 1
+                  }
+                  playbackRate={tempo}
+                  preservePitch={tempo !== 1}
+                />
+              ) : (
+                ch.audioSegments.map((seg, segIdx) => {
+                  const isFirstSeg = segIdx === 0
+                  const isLastSeg = segIdx === ch.audioSegments.length - 1
+                  return (
+                    <Sequence
+                      key={`${ch.id}-aud-${segIdx}`}
+                      from={seg.localFrom}
+                      durationInFrames={seg.durationInFrames}
+                      layout="none"
+                    >
+                      <Audio
+                        src={audioUrl}
+                        trimBefore={seg.trimBefore}
+                        trimAfter={seg.trimAfter}
+                        volume={(f) => {
+                          if (!isFirstSeg && f < 2) return Math.min(1, (f + 0.5) / 2)
+                          if (!isLastSeg && f >= seg.durationInFrames - 2) {
+                            return Math.max(0, (seg.durationInFrames - f) / 2)
+                          }
+                          if (isLastSeg && f >= seg.durationInFrames - 4) {
+                            return Math.max(0, (seg.durationInFrames - f) / 4)
+                          }
+                          return 1
+                        }}
+                        playbackRate={tempo}
+                        preservePitch={tempo !== 1}
+                      />
+                    </Sequence>
+                  )
+                })
+              ))}
+          </Sequence>,
+        ]
       })}
 
-      {/* Auto-geducktes Ambient-Bett (0.07 unter Stimme -> 0.14 in Übergängen) */}
+      {/* Auto-geducktes Ambient-Bett */}
       {musikTeile.map((m, k) => (
         <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
           <Audio
             src={oeffentlichSrc(m.src)}
             loop
+            playbackRate={tempo}
+            preservePitch={tempo !== 1}
             volume={(f) =>
               berechneMusikDuckingVolumen({
                 frame: f + m.von,
                 sprechen: speechIntervals,
                 von: m.von,
                 bis: m.bis,
-                basis: 1,
+                basis: musicBasis,
                 unterStimme: LONG_MUSIK_UNTER_STIMME,
                 frei: LONG_MUSIK_FREI,
                 fadeFrames: 15,
@@ -197,15 +284,17 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
         </Sequence>
       ))}
 
-      <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>
-        <EarningsDisclaimerOutro
-          companyName={plan.companyName}
-          ticker={plan.ticker}
-          owned={plan.owned}
-          kanalName={plan.kanalName || 'DailyMoat'}
-          accentColor={accent}
-        />
-      </Sequence>
+      {timeline.disclaimerOutro.durationInFrames > 0 && (
+        <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>
+          <EarningsDisclaimerOutro
+            companyName={plan.companyName}
+            ticker={plan.ticker}
+            owned={plan.owned}
+            kanalName={plan.kanalName || 'DailyMoat'}
+            accentColor={accent}
+          />
+        </Sequence>
+      )}
 
       <EarningsTopStatusBar
         plan={plan}
@@ -214,14 +303,16 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
         totalFrames={timeline.durationInFrames}
       />
 
-      <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
-        <SilentSubscribeBanner
-          durationInFrames={timeline.silentBanner.durationInFrames}
-          kanalName={plan.kanalName || 'DailyMoat'}
-          kanalLogoUrl={plan.kanalLogoUrl}
-          accentColor={accent}
-        />
-      </Sequence>
+      {timeline.silentBanner.durationInFrames > 0 && (
+        <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
+          <SilentSubscribeBanner
+            durationInFrames={timeline.silentBanner.durationInFrames}
+            kanalName={plan.kanalName || 'DailyMoat'}
+            kanalLogoUrl={plan.kanalLogoUrl}
+            accentColor={accent}
+          />
+        </Sequence>
+      )}
     </AbsoluteFill>
   )
 }

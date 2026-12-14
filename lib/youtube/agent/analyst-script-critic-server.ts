@@ -129,9 +129,9 @@ async function bewerteSkriptMitAnalyst(opts: {
   const system = `You are the Head of Equity Research & Senior Managing Editor reviewing a 100% English YouTube script (${opts.modellLabel}).
 Think like a veteran buy-side Wall Street analyst and broadcast editor. Score 0–100 across 6 dimensions:
 1. zahlenIntegritaet: Every number matches the verified Fact Sheet without invented metrics or contradictions.
-2. boersenTiefe: Every key metric has a sharp "So What?" consequence; accounting quirks, SBC, CapEx, ROIC vs WACC, or guidance trade-offs are properly framed.
+2. boersenTiefe: Every key metric has a sharp "So What?" consequence and plain-English explanation; accounting quirks, SBC, CapEx, ROIC vs WACC, or guidance trade-offs are translated into actionable Investor Playbook takeaways rather than dry definitions.
 3. themaHinweise: Creator's Topic and Optional Hints + Pre-Script Analyst Briefing are genuinely woven into the thesis.
-4. spannungsbogen: Zero boilerplate ("Welcome back", "Let's dive in", spoken "like and subscribe"), immediate opening hook, contrast bridges between chapters, no premature spoiler in Moat/Scorecard.
+4. spannungsbogen: High-retention 0:00 hook, alternating short punchy sentences with crisp analysis (zero long-sentence monologue fatigue), contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in", spoken "like and subscribe"), and no premature spoiler in Moat/Scorecard/Ch1.
 5. ttsSprechbarkeit: Clean spoken English flow, zero German tokens, no raw abbreviations/unspoken symbols.
 6. visualSync: Chapter transitions, anchor phrases, and visual focus align naturally with the narrative.
 
@@ -527,7 +527,7 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
       const ch = neueKapitel[idx]!
       const probleme = zuFixen.get(ch.id)
       if (!probleme?.length) continue
-      await opts.onStatus?.(`Selbstkorrektur Runde ${revisionsRunden}: Optimiere Earnings-Kapitel ${ch.nummer}/4…`)
+      await opts.onStatus?.(`Selbstkorrektur Runde ${revisionsRunden}: Optimiere Earnings-Kapitel ${ch.nummer}/5…`)
       neueKapitel[idx] = await schreibeEarningsKapitelUm({
         extraction: plan.extraction,
         chapter: ch,

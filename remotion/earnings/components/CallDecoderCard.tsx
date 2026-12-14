@@ -21,12 +21,14 @@ import {
 export function CallDecoderCard({
   insight,
   index,
+  revealFrame = 0,
   isFocused,
   isDimmed,
   accentColor,
 }: {
   insight: EarningsCallInsight
   index: number
+  revealFrame?: number
   isFocused: boolean
   isDimmed: boolean
   accentColor: string
@@ -35,7 +37,7 @@ export function CallDecoderCard({
   const { fps } = useVideoConfig()
 
   const enter = spring({
-    frame: Math.max(0, frame - index * 9),
+    frame: Math.max(0, frame - Math.max(0, revealFrame) - (revealFrame === 0 ? index * 7 : 0)),
     fps,
     config: { damping: 16, mass: 0.72 },
   })

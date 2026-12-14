@@ -8,7 +8,7 @@ import path from 'node:path'
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
-import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { EARNINGS_KAPITEL_SPECS, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { safeEarningsProjectDir } from '@/lib/youtube/earnings/earnings-voice-server'
 import { MOAT_SHORT_OUT_ORDNER, starteQuarterlyEarningsRender } from '@/lib/youtube/moat-short-render-server'
 
@@ -32,8 +32,8 @@ export async function POST(req: Request) {
     } catch {
       return { ok: false as const, fehler: 'Kein gültiges JSON.' }
     }
-    if (!body.plan?.ticker || !Array.isArray(body.plan.chapters) || body.plan.chapters.length !== 4) {
-      return { ok: false as const, fehler: 'Ungültiger EarningsVideoPlan (erwartet 4 Kapitel).' }
+    if (!body.plan?.ticker || !Array.isArray(body.plan.chapters) || body.plan.chapters.length !== EARNINGS_KAPITEL_SPECS.length) {
+      return { ok: false as const, fehler: `Ungültiger EarningsVideoPlan (erwartet ${EARNINGS_KAPITEL_SPECS.length} Kapitel).` }
     }
     const ohneAudio = body.plan.chapters.filter((ch) => !ch.audioPath || ch.audioPath.startsWith('blob:')).length
     if (ohneAudio > 0) {

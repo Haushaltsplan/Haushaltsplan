@@ -1,25 +1,40 @@
 /**
- * POST JSON { projectId?, extraction, owned? }
- * Re-berechnet alle abgeleiteten Werte deterministisch (falls der Nutzer im 30s-Check etwas korrigiert hat),
- * generiert das 4-Kapitel-Skript (900–1.150 Wörter) und validiert es.
+ * POST JSON:
+ *  - aktion = 'kapitel': generiert genau ein Earnings-Kapitel (`chapterId`)
+ *  - aktion = 'chat':    schreibt genau ein Kapitel nach Anweisung (`chapter`, `instruction`) um
+ *  - aktion = 'alle' (Standard): generiert alle 5 Kapitel auf einmal
  */
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
-import { generiereEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-script-server'
-import type { EarningsExtraction } from '@/lib/youtube/earnings/earnings-types'
-import { pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
+import {
+  generiereEarningsEinzelKapitel,
+  generiereEarningsVideoPlan,
+  schreibeEarningsKapitelUm,
+} from '@/lib/youtube/earnings/earnings-script-server'
+import type { EarningsChapterPlan, EarningsExtraction, EarningsKapitelId } from '@/lib/youtube/earnings/earnings-types'
+import { pruefeEarningsKapitel, pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
 import { safeEarningsProjectDir } from '@/lib/youtube/earnings/earnings-voice-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-export const maxDuration = 180
+export const maxDuration = 240
 
 export async function POST(req: Request) {
   const out = await jsonMitOwner(req, async () => {
-    let body: { projectId?: string; extraction?: EarningsExtraction; owned?: boolean | null }
+    let body: {
+      aktion?: 'kapitel' | 'chat' | 'alle'
+      projectId?: string
+      extraction?: EarningsExtraction
+      chapterId?: EarningsKapitelId
+      chapter?: EarningsChapterPlan
+      instruction?: string
+      owned?: boolean | null
+      customAngle?: string
+      previousChapterEnding?: string
+    }
     try {
       body = (await req.json()) as typeof body
     } catch {
@@ -31,6 +46,44 @@ export async function POST(req: Request) {
 
     try {
       const cleanExtraction = recalculateAndGroundExtraction(body.extraction)
+      const aktion = body.aktion ?? 'alle'
+      const excludeGm = Boolean(cleanExtraction.excludeGrossMargin || cleanExtraction.directives?.excludeGrossMargin)
+
+      if (aktion === 'kapitel') {
+        if (!body.chapterId) {
+          return { ok: false as const, fehler: 'chapterId fehlt.' }
+        }
+        const res = await generiereEarningsEinzelKapitel({
+          extraction: cleanExtraction,
+          chapterId: body.chapterId,
+          owned: body.owned ?? null,
+          customAngle: body.customAngle,
+          previousChapterEnding: body.previousChapterEnding,
+        })
+        const validation = pruefeEarningsKapitel(res.chapter, cleanExtraction.facts, excludeGm)
+        return {
+          ok: true as const,
+          chapter: res.chapter,
+          verdictHeadline: res.verdictHeadline,
+          validation,
+        }
+      }
+
+      if (aktion === 'chat') {
+        if (!body.chapter?.id || !body.instruction?.trim()) {
+          return { ok: false as const, fehler: 'chapter oder instruction fehlt.' }
+        }
+        const chapter = await schreibeEarningsKapitelUm({
+          extraction: cleanExtraction,
+          chapter: body.chapter,
+          instruction: body.instruction,
+          owned: body.owned ?? null,
+          customAngle: body.customAngle,
+        })
+        const validation = pruefeEarningsKapitel(chapter, cleanExtraction.facts, excludeGm)
+        return { ok: true as const, chapter, validation }
+      }
+
       const projectId =
         body.projectId?.trim() ||
         `${cleanExtraction.ticker}-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
@@ -39,10 +92,10 @@ export async function POST(req: Request) {
         projectId,
         extraction: cleanExtraction,
         owned: body.owned ?? null,
+        customAngle: body.customAngle,
       })
       const validation = pruefeEarningsVideoPlan(plan)
 
-      // Plan lokal ablegen, falls Dateisystem beschreibbar
       try {
         const dir = safeEarningsProjectDir(projectId)
         await fs.mkdir(dir, { recursive: true })

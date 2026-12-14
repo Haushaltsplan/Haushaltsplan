@@ -4,24 +4,43 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER } from '@/components/youtube/longform/longform-api'
-import { aktualisiereEarningsBeschreibung, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import {
+  aktualisiereEarningsBeschreibung,
+  baueLeerenEarningsPlan,
+  detectExcludeGrossMarginFromNotes,
+  recalculateAndGroundExtraction,
+} from '@/lib/youtube/earnings/earnings-math'
 import {
   buildEarningsPinnedComment,
   buildEarningsTitleOptions,
   computeRemotionYoutubeChapters,
   formatYoutubeMetaTxt,
 } from '@/lib/youtube/earnings/earnings-packaging'
-import { rendereQuarterlyEarningsImBrowser } from '@/lib/youtube/earnings/earnings-render-web'
-import { formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
 import {
+  rendereEarningsEinzelKapitelImBrowser,
+  rendereQuarterlyEarningsImBrowser,
+} from '@/lib/youtube/earnings/earnings-render-web'
+import { formatiereEarningsFuerElevenLabs, pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
+import {
+  EARNINGS_KAPITEL_IDS,
+  EARNINGS_STANDARD_TEMPO,
   EARNINGS_WORT_BUDGET,
+  resolveEarningsTempo,
   type AccountingBasis,
   type EarningsChapterPlan,
   type EarningsExtraction,
+  type EarningsFact,
+  type EarningsKapitelId,
+  type EarningsMusicTrackEntry,
   type EarningsVideoPlan,
   type GroundingStatus,
+  type PriorQuarterPromiseStatus,
 } from '@/lib/youtube/earnings/earnings-types'
-import { pruefeEarningsVideoPlan, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
+import {
+  pruefeEarningsKapitel,
+  pruefeEarningsVideoPlan,
+  zaehleEarningsWoerter,
+} from '@/lib/youtube/earnings/earnings-validator'
 import { ladeMp4ZuYoutube, youtubeStudioUrl, youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 import { DEFAULT_EARNINGS_PLAN } from '@/remotion/earnings/demo-earnings-plan'
@@ -31,13 +50,65 @@ const EarningsPreview = dynamic(() => import('./earnings-preview.client'), {
   loading: () => <div className="aspect-video w-full animate-pulse rounded-[14px] bg-[var(--app-surface-muted)]" />,
 })
 
-type Schritt = 'input' | 'verify' | 'studio'
+type Schritt = 'input' | 'fakten' | 'skript' | 'stimme' | 'video'
+
+const SCHRITTE: { id: Schritt; label: string }[] = [
+  { id: 'input', label: '1 · Quellen' },
+  { id: 'fakten', label: '2 · Fakten' },
+  { id: 'skript', label: '3 · Skript' },
+  { id: 'stimme', label: '4 · Stimme' },
+  { id: 'video', label: '5 · Video' },
+]
+
+const STORAGE_KEY = 'earnings_studio_projekte_v2'
+
+type SavedEarningsSummary = {
+  projectId: string
+  ticker: string
+  companyName: string
+  quarterLabel: string
+  updatedAt: string
+  plan: EarningsVideoPlan
+}
+
+type LocalFileEntry = {
+  id: string
+  file: File
+  previewUrl?: string
+}
+
+function loadSavedProjects(): SavedEarningsSummary[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as SavedEarningsSummary[]
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function saveProjectsToStorage(list: SavedEarningsSummary[]) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 12)))
+  } catch {
+    /* Quota-Fehler still ignorieren */
+  }
+}
 
 function base64ZuMp3Url(b64: string): string {
   const bin = atob(b64)
   const arr = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
   return URL.createObjectURL(new Blob([arr], { type: 'audio/mpeg' }))
+}
+
+function formatDauerMs(ms: number | null | undefined, tempo: 1 | 1.1 = 1): string {
+  if (!ms || ms <= 0) return '—'
+  const s = Math.round(ms / tempo / 1000)
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
 function GroundingBadge({ status }: { status: GroundingStatus }) {
@@ -72,29 +143,135 @@ function StatusBadge({ status }: { status: 'BEAT' | 'MISS' | 'IN-LINE' }) {
   return <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${cls}`}>{status}</span>
 }
 
+function computeEarningsQualityGate(ex: EarningsExtraction) {
+  const validHeadlines = ex.headlineMetrics.filter((m) => m.actualValue != null && Number.isFinite(m.actualValue))
+  const currencyConflict = ex.headlineMetrics.some((m) => m.currencyMismatch) || Boolean(ex.guidance.currencyMismatch)
+  const groundingAll = [
+    ...ex.headlineMetrics.map((m) => m.groundingStatus),
+    ...ex.focusKpis.map((k) => k.groundingStatus),
+    ...(ex.segments ?? []).map((s) => s.groundingStatus),
+    ...ex.callInsights.map((c) => c.groundingStatus),
+  ]
+  const verifiedCount = groundingAll.filter((g) => g !== 'unverified').length
+
+  const checks = [
+    {
+      id: 'headlines',
+      label: 'Headline Actuals vs. Konsens',
+      ok: validHeadlines.length >= 2 && !currencyConflict,
+      severity: validHeadlines.length < 2 || currencyConflict ? ('error' as const) : ('ok' as const),
+      detail: currencyConflict
+        ? 'Währungs-Konflikt erkannt'
+        : `${validHeadlines.length} Kennzahlen (${validHeadlines.map((m) => `${m.label}: ${m.status}`).join(', ')})`,
+    },
+    {
+      id: 'kpis',
+      label: 'Focus KPIs & Segmente',
+      ok: ex.focusKpis.length >= 2,
+      severity: ex.focusKpis.length >= 2 ? ('ok' as const) : ('warn' as const),
+      detail: `${ex.focusKpis.length} KPIs · ${(ex.segments ?? []).length} Segmente`,
+    },
+    {
+      id: 'margins',
+      label: 'Margen & Forensik',
+      ok: ex.marginCashflow.margins.length >= 1 && Boolean(ex.forensicQuality),
+      severity: ex.marginCashflow.margins.length >= 1 ? ('ok' as const) : ('warn' as const),
+      detail: `${ex.marginCashflow.margins.length} Margen · FCF Conv. ${ex.forensicQuality?.cashConversion.fcfConversionPct ?? '—'}%`,
+    },
+    {
+      id: 'call',
+      label: ex.hasTranscript === false ? 'Release-Signale (ohne Transkript)' : 'Call & Q&A Decoder',
+      ok: ex.callInsights.length >= 2,
+      severity: ex.callInsights.length >= 2 ? ('ok' as const) : ('warn' as const),
+      detail: `${ex.callInsights.length} Decoder-Karten`,
+    },
+    {
+      id: 'guidance',
+      label: 'Guidance & Guardrails',
+      ok: Boolean(ex.guidance.periodLabel && ex.guidance.direction),
+      severity: Boolean(ex.guidance.periodLabel) ? ('ok' as const) : ('warn' as const),
+      detail: `${ex.guidance.guidanceVerdict ?? ex.guidance.direction} (${ex.guidance.guidanceStatus ?? 'NUMERIC_RANGE'})`,
+    },
+    {
+      id: 'grounding',
+      label: 'Strict Grounding',
+      ok: groundingAll.length > 0 && verifiedCount / groundingAll.length >= 0.5,
+      severity: groundingAll.length > 0 && verifiedCount / groundingAll.length >= 0.5 ? ('ok' as const) : ('warn' as const),
+      detail: `${verifiedCount}/${groundingAll.length} Belege verifiziert`,
+    },
+  ]
+  const score = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100)
+  const hasErr = checks.some((c) => c.severity === 'error')
+  const hasWarn = checks.some((c) => c.severity === 'warn')
+  return {
+    status: hasErr ? ('block' as const) : hasWarn ? ('warn' as const) : ('pass' as const),
+    score,
+    checks,
+  }
+}
+
+function groupFacts(facts: Record<string, EarningsFact>): { titel: string; items: EarningsFact[] }[] {
+  const all = Object.values(facts)
+  const defs: { titel: string; match: (id: string) => boolean }[] = [
+    { titel: 'Kapitel 1 · Verdict & Reaction', match: (id) => id.startsWith('ch1.') },
+    { titel: 'Kapitel 2 · Focus KPIs & Segmente', match: (id) => id.startsWith('ch2.') },
+    { titel: 'Kapitel 3 · Margen, Cashflow, Forensik & Bilanz', match: (id) => id.startsWith('ch3.') },
+    { titel: 'Kapitel 5 · Guidance & Bewertung', match: (id) => id.startsWith('ch5.') },
+    { titel: 'Vorquartale · Historischer Verlauf', match: (id) => id.startsWith('prior.') },
+  ]
+  return defs.map((d) => ({ titel: d.titel, items: all.filter((f) => d.match(f.id)) })).filter((g) => g.items.length > 0)
+}
+
 export function EarningsStudio() {
   const [schritt, setSchritt] = useState<Schritt>('input')
+  const [savedProjects, setSavedProjects] = useState<SavedEarningsSummary[]>([])
 
-  // Step 1: Multimodaler Input
+  // Schritt 1: 2-Spalten-Input + frühe After-Hours-Kursreaktion
   const [tickerHint, setTickerHint] = useState('')
   const [quarterHint, setQuarterHint] = useState('')
   const [accountingHint, setAccountingHint] = useState<AccountingBasis | 'Auto'>('Auto')
   const [stockReactionPct, setStockReactionPct] = useState('')
   const [stockReactionSession, setStockReactionSession] = useState<'After-Hours' | 'Pre-Market' | 'Intraday' | 'Close'>('After-Hours')
-  const [consensusText, setConsensusText] = useState('')
-  const [consensusImage, setConsensusImage] = useState<{ file: File; previewUrl: string } | null>(null)
-  const [pdfFiles, setPdfFiles] = useState<File[]>([])
-  const [transcriptText, setTranscriptText] = useState('')
-  const [transcriptFileName, setTranscriptFileName] = useState<string | null>(null)
+  const [stockReactionNote, setStockReactionNote] = useState('')
+  const [ownedChoice, setOwnedChoice] = useState<'auto' | 'yes' | 'no'>('auto')
+  const [customNotes, setCustomNotes] = useState('')
+  const [excludeGmOverride, setExcludeGmOverride] = useState<boolean | null>(null)
 
-  // Step 2 & 3: Extraktion, Plan & Audio/Render
-  const [projectId, setProjectId] = useState<string>('demo-asml-q4-2025')
-  const [extraction, setExtraction] = useState<EarningsExtraction | null>(null)
+  const [estimatesFiles, setEstimatesFiles] = useState<LocalFileEntry[]>([])
+  const [estimatesText, setEstimatesText] = useState('')
+  const [actualsFiles, setActualsFiles] = useState<LocalFileEntry[]>([])
+  const [actualsText, setActualsText] = useState('')
+  const [priorQuartersFiles, setPriorQuartersFiles] = useState<LocalFileEntry[]>([])
+  const [priorQuartersText, setPriorQuartersText] = useState('')
+  const [dragCol, setDragCol] = useState<'estimates' | 'actuals' | 'prior_quarters' | null>(null)
+
+  const autoDetectedNoGm = useMemo(() => detectExcludeGrossMarginFromNotes(customNotes), [customNotes])
+  const effectiveExcludeGm = excludeGmOverride ?? autoDetectedNoGm
+
+  // Zentraler Projektzustand (ab Schritt 2)
   const [plan, setPlan] = useState<EarningsVideoPlan | null>(null)
+  const [dirty, setDirty] = useState(false)
   const [chapterBlobUrls, setChapterBlobUrls] = useState<Record<string, string>>({})
+  const [voiceCacheFlags, setVoiceCacheFlags] = useState<Record<string, boolean>>({})
   const [stimmeKonfiguriert, setStimmeKonfiguriert] = useState(true)
 
-  // Busy & Progress States
+  // Stimm-Parameter
+  const [stability, setStability] = useState(0.42)
+  const [similarity, setSimilarity] = useState(0.8)
+
+  // Skript-Werkstatt
+  const [chatInput, setChatInput] = useState<Record<string, string>>({})
+  const [showTtsPreview, setShowTtsPreview] = useState(false)
+
+  // Musik & Cloud-Stimmen-Restore
+  const [musikLaeuft, setMusikLaeuft] = useState(false)
+  const [musikFehler, setMusikFehler] = useState<string | null>(null)
+  const autoMusicLoadedRef = useRef<string | null>(null)
+  const [voiceRestoreRunning, setVoiceRestoreRunning] = useState(false)
+  const autoVoiceRestoredRef = useRef<string | null>(null)
+
+  // Vorschau & Render
+  const [previewMode, setPreviewMode] = useState<'chapter' | 'full'>('chapter')
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
   const [renderStatus, setRenderStatus] = useState<{
     running: boolean
@@ -104,7 +281,7 @@ export function EarningsStudio() {
     blob?: Blob
   }>({ running: false, prozent: 0 })
 
-  // YouTube Upload State
+  // YouTube Upload
   const [ytConnected, setYtConnected] = useState(false)
   const [ytPrivacy, setYtPrivacy] = useState<YoutubePrivacy>('private')
   const [uploadTitle, setUploadTitle] = useState('')
@@ -118,6 +295,8 @@ export function EarningsStudio() {
   blobUrlsRef.current = chapterBlobUrls
 
   useEffect(() => {
+    setSavedProjects(loadSavedProjects())
+
     void fetch('/api/youtube/earnings/voice')
       .then((r) => r.json() as Promise<{ configured?: boolean }>)
       .then((j) => setStimmeKonfiguriert(Boolean(j.configured)))
@@ -129,45 +308,255 @@ export function EarningsStudio() {
       .catch(() => setYtConnected(false))
 
     return () => {
-      for (const u of Object.values(blobUrlsRef.current)) URL.revokeObjectURL(u)
+      for (const u of Object.values(blobUrlsRef.current)) {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u)
+      }
     }
   }, [])
 
-  // Screenshot-Paste (Ctrl+V) im Input-Schritt
-  const handleScreenshotFile = useCallback((file: File | null | undefined) => {
-    if (!file) return
-    if (!file.type.startsWith('image/')) {
-      toast.error('Bitte ein Bild (PNG, JPG, WebP) hochladen oder einfügen.')
-      return
+  const activeChapterId: EarningsKapitelId = useMemo(() => {
+    if (!plan) return 'ch01_verdict'
+    if (plan.activeChapterId && (EARNINGS_KAPITEL_IDS as readonly string[]).includes(plan.activeChapterId)) {
+      return plan.activeChapterId
     }
-    setConsensusImage((prev) => {
-      if (prev) URL.revokeObjectURL(prev.previewUrl)
-      return { file, previewUrl: URL.createObjectURL(file) }
+    const approved = new Set(plan.approvedChapters ?? [])
+    return EARNINGS_KAPITEL_IDS.find((id) => !approved.has(id)) ?? 'ch01_verdict'
+  }, [plan])
+
+  const activeChapter = useMemo(
+    () => plan?.chapters.find((c) => c.id === activeChapterId) ?? plan?.chapters[0] ?? null,
+    [plan, activeChapterId],
+  )
+
+  const activeChapterCheck = useMemo(() => {
+    if (!plan || !activeChapter || !activeChapter.scriptText.trim()) return null
+    const exGm = Boolean(plan.extraction.excludeGrossMargin || plan.extraction.directives?.excludeGrossMargin)
+    return pruefeEarningsKapitel(activeChapter, plan.extraction.facts, exGm)
+  }, [plan, activeChapter])
+
+  const planValidation = useMemo(() => (plan ? pruefeEarningsVideoPlan(plan) : null), [plan])
+  const qualityGate = useMemo(() => (plan ? computeEarningsQualityGate(plan.extraction) : null), [plan])
+  const totalWords = useMemo(
+    () => (plan ? plan.chapters.reduce((s, c) => s + zaehleEarningsWoerter(c.scriptText), 0) : 0),
+    [plan],
+  )
+  const allScriptsPresent = useMemo(
+    () => Boolean(plan && plan.chapters.every((c) => c.scriptText.trim().length > 20)),
+    [plan],
+  )
+  const allVoicesPresent = useMemo(
+    () => Boolean(plan && plan.chapters.every((c) => Boolean(chapterBlobUrls[c.id]))),
+    [plan, chapterBlobUrls],
+  )
+
+  const persistPlan = useCallback((target: EarningsVideoPlan) => {
+    const strippedMusicTracks = target.musicTracks
+      ? (Object.fromEntries(
+          Object.entries(target.musicTracks).flatMap(([k, v]) =>
+            v ? [[k, { trackId: v.trackId, stimmung: v.stimmung, pfad: v.pfad }]] : [],
+          ),
+        ) as Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>>)
+      : undefined
+
+    const cleanTarget: EarningsVideoPlan = {
+      ...target,
+      updatedAt: new Date().toISOString(),
+      musicTracks: strippedMusicTracks,
+      chapters: target.chapters.map((ch) => ({
+        ...ch,
+        audioPath: ch.audioPath?.startsWith('blob:') ? null : ch.audioPath,
+      })),
+    }
+    const existing = loadSavedProjects().filter((p) => p.projectId !== cleanTarget.projectId)
+    const next: SavedEarningsSummary[] = [
+      {
+        projectId: cleanTarget.projectId,
+        ticker: cleanTarget.ticker,
+        companyName: cleanTarget.companyName,
+        quarterLabel: cleanTarget.quarterLabel,
+        updatedAt: cleanTarget.updatedAt,
+        plan: cleanTarget,
+      },
+      ...existing,
+    ]
+    saveProjectsToStorage(next)
+    setSavedProjects(next)
+    setDirty(false)
+  }, [])
+
+  const sichereEarningsMusik = useCallback(
+    async (targetPlan: EarningsVideoPlan, generateMissing: boolean): Promise<EarningsVideoPlan | null> => {
+      setMusikLaeuft(true)
+      setMusikFehler(null)
+      let working: EarningsVideoPlan = targetPlan
+      try {
+        const schrittLimit = generateMissing ? 6 : 1
+        for (let runde = 0; runde < schrittLimit; runde++) {
+          const res = await fetch('/api/youtube/earnings/musik', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ticker: working.ticker,
+              quarterLabel: working.quarterLabel,
+              existing: working.musicTracks,
+              generateMissing,
+            }),
+          })
+          const j = (await res.json()) as {
+            ok?: boolean
+            fehler?: string
+            musicTracks?: Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>>
+            missingCount?: number
+            generatedTrackId?: string | null
+          }
+          if (!res.ok || !j.ok || !j.musicTracks) {
+            throw new Error(j.fehler || 'Musik-Bibliothek konnte nicht geladen werden.')
+          }
+          working = { ...working, musicTracks: j.musicTracks }
+          setPlan((prev) =>
+            prev && prev.projectId === working.projectId ? { ...prev, musicTracks: j.musicTracks } : prev,
+          )
+          persistPlan(working)
+          if (!generateMissing || !j.missingCount || !j.generatedTrackId) break
+        }
+        return working
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Musik fehlgeschlagen.'
+        setMusikFehler(msg)
+        throw e
+      } finally {
+        setMusikLaeuft(false)
+      }
+    },
+    [persistPlan],
+  )
+
+  useEffect(() => {
+    if (!plan || plan.musicEnabled === false) return
+    if (autoMusicLoadedRef.current === plan.projectId) return
+    autoMusicLoadedRef.current = plan.projectId
+    void sichereEarningsMusik(plan, false).catch(() => undefined)
+  }, [plan, sichereEarningsMusik])
+
+  const stelleGecachteStimmenWiederHer = useCallback(
+    async (targetPlan: EarningsVideoPlan): Promise<Record<string, string>> => {
+      const brauchtCheck = targetPlan.chapters.some((c) => Boolean(c.audioStoragePath || c.audioPath || c.textHash))
+      if (!brauchtCheck) return {}
+      setVoiceRestoreRunning(true)
+      try {
+        const res = await fetch('/api/youtube/earnings/voice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            aktion: 'restore',
+            projectId: targetPlan.projectId,
+            chapters: targetPlan.chapters,
+          }),
+        })
+        const j = (await res.json()) as {
+          ok?: boolean
+          restored?: Record<string, { available: boolean; url?: string; audioBase64?: string; audioStoragePath?: string }>
+        }
+        if (!res.ok || !j.ok || !j.restored) return {}
+
+        const newUrls: Record<string, string> = {}
+        const updatedPaths: Partial<Record<EarningsKapitelId, string>> = {}
+        for (const ch of targetPlan.chapters) {
+          const hit = j.restored[ch.id]
+          if (!hit?.available) continue
+          if (hit.url) newUrls[ch.id] = hit.url
+          else if (hit.audioBase64) newUrls[ch.id] = base64ZuMp3Url(hit.audioBase64)
+          if (hit.audioStoragePath && hit.audioStoragePath !== ch.audioStoragePath) {
+            updatedPaths[ch.id] = hit.audioStoragePath
+          }
+        }
+        if (Object.keys(newUrls).length > 0) setChapterBlobUrls((prev) => ({ ...prev, ...newUrls }))
+        if (Object.keys(updatedPaths).length > 0) {
+          const synced: EarningsVideoPlan = {
+            ...targetPlan,
+            chapters: targetPlan.chapters.map((ch) =>
+              updatedPaths[ch.id] ? { ...ch, audioStoragePath: updatedPaths[ch.id] } : ch,
+            ),
+          }
+          setPlan((prev) => (prev && prev.projectId === synced.projectId ? synced : prev))
+          persistPlan(synced)
+        }
+        return newUrls
+      } catch {
+        return {}
+      } finally {
+        setVoiceRestoreRunning(false)
+      }
+    },
+    [persistPlan],
+  )
+
+  useEffect(() => {
+    if (!plan) return
+    if (autoVoiceRestoredRef.current === plan.projectId) return
+    autoVoiceRestoredRef.current = plan.projectId
+    void stelleGecachteStimmenWiederHer(plan)
+  }, [plan, stelleGecachteStimmenWiederHer])
+
+  function updatePlanState(updater: (prev: EarningsVideoPlan) => EarningsVideoPlan, markDirty = true) {
+    setPlan((prev) => {
+      if (!prev) return prev
+      const next = updater(prev)
+      if (markDirty) setDirty(true)
+      return next
+    })
+  }
+
+  function updateExtraction(mutator: (draft: EarningsExtraction) => void) {
+    updatePlanState((prev) => {
+      const next = structuredClone(prev)
+      mutator(next.extraction)
+      next.extraction = recalculateAndGroundExtraction(next.extraction)
+      next.youtubeMeta.description = aktualisiereEarningsBeschreibung(next)
+      return next
+    })
+  }
+
+  const addColumnFiles = useCallback((col: 'estimates' | 'actuals' | 'prior_quarters', incoming: FileList | File[] | null | undefined) => {
+    if (!incoming) return
+    const list = Array.from(incoming)
+    if (!list.length) return
+    const entries: LocalFileEntry[] = list.map((file, idx) => ({
+      id: `${col}-${Date.now()}-${idx}-${file.name}`,
+      file,
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+    }))
+    if (col === 'estimates') setEstimatesFiles((prev) => [...prev, ...entries])
+    else if (col === 'actuals') setActualsFiles((prev) => [...prev, ...entries])
+    else setPriorQuartersFiles((prev) => [...prev, ...entries])
+  }, [])
+
+  const removeColumnFile = useCallback((col: 'estimates' | 'actuals' | 'prior_quarters', id: string) => {
+    const setter =
+      col === 'estimates'
+        ? setEstimatesFiles
+        : col === 'actuals'
+          ? setActualsFiles
+          : setPriorQuartersFiles
+    setter((prev) => {
+      const target = prev.find((e) => e.id === id)
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((e) => e.id !== id)
     })
   }, [])
 
-  const validation = useMemo(() => (plan ? pruefeEarningsVideoPlan(plan) : null), [plan])
-
-  function demoLaden() {
-    const demo = structuredClone(DEFAULT_EARNINGS_PLAN)
-    setProjectId(demo.projectId)
-    setExtraction(demo.extraction)
-    setPlan(demo)
-    setUploadTitle(demo.youtubeMeta.title)
-    setUploadDesc(demo.youtubeMeta.description)
-    setPinnedComment(demo.youtubeMeta.pinnedComment || buildEarningsPinnedComment(demo))
-    setChapterBlobUrls({})
-    setRenderStatus({ running: false, prozent: 0 })
-    setSchritt('verify')
-    toast.success('ASML Q4-Demo geladen (30s-Verifizierungs-Check).')
+  function ownedParam(): boolean | null {
+    return ownedChoice === 'yes' ? true : ownedChoice === 'no' ? false : null
   }
 
   async function datenExtrahieren() {
-    if (!consensusImage && !consensusText.trim() && pdfFiles.length === 0 && !transcriptText.trim()) {
-      toast.error('Bitte mindestens Konsens, Earnings-PDF oder Call-Transkript angeben.')
+    const hasCol1 = estimatesFiles.length > 0 || estimatesText.trim().length > 0
+    const hasCol2 = actualsFiles.length > 0 || actualsText.trim().length > 0
+    if (!hasCol1 && !hasCol2) {
+      toast.error('Bitte mindestens Quartalsschätzungen (Spalte 1) oder Ergebnisse/Call (Spalte 2) einfügen.')
       return
     }
-    setBusyLabel('Extrahiere Konsens, Fokus-KPIs & Call-Zitate mit Gemini…')
+    setBusyLabel('Analysiere Schätzungen, Ergebnisse, Präsentation & Earnings Call mit Gemini…')
     try {
       const fd = new FormData()
       if (tickerHint.trim()) fd.append('tickerHint', tickerHint.trim())
@@ -175,27 +564,42 @@ export function EarningsStudio() {
       fd.append('accountingBasisHint', accountingHint)
       if (stockReactionPct.trim()) fd.append('stockReactionPct', stockReactionPct.trim())
       fd.append('stockReactionSession', stockReactionSession)
-      if (consensusText.trim()) fd.append('consensusText', consensusText.trim())
-      if (consensusImage) fd.append('consensusImage', consensusImage.file)
-      for (const pdf of pdfFiles) fd.append('pdfs', pdf)
-      if (transcriptText.trim()) fd.append('transcriptText', transcriptText.trim())
+      if (stockReactionNote.trim()) fd.append('stockReactionNote', stockReactionNote.trim())
+      fd.append('excludeGrossMargin', String(effectiveExcludeGm))
+      if (customNotes.trim()) fd.append('customNotes', customNotes.trim())
+      if (estimatesText.trim()) fd.append('estimatesText', estimatesText.trim())
+      for (const e of estimatesFiles) fd.append('estimatesFiles', e.file)
+      if (actualsText.trim()) fd.append('actualsText', actualsText.trim())
+      for (const a of actualsFiles) fd.append('actualsFiles', a.file)
+      if (priorQuartersText.trim()) fd.append('priorQuartersText', priorQuartersText.trim())
+      for (const pq of priorQuartersFiles) fd.append('priorQuartersFiles', pq.file)
 
       const res = await fetch('/api/youtube/earnings/extract', { method: 'POST', body: fd })
       const j = (await res.json()) as {
         ok?: boolean
         fehler?: string
-        error?: string
         projectId?: string
         extraction?: EarningsExtraction
       }
       if (!res.ok || !j.ok || !j.extraction) {
-        throw new Error(j.fehler || j.error || `HTTP ${res.status}`)
+        throw new Error(j.fehler || `HTTP ${res.status}`)
       }
-      setProjectId(j.projectId || `${j.extraction.ticker}-QE`)
-      setExtraction(j.extraction)
-      setPlan(null)
-      setSchritt('verify')
-      toast.success('Extraktion fertig — bitte 30 Sekunden prüfen und bestätigen.')
+      const newPlan = baueLeerenEarningsPlan({
+        projectId: j.projectId || `${j.extraction.ticker}-QE`,
+        extraction: j.extraction,
+        owned: ownedParam(),
+        customAngle: customNotes.trim() || undefined,
+      })
+      autoMusicLoadedRef.current = null
+      autoVoiceRestoredRef.current = null
+      setPlan(newPlan)
+      setChapterBlobUrls({})
+      setUploadTitle(newPlan.youtubeMeta.title)
+      setUploadDesc(newPlan.youtubeMeta.description)
+      setPinnedComment(buildEarningsPinnedComment(newPlan))
+      persistPlan(newPlan)
+      setSchritt('fakten')
+      toast.success(`${newPlan.ticker} ${newPlan.quarterLabel} extrahiert — prüfe jetzt die Fakten in Schritt 2.`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Extraktion fehlgeschlagen.')
     } finally {
@@ -203,131 +607,392 @@ export function EarningsStudio() {
     }
   }
 
-  function updateExtraction(mutator: (draft: EarningsExtraction) => void) {
-    setExtraction((prev) => {
-      if (!prev) return prev
-      const draft = structuredClone(prev)
-      mutator(draft)
-      return recalculateAndGroundExtraction(draft)
-    })
+  function demoLaden() {
+    const demo = structuredClone(DEFAULT_EARNINGS_PLAN)
+    demo.activeChapterId = 'ch01_verdict'
+    demo.approvedChapters = []
+    demo.musicEnabled = true
+    demo.musicVolume = 50
+    demo.wiedergabeTempo = resolveEarningsTempo(demo.wiedergabeTempo)
+    autoMusicLoadedRef.current = null
+    autoVoiceRestoredRef.current = null
+    setPlan(demo)
+    setChapterBlobUrls({})
+    setUploadTitle(demo.youtubeMeta.title)
+    setUploadDesc(demo.youtubeMeta.description)
+    setPinnedComment(demo.youtubeMeta.pinnedComment || buildEarningsPinnedComment(demo))
+    setRenderStatus({ running: false, prozent: 0 })
+    persistPlan(demo)
+    setSchritt('fakten')
+    toast.success('ASML Q4-Demo geladen (5 Kapitel, 1,1× Tempo).')
   }
 
-  async function skriptGenerieren(ex: EarningsExtraction): Promise<EarningsVideoPlan> {
-    setBusyLabel('Generiere 4-Kapitel-Skript (900–1.150 Wörter)…')
-    const res = await fetch('/api/youtube/earnings/script', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectId, extraction: ex }),
-    })
-    const j = (await res.json()) as { ok?: boolean; fehler?: string; error?: string; plan?: EarningsVideoPlan }
-    if (!res.ok || !j.ok || !j.plan) {
-      throw new Error(j.fehler || j.error || 'Skript-Erstellung fehlgeschlagen.')
+  function oeffneGespeichertes(item: SavedEarningsSummary) {
+    const loaded = structuredClone(item.plan)
+    if (loaded.chapters.length !== EARNINGS_KAPITEL_IDS.length) {
+      toast('Älteres 4-Kapitel-Projekt wird auf 5-Kapitel-Struktur aktualisiert.')
+      const upgraded = baueLeerenEarningsPlan({
+        projectId: loaded.projectId,
+        extraction: recalculateAndGroundExtraction(loaded.extraction),
+        owned: loaded.owned,
+        customAngle: loaded.customAngle,
+      })
+      setPlan(upgraded)
+      setSchritt('fakten')
+      return
     }
-    setPlan(j.plan)
-    setUploadTitle(j.plan.youtubeMeta.title)
-    setUploadDesc(j.plan.youtubeMeta.description)
-    setPinnedComment(j.plan.youtubeMeta.pinnedComment || buildEarningsPinnedComment(j.plan))
-    return j.plan
+    loaded.wiedergabeTempo = resolveEarningsTempo(loaded.wiedergabeTempo)
+    loaded.youtubeChapters = computeRemotionYoutubeChapters(loaded)
+    loaded.youtubeMeta.description = aktualisiereEarningsBeschreibung(loaded)
+    autoMusicLoadedRef.current = null
+    autoVoiceRestoredRef.current = null
+    setPlan(loaded)
+    setChapterBlobUrls({})
+    setUploadTitle(loaded.youtubeMeta.title)
+    setUploadDesc(loaded.youtubeMeta.description)
+    setPinnedComment(loaded.youtubeMeta.pinnedComment || buildEarningsPinnedComment(loaded))
+    setDirty(false)
+    const hasScript = loaded.chapters.some((c) => c.scriptText.trim().length > 20)
+    setSchritt(hasScript ? 'skript' : 'fakten')
+    toast.success(`${loaded.ticker} ${loaded.quarterLabel} geöffnet.`)
   }
 
-  async function kapitelVertonen(targetPlan: EarningsVideoPlan, force = false): Promise<{
-    updatedPlan: EarningsVideoPlan
-    urls: Record<string, string>
-  }> {
-    const nextPlan = structuredClone(targetPlan)
-    const nextUrls: Record<string, string> = { ...chapterBlobUrls }
+  function loescheGespeichertes(id: string) {
+    const next = savedProjects.filter((p) => p.projectId !== id)
+    saveProjectsToStorage(next)
+    setSavedProjects(next)
+    if (plan?.projectId === id) {
+      setPlan(null)
+      setSchritt('input')
+    }
+  }
 
-    for (let i = 0; i < nextPlan.chapters.length; i++) {
+  async function schreibeKapitel(chapterId: EarningsKapitelId) {
+    if (!plan) return
+    const idx = plan.chapters.findIndex((c) => c.id === chapterId)
+    if (idx < 0) return
+    const prevText = idx > 0 ? plan.chapters[idx - 1]?.scriptText : ''
+    const prevEnding = prevText ? prevText.split(/(?<=[.!?])\s+/).slice(-1)[0] : undefined
+
+    setBusyLabel(`Schreibe Kapitel ${idx + 1}/5 (${plan.chapters[idx]!.titel})…`)
+    try {
+      const res = await fetch('/api/youtube/earnings/script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aktion: 'kapitel',
+          extraction: plan.extraction,
+          chapterId,
+          owned: plan.owned,
+          customAngle: plan.customAngle,
+          previousChapterEnding: prevEnding,
+        }),
+      })
+      const j = (await res.json()) as {
+        ok?: boolean
+        fehler?: string
+        chapter?: EarningsChapterPlan
+        verdictHeadline?: string
+      }
+      if (!res.ok || !j.ok || !j.chapter) throw new Error(j.fehler || 'Kapitel konnte nicht geschrieben werden.')
+
+      const nextPlan = structuredClone(plan)
+      nextPlan.chapters[idx] = j.chapter
+      nextPlan.activeChapterId = chapterId
+      if (j.verdictHeadline) nextPlan.verdictHeadline = j.verdictHeadline
+      nextPlan.youtubeChapters = computeRemotionYoutubeChapters(nextPlan)
+      nextPlan.youtubeMeta.titleOptions = buildEarningsTitleOptions(nextPlan)
+      nextPlan.youtubeMeta.title = nextPlan.youtubeMeta.titleOptions[0]
+      nextPlan.youtubeMeta.pinnedComment = buildEarningsPinnedComment(nextPlan)
+      nextPlan.youtubeMeta.description = aktualisiereEarningsBeschreibung(nextPlan)
+      setPlan(nextPlan)
+      setUploadTitle(nextPlan.youtubeMeta.title)
+      setUploadDesc(nextPlan.youtubeMeta.description)
+      setPinnedComment(nextPlan.youtubeMeta.pinnedComment)
+      persistPlan(nextPlan)
+      toast.success(`Kapitel ${idx + 1} geschrieben (${j.chapter.wordCount} Wörter).`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Kapitel-Schreiben fehlgeschlagen.')
+    } finally {
+      setBusyLabel(null)
+    }
+  }
+
+  async function schreibeAlleOffenenKapitel() {
+    if (!plan) return
+    let current = structuredClone(plan)
+    for (let i = 0; i < current.chapters.length; i++) {
+      const ch = current.chapters[i]!
+      if (ch.scriptText.trim().length > 20) continue
+      const prevText = i > 0 ? current.chapters[i - 1]?.scriptText : ''
+      const prevEnding = prevText ? prevText.split(/(?<=[.!?])\s+/).slice(-1)[0] : undefined
+      setBusyLabel(`Schreibe offenes Kapitel ${i + 1}/5 (${ch.titel})…`)
+      try {
+        const res = await fetch('/api/youtube/earnings/script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            aktion: 'kapitel',
+            extraction: current.extraction,
+            chapterId: ch.id,
+            owned: current.owned,
+            customAngle: current.customAngle,
+            previousChapterEnding: prevEnding,
+          }),
+        })
+        const j = (await res.json()) as {
+          ok?: boolean
+          fehler?: string
+          chapter?: EarningsChapterPlan
+          verdictHeadline?: string
+        }
+        if (!res.ok || !j.ok || !j.chapter) throw new Error(j.fehler || `Kapitel ${i + 1} fehlgeschlagen.`)
+        current.chapters[i] = j.chapter
+        if (j.verdictHeadline) current.verdictHeadline = j.verdictHeadline
+        setPlan(structuredClone(current))
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : `Kapitel ${i + 1} abgebrochen.`)
+        setBusyLabel(null)
+        return
+      }
+    }
+    current.youtubeChapters = computeRemotionYoutubeChapters(current)
+    current.youtubeMeta.titleOptions = buildEarningsTitleOptions(current)
+    current.youtubeMeta.title = current.youtubeMeta.titleOptions[0]
+    current.youtubeMeta.pinnedComment = buildEarningsPinnedComment(current)
+    current.youtubeMeta.description = aktualisiereEarningsBeschreibung(current)
+    setPlan(current)
+    setUploadTitle(current.youtubeMeta.title)
+    setUploadDesc(current.youtubeMeta.description)
+    setPinnedComment(current.youtubeMeta.pinnedComment)
+    persistPlan(current)
+    setBusyLabel(null)
+    toast.success('Alle 5 Kapitel geschrieben!')
+  }
+
+  async function kapitelPerChatUmschreiben(chapterId: EarningsKapitelId) {
+    if (!plan) return
+    const instruction = (chatInput[chapterId] ?? '').trim()
+    if (instruction.length < 3) {
+      toast.error('Bitte eine konkrete Änderungsanweisung eingeben.')
+      return
+    }
+    const idx = plan.chapters.findIndex((c) => c.id === chapterId)
+    if (idx < 0) return
+
+    setBusyLabel(`Schreibe Kapitel ${idx + 1} per Chat um…`)
+    try {
+      const res = await fetch('/api/youtube/earnings/script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aktion: 'chat',
+          extraction: plan.extraction,
+          chapter: plan.chapters[idx],
+          instruction,
+          owned: plan.owned,
+          customAngle: plan.customAngle,
+        }),
+      })
+      const j = (await res.json()) as { ok?: boolean; fehler?: string; chapter?: EarningsChapterPlan }
+      if (!res.ok || !j.ok || !j.chapter) throw new Error(j.fehler || 'Chat-Umschreiben fehlgeschlagen.')
+
+      const nextPlan = structuredClone(plan)
+      nextPlan.chapters[idx] = j.chapter
+      nextPlan.approvedChapters = (nextPlan.approvedChapters ?? []).filter((id) => id !== chapterId)
+      setPlan(nextPlan)
+      setChatInput((m) => ({ ...m, [chapterId]: '' }))
+      persistPlan(nextPlan)
+      toast.success(`Kapitel ${idx + 1} umgeschrieben (${j.chapter.wordCount} Wörter).`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Umschreiben fehlgeschlagen.')
+    } finally {
+      setBusyLabel(null)
+    }
+  }
+
+  function skriptEntfernen(chapterId: EarningsKapitelId) {
+    if (!plan) return
+    const ch = plan.chapters.find((c) => c.id === chapterId)
+    if (!ch || !ch.scriptText.trim()) return
+    if (!window.confirm(`Skript und Stimme von Kapitel ${ch.nummer} („${ch.titel}“) wirklich löschen?`)) return
+    const nextPlan = structuredClone(plan)
+    const idx = nextPlan.chapters.findIndex((c) => c.id === chapterId)
+    nextPlan.chapters[idx] = {
+      ...ch,
+      wordCount: 0,
+      scriptText: '',
+      ttsText: '',
+      textHash: null,
+      audioPath: null,
+      durationMs: null,
+      wordTimings: [],
+      beats: [],
+      faktIds: [],
+      warnings: undefined,
+    }
+    nextPlan.approvedChapters = (nextPlan.approvedChapters ?? []).filter((id) => id !== chapterId)
+    if (chapterBlobUrls[chapterId]?.startsWith('blob:')) {
+      URL.revokeObjectURL(chapterBlobUrls[chapterId]!)
+    }
+    setChapterBlobUrls((prev) => {
+      const copy = { ...prev }
+      delete copy[chapterId]
+      return copy
+    })
+    setPlan(nextPlan)
+    persistPlan(nextPlan)
+    toast.success(`Kapitel ${ch.nummer} zurückgesetzt.`)
+  }
+
+  function toggleFreigabe(chapterId: EarningsKapitelId) {
+    if (!plan) return
+    const cur = new Set(plan.approvedChapters ?? [])
+    if (cur.has(chapterId)) cur.delete(chapterId)
+    else cur.add(chapterId)
+    const next = { ...plan, approvedChapters: [...cur] }
+    setPlan(next)
+    persistPlan(next)
+  }
+
+  async function kapitelVertonen(chapterIds: EarningsKapitelId[], force = false) {
+    if (!plan) return
+    const nextPlan = structuredClone(plan)
+    const nextUrls = { ...chapterBlobUrls }
+    const nextFlags = { ...voiceCacheFlags }
+
+    for (const id of chapterIds) {
+      const i = nextPlan.chapters.findIndex((c) => c.id === id)
+      if (i < 0) continue
       const ch = nextPlan.chapters[i]!
-      setBusyLabel(`ElevenLabs Vertonung: Kapitel ${i + 1}/4 (${ch.titel})…`)
+      if (!ch.scriptText.trim()) continue
+      setBusyLabel(`Vertone Kapitel ${ch.nummer}/5 (${ch.titel}) via ElevenLabs…`)
       const res = await fetch('/api/youtube/earnings/voice', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           projectId: nextPlan.projectId,
           chapter: ch,
-          prevTtsText: nextPlan.chapters[i - 1]?.ttsText,
-          nextTtsText: nextPlan.chapters[i + 1]?.ttsText,
+          stability,
+          similarity,
           force,
         }),
       })
       const j = (await res.json()) as {
         ok?: boolean
         fehler?: string
-        error?: string
         chapter?: EarningsChapterPlan
         audioBase64?: string
+        audioUrl?: string | null
+        cacheHit?: boolean
       }
-      if (!res.ok || !j.ok || !j.chapter || !j.audioBase64) {
-        throw new Error(j.fehler || j.error || `Stimme für Kapitel ${i + 1} fehlgeschlagen.`)
+      if (!res.ok || !j.ok || !j.chapter || (!j.audioBase64 && !j.audioUrl)) {
+        throw new Error(j.fehler || `Stimme für Kapitel ${ch.nummer} fehlgeschlagen.`)
       }
       nextPlan.chapters[i] = j.chapter
-      if (nextUrls[ch.id]) URL.revokeObjectURL(nextUrls[ch.id]!)
-      nextUrls[ch.id] = base64ZuMp3Url(j.audioBase64)
+      if (nextUrls[id]?.startsWith('blob:')) URL.revokeObjectURL(nextUrls[id]!)
+      nextUrls[id] = j.audioBase64 ? base64ZuMp3Url(j.audioBase64) : j.audioUrl!
+      nextFlags[id] = Boolean(j.cacheHit)
     }
 
-    const ytChapters = computeRemotionYoutubeChapters(nextPlan)
-    nextPlan.youtubeChapters = ytChapters
-    const baseDesc = aktualisiereEarningsBeschreibung(nextPlan)
-    nextPlan.youtubeMeta.description = baseDesc
-    if (!nextPlan.youtubeMeta.titleOptions?.length) {
-      nextPlan.youtubeMeta.titleOptions = buildEarningsTitleOptions(nextPlan)
-    }
-    if (!nextPlan.youtubeMeta.pinnedComment) {
-      nextPlan.youtubeMeta.pinnedComment = buildEarningsPinnedComment(nextPlan)
-    }
+    nextPlan.youtubeChapters = computeRemotionYoutubeChapters(nextPlan)
+    nextPlan.youtubeMeta.description = aktualisiereEarningsBeschreibung(nextPlan)
+    if (!nextPlan.youtubeMeta.titleOptions?.length) nextPlan.youtubeMeta.titleOptions = buildEarningsTitleOptions(nextPlan)
+    if (!nextPlan.youtubeMeta.pinnedComment) nextPlan.youtubeMeta.pinnedComment = buildEarningsPinnedComment(nextPlan)
 
     setChapterBlobUrls(nextUrls)
+    setVoiceCacheFlags(nextFlags)
     setPlan(nextPlan)
-    setUploadDesc(baseDesc)
-    setPinnedComment(nextPlan.youtubeMeta.pinnedComment)
-    return { updatedPlan: nextPlan, urls: nextUrls }
+    setUploadDesc(nextPlan.youtubeMeta.description)
+    setPinnedComment(nextPlan.youtubeMeta.pinnedComment ?? '')
+    persistPlan(nextPlan)
   }
 
-  async function videoRendern(targetPlan: EarningsVideoPlan, urls: Record<string, string>) {
-    setRenderStatus({ running: true, prozent: 2, phase: 'Starte Remotion Render…' })
+  async function einzelKapitelMp4Laden(chapterId: EarningsKapitelId) {
+    if (!plan) return
+    const ch = plan.chapters.find((c) => c.id === chapterId)
+    if (!ch) return
+    setRenderStatus({ running: true, prozent: 2, phase: `Rendere Kapitel ${ch.nummer} (${ch.titel})…` })
     try {
+      let renderPlan = plan
+      let activeUrls = chapterBlobUrls
+      if (!activeUrls[chapterId]) {
+        const restored = await stelleGecachteStimmenWiederHer(renderPlan)
+        if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
+      }
+      if (renderPlan.musicEnabled !== false && !renderPlan.musicTracks?.[chapterId]?.url) {
+        const refreshed = await sichereEarningsMusik(renderPlan, false).catch(() => null)
+        if (refreshed) renderPlan = refreshed
+      }
+      const blob = await rendereEarningsEinzelKapitelImBrowser(
+        renderPlan,
+        chapterId,
+        activeUrls[chapterId] ?? null,
+        (p) => setRenderStatus({ running: true, prozent: Math.round(p * 100), phase: `Kapitel ${ch.nummer} Browser-MP4` }),
+      )
+      const dateiname = `${plan.ticker}-QE-ch0${ch.nummer}.mp4`
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = dateiname
+      a.click()
+      URL.revokeObjectURL(url)
+      setRenderStatus({ running: false, prozent: 100 })
+      toast.success(`${dateiname} heruntergeladen!`)
+    } catch (e) {
+      setRenderStatus({ running: false, prozent: 0 })
+      toast.error(e instanceof Error ? e.message : 'Kapitel-Render fehlgeschlagen.')
+    }
+  }
+
+  async function ganzesVideoRendern() {
+    if (!plan) return
+    setRenderStatus({ running: true, prozent: 2, phase: 'Starte Gesamt-Render…' })
+    try {
+      let renderPlan = plan
+      let activeUrls = chapterBlobUrls
+      if (renderPlan.chapters.some((c) => !activeUrls[c.id])) {
+        const restored = await stelleGecachteStimmenWiederHer(renderPlan)
+        if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
+      }
+      const hatAlleUrls =
+        renderPlan.musicEnabled === false || EARNINGS_KAPITEL_IDS.every((id) => Boolean(renderPlan.musicTracks?.[id]?.url))
+      if (!hatAlleUrls) {
+        const refreshed = await sichereEarningsMusik(renderPlan, false).catch(() => null)
+        if (refreshed) renderPlan = refreshed
+      }
+
       const res = await fetch('/api/youtube/earnings/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectId: targetPlan.projectId, plan: targetPlan }),
+        body: JSON.stringify({ projectId: renderPlan.projectId, plan: renderPlan }),
       })
 
       if (res.status === 501) {
-        // Auf Vercel -> Browser-Web-Renderer Fallback
-        toast('Kein lokaler CLI-Server — rendere MP4 direkt im Browser…')
-        const blob = await rendereQuarterlyEarningsImBrowser(targetPlan, urls, (p) => {
-          setRenderStatus({
-            running: true,
-            prozent: Math.round(p * 100),
-            phase: 'Browser-Export (Chrome/Edge)',
-          })
-        })
-        const dateiname = `${targetPlan.ticker}-QE.mp4`
+        toast('Kein lokaler CLI-Server — rendere Gesamt-MP4 direkt im Browser…')
+        const blob = await rendereQuarterlyEarningsImBrowser(renderPlan, activeUrls, (p) =>
+          setRenderStatus({ running: true, prozent: Math.round(p * 100), phase: 'Browser-Export (Chrome/Edge)' }),
+        )
+        const dateiname = `${plan.ticker}-QE.mp4`
         setRenderStatus({ running: false, prozent: 100, dateiname, blob })
         toast.success(`${dateiname} gerendert!`)
         return
       }
 
-      const j = (await res.json()) as { ok?: boolean; fehler?: string; error?: string; dateiname?: string }
-      if (!res.ok || !j.ok || !j.dateiname) {
-        throw new Error(j.fehler || j.error || 'Render konnte nicht gestartet werden.')
-      }
+      const j = (await res.json()) as { ok?: boolean; fehler?: string; dateiname?: string }
+      if (!res.ok || !j.ok || !j.dateiname) throw new Error(j.fehler || 'Render konnte nicht gestartet werden.')
 
       const dateiname = j.dateiname
       for (;;) {
         await new Promise((r) => setTimeout(r, 2000))
         const stRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(dateiname)}`, { cache: 'no-store' })
         const st = (await stRes.json()) as {
-          ok?: boolean
           status?: 'laeuft' | 'fertig' | 'fehler'
           prozent?: number
           phase?: string
           fehler?: string
         }
-        if (st.status === 'fehler') {
-          throw new Error(st.fehler || 'Remotion Render fehlgeschlagen.')
-        }
+        if (st.status === 'fehler') throw new Error(st.fehler || 'Remotion Render fehlgeschlagen.')
         if (st.status === 'fertig') {
           const dlRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(dateiname)}&download=1`)
           if (!dlRes.ok) throw new Error('Fertige MP4 konnte nicht geladen werden.')
@@ -336,54 +1001,17 @@ export function EarningsStudio() {
           toast.success(`${dateiname} fertig gerendert!`)
           return
         }
-        setRenderStatus({
-          running: true,
-          prozent: st.prozent ?? 10,
-          phase: st.phase || 'Rendering MP4…',
-          dateiname,
-        })
+        setRenderStatus({ running: true, prozent: st.prozent ?? 10, phase: st.phase || 'Rendering MP4…', dateiname })
       }
     } catch (e) {
       setRenderStatus({ running: false, prozent: 0 })
-      throw e
-    }
-  }
-
-  async function approveAndRenderAll() {
-    if (!extraction) return
-    try {
-      const generated = await skriptGenerieren(extraction)
-      setSchritt('studio')
-      if (!stimmeKonfiguriert) {
-        toast.error('ELEVENLABS_API_KEY fehlt — Skript erzeugt, bitte lokal für TTS/Render konfigurieren.')
-        return
-      }
-      const { updatedPlan, urls } = await kapitelVertonen(generated)
-      setBusyLabel(null)
-      await videoRendern(updatedPlan, urls)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Pipeline fehlgeschlagen.')
-    } finally {
-      setBusyLabel(null)
-    }
-  }
-
-  async function approveToScriptOnly() {
-    if (!extraction) return
-    try {
-      await skriptGenerieren(extraction)
-      setSchritt('studio')
-      toast.success('4-Kapitel-Skript erstellt.')
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Skript-Erstellung fehlgeschlagen.')
-    } finally {
-      setBusyLabel(null)
+      toast.error(e instanceof Error ? e.message : 'Gesamt-Render fehlgeschlagen.')
     }
   }
 
   async function nachYoutubeHochladen() {
     if (!renderStatus.blob) {
-      toast.error('Bitte zuerst das MP4 rendern.')
+      toast.error('Bitte zuerst das ganze MP4 rendern.')
       return
     }
     if (!ytConnected) {
@@ -448,71 +1076,208 @@ export function EarningsStudio() {
     URL.revokeObjectURL(url)
   }
 
+  const approvedSet = new Set(plan?.approvedChapters ?? [])
+  const currentTempo = resolveEarningsTempo(plan?.wiedergabeTempo)
+
   return (
-    <div className="space-y-4">
-      {/* Schritt-Navigation */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-2">
-        {(
-          [
-            ['input', '1 · Multimodaler Input'],
-            ['verify', '2 · 30s-Verifizierung'],
-            ['studio', '3 · Skript, Vorschau & Render'],
-          ] as const
-        ).map(([id, label]) => {
-          const disabled = (id === 'verify' && !extraction) || (id === 'studio' && !plan)
-          return (
-            <button
-              key={id}
-              type="button"
-              disabled={disabled}
-              onClick={() => setSchritt(id)}
-              className={`rounded-xl px-3.5 py-1.5 text-sm font-medium transition disabled:opacity-40 ${
-                schritt === id
-                  ? 'bg-red-600 text-white'
-                  : 'text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
-              }`}
-            >
-              {label}
-            </button>
-          )
-        })}
-        <button type="button" onClick={demoLaden} className={`${LF_KNOPF} ml-auto text-xs`}>
-          Demo-Beispiel laden (ASML Q4)
+    <div className="mt-4 space-y-4">
+      {/* 5-Schritte-Leiste (identisch zu Aktienanalyse & Aktienduell) */}
+      <div className="flex flex-wrap items-center gap-2">
+        {SCHRITTE.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            disabled={!plan && s.id !== 'input'}
+            onClick={() => setSchritt(s.id)}
+            className={`rounded-xl px-3 py-1.5 text-sm font-medium transition ${
+              schritt === s.id
+                ? 'bg-red-600 text-white'
+                : 'border border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)] disabled:opacity-40'
+            }`}
+          >
+            {s.label}
+          </button>
+        ))}
+        <button type="button" onClick={demoLaden} className={`${LF_KNOPF} ml-auto`}>
+          Demo laden (ASML Q4 2025)
         </button>
       </div>
 
-      {busyLabel ? (
-        <div className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-amber-400/30 border-t-amber-300" />
+      {busyLabel && (
+        <div className="flex items-center gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400/30 border-t-sky-300" />
           <span>{busyLabel}</span>
         </div>
-      ) : null}
+      )}
+
+      {/* Permanente Projekt- & Kapitel-Steuerleiste (ab Schritt 2) */}
+      {plan && schritt !== 'input' && (
+        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-2.5 text-sm">
+          <span className="flex items-center gap-2 font-semibold text-[var(--app-text)]">
+            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: plan.accentColor }} />
+            <span>{plan.ticker}</span>
+            <span className="font-mono text-xs text-[var(--app-text-muted)]">{plan.quarterLabel}</span>
+            {plan.extraction.guidance.guidanceVerdict && (
+              <span className="rounded-md border border-[var(--app-border)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--app-text-muted)]">
+                {plan.extraction.guidance.guidanceVerdict}
+              </span>
+            )}
+          </span>
+
+          {/* 5 Kapitel-Pills */}
+          <div className="flex flex-wrap gap-1.5">
+            {plan.chapters.map((ch) => {
+              const hat = ch.scriptText.trim().length > 20
+              const frei = approvedSet.has(ch.id)
+              const dran = ch.id === activeChapterId
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  disabled={Boolean(busyLabel)}
+                  onClick={() => updatePlanState((p) => ({ ...p, activeChapterId: ch.id }), false)}
+                  title={frei ? 'freigegeben' : hat ? 'Skript da' : 'noch offen'}
+                  className={`rounded-lg px-2.5 py-1 text-xs transition ${
+                    dran
+                      ? 'bg-red-600 text-white'
+                      : frei
+                        ? 'border border-emerald-600/50 bg-emerald-500/10 text-emerald-200'
+                        : hat
+                          ? 'border border-[var(--app-border)] bg-[var(--app-surface-muted)] text-[var(--app-text)]'
+                          : 'border border-dashed border-[var(--app-border)] text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  {ch.nummer}. {ch.titel.split(':')[0]}
+                </button>
+              )
+            })}
+          </div>
+
+          {activeChapter && !activeChapter.scriptText.trim() ? (
+            <button
+              type="button"
+              className={LF_KNOPF_PRIMAER}
+              disabled={Boolean(busyLabel)}
+              onClick={() => {
+                setSchritt('skript')
+                void schreibeKapitel(activeChapter.id)
+              }}
+            >
+              Kapitel {activeChapter.nummer} schreiben
+            </button>
+          ) : activeChapter ? (
+            <>
+              <button
+                type="button"
+                className={approvedSet.has(activeChapter.id) ? LF_KNOPF : LF_KNOPF_PRIMAER}
+                disabled={Boolean(busyLabel)}
+                onClick={() => toggleFreigabe(activeChapter.id)}
+              >
+                {approvedSet.has(activeChapter.id) ? 'Freigabe zurück' : 'Kapitel freigeben'}
+              </button>
+              <button
+                type="button"
+                className={LF_KNOPF}
+                disabled={Boolean(busyLabel)}
+                onClick={() => skriptEntfernen(activeChapter.id)}
+              >
+                Skript entfernen
+              </button>
+            </>
+          ) : null}
+
+          <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
+            Export
+            <select
+              value={currentTempo === 1.1 ? '1.1' : '1'}
+              onChange={(e) => {
+                const wiedergabeTempo = e.target.value === '1.1' ? EARNINGS_STANDARD_TEMPO : (1 as const)
+                const next = structuredClone(plan)
+                next.wiedergabeTempo = wiedergabeTempo
+                next.youtubeChapters = computeRemotionYoutubeChapters(next)
+                next.youtubeMeta.description = aktualisiereEarningsBeschreibung(next)
+                setPlan(next)
+                setUploadDesc(next.youtubeMeta.description)
+                setDirty(true)
+              }}
+              className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[var(--app-text)]"
+              title="Nur beim Rendern/Vorschau. ElevenLabs-Takes bleiben bei 1,0."
+            >
+              <option value="1">1,0×</option>
+              <option value="1.1">1,1×</option>
+            </select>
+          </label>
+
+          <button
+            type="button"
+            className={`${LF_KNOPF} ml-auto`}
+            disabled={!dirty || Boolean(busyLabel)}
+            onClick={() => persistPlan(plan)}
+          >
+            {dirty ? 'Speichern' : 'Gespeichert'}
+          </button>
+          <button
+            type="button"
+            className={LF_KNOPF}
+            disabled={Boolean(busyLabel)}
+            onClick={() => {
+              if (window.confirm(`${plan.ticker} ${plan.quarterLabel} wirklich aus dem lokalen Speicher entfernen?`)) {
+                loescheGespeichertes(plan.projectId)
+              }
+            }}
+          >
+            Löschen
+          </button>
+        </div>
+      )}
 
       {/* =================================================================== */}
-      {/* SCHRITT 1: MULTIMODALER INPUT (3 EINGABEN, KEIN MANUELLES KPI-SETUP) */}
+      {/* SCHRITT 1: 2-SPALTEN-INPUT + FRÜHE AFTER-HOURS-REAKTION            */}
       {/* =================================================================== */}
-      {schritt === 'input' ? (
+      {schritt === 'input' && (
         <section className="app-section-shell">
-          <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
+          <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-5 py-3">
             <div>
               <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
-                1 · Multimodaler Earnings-Input (6–8 Min. Analyse)
+                1 · Quellen &amp; After-Hours-Kursreaktion (6–8 Min. Analyse · 5 Kapitel)
               </h2>
               <p className="text-xs text-[var(--app-text-muted)]">
-                Kein manuelles KPI-Setup: Die KI erkennt anhand des Quartalsberichts & der Analysten-Q&A selbstständig die 2–3 wichtigsten Kurs-Treiber.
+                Spalte 1: Konsens-Schätzungen · Spalte 2: Aktuelles Quartal (Bericht/Deck/Call) · Bereich 3: Vorquartale als Kontext — oben die ersten Minuten der After-Hours-Kursreaktion.
               </p>
             </div>
           </div>
 
-          <div className="space-y-4 px-4 py-4 sm:px-5">
-            {/* Optionale Kurz-Metadaten */}
-            <div className="grid gap-3 sm:grid-cols-5">
+          <div className="space-y-4 p-5">
+            {/* Frühe Kursreaktion & Meta-Leiste */}
+            <div className="grid gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/35 p-3.5 sm:grid-cols-6">
+              <label className="text-xs text-[var(--app-text-muted)]">
+                After-Hours Reaktion (%)
+                <input
+                  value={stockReactionPct}
+                  onChange={(e) => setStockReactionPct(e.target.value)}
+                  placeholder="z. B. +6.4 oder -4.2"
+                  className={`${LF_FELD} mt-1 font-semibold`}
+                />
+              </label>
+              <label className="text-xs text-[var(--app-text-muted)]">
+                Session
+                <select
+                  value={stockReactionSession}
+                  onChange={(e) => setStockReactionSession(e.target.value as typeof stockReactionSession)}
+                  className={`${LF_FELD} mt-1`}
+                >
+                  <option value="After-Hours">After-Hours</option>
+                  <option value="Pre-Market">Pre-Market</option>
+                  <option value="Intraday">Intraday</option>
+                  <option value="Close">Close</option>
+                </select>
+              </label>
               <label className="text-xs text-[var(--app-text-muted)]">
                 Ticker (optional)
                 <input
                   value={tickerHint}
                   onChange={(e) => setTickerHint(e.target.value.toUpperCase())}
-                  placeholder="z. B. NOW, ASML, MSFT"
+                  placeholder="z. B. NVDA, ASML"
                   className={`${LF_FELD} mt-1`}
                 />
               </label>
@@ -532,263 +1297,442 @@ export function EarningsStudio() {
                   onChange={(e) => setAccountingHint(e.target.value as AccountingBasis | 'Auto')}
                   className={`${LF_FELD} mt-1`}
                 >
-                  <option value="Auto">Automatisch erkennen</option>
-                  <option value="Non-GAAP">Non-GAAP bevorzugt</option>
-                  <option value="GAAP">GAAP bevorzugt</option>
+                  <option value="Auto">Automatisch</option>
+                  <option value="Non-GAAP">Non-GAAP</option>
+                  <option value="GAAP">GAAP</option>
                 </select>
               </label>
-              <label className="text-xs text-[var(--app-text-muted)]">
-                Kursreaktion % (optional)
+              <div className="text-xs text-[var(--app-text-muted)]">
+                Im Depot?
+                <div className="mt-1 flex gap-1">
+                  {(['auto', 'yes', 'no'] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setOwnedChoice(opt)}
+                      className={`flex-1 rounded-lg px-2 py-1.5 text-xs ${
+                        ownedChoice === opt
+                          ? 'bg-red-600 font-semibold text-white'
+                          : 'border border-[var(--app-border)] hover:bg-[var(--app-surface-muted)]'
+                      }`}
+                    >
+                      {opt === 'auto' ? 'Auto' : opt === 'yes' ? 'Ja' : 'Nein'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="text-xs text-[var(--app-text-muted)] sm:col-span-6">
+                Kurzer Kontext zur frühen Kursbewegung (optional)
                 <input
-                  value={stockReactionPct}
-                  onChange={(e) => setStockReactionPct(e.target.value)}
-                  placeholder="z. B. +6.4 oder -4.2"
+                  value={stockReactionNote}
+                  onChange={(e) => setStockReactionNote(e.target.value)}
+                  placeholder="z. B. Erst +5 % nach Beat, dann auf -2 % gedreht wegen schwacher Q1-Guidance"
                   className={`${LF_FELD} mt-1`}
                 />
-              </label>
-              <label className="text-xs text-[var(--app-text-muted)]">
-                Session
-                <select
-                  value={stockReactionSession}
-                  onChange={(e) => setStockReactionSession(e.target.value as typeof stockReactionSession)}
-                  className={`${LF_FELD} mt-1`}
-                >
-                  <option value="After-Hours">After-Hours</option>
-                  <option value="Pre-Market">Pre-Market</option>
-                  <option value="Intraday">Intraday</option>
-                  <option value="Close">Close</option>
-                </select>
               </label>
             </div>
 
+            {/* Drei Bereiche: Spalte 1 = Schätzungen | Spalte 2 = Aktuelles Quartal | Bereich 3 = Vorquartale (Optional) */}
             <div className="grid gap-4 lg:grid-cols-3">
-              {/* Eingabe 1: Konsens-Schätzungen (Screenshot oder Freitext) */}
+              {/* SPALTE 1: QUARTALSSCHÄTZUNGEN */}
               <div
-                onPaste={(e) => {
-                  const item = Array.from(e.clipboardData.items).find((it) => it.type.startsWith('image/'))
-                  if (item) handleScreenshotFile(item.getAsFile())
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragCol('estimates')
                 }}
-                className="flex flex-col justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5"
+                onDragLeave={() => setDragCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragCol(null)
+                  addColumnFiles('estimates', e.dataTransfer.files)
+                }}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData.items)
+                    .filter((it) => it.kind === 'file')
+                    .map((it) => it.getAsFile())
+                    .filter((f): f is File => Boolean(f))
+                  if (files.length) addColumnFiles('estimates', files)
+                }}
+                className={`flex flex-col justify-between rounded-xl border p-4 transition ${
+                  dragCol === 'estimates'
+                    ? 'border-sky-400 bg-sky-500/10'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)]'
+                }`}
               >
-                <div>
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-[var(--app-text)]">1. Konsens-Schätzungen</h3>
-                    <span className="text-[11px] text-[var(--app-text-muted)]">Screenshot / Text</span>
+                    <h3 className="text-sm font-semibold text-[var(--app-text)]">
+                      Spalte 1 · Quartalsschätzungen (Konsens)
+                    </h3>
+                    <span className="rounded-full border border-[var(--app-border)] px-2 py-0.5 text-[11px] text-[var(--app-text-muted)]">
+                      Bild · Text · Excel · PDF
+                    </span>
                   </div>
-                  <p className="mt-1 text-xs text-[var(--app-text-muted)]">
-                    TIKR / Yahoo Finance Screenshot hier einfügen (Strg+V) oder hochladen, plus optional Konsens-Text.
+                  <p className="text-xs text-[var(--app-text-muted)]">
+                    TIKR / FactSet / Yahoo-Screenshots (Strg+V oder Drag&amp;Drop), Excel (`.xlsx`/`.csv`), PDF oder Text hier ablegen.
                   </p>
 
-                  <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--app-border)] px-3 py-4 text-center text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]">
-                    {consensusImage ? (
-                      <div className="w-full space-y-2">
-                        <img
-                          src={consensusImage.previewUrl}
-                          alt="Konsens Screenshot"
-                          className="mx-auto max-h-32 rounded-lg object-contain"
-                        />
-                        <div className="flex items-center justify-center gap-2">
-                          <span className="truncate text-[var(--app-text)]">{consensusImage.file.name}</span>
-                          <button
-                            type="button"
-                            onClick={(ev) => {
-                              ev.preventDefault()
-                              URL.revokeObjectURL(consensusImage.previewUrl)
-                              setConsensusImage(null)
-                            }}
-                            className="text-red-400 underline"
-                          >
-                            Entfernen
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <span>Screenshot wählen (PNG/JPG/WebP) oder mit Strg+V einfügen</span>
-                    )}
+                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--app-border)] px-3 py-5 text-center text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]">
+                    <span>Schätzungen-Dateien wählen / hierher ziehen (Bilder, .xlsx, .csv, .pdf, .txt)</span>
                     <input
                       type="file"
-                      accept="image/png,image/jpeg,image/webp"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp,.pdf,application/pdf,.xlsx,.csv,.tsv,.txt,.md"
                       className="hidden"
                       onChange={(e) => {
-                        handleScreenshotFile(e.target.files?.[0])
+                        addColumnFiles('estimates', e.target.files)
                         e.target.value = ''
                       }}
                     />
                   </label>
+
+                  {estimatesFiles.length > 0 && (
+                    <div className="space-y-1.5">
+                      {estimatesFiles.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--app-border)] px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            {entry.previewUrl && (
+                              <img src={entry.previewUrl} alt="" className="h-8 w-8 rounded object-cover" />
+                            )}
+                            <span className="truncate text-[var(--app-text)]">
+                              {entry.file.name} ({(entry.file.size / 1024).toFixed(0)} KB)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeColumnFile('estimates', entry.id)}
+                            className="text-red-400 hover:underline"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <textarea
-                  value={consensusText}
-                  onChange={(e) => setConsensusText(e.target.value)}
-                  rows={5}
-                  placeholder="Optional: Konsens-Zahlen als Freitext (z. B. Rev Consensus $4.12B, Non-GAAP EPS Consensus $3.15, Q1 Guide Consensus $4.25B, AH -3.4%)"
-                  className={`${LF_FELD} mt-3 text-xs`}
+                  value={estimatesText}
+                  onChange={(e) => setEstimatesText(e.target.value)}
+                  rows={7}
+                  placeholder="Optional: Konsens-Zahlen direkt einfügen (z. B. Q4 Rev Consensus $4.12B, Non-GAAP EPS $3.15, Q1 Rev Consensus $4.25B)…"
+                  className={`${LF_FELD} mt-3 font-mono text-xs`}
                 />
               </div>
 
-              {/* Eingabe 2: Quartalsbericht / Earnings Release & Präsentation (PDFs) */}
-              <div className="flex flex-col justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
-                <div>
+              {/* SPALTE 2: QUARTALSERGEBNISSE, PRÄSENTATION & EARNINGS CALL */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragCol('actuals')
+                }}
+                onDragLeave={() => setDragCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragCol(null)
+                  addColumnFiles('actuals', e.dataTransfer.files)
+                }}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData.items)
+                    .filter((it) => it.kind === 'file')
+                    .map((it) => it.getAsFile())
+                    .filter((f): f is File => Boolean(f))
+                  if (files.length) addColumnFiles('actuals', files)
+                }}
+                className={`flex flex-col justify-between rounded-xl border p-4 transition ${
+                  dragCol === 'actuals'
+                    ? 'border-emerald-400 bg-emerald-500/10'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)]'
+                }`}
+              >
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-[var(--app-text)]">2. Earnings Release & Deck</h3>
-                    <span className="text-[11px] text-[var(--app-text-muted)]">1+ PDFs</span>
+                    <h3 className="text-sm font-semibold text-[var(--app-text)]">
+                      Spalte 2 · Ergebnisse, Präsentation &amp; Call
+                    </h3>
+                    <span className="rounded-full border border-[var(--app-border)] px-2 py-0.5 text-[11px] text-[var(--app-text-muted)]">
+                      PDF · Text · Excel · PPTX
+                    </span>
                   </div>
-                  <p className="mt-1 text-xs text-[var(--app-text-muted)]">
-                    Quartalsbericht / 8-K Press Release und Investor-Präsentation als PDF hochladen.
+                  <p className="text-xs text-[var(--app-text-muted)]">
+                    Press Release / 8-K / 10-Q (`.pdf`), Präsentation (`.pptx`/`.pdf`), Tabellen (`.xlsx`/`.csv`) &amp; Call-Transkript (`.txt`).
                   </p>
 
-                  <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--app-border)] px-3 py-6 text-center text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]">
-                    <span>PDF-Dateien hier auswählen (Press Release, Shareholder Letter, Deck)</span>
+                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--app-border)] px-3 py-5 text-center text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]">
+                    <span>Ergebnis-Dateien wählen / hierher ziehen (.pdf, .pptx, .xlsx, .csv, .txt, Bild)</span>
                     <input
                       type="file"
-                      accept="application/pdf,.pdf"
                       multiple
+                      accept=".pdf,application/pdf,.pptx,.xlsx,.csv,.tsv,.txt,.md,.html,image/png,image/jpeg,image/webp"
                       className="hidden"
                       onChange={(e) => {
-                        const list = Array.from(e.target.files ?? [])
-                        if (list.length) setPdfFiles((prev) => [...prev, ...list])
+                        addColumnFiles('actuals', e.target.files)
                         e.target.value = ''
                       }}
                     />
                   </label>
-                </div>
 
-                <div className="mt-3 space-y-1.5">
-                  {pdfFiles.length === 0 ? (
-                    <p className="text-xs text-[var(--app-text-muted)]">Noch keine PDFs hinzugefügt.</p>
-                  ) : (
-                    pdfFiles.map((f, idx) => (
-                      <div
-                        key={`${f.name}-${idx}`}
-                        className="flex items-center justify-between rounded-lg border border-[var(--app-border)] px-2.5 py-1.5 text-xs"
-                      >
-                        <span className="truncate text-[var(--app-text)]">
-                          {f.name} ({(f.size / (1024 * 1024)).toFixed(1)} MB)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPdfFiles((prev) => prev.filter((_, i) => i !== idx))}
-                          className="ml-2 text-red-400 hover:underline"
+                  {actualsFiles.length > 0 && (
+                    <div className="space-y-1.5">
+                      {actualsFiles.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--app-border)] px-2.5 py-1.5 text-xs"
                         >
-                          ×
-                        </button>
-                      </div>
-                    ))
+                          <div className="flex items-center gap-2 truncate">
+                            {entry.previewUrl && (
+                              <img src={entry.previewUrl} alt="" className="h-8 w-8 rounded object-cover" />
+                            )}
+                            <span className="truncate text-[var(--app-text)]">
+                              {entry.file.name} ({(entry.file.size / (1024 * 1024)).toFixed(2)} MB)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeColumnFile('actuals', entry.id)}
+                            className="text-red-400 hover:underline"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                </div>
-              </div>
-
-              {/* Eingabe 3: Earnings Call Transcript */}
-              <div className="flex flex-col justify-between rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-[var(--app-text)]">3. Earnings Call Transcript</h3>
-                    <span className="text-[11px] text-[var(--app-text-muted)]">Text / .txt</span>
-                  </div>
-                  <p className="mt-1 text-xs text-[var(--app-text-muted)]">
-                    Komplettes Transkript inkl. Analysten-Q&A einfügen oder als `.txt` hochladen.
-                  </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <label className="cursor-pointer rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]">
-                      .txt hochladen
-                      <input
-                        type="file"
-                        accept=".txt,text/plain"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0]
-                          e.target.value = ''
-                          if (!f) return
-                          setTranscriptFileName(f.name)
-                          void f.text().then(setTranscriptText)
-                        }}
-                      />
-                    </label>
-                    {transcriptFileName ? (
-                      <span className="truncate text-xs text-emerald-300">{transcriptFileName}</span>
-                    ) : null}
-                  </div>
                 </div>
 
                 <textarea
-                  value={transcriptText}
-                  onChange={(e) => setTranscriptText(e.target.value)}
-                  rows={8}
-                  placeholder="Prepared Remarks + Analyst Q&A hier einfügen…"
+                  value={actualsText}
+                  onChange={(e) => setActualsText(e.target.value)}
+                  rows={7}
+                  placeholder="Earnings Call Transkript (Prepared Remarks + Analyst Q&A) und/oder Quartalsbericht-Text hier einfügen…"
+                  className={`${LF_FELD} mt-3 font-mono text-xs`}
+                />
+              </div>
+
+              {/* BEREICH 3: VORQUARTALE (HISTORISCHER KONTEXT & VERLAUF) */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragCol('prior_quarters')
+                }}
+                onDragLeave={() => setDragCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragCol(null)
+                  addColumnFiles('prior_quarters', e.dataTransfer.files)
+                }}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData.items)
+                    .filter((it) => it.kind === 'file')
+                    .map((it) => it.getAsFile())
+                    .filter((f): f is File => Boolean(f))
+                  if (files.length) addColumnFiles('prior_quarters', files)
+                }}
+                className={`flex flex-col justify-between rounded-xl border p-4 transition ${
+                  dragCol === 'prior_quarters'
+                    ? 'border-amber-400 bg-amber-500/10'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)]'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--app-text)]">
+                      Bereich 3 · Vorquartale (Kontext)
+                    </h3>
+                    <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300">
+                      Optional · Read-Only
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--app-text-muted)]">
+                    Berichte &amp; Earnings Calls der Vorquartale (Q-1 bis Q-3) für QoQ-Verlauf, Tonwechsel &amp; Promise-vs.-Delivery — strikt getrennt von aktuellen Ist-Zahlen.
+                  </p>
+
+                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--app-border)] px-3 py-5 text-center text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]">
+                    <span>Vorquartals-Dateien wählen / hierher ziehen (.pdf, .pptx, .xlsx, .txt, Bild)</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,application/pdf,.pptx,.xlsx,.csv,.tsv,.txt,.md,.html,image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        addColumnFiles('prior_quarters', e.target.files)
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+
+                  {priorQuartersFiles.length > 0 && (
+                    <div className="space-y-1.5">
+                      {priorQuartersFiles.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--app-border)] px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            {entry.previewUrl && (
+                              <img src={entry.previewUrl} alt="" className="h-8 w-8 rounded object-cover" />
+                            )}
+                            <span className="truncate text-[var(--app-text)]">
+                              {entry.file.name} ({(entry.file.size / 1024).toFixed(0)} KB)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeColumnFile('prior_quarters', entry.id)}
+                            className="text-red-400 hover:underline"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <textarea
+                  value={priorQuartersText}
+                  onChange={(e) => setPriorQuartersText(e.target.value)}
+                  rows={7}
+                  placeholder="Optional: Vorquartals-Calls, frühere Guidance-Versprechen oder QoQ-Kennzahlen hier einfügen…"
                   className={`${LF_FELD} mt-3 font-mono text-xs`}
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <span className="text-xs text-[var(--app-text-muted)]">
-                Deterministische Berechnung: Alle Beat/Miss-% & Margin-bps werden nach der Extraktion per Code gerechnet.
-              </span>
-              <button
-                type="button"
-                disabled={Boolean(busyLabel)}
-                onClick={() => void datenExtrahieren()}
-                className={LF_KNOPF_PRIMAER}
-              >
-                Daten extrahieren & prüfen →
-              </button>
+            {/* Hinweise & Direktiven */}
+            <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/35 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--app-text)]">
+                  Hinweise für Analyse, Fokus &amp; Skript (optional)
+                </span>
+                {autoDetectedNoGm && effectiveExcludeGm && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                    Auto-erkannt: Bruttomarge wird weggelassen
+                  </span>
+                )}
+              </div>
+              <textarea
+                rows={2}
+                value={customNotes}
+                onChange={(e) => setCustomNotes(e.target.value.slice(0, 1500))}
+                placeholder="z. B. Fokus auf Data-Center-Wachstum vs. CapEx-Anstieg; oder bei Bank/Payment-Aktie ohne Bruttomarge auswerten."
+                className={LF_FELD}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="flex cursor-pointer items-center gap-2 text-[var(--app-text)]">
+                  <input
+                    type="checkbox"
+                    checked={effectiveExcludeGm}
+                    onChange={(e) => setExcludeGmOverride(e.target.checked)}
+                  />
+                  <span>Bruttomarge weglassen (z. B. Banken, Versicherungen, REITs, Zahlungsdienstleister)</span>
+                </label>
+                <span className="text-[var(--app-text-muted)]">
+                  Zero-Math-Garantie: Beat/Miss %, YoY, bps &amp; Net-Cash rechnet der Code deterministisch.
+                </span>
+              </div>
             </div>
+
+            <button
+              type="button"
+              disabled={Boolean(busyLabel)}
+              onClick={() => void datenExtrahieren()}
+              className={LF_KNOPF_PRIMAER}
+            >
+              Daten extrahieren &amp; Faktenblatt prüfen →
+            </button>
+
+            {savedProjects.length > 0 && (
+              <div className="border-t border-[var(--app-border)] pt-4">
+                <h3 className="mb-2 text-sm font-medium text-[var(--app-text)]">Letzte Earnings-Projekte</h3>
+                <ul className="space-y-1.5">
+                  {savedProjects.map((p) => (
+                    <li
+                      key={p.projectId}
+                      className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-[var(--app-surface-muted)]/60"
+                    >
+                      <button
+                        type="button"
+                        className="text-left text-sm text-sky-400 hover:underline"
+                        onClick={() => oeffneGespeichertes(p)}
+                      >
+                        {p.ticker} · {p.quarterLabel} — {p.companyName}
+                        <span className="ml-2 text-xs text-[var(--app-text-muted)]">
+                          {new Date(p.updatedAt).toLocaleString('de-DE')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loescheGespeichertes(p.projectId)}
+                        className="shrink-0 rounded-md border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-muted)] hover:border-red-500/60 hover:text-red-300"
+                      >
+                        Entfernen
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </section>
-      ) : null}
+      )}
 
       {/* =================================================================== */}
-      {/* SCHRITT 2: 30-SEKUNDEN-VERIFIZIERUNGS-STOPP VOR DEM RENDERING       */}
+      {/* SCHRITT 2: FAKTENBLATT & LIVE-VERIFIZIERUNG                         */}
       {/* =================================================================== */}
-      {schritt === 'verify' && extraction ? (
+      {plan && schritt === 'fakten' && (
         <section className="app-section-shell">
-          <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
+          <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-5 py-3">
             <div>
               <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
-                2 · 30-Sekunden-Verifizierungs-Stopp — {extraction.companyName} ({extraction.ticker}) · {extraction.quarterLabel}
+                2 · Fakten &amp; Buchhaltungs-Check — {plan.companyName} ({plan.ticker}) · {plan.quarterLabel}
               </h2>
               <p className="text-xs text-[var(--app-text-muted)]">
-                Zahlen bei Bedarf direkt anpassen (Beat/Miss % & bps rechnen live nach) und mit einem Klick freigeben.
+                Jede Zahl live editierbar — Beat/Miss %, YoY %, Margen-bps, FCF Conversion &amp; Net Cash rechnen deterministisch nach.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={Boolean(busyLabel)}
-                onClick={() => void approveToScriptOnly()}
-                className={LF_KNOPF}
-              >
-                Freigeben & Skript prüfen
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busyLabel)}
-                onClick={() => void approveAndRenderAll()}
-                className={LF_KNOPF_PRIMAER}
-              >
-                Approve & Render Video
-              </button>
-            </div>
+            <button type="button" onClick={() => setSchritt('skript')} className={LF_KNOPF_PRIMAER}>
+              Weiter zu Skript (Kapitel-für-Kapitel) →
+            </button>
           </div>
 
-          <div className="space-y-5 px-4 py-4 sm:px-5">
-            {extraction.warnings.length > 0 ? (
+          <div className="space-y-5 p-5">
+            {qualityGate && (
+              <div className="grid gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)]/35 p-3 sm:grid-cols-3 lg:grid-cols-6">
+                {qualityGate.checks.map((c) => (
+                  <div key={c.id} className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 text-xs">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>{c.label}</span>
+                      <span className={c.severity === 'ok' ? 'text-emerald-400' : c.severity === 'error' ? 'text-red-400' : 'text-amber-300'}>
+                        {c.severity === 'ok' ? '✓' : c.severity === 'error' ? '✕' : '!'}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] text-[var(--app-text-muted)]">{c.detail}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {plan.extraction.warnings.length > 0 && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
-                <p className="font-semibold">Grounding-Hinweise:</p>
+                <p className="font-semibold">Grounding- &amp; Einheiten-Hinweise:</p>
                 <ul className="mt-1 list-disc pl-4">
-                  {extraction.warnings.map((w, i) => (
+                  {plan.extraction.warnings.map((w, i) => (
                     <li key={i}>{w}</li>
                   ))}
                 </ul>
               </div>
-            ) : null}
+            )}
 
-            {/* Kopf-Metadaten */}
+            {/* Kopfdaten */}
             <div className="grid gap-3 sm:grid-cols-4">
               <label className="text-xs text-[var(--app-text-muted)]">
                 Ticker / Quartal
                 <input
-                  value={`${extraction.ticker} · ${extraction.quarterLabel}`}
+                  value={`${plan.extraction.ticker} · ${plan.extraction.quarterLabel}`}
                   onChange={(e) => {
                     const [t, ...rest] = e.target.value.split('·')
                     updateExtraction((d) => {
@@ -800,11 +1744,11 @@ export function EarningsStudio() {
                 />
               </label>
               <label className="text-xs text-[var(--app-text-muted)]">
-                Kursreaktion (%)
+                Kursreaktion % ({plan.extraction.stockReactionSession})
                 <input
                   type="number"
                   step="0.1"
-                  value={extraction.stockReactionPct ?? ''}
+                  value={plan.extraction.stockReactionPct ?? ''}
                   onChange={(e) => {
                     const v = e.target.value === '' ? null : Number(e.target.value)
                     updateExtraction((d) => {
@@ -814,113 +1758,113 @@ export function EarningsStudio() {
                   className={`${LF_FELD} mt-1`}
                 />
               </label>
-              <label className="sm:col-span-2 text-xs text-[var(--app-text-muted)]">
-                Sofort-Einordnung (Warum reagiert der Markt?)
+              <label className="text-xs text-[var(--app-text-muted)]">
+                Währung / Sektor
                 <input
-                  value={extraction.stockReactionSummary}
-                  onChange={(e) =>
+                  value={`${plan.extraction.currency}${plan.extraction.sector ? ` · ${plan.extraction.sector}` : ''}`}
+                  onChange={(e) => {
+                    const [ccy, ...sec] = e.target.value.split('·')
                     updateExtraction((d) => {
-                      d.stockReactionSummary = e.target.value
+                      d.currency = (ccy || 'USD').trim().toUpperCase()
+                      if (sec.length) d.sector = sec.join('·').trim()
                     })
-                  }
+                  }}
+                  className={`${LF_FELD} mt-1`}
+                />
+              </label>
+              <div className="flex items-end pb-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--app-text)]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(plan.extraction.excludeGrossMargin || plan.extraction.directives?.excludeGrossMargin)}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      updateExtraction((d) => {
+                        d.excludeGrossMargin = checked
+                        d.directives = { ...(d.directives ?? {}), excludeGrossMargin: checked }
+                      })
+                    }}
+                  />
+                  <span>Bruttomarge ausblenden</span>
+                </label>
+              </div>
+              <label className="text-xs text-[var(--app-text-muted)] sm:col-span-4">
+                Market Takeaway (Warum bewegt sich die Aktie?)
+                <input
+                  value={plan.extraction.stockReactionSummary}
+                  onChange={(e) => updateExtraction((d) => { d.stockReactionSummary = e.target.value })}
                   className={`${LF_FELD} mt-1`}
                 />
               </label>
             </div>
 
-            {/* Tabelle 1: Schätzungen vs. Ist-Zahlen */}
+            {/* Headline Consensus vs. Actual */}
             <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--app-text-muted)]">
-                Konsens vs. Ist-Zahlen (Kapitel 1)
-              </h3>
+              <h3 className="mb-2 text-sm font-semibold text-[var(--app-text)]">1. Headline-Zahlen: Consensus vs. Actual</h3>
               <div className="overflow-x-auto rounded-xl border border-[var(--app-border)]">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[var(--app-border)] bg-[var(--app-surface-muted)] text-[var(--app-text-muted)]">
+                  <thead className="bg-[var(--app-surface-muted)] text-[var(--app-text-muted)]">
                     <tr>
-                      <th className="px-3 py-2">Kennzahl</th>
+                      <th className="px-3 py-2">Metrik</th>
                       <th className="px-3 py-2">Basis</th>
                       <th className="px-3 py-2">Consensus</th>
                       <th className="px-3 py-2">Actual</th>
-                      <th className="px-3 py-2">Surprise (Code)</th>
+                      <th className="px-3 py-2">Prior Year</th>
+                      <th className="px-3 py-2">Delta / YoY</th>
                       <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2">Beleg</th>
+                      <th className="px-3 py-2">Grounding</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--app-border)]">
-                    {extraction.headlineMetrics.map((m, idx) => (
-                      <tr key={m.id}>
+                  <tbody>
+                    {plan.extraction.headlineMetrics.map((m, idx) => (
+                      <tr key={m.id} className="border-t border-[var(--app-border)]">
                         <td className="px-3 py-2 font-medium text-[var(--app-text)]">
-                          <div>{m.label}</div>
-                          <div className="mt-0.5 max-w-xs truncate text-[11px] text-[var(--app-text-muted)]" title={m.evidenceQuote}>
-                            “{m.evidenceQuote}”
-                          </div>
-                          {m.normalizationWarning ? (
-                            <div className={`mt-1 text-[11px] ${m.currencyMismatch ? 'font-semibold text-red-300' : 'text-sky-300'}`}>
-                              {m.normalizationWarning}
-                            </div>
-                          ) : null}
-                          {m.currencyMismatch ? (
-                            <div className="mt-1 flex items-center gap-1.5 text-[11px]">
-                              <span className="text-red-300">Währung angleichen:</span>
-                              <select
-                                value={m.actualCurrency || extraction.currency}
-                                onChange={(e) =>
-                                  updateExtraction((d) => {
-                                    d.headlineMetrics[idx]!.actualCurrency = e.target.value
-                                    d.headlineMetrics[idx]!.consensusCurrency = e.target.value
-                                  })
-                                }
-                                className="rounded border border-red-500/40 bg-[var(--app-surface)] px-1.5 py-0.5 text-[11px] text-[var(--app-text)]"
-                              >
-                                <option value="USD">USD</option>
-                                <option value="EUR">EUR</option>
-                                <option value="GBP">GBP</option>
-                                <option value="CHF">CHF</option>
-                              </select>
-                            </div>
-                          ) : null}
+                          {m.label}
+                          <div className="mt-0.5 max-w-xs truncate text-[10px] italic text-[var(--app-text-muted)]">„{m.evidenceQuote}“</div>
                         </td>
-                        <td className="px-3 py-2 text-[var(--app-text-muted)]">
-                          <div>{m.accountingBasis}</div>
-                          <div className="font-mono text-[10px] opacity-75">
-                            {m.unit === 'money_m' ? `${extraction.currency} M` : m.unit}
-                          </div>
-                        </td>
+                        <td className="px-3 py-2 text-[var(--app-text-muted)]">{m.accountingBasis}</td>
                         <td className="px-3 py-2">
                           <input
                             type="number"
-                            step="0.01"
+                            step="any"
                             value={m.consensusValue ?? ''}
                             onChange={(e) => {
                               const v = e.target.value === '' ? null : Number(e.target.value)
-                              updateExtraction((d) => {
-                                d.headlineMetrics[idx]!.consensusValue = v != null && Number.isFinite(v) ? v : null
-                              })
+                              updateExtraction((d) => { d.headlineMetrics[idx]!.consensusValue = v != null && Number.isFinite(v) ? v : null })
                             }}
-                            className="w-24 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-xs text-[var(--app-text)]"
+                            className={`${LF_FELD} w-28 py-1 text-xs`}
                           />
                         </td>
                         <td className="px-3 py-2">
                           <input
                             type="number"
-                            step="0.01"
+                            step="any"
                             value={m.actualValue ?? ''}
                             onChange={(e) => {
                               const v = e.target.value === '' ? null : Number(e.target.value)
-                              updateExtraction((d) => {
-                                d.headlineMetrics[idx]!.actualValue = v != null && Number.isFinite(v) ? v : null
-                              })
+                              updateExtraction((d) => { d.headlineMetrics[idx]!.actualValue = v != null && Number.isFinite(v) ? v : null })
                             }}
-                            className="w-24 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-xs font-semibold text-[var(--app-text)]"
+                            className={`${LF_FELD} w-28 py-1 text-xs font-semibold`}
                           />
                         </td>
-                        <td className="px-3 py-2 font-mono font-semibold text-[var(--app-text)]">{m.deltaDisplay}</td>
                         <td className="px-3 py-2">
-                          <StatusBadge status={m.status} />
+                          <input
+                            type="number"
+                            step="any"
+                            value={m.priorYearValue ?? ''}
+                            onChange={(e) => {
+                              const v = e.target.value === '' ? null : Number(e.target.value)
+                              updateExtraction((d) => { d.headlineMetrics[idx]!.priorYearValue = v != null && Number.isFinite(v) ? v : null })
+                            }}
+                            className={`${LF_FELD} w-28 py-1 text-xs`}
+                          />
                         </td>
-                        <td className="px-3 py-2">
-                          <GroundingBadge status={m.groundingStatus} />
+                        <td className="px-3 py-2 font-mono">
+                          <div>{m.deltaDisplay}</div>
+                          <div className="text-[11px] text-[var(--app-text-muted)]">{m.yoyDisplay ?? '—'}</div>
                         </td>
+                        <td className="px-3 py-2"><StatusBadge status={m.status} /></td>
+                        <td className="px-3 py-2"><GroundingBadge status={m.groundingStatus} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -928,440 +1872,1257 @@ export function EarningsStudio() {
               </div>
             </div>
 
-            {/* Tabelle 2: Autonom erkannte Fokus-KPIs */}
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--app-text-muted)]">
-                Autonom erkannte Fokus-KPIs (Kapitel 2)
-              </h3>
-              <div className="grid gap-3 md:grid-cols-3">
-                {extraction.focusKpis.map((kpi, idx) => (
-                  <div key={kpi.id} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--app-text)]">{kpi.name}</span>
-                      <GroundingBadge status={kpi.groundingStatus} />
-                    </div>
-                    <div className="mt-2 flex items-baseline gap-2">
-                      <span className="text-lg font-bold text-[var(--app-text)]">{kpi.actualDisplay}</span>
-                      {kpi.yoyDisplay ? <span className="font-mono text-emerald-300">{kpi.yoyDisplay}</span> : null}
-                    </div>
-                    <p className="mt-1.5 text-[var(--app-text-muted)]">{kpi.whyItMovesStock}</p>
-                    <input
-                      value={kpi.filingNote ?? ''}
-                      onChange={(e) =>
-                        updateExtraction((d) => {
-                          d.focusKpis[idx]!.filingNote = e.target.value || null
-                        })
-                      }
-                      placeholder="Optional: Filing Note…"
-                      className={`${LF_FELD} mt-2 text-xs`}
-                    />
-                    <p className="mt-1.5 truncate text-[11px] text-[var(--app-text-muted)]" title={kpi.evidenceQuote}>
-                      Beleg: “{kpi.evidenceQuote}”
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Call Decoder Zitate */}
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--app-text-muted)]">
-                Wichtigste Earnings-Call-Zitate (Kapitel 3)
-              </h3>
-              <div className="grid gap-3 md:grid-cols-3">
-                {extraction.callInsights.map((c, idx) => (
-                  <div key={c.id} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] text-amber-300">{c.speakerRole}</span>
-                      <GroundingBadge status={c.groundingStatus} />
-                    </div>
-                    <p className="mt-1 font-semibold text-[var(--app-text)]">{c.topic}</p>
-                    <textarea
-                      value={c.takeaway}
-                      rows={2}
-                      onChange={(e) =>
-                        updateExtraction((d) => {
-                          d.callInsights[idx]!.takeaway = e.target.value
-                        })
-                      }
-                      className={`${LF_FELD} mt-2 text-xs`}
-                    />
-                    <p className="mt-2 italic text-[var(--app-text-muted)]">“{c.verbatimQuote}”</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Guidance & Thesis Guardrails */}
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--app-text)]">
-                    Guidance ({extraction.guidance.periodLabel} · {extraction.guidance.metricLabel})
-                  </span>
-                  <span className="font-mono font-bold text-emerald-300">
-                    {extraction.guidance.guidanceVerdict ?? extraction.guidance.direction}
-                  </span>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <span>Spanne: <strong className="text-[var(--app-text)]">{extraction.guidance.guidanceDisplay}</strong></span>
-                  <span>Konsens: <strong className="text-[var(--app-text)]">{extraction.guidance.consensusDisplay}</strong></span>
-                  {extraction.guidance.deltaDisplay ? (
-                    <span className="font-mono text-emerald-300">{extraction.guidance.deltaDisplay}</span>
-                  ) : null}
-                  {extraction.guidance.fullYearDisplay ? (
-                    <span>
-                      {extraction.guidance.fullYearPeriodLabel || 'FY'}:{' '}
-                      <strong className="text-[var(--app-text)]">{extraction.guidance.fullYearDisplay}</strong>
-                    </span>
-                  ) : null}
-                </div>
-                <p className="mt-1.5 text-[var(--app-text-muted)]">{extraction.guidance.summaryNote}</p>
-              </div>
-
-              <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs space-y-2">
-                <div className="font-semibold text-[var(--app-text)]">Thesis Guardrails (Kapitel 4)</div>
-                <input
-                  value={extraction.guidance.thesisIntactIf[0]}
-                  onChange={(e) =>
-                    updateExtraction((d) => {
-                      d.guidance.thesisIntactIf[0] = e.target.value
-                    })
-                  }
-                  className={`${LF_FELD} text-xs`}
-                />
-                <input
-                  value={extraction.guidance.warningSignIf[0]}
-                  onChange={(e) =>
-                    updateExtraction((d) => {
-                      d.guidance.warningSignIf[0] = e.target.value
-                    })
-                  }
-                  className={`${LF_FELD} text-xs`}
-                />
-              </div>
-            </div>
-
-            {/* Forensische Earnings-Quality-Checks (4 Pflichtprüfungen) */}
-            {extraction.forensicQuality ? (
+            {/* Focus KPIs & Segmente */}
+            <div className="grid gap-4 lg:grid-cols-2">
               <div>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--app-text-muted)]">
-                  Forensische Earnings-Quality-Checks
-                </h3>
-                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-                  {/* 1. Einmaleffekte / FX / GAAP vs Non-GAAP */}
-                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--app-text)]">1. Earnings Quality</span>
-                      <select
-                        value={extraction.forensicQuality.earningsQuality.status}
-                        onChange={(e) =>
-                          updateExtraction((d) => {
-                            if (d.forensicQuality) {
-                              d.forensicQuality.earningsQuality.status = e.target.value as 'CLEAN' | 'MIXED' | 'DISTORTED'
-                            }
-                          })
-                        }
-                        className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[11px] font-semibold text-amber-300"
-                      >
-                        <option value="CLEAN">CLEAN</option>
-                        <option value="MIXED">MIXED</option>
-                        <option value="DISTORTED">DISTORTED</option>
-                      </select>
+                <h3 className="mb-2 text-sm font-semibold text-[var(--app-text)]">2. Kursbewegende Focus-KPIs</h3>
+                <div className="space-y-2">
+                  {plan.extraction.focusKpis.map((k, idx) => (
+                    <div key={k.id} className="rounded-xl border border-[var(--app-border)] p-3 text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <input
+                          value={k.name}
+                          onChange={(e) => updateExtraction((d) => { d.focusKpis[idx]!.name = e.target.value })}
+                          className={`${LF_FELD} py-1 text-xs font-semibold`}
+                        />
+                        <GroundingBadge status={k.groundingStatus} />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className="text-[11px] text-[var(--app-text-muted)]">
+                          Actual ({k.actualDisplay})
+                          <input
+                            type="number"
+                            step="any"
+                            value={k.actualValue ?? ''}
+                            onChange={(e) => updateExtraction((d) => { d.focusKpis[idx]!.actualValue = e.target.value === '' ? null : Number(e.target.value) })}
+                            className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                          />
+                        </label>
+                        <label className="text-[11px] text-[var(--app-text-muted)]">
+                          Prior ({k.yoyDisplay ?? '—'})
+                          <input
+                            type="number"
+                            step="any"
+                            value={k.priorYearValue ?? ''}
+                            onChange={(e) => updateExtraction((d) => { d.focusKpis[idx]!.priorYearValue = e.target.value === '' ? null : Number(e.target.value) })}
+                            className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                          />
+                        </label>
+                        <label className="text-[11px] text-[var(--app-text-muted)]">
+                          Consensus
+                          <input
+                            type="number"
+                            step="any"
+                            value={k.consensusValue ?? ''}
+                            onChange={(e) => updateExtraction((d) => { d.focusKpis[idx]!.consensusValue = e.target.value === '' ? null : Number(e.target.value) })}
+                            className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                          />
+                        </label>
+                      </div>
+                      <input
+                        value={k.whyItMovesStock}
+                        onChange={(e) => updateExtraction((d) => { d.focusKpis[idx]!.whyItMovesStock = e.target.value })}
+                        className={`${LF_FELD} py-1 text-xs`}
+                      />
                     </div>
-                    <p className="mt-1.5 text-[var(--app-text-muted)]">{extraction.forensicQuality.earningsQuality.summary}</p>
-                    {extraction.forensicQuality.earningsQuality.constantCurrencyNote ? (
-                      <p className="mt-1 font-mono text-[11px] text-sky-300">
-                        {extraction.forensicQuality.earningsQuality.constantCurrencyNote}
-                      </p>
-                    ) : null}
-                    <div className="mt-2">
-                      <GroundingBadge status={extraction.forensicQuality.earningsQuality.groundingStatus} />
-                    </div>
-                  </div>
-
-                  {/* 2. Cash-Conversion & CapEx */}
-                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--app-text)]">2. Cash Conversion</span>
-                      <GroundingBadge status={extraction.forensicQuality.cashConversion.groundingStatus} />
-                    </div>
-                    <div className="mt-1.5 font-mono text-sm font-bold text-emerald-300">
-                      {extraction.forensicQuality.cashConversion.fcfConversionPct != null
-                        ? `${extraction.forensicQuality.cashConversion.fcfConversionPct.toFixed(1)}% FCF / ${extraction.forensicQuality.cashConversion.incomeMetricLabel}`
-                        : '—'}
-                    </div>
-                    <p className="mt-1 text-[var(--app-text-muted)]">
-                      {extraction.forensicQuality.cashConversion.workingCapitalNote || 'Kein Working-Capital-Ausreißer.'}
-                    </p>
-                  </div>
-
-                  {/* 3. Pull-Forward & Saisonalität */}
-                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--app-text)]">3. Pull-Forward</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          extraction.forensicQuality.pullForward.detected
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-300'
-                        }`}
-                      >
-                        {extraction.forensicQuality.pullForward.detected ? 'Erkannt' : 'Unauffällig'}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[var(--app-text-muted)]">{extraction.forensicQuality.pullForward.summary}</p>
-                    <div className="mt-2">
-                      <GroundingBadge status={extraction.forensicQuality.pullForward.groundingStatus} />
-                    </div>
-                  </div>
-
-                  {/* 4. Kapitalallokation im Quartal */}
-                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--app-text)]">4. Kapitalallokation</span>
-                      <GroundingBadge status={extraction.forensicQuality.capitalAllocation.groundingStatus} />
-                    </div>
-                    <div className="mt-1.5 font-mono text-[11px] text-[var(--app-text)]">
-                      Buybacks: {extraction.forensicQuality.capitalAllocation.buybacksM ?? '—'}M · SBC:{' '}
-                      {extraction.forensicQuality.capitalAllocation.sbcM ?? '—'}M
-                      {extraction.forensicQuality.capitalAllocation.dilutedShareCountYoYPct != null
-                        ? ` · Shares YoY: ${extraction.forensicQuality.capitalAllocation.dilutedShareCountYoYPct > 0 ? '+' : ''}${extraction.forensicQuality.capitalAllocation.dilutedShareCountYoYPct.toFixed(1)}%`
-                        : ''}
-                    </div>
-                    <p className="mt-1 text-[var(--app-text-muted)]">{extraction.forensicQuality.capitalAllocation.summary}</p>
-                  </div>
+                  ))}
                 </div>
               </div>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
 
-      {/* =================================================================== */}
-      {/* SCHRITT 3: SKRIPT, REMOTION-VORSCHAU, RENDER & YOUTUBE UPLOAD       */}
-      {/* =================================================================== */}
-      {schritt === 'studio' && plan ? (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
-          {/* Links: 4-Kapitel-Skript & Validierung */}
-          <section className="app-section-shell">
-            <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
-              <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
-                3 · 4-Kapitel-Skript ({validation?.totalWords ?? 0} Wörter · ~{validation?.estimatedMinutes ?? 0} Min.)
-              </h2>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                  validation &&
-                  validation.totalWords >= EARNINGS_WORT_BUDGET.gesamtMin &&
-                  validation.totalWords <= EARNINGS_WORT_BUDGET.gesamtMax
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-amber-500/15 text-amber-300'
-                }`}
-              >
-                Ziel: {EARNINGS_WORT_BUDGET.gesamtMin}–{EARNINGS_WORT_BUDGET.gesamtMax} Wörter
-              </span>
+              <div>
+                <h3 className="mb-2 text-sm font-semibold text-[var(--app-text)]">3. Segmente &amp; Umsatzmix</h3>
+                <div className="space-y-2">
+                  {(plan.extraction.segments ?? []).length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--app-border)] p-4 text-xs text-[var(--app-text-muted)]">
+                      Keine separaten Segmente extrahiert — Kapitel 2 fokussiert sich auf Focus-KPIs &amp; Pull-Forward-Check.
+                    </div>
+                  ) : (
+                    (plan.extraction.segments ?? []).map((seg, idx) => (
+                      <div key={seg.id} className="rounded-xl border border-[var(--app-border)] p-3 text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            value={seg.name}
+                            onChange={(e) => updateExtraction((d) => { if (d.segments?.[idx]) d.segments[idx]!.name = e.target.value })}
+                            className={`${LF_FELD} py-1 text-xs font-semibold`}
+                          />
+                          <span className="shrink-0 font-mono text-[11px] text-emerald-300">
+                            {seg.actualDisplay} · {seg.sharePct != null ? `${seg.sharePct.toFixed(1)}%` : '—'} · {seg.yoyDisplay ?? '—'}
+                          </span>
+                          <GroundingBadge status={seg.groundingStatus} />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="text-[11px] text-[var(--app-text-muted)]">
+                            Actual
+                            <input
+                              type="number"
+                              step="any"
+                              value={seg.actualValue ?? ''}
+                              onChange={(e) => updateExtraction((d) => { if (d.segments?.[idx]) d.segments[idx]!.actualValue = e.target.value === '' ? null : Number(e.target.value) })}
+                              className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                            />
+                          </label>
+                          <label className="text-[11px] text-[var(--app-text-muted)]">
+                            Prior Year
+                            <input
+                              type="number"
+                              step="any"
+                              value={seg.priorYearValue ?? ''}
+                              onChange={(e) => updateExtraction((d) => { if (d.segments?.[idx]) d.segments[idx]!.priorYearValue = e.target.value === '' ? null : Number(e.target.value) })}
+                              className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="space-y-4 px-4 py-4 sm:px-5">
-              {validation && (validation.errors.length > 0 || validation.warnings.length > 0) ? (
-                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
-                  {validation.errors.map((e, i) => (
-                    <div key={`e-${i}`} className="font-semibold text-red-300">
-                      [ERR] {e}
-                    </div>
-                  ))}
-                  {validation.warnings.slice(0, 6).map((w, i) => (
-                    <div key={`w-${i}`}>[WARN] {w}</div>
-                  ))}
+            {/* Margen, Forensik & Bilanz */}
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-[var(--app-border)] p-3.5 text-xs space-y-2">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">4. Margen (bps), FCF &amp; CapEx</h3>
+                {plan.extraction.marginCashflow.margins.map((m, idx) => (
+                  <div key={m.id} className="grid grid-cols-4 items-center gap-2">
+                    <span className="font-medium text-[var(--app-text)]">{m.label}</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={m.actualPct ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.marginCashflow.margins[idx]!.actualPct = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} py-1 text-xs`}
+                      placeholder="Actual %"
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={m.priorYearPct ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.marginCashflow.margins[idx]!.priorYearPct = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} py-1 text-xs`}
+                      placeholder="Prior %"
+                    />
+                    <span className="font-mono text-[var(--app-text-muted)]">{m.diffBpsDisplay ?? '—'}</span>
+                  </div>
+                ))}
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--app-border)]">
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    FCF ($M)
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.marginCashflow.fcfActualM ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.marginCashflow.fcfActualM = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    CapEx ($M)
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.marginCashflow.capexActualM ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.marginCashflow.capexActualM = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
                 </div>
-              ) : null}
 
-              {plan.chapters.map((ch, idx) => (
-                <div key={ch.id} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[var(--app-text)]">
-                      0{ch.nummer} · {ch.titel}
-                    </span>
-                    <span className="text-[var(--app-text-muted)]">
-                      {zaehleEarningsWoerter(ch.scriptText)} Wörter (Ziel {ch.targetWords[0]}–{ch.targetWords[1]}) ·{' '}
-                      {chapterBlobUrls[ch.id] ? '✓ vertont' : 'ohne Stimme'}
+                {/* Forensik & Bilanz */}
+                <div className="space-y-2 border-t border-[var(--app-border)] pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--app-text-muted)]">
+                    <span>Forensik &amp; Bilanz</span>
+                    <span className="font-mono">
+                      FCF Conv.: {plan.extraction.forensicQuality?.cashConversion.fcfConversionPct ?? '—'}% · Net Cash:{' '}
+                      {plan.extraction.balanceSheet?.netCashM != null ? `${plan.extraction.balanceSheet.netCashM}M` : '—'}
                     </span>
                   </div>
-                  <textarea
-                    value={ch.scriptText}
-                    rows={5}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <label className="text-[11px] text-[var(--app-text-muted)]">
+                      Buybacks ($M)
+                      <input
+                        type="number"
+                        step="any"
+                        value={plan.extraction.forensicQuality?.capitalAllocation.buybacksM ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value === '' ? null : Number(e.target.value)
+                          updateExtraction((d) => {
+                            if (!d.forensicQuality) return
+                            d.forensicQuality.capitalAllocation.buybacksM = v != null && Number.isFinite(v) ? v : null
+                          })
+                        }}
+                        className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                      />
+                    </label>
+                    <label className="text-[11px] text-[var(--app-text-muted)]">
+                      SBC ($M)
+                      <input
+                        type="number"
+                        step="any"
+                        value={plan.extraction.forensicQuality?.capitalAllocation.sbcM ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value === '' ? null : Number(e.target.value)
+                          updateExtraction((d) => {
+                            if (!d.forensicQuality) return
+                            d.forensicQuality.capitalAllocation.sbcM = v != null && Number.isFinite(v) ? v : null
+                          })
+                        }}
+                        className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                      />
+                    </label>
+                    <label className="text-[11px] text-[var(--app-text-muted)]">
+                      Shares YoY (%)
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={plan.extraction.forensicQuality?.capitalAllocation.dilutedShareCountYoYPct ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value === '' ? null : Number(e.target.value)
+                          updateExtraction((d) => {
+                            if (!d.forensicQuality) return
+                            d.forensicQuality.capitalAllocation.dilutedShareCountYoYPct = v != null && Number.isFinite(v) ? v : null
+                          })
+                        }}
+                        className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                      />
+                    </label>
+                    <label className="text-[11px] text-[var(--app-text-muted)]">
+                      Cash ($M)
+                      <input
+                        type="number"
+                        step="any"
+                        value={plan.extraction.balanceSheet?.cashM ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value === '' ? null : Number(e.target.value)
+                          updateExtraction((d) => {
+                            const bs = d.balanceSheet ?? {
+                              cashM: null,
+                              debtM: null,
+                              netCashM: null,
+                              summary: '',
+                              sourceDoc: 'user_text' as const,
+                              evidenceQuote: 'Manual edit in Step 2',
+                              groundingStatus: 'verified' as const,
+                            }
+                            bs.cashM = v != null && Number.isFinite(v) ? v : null
+                            d.balanceSheet = bs
+                          })
+                        }}
+                        className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                      />
+                    </label>
+                    <label className="text-[11px] text-[var(--app-text-muted)]">
+                      Debt ($M)
+                      <input
+                        type="number"
+                        step="any"
+                        value={plan.extraction.balanceSheet?.debtM ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value === '' ? null : Number(e.target.value)
+                          updateExtraction((d) => {
+                            const bs = d.balanceSheet ?? {
+                              cashM: null,
+                              debtM: null,
+                              netCashM: null,
+                              summary: '',
+                              sourceDoc: 'user_text' as const,
+                              evidenceQuote: 'Manual edit in Step 2',
+                              groundingStatus: 'verified' as const,
+                            }
+                            bs.debtM = v != null && Number.isFinite(v) ? v : null
+                            d.balanceSheet = bs
+                          })
+                        }}
+                        className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                      />
+                    </label>
+                  </div>
+                  {plan.extraction.forensicQuality && (
+                    <div className="space-y-1.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--app-text)]">
+                        <input
+                          type="checkbox"
+                          checked={plan.extraction.forensicQuality.pullForward.detected}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            updateExtraction((d) => {
+                              if (d.forensicQuality) d.forensicQuality.pullForward.detected = checked
+                            })
+                          }}
+                        />
+                        <span>Pull-Forward / Vorzieheffekte erkannt</span>
+                      </label>
+                      <input
+                        value={plan.extraction.forensicQuality.earningsQuality.summary}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          updateExtraction((d) => {
+                            if (d.forensicQuality) d.forensicQuality.earningsQuality.summary = val
+                          })
+                        }}
+                        className={`${LF_FELD} py-1 text-xs`}
+                        placeholder="Earnings Quality Summary (Clean / One-Offs / FX)"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--app-border)] p-3.5 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--app-text)]">5. Guidance, Forward Multiple &amp; Guardrails</h3>
+                  <select
+                    value={plan.extraction.guidance.guidanceStatus ?? 'NUMERIC_RANGE'}
                     onChange={(e) => {
-                      const text = e.target.value
-                      setPlan((prev) => {
-                        if (!prev) return prev
-                        const next = structuredClone(prev)
-                        next.chapters[idx]!.scriptText = text
-                        next.chapters[idx]!.ttsText = formatiereEarningsFuerElevenLabs(text)
-                        next.chapters[idx]!.wordCount = zaehleEarningsWoerter(text)
-                        return next
-                      })
+                      const val = e.target.value as 'NUMERIC_RANGE' | 'QUALITATIVE_ONLY' | 'NOT_PROVIDED'
+                      updateExtraction((d) => { d.guidance.guidanceStatus = val })
                     }}
-                    className={`${LF_FELD} font-sans text-xs leading-relaxed`}
+                    className={`${LF_FELD} w-auto py-1 text-[11px]`}
+                  >
+                    <option value="NUMERIC_RANGE">NUMERIC_RANGE</option>
+                    <option value="QUALITATIVE_ONLY">QUALITATIVE_ONLY</option>
+                    <option value="NOT_PROVIDED">NOT_PROVIDED</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    NQ Guide Low
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.guidance.guidanceLow ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.guidanceLow = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    NQ Guide High
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.guidance.guidanceHigh ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.guidanceHigh = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    NQ Consensus ({plan.extraction.guidance.deltaDisplay ?? '—'})
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.guidance.consensusValue ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.consensusValue = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    FY Guide Low
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.guidance.fullYearLow ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.fullYearLow = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    FY Guide High
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.guidance.fullYearHigh ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.fullYearHigh = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    FY Consensus ({plan.extraction.guidance.fullYearDeltaDisplay ?? '—'})
+                    <input
+                      type="number"
+                      step="any"
+                      value={plan.extraction.guidance.fullYearConsensus ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.fullYearConsensus = e.target.value === '' ? null : Number(e.target.value) })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    Multiple Label
+                    <input
+                      value={plan.extraction.guidance.forwardMultipleLabel ?? ''}
+                      onChange={(e) => updateExtraction((d) => { d.guidance.forwardMultipleLabel = e.target.value || null })}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                      placeholder="z. B. NTM P/E"
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    Multiple Wert (x)
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={plan.extraction.guidance.forwardMultipleValue ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value === '' ? null : Number(e.target.value)
+                        updateExtraction((d) => { d.guidance.forwardMultipleValue = v != null && Number.isFinite(v) ? v : null })
+                      }}
+                      className={`${LF_FELD} mt-0.5 py-1 text-xs`}
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={plan.extraction.guidance.thesisIntactIf[0] ?? ''}
+                    onChange={(e) => updateExtraction((d) => { d.guidance.thesisIntactIf[0] = e.target.value })}
+                    className={`${LF_FELD} py-1 text-xs`}
+                    placeholder="Thesis intact 1"
+                  />
+                  <input
+                    value={plan.extraction.guidance.warningSignIf[0] ?? ''}
+                    onChange={(e) => updateExtraction((d) => { d.guidance.warningSignIf[0] = e.target.value })}
+                    className={`${LF_FELD} py-1 text-xs`}
+                    placeholder="Warning sign 1"
+                  />
+                  <input
+                    value={plan.extraction.guidance.thesisIntactIf[1] ?? ''}
+                    onChange={(e) => updateExtraction((d) => { d.guidance.thesisIntactIf[1] = e.target.value })}
+                    className={`${LF_FELD} py-1 text-xs`}
+                    placeholder="Thesis intact 2"
+                  />
+                  <input
+                    value={plan.extraction.guidance.warningSignIf[1] ?? ''}
+                    onChange={(e) => updateExtraction((d) => { d.guidance.warningSignIf[1] = e.target.value })}
+                    className={`${LF_FELD} py-1 text-xs`}
+                    placeholder="Warning sign 2"
                   />
                 </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Rechts: Vorschau, Vertonung, Render & Upload */}
-          <section className="app-section-shell">
-            <div className="app-surface-card-header px-4 py-2.5 sm:px-5">
-              <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">Vorschau, Render & Upload</h2>
-            </div>
-
-            <div className="space-y-4 px-4 py-4 sm:px-5">
-              <EarningsPreview plan={plan} chapterBlobUrls={chapterBlobUrls} />
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={Boolean(busyLabel) || renderStatus.running || !stimmeKonfiguriert}
-                  onClick={() => void kapitelVertonen(plan).catch((e) => toast.error(String(e)))}
-                  className={`${LF_KNOPF} flex-1`}
-                >
-                  {stimmeKonfiguriert ? 'Alle 4 Kapitel vertonen (ElevenLabs)' : 'ELEVENLABS_API_KEY fehlt'}
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(busyLabel) || renderStatus.running || plan.chapters.some((c) => !chapterBlobUrls[c.id])}
-                  onClick={() => void videoRendern(plan, chapterBlobUrls).catch((e) => toast.error(String(e)))}
-                  className={LF_KNOPF_PRIMAER}
-                >
-                  {renderStatus.running ? `Rendert ${renderStatus.prozent}%…` : 'MP4 rendern'}
-                </button>
               </div>
+            </div>
 
-              {renderStatus.running ? (
-                <div className="space-y-1">
-                  <div className="h-2 overflow-hidden rounded-full bg-[var(--app-surface-muted)]">
-                    <div className="h-full bg-red-600 transition-[width]" style={{ width: `${renderStatus.prozent}%` }} />
-                  </div>
-                  <p className="text-xs text-[var(--app-text-muted)]">
-                    {renderStatus.phase} ({renderStatus.prozent}%)
-                  </p>
-                </div>
-              ) : null}
-
-              {renderStatus.blob ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs">
-                  <span className="text-emerald-200">
-                    MP4 bereit: <code>{renderStatus.dateiname}</code> ({(renderStatus.blob.size / (1024 * 1024)).toFixed(1)} MB)
+            {/* 6. Call & Q&A Decoder */}
+            <div>
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">6. Call &amp; Q&amp;A Decoder</h3>
+                {plan.extraction.hasTranscript === false && (
+                  <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300">
+                    Ohne Transkript (Release-Signale)
                   </span>
-                  <div className="flex items-center gap-3">
-                    <button type="button" onClick={downloadYoutubeMeta} className="font-semibold text-amber-300 underline">
-                      youtube_meta.txt
-                    </button>
-                    <button type="button" onClick={downloadMp4} className="font-semibold text-emerald-300 underline">
-                      MP4 herunterladen
-                    </button>
+                )}
+              </div>
+              <div className="grid gap-3 md:grid-cols-3">
+                {plan.extraction.callInsights.map((c, idx) => (
+                  <div key={c.id} className="space-y-2 rounded-xl border border-[var(--app-border)] p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] text-sky-300">{c.speakerRole}</span>
+                      <GroundingBadge status={c.groundingStatus} />
+                    </div>
+                    <input
+                      value={c.topic}
+                      onChange={(e) => updateExtraction((d) => { d.callInsights[idx]!.topic = e.target.value })}
+                      className={`${LF_FELD} py-1 text-xs font-semibold`}
+                      placeholder="Topic"
+                    />
+                    <textarea
+                      rows={2}
+                      value={c.takeaway}
+                      onChange={(e) => updateExtraction((d) => { d.callInsights[idx]!.takeaway = e.target.value })}
+                      className={`${LF_FELD} py-1 text-xs`}
+                      placeholder="Takeaway"
+                    />
+                    <input
+                      value={c.verbatimQuote}
+                      onChange={(e) => updateExtraction((d) => { d.callInsights[idx]!.verbatimQuote = e.target.value })}
+                      className={`${LF_FELD} py-1 text-[11px] italic`}
+                      placeholder="Verbatim Quote"
+                    />
                   </div>
-                </div>
-              ) : null}
+                ))}
+              </div>
+            </div>
 
-              {/* Direkt zu YouTube + Packaging-Export */}
-              <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-[var(--app-text)]">YouTube-Packaging & Upload</p>
-                  <button type="button" onClick={downloadYoutubeMeta} className="text-[11px] text-amber-300 underline">
-                    youtube_meta.txt exportieren
-                  </button>
+            {/* 7. Vorquartals-Kontext (Bereich 3) */}
+            {plan.extraction.priorQuarterContext && (
+              <div className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/5 p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--app-text)]">
+                    7. Vorquartals-Kontext — Verlauf, Promise-vs.-Delivery &amp; Tonwechsel
+                  </h3>
+                  {plan.extraction.priorQuarterContext.quartersIncluded.length > 0 && (
+                    <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[11px] text-amber-300">
+                      {plan.extraction.priorQuarterContext.quartersIncluded.join(' · ')}
+                    </span>
+                  )}
                 </div>
-                {(plan.youtubeMeta.titleOptions?.length ? plan.youtubeMeta.titleOptions : buildEarningsTitleOptions(plan)).length ? (
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-[var(--app-text-muted)]">3 Titel-Vorschläge (klicken zum Übernehmen):</span>
-                    <div className="flex flex-col gap-1">
-                      {(plan.youtubeMeta.titleOptions?.length
-                        ? plan.youtubeMeta.titleOptions
-                        : buildEarningsTitleOptions(plan)
-                      ).map((opt, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setUploadTitle(opt)}
-                          className={`rounded-lg border px-2.5 py-1 text-left text-[11px] transition ${
-                            uploadTitle === opt
-                              ? 'border-amber-400/60 bg-amber-500/10 text-amber-200'
-                              : 'border-[var(--app-border)] text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]'
-                          }`}
-                        >
-                          {idx + 1}. {opt}
-                        </button>
+
+                <div className="grid gap-3 md:grid-cols-3">
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    Sequentieller Trend (QoQ)
+                    <textarea
+                      rows={2}
+                      value={plan.extraction.priorQuarterContext.sequentialTrendSummary}
+                      onChange={(e) =>
+                        updateExtraction((d) => {
+                          if (d.priorQuarterContext) d.priorQuarterContext.sequentialTrendSummary = e.target.value
+                        })
+                      }
+                      className={`${LF_FELD} mt-1 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    Guidance Track Record
+                    <textarea
+                      rows={2}
+                      value={plan.extraction.priorQuarterContext.guidanceTrackRecord ?? ''}
+                      onChange={(e) =>
+                        updateExtraction((d) => {
+                          if (d.priorQuarterContext) d.priorQuarterContext.guidanceTrackRecord = e.target.value || null
+                        })
+                      }
+                      className={`${LF_FELD} mt-1 py-1 text-xs`}
+                    />
+                  </label>
+                  <label className="text-[11px] text-[var(--app-text-muted)]">
+                    Tonwechsel im Management-Call
+                    <textarea
+                      rows={2}
+                      value={plan.extraction.priorQuarterContext.toneShiftNote ?? ''}
+                      onChange={(e) =>
+                        updateExtraction((d) => {
+                          if (d.priorQuarterContext) d.priorQuarterContext.toneShiftNote = e.target.value || null
+                        })
+                      }
+                      className={`${LF_FELD} mt-1 py-1 text-xs`}
+                    />
+                  </label>
+                </div>
+
+                {plan.extraction.priorQuarterContext.promiseVsDelivery.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-semibold text-[var(--app-text)]">Promise vs. Delivery</div>
+                    <div className="grid gap-2 md:grid-cols-3">
+                      {plan.extraction.priorQuarterContext.promiseVsDelivery.map((p, idx) => (
+                        <div key={p.id} className="space-y-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <input
+                              value={p.priorQuarterLabel}
+                              onChange={(e) =>
+                                updateExtraction((d) => {
+                                  if (d.priorQuarterContext?.promiseVsDelivery[idx]) {
+                                    d.priorQuarterContext.promiseVsDelivery[idx]!.priorQuarterLabel = e.target.value
+                                  }
+                                })
+                              }
+                              className={`${LF_FELD} w-24 py-0.5 text-[11px] font-mono`}
+                            />
+                            <select
+                              value={p.deliveryStatus}
+                              onChange={(e) =>
+                                updateExtraction((d) => {
+                                  if (d.priorQuarterContext?.promiseVsDelivery[idx]) {
+                                    d.priorQuarterContext.promiseVsDelivery[idx]!.deliveryStatus =
+                                      e.target.value as PriorQuarterPromiseStatus
+                                  }
+                                })
+                              }
+                              className={`${LF_FELD} w-auto py-0.5 text-[11px]`}
+                            >
+                              <option value="DELIVERED">DELIVERED</option>
+                              <option value="PARTIAL">PARTIAL</option>
+                              <option value="MISSED">MISSED</option>
+                              <option value="IN_PROGRESS">IN_PROGRESS</option>
+                            </select>
+                            <GroundingBadge status={p.groundingStatus} />
+                          </div>
+                          <input
+                            value={p.promise}
+                            onChange={(e) =>
+                              updateExtraction((d) => {
+                                if (d.priorQuarterContext?.promiseVsDelivery[idx]) {
+                                  d.priorQuarterContext.promiseVsDelivery[idx]!.promise = e.target.value
+                                }
+                              })
+                            }
+                            className={`${LF_FELD} py-1 text-xs font-semibold`}
+                            placeholder="Früheres Versprechen"
+                          />
+                          <textarea
+                            rows={2}
+                            value={p.outcomeDetail}
+                            onChange={(e) =>
+                              updateExtraction((d) => {
+                                if (d.priorQuarterContext?.promiseVsDelivery[idx]) {
+                                  d.priorQuarterContext.promiseVsDelivery[idx]!.outcomeDetail = e.target.value
+                                }
+                              })
+                            }
+                            className={`${LF_FELD} py-1 text-xs`}
+                            placeholder="Ergebnis heute"
+                          />
+                        </div>
                       ))}
                     </div>
                   </div>
-                ) : null}
-                <input
-                  value={uploadTitle}
-                  maxLength={100}
-                  onChange={(e) => setUploadTitle(e.target.value)}
-                  className={`${LF_FELD} text-xs`}
-                  placeholder="YouTube Titel"
-                />
-                <textarea
-                  value={uploadDesc}
-                  rows={6}
-                  onChange={(e) => setUploadDesc(e.target.value)}
-                  className={`${LF_FELD} font-mono text-xs`}
-                />
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-[11px] text-[var(--app-text-muted)]">Pinned Comment (Verweis auf 15-Min-Deep-Dive)</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void navigator.clipboard.writeText(pinnedComment).then(() => toast.success('Pinned Comment kopiert'))
-                      }
-                      className="text-[11px] text-[var(--app-text-muted)] underline"
-                    >
-                      Kopieren
-                    </button>
+                )}
+
+                {plan.extraction.priorQuarterContext.priorQuarterTrajectory.length > 0 && (
+                  <div className="overflow-x-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[var(--app-surface-muted)] text-[var(--app-text-muted)]">
+                        <tr>
+                          <th className="px-2.5 py-1.5">Vorquartal</th>
+                          <th className="px-2.5 py-1.5">Umsatz</th>
+                          <th className="px-2.5 py-1.5">EPS</th>
+                          <th className="px-2.5 py-1.5">Op. Marge</th>
+                          <th className="px-2.5 py-1.5">Key KPI</th>
+                          <th className="px-2.5 py-1.5">Grounding</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {plan.extraction.priorQuarterContext.priorQuarterTrajectory.map((t, idx) => (
+                          <tr key={`${t.quarterLabel}-${idx}`} className="border-t border-[var(--app-border)]">
+                            <td className="px-2.5 py-1 font-mono font-semibold text-[var(--app-text)]">{t.quarterLabel}</td>
+                            <td className="px-2.5 py-1">{t.revenueDisplay ?? '—'}</td>
+                            <td className="px-2.5 py-1">{t.epsDisplay ?? '—'}</td>
+                            <td className="px-2.5 py-1">{t.operatingMarginPct != null ? `${t.operatingMarginPct.toFixed(1)}%` : '—'}</td>
+                            <td className="px-2.5 py-1 text-[var(--app-text-muted)]">{t.keyKpiSummary ?? '—'}</td>
+                            <td className="px-2.5 py-1"><GroundingBadge status={t.groundingStatus} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                  <textarea
-                    value={pinnedComment}
-                    rows={3}
-                    onChange={(e) => setPinnedComment(e.target.value)}
-                    className={`${LF_FELD} font-sans text-xs`}
-                  />
+                )}
+              </div>
+            )}
+
+            {/* Gruppiertes Faktenblatt */}
+            <div className="space-y-3">
+              {groupFacts(plan.extraction.facts).map((g) => (
+                <div key={g.titel}>
+                  <h4 className="mb-1 text-xs font-semibold text-[var(--app-text-muted)]">{g.titel}</h4>
+                  <div className="overflow-x-auto rounded-lg border border-[var(--app-border)]">
+                    <table className="w-full text-left text-xs">
+                      <tbody>
+                        {g.items.map((f) => (
+                          <tr key={f.id} className="border-t border-[var(--app-border)] first:border-0">
+                            <td className="px-2.5 py-1 font-mono text-[11px] text-[var(--app-text-muted)]">{f.id}</td>
+                            <td className="px-2.5 py-1 text-[var(--app-text)]">{f.label}</td>
+                            <td className="px-2.5 py-1 font-semibold text-[var(--app-text)]">{f.text}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={ytPrivacy}
-                    onChange={(e) => setYtPrivacy(e.target.value as YoutubePrivacy)}
-                    className={`${LF_FELD} text-xs`}
-                  >
-                    <option value="private">Privat</option>
-                    <option value="unlisted">Unlisted</option>
-                    <option value="public">Öffentlich</option>
-                  </select>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* SCHRITT 3: SKRIPT (KAPITEL-FÜR-KAPITEL + CHAT-UMSCHREIBEN)          */}
+      {/* =================================================================== */}
+      {plan && schritt === 'skript' && activeChapter && (
+        <section className="app-section-shell">
+          <div className="app-surface-card-header flex flex-wrap items-center gap-2 px-5 py-3">
+            <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
+              3 · Skript — Kapitel {activeChapter.nummer}/5: {activeChapter.titel}
+            </h2>
+            <span className="font-mono text-xs text-[var(--app-text-muted)]">
+              Gesamt: {totalWords} / {EARNINGS_WORT_BUDGET.gesamtMin}–{EARNINGS_WORT_BUDGET.gesamtMax} Wörter (~{planValidation?.estimatedMinutes ?? 0} Min.)
+            </span>
+            <button
+              type="button"
+              onClick={() => void schreibeAlleOffenenKapitel()}
+              disabled={Boolean(busyLabel) || allScriptsPresent}
+              className={`${LF_KNOPF} ml-auto`}
+            >
+              Alle offenen schreiben
+            </button>
+            <button
+              type="button"
+              onClick={() => setSchritt('stimme')}
+              disabled={!activeChapter.scriptText.trim()}
+              className={LF_KNOPF_PRIMAER}
+            >
+              Weiter zur Stimme →
+            </button>
+          </div>
+
+          <div className="space-y-4 p-5">
+            {!activeChapter.scriptText.trim() ? (
+              <div className="space-y-3 rounded-xl border border-dashed border-[var(--app-border)] p-6 text-center">
+                <p className="text-sm text-[var(--app-text-muted)]">
+                  Für Kapitel {activeChapter.nummer} („{activeChapter.titel}“, Ziel {activeChapter.targetWords[0]}–{activeChapter.targetWords[1]} Wörter) liegt noch kein Skript vor.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    disabled={uploading || !renderStatus.blob || !ytConnected}
-                    onClick={() => void nachYoutubeHochladen()}
-                    className={`${LF_KNOPF_PRIMAER} shrink-0`}
+                    disabled={Boolean(busyLabel)}
+                    onClick={() => void schreibeKapitel(activeChapter.id)}
+                    className={LF_KNOPF_PRIMAER}
                   >
-                    {uploading ? `Lädt ${uploadPct}%…` : ytConnected ? 'Auf YouTube hochladen' : 'YouTube verbinden'}
+                    Kapitel {activeChapter.nummer} schreiben
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyLabel)}
+                    onClick={() => void schreibeAlleOffenenKapitel()}
+                    className={LF_KNOPF}
+                  >
+                    Alle 5 Kapitel automatisch schreiben
                   </button>
                 </div>
-                {videoId ? (
-                  <div className="flex gap-3 text-xs">
-                    <a href={youtubeStudioUrl(videoId)} target="_blank" rel="noreferrer" className="text-emerald-300 underline">
-                      YouTube Studio
-                    </a>
-                    <a href={youtubeWatchUrl(videoId)} target="_blank" rel="noreferrer" className="text-red-300 underline">
-                      Video ansehen
-                    </a>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={chatInput[activeChapter.id] ?? ''}
+                    onChange={(e) => setChatInput((m) => ({ ...m, [activeChapter.id]: e.target.value }))}
+                    onKeyDown={(e) => e.key === 'Enter' && void kapitelPerChatUmschreiben(activeChapter.id)}
+                    placeholder="Dieses Kapitel per Chat ändern (z. B. ‚Noch spannender einsteigen und mehr Fokus auf CapEx‘)…"
+                    className={`${LF_FELD} max-w-xl`}
+                  />
+                  <button
+                    type="button"
+                    disabled={Boolean(busyLabel) || (chatInput[activeChapter.id] ?? '').trim().length < 3}
+                    onClick={() => void kapitelPerChatUmschreiben(activeChapter.id)}
+                    className={LF_KNOPF}
+                  >
+                    Umschreiben
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyLabel)}
+                    onClick={() => void schreibeKapitel(activeChapter.id)}
+                    className={LF_KNOPF}
+                  >
+                    Komplett neu schreiben
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between text-xs">
+                  <span className="font-mono text-[var(--app-text-muted)]">
+                    Kapitel-Wortzahl:{' '}
+                    <strong
+                      className={
+                        activeChapter.wordCount >= activeChapter.targetWords[0] &&
+                        activeChapter.wordCount <= activeChapter.targetWords[1]
+                          ? 'text-emerald-400'
+                          : 'text-amber-300'
+                      }
+                    >
+                      {activeChapter.wordCount}
+                    </strong>{' '}
+                    / Ziel {activeChapter.targetWords[0]}–{activeChapter.targetWords[1]} Wörter
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowTtsPreview((v) => !v)}
+                    className="text-sky-400 hover:underline"
+                  >
+                    {showTtsPreview ? 'TTS-Normalisierung ausblenden' : 'TTS-Normalisierung prüfen'}
+                  </button>
+                </div>
+
+                <textarea
+                  rows={8}
+                  value={activeChapter.scriptText}
+                  onChange={(e) => {
+                    const txt = e.target.value
+                    updatePlanState((p) => {
+                      const next = structuredClone(p)
+                      const idx = next.chapters.findIndex((c) => c.id === activeChapter.id)
+                      if (idx >= 0) {
+                        next.chapters[idx]!.scriptText = txt
+                        next.chapters[idx]!.ttsText = formatiereEarningsFuerElevenLabs(txt)
+                        next.chapters[idx]!.wordCount = zaehleEarningsWoerter(txt)
+                      }
+                      return next
+                    })
+                  }}
+                  className={`${LF_FELD} text-sm leading-relaxed`}
+                />
+
+                {showTtsPreview && (
+                  <div className="space-y-1.5 rounded-xl border border-[var(--app-border)] bg-black/25 p-3 text-xs">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>ElevenLabs TTS-Text</span>
+                      <span className={pruefeEarningsTtsSanity(activeChapter.ttsText).length === 0 ? 'text-emerald-400' : 'text-amber-300'}>
+                        {pruefeEarningsTtsSanity(activeChapter.ttsText).length === 0
+                          ? '✓ Alle Zahlen/Abkürzungen sauber'
+                          : `${pruefeEarningsTtsSanity(activeChapter.ttsText).length} TTS-Hinweise`}
+                      </span>
+                    </div>
+                    <p className="leading-relaxed text-[var(--app-text-muted)]">{activeChapter.ttsText}</p>
                   </div>
-                ) : null}
+                )}
+
+                {activeChapterCheck && (activeChapterCheck.errors.length > 0 || activeChapterCheck.warnings.length > 0) && (
+                  <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+                    {activeChapterCheck.errors.map((e, i) => (
+                      <div key={`err-${i}`} className="font-semibold text-red-300">ERR: {e}</div>
+                    ))}
+                    {activeChapterCheck.warnings.map((w, i) => (
+                      <div key={`warn-${i}`} className="text-amber-200">WARN: {w}</div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-[var(--app-border)] p-3">
+                  <div className="mb-2 text-xs font-semibold text-[var(--app-text)]">
+                    Visual Beats ({activeChapter.beats.length}) — Voice-to-Visual Synchronisation
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {activeChapter.beats.map((b) => {
+                      const hit = activeChapter.scriptText.toLowerCase().includes(b.anchorPhrase.trim().toLowerCase())
+                      return (
+                        <div key={b.id} className="flex items-center justify-between gap-2 rounded-lg bg-black/20 px-2.5 py-1.5 text-xs">
+                          <div className="truncate">
+                            <span className={hit ? 'mr-1.5 text-emerald-400' : 'mr-1.5 text-red-400'}>{hit ? '✓' : '✕'}</span>
+                            <span className="font-mono text-sky-300">{b.visualType}</span>
+                            <span className="text-[var(--app-text-muted)]"> · {b.focusTarget}</span>
+                            <div className="truncate text-[11px] italic text-[var(--app-text-muted)]">„{b.anchorPhrase}“</div>
+                          </div>
+                          {b.highlightBadge && (
+                            <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px]">
+                              {b.highlightBadge}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleFreigabe(activeChapter.id)}
+                    className={approvedSet.has(activeChapter.id) ? LF_KNOPF : LF_KNOPF_PRIMAER}
+                  >
+                    {approvedSet.has(activeChapter.id) ? 'Freigabe zurücknehmen' : '✓ Kapitel freigeben'}
+                  </button>
+                  {activeChapter.nummer < 5 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextId = (EARNINGS_KAPITEL_IDS as readonly EarningsKapitelId[])[activeChapter.nummer]
+                        if (nextId) updatePlanState((p) => ({ ...p, activeChapterId: nextId }), false)
+                      }}
+                      className={LF_KNOPF}
+                    >
+                      Nächstes Kapitel ({activeChapter.nummer + 1}/5) →
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* SCHRITT 4: STIMME (ELEVENLABS HASH-CACHE + CLOUD-RESTORE)           */}
+      {/* =================================================================== */}
+      {plan && schritt === 'stimme' && activeChapter && (
+        <section className="app-section-shell">
+          <div className="app-surface-card-header flex flex-wrap items-center gap-2 px-5 py-3">
+            <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
+              4 · Stimme — Kapitel {activeChapter.nummer}/5: {activeChapter.titel}
+            </h2>
+            <button
+              type="button"
+              disabled={Boolean(busyLabel) || !stimmeKonfiguriert}
+              onClick={() => {
+                const openIds = plan.chapters
+                  .filter((c) => c.scriptText.trim().length > 20 && !chapterBlobUrls[c.id])
+                  .map((c) => c.id)
+                if (!openIds.length) {
+                  toast('Alle geschriebenen Kapitel sind bereits vertont.')
+                  return
+                }
+                void kapitelVertonen(openIds).finally(() => setBusyLabel(null))
+              }}
+              className={`${LF_KNOPF} ml-auto`}
+            >
+              Alle fehlenden sprechen
+            </button>
+            <button type="button" onClick={() => setSchritt('video')} className={LF_KNOPF_PRIMAER}>
+              Weiter zu Video &amp; Vorschau →
+            </button>
+          </div>
+
+          <div className="space-y-4 p-5">
+            <div className="grid gap-4 rounded-xl border border-[var(--app-border)] p-4 sm:grid-cols-2">
+              <label className="text-xs text-[var(--app-text-muted)]">
+                Stability ({stability.toFixed(2)})
+                <input
+                  type="range"
+                  min={0.2}
+                  max={0.85}
+                  step={0.02}
+                  value={stability}
+                  onChange={(e) => setStability(Number(e.target.value))}
+                  className="mt-1 block w-full"
+                />
+              </label>
+              <label className="text-xs text-[var(--app-text-muted)]">
+                Similarity ({similarity.toFixed(2)})
+                <input
+                  type="range"
+                  min={0.5}
+                  max={0.95}
+                  step={0.02}
+                  value={similarity}
+                  onChange={(e) => setSimilarity(Number(e.target.value))}
+                  className="mt-1 block w-full"
+                />
+              </label>
+            </div>
+
+            {!activeChapter.scriptText.trim() ? (
+              <p className="text-sm text-[var(--app-text-muted)]">
+                Dieses Kapitel hat noch kein Skript. Wechsle zu <strong>3 · Skript</strong> oder klicke oben auf „Kapitel {activeChapter.nummer} schreiben“.
+              </p>
+            ) : (
+              <div className="space-y-3 rounded-xl border border-[var(--app-border)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-[var(--app-text)]">
+                    TTS-Sprechtext ({activeChapter.wordCount} Wörter · Dauer {formatDauerMs(activeChapter.durationMs, currentTempo)})
+                    {voiceCacheFlags[activeChapter.id] && (
+                      <span className="ml-2 rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-300">
+                        Hash-Cache Hit
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyLabel) || !stimmeKonfiguriert}
+                      onClick={() => void kapitelVertonen([activeChapter.id], false).finally(() => setBusyLabel(null))}
+                      className={LF_KNOPF_PRIMAER}
+                    >
+                      Dieses Kapitel sprechen
+                    </button>
+                    {chapterBlobUrls[activeChapter.id] && (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyLabel) || !stimmeKonfiguriert}
+                        onClick={() => void kapitelVertonen([activeChapter.id], true).finally(() => setBusyLabel(null))}
+                        className={LF_KNOPF}
+                      >
+                        Neu sprechen (Force)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <p className="rounded-lg bg-black/25 p-3 text-xs leading-relaxed text-[var(--app-text-muted)]">
+                  {activeChapter.ttsText}
+                </p>
+
+                {chapterBlobUrls[activeChapter.id] && (
+                  <audio controls src={chapterBlobUrls[activeChapter.id]} className="w-full" />
+                )}
+              </div>
+            )}
+
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              {plan.chapters.map((ch) => {
+                const voiced = Boolean(chapterBlobUrls[ch.id])
+                const needsRevoice = !voiced && Boolean(ch.audioPath)
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => updatePlanState((p) => ({ ...p, activeChapterId: ch.id }), false)}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs ${
+                      ch.id === activeChapterId ? 'border-red-500 bg-red-500/10' : 'border-[var(--app-border)]'
+                    }`}
+                  >
+                    <div className="truncate font-semibold text-[var(--app-text)]">{ch.nummer}. {ch.titel}</div>
+                    <div className={voiced ? 'text-emerald-400' : needsRevoice ? 'text-amber-300' : 'text-[var(--app-text-muted)]'}>
+                      {voiced
+                        ? `✓ Vertont (${formatDauerMs(ch.durationMs, currentTempo)})`
+                        : voiceRestoreRunning && ch.audioPath
+                          ? 'Lade Stimme aus Cloud…'
+                          : needsRevoice
+                            ? 'Stimme fehlt (neu sprechen)'
+                            : ch.scriptText
+                              ? 'Offen (Skript bereit)'
+                              : 'Kein Skript'}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* SCHRITT 5: VIDEO, VORSCHAU, MUSIK, RENDER & YOUTUBE UPLOAD          */}
+      {/* =================================================================== */}
+      {plan && schritt === 'video' && (
+        <div className="space-y-6">
+          <section className="app-section-shell">
+            <div className="app-surface-card-header flex flex-wrap items-center gap-3 px-5 py-3">
+              <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">5 · Vorschau &amp; Render</h2>
+
+              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
+                Depot:
+                <select
+                  value={plan.owned === true ? 'ja' : plan.owned === false ? 'nein' : ''}
+                  onChange={(e) =>
+                    updatePlanState((p) => ({
+                      ...p,
+                      owned: e.target.value === 'ja' ? true : e.target.value === 'nein' ? false : null,
+                    }))
+                  }
+                  className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[var(--app-text)]"
+                >
+                  <option value="">Offen</option>
+                  <option value="ja">Im Depot</option>
+                  <option value="nein">Nicht im Depot</option>
+                </select>
+              </label>
+
+              <label className="flex items-center gap-1 text-xs text-[var(--app-text-muted)]">
+                <input
+                  type="color"
+                  value={plan.accentColor}
+                  onChange={(e) => updatePlanState((p) => ({ ...p, accentColor: e.target.value.toUpperCase() }))}
+                  className="h-5 w-6 cursor-pointer rounded border border-[var(--app-border)] bg-transparent"
+                />
+                <span className="font-mono" style={{ color: plan.accentColor }}>{plan.ticker}</span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
+                <input
+                  type="checkbox"
+                  checked={plan.musicEnabled !== false}
+                  onChange={(e) => {
+                    const aktiv = e.target.checked
+                    setMusikFehler(null)
+                    updatePlanState((p) => ({ ...p, musicEnabled: aktiv }))
+                    if (aktiv) void sichereEarningsMusik({ ...plan, musicEnabled: true }, false).catch(() => undefined)
+                  }}
+                />
+                Musik an
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
+                Pegel
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={plan.musicVolume ?? 50}
+                  onChange={(e) => updatePlanState((p) => ({ ...p, musicVolume: Number(e.target.value) }))}
+                />
+              </label>
+              {plan.musicEnabled !== false && (() => {
+                const assignedCount = EARNINGS_KAPITEL_IDS.filter((id) => Boolean(plan.musicTracks?.[id]?.url)).length
+                return (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-[var(--app-text-muted)]">
+                      {musikLaeuft
+                        ? `Musik-Bibliothek… (${assignedCount}/5)`
+                        : `Musik: ${assignedCount}/5 Eleven-Bibliothek${assignedCount < 5 ? ' (Rest: Fallback)' : ''}`}
+                    </span>
+                    <button
+                      type="button"
+                      className={LF_KNOPF}
+                      disabled={renderStatus.running || Boolean(busyLabel) || musikLaeuft}
+                      onClick={() => {
+                        void sichereEarningsMusik(plan, true)
+                          .then(() => toast.success('ElevenLabs-Musikbetten sind aktuell.'))
+                          .catch((e) => toast.error(e instanceof Error ? e.message : 'Musik fehlgeschlagen.'))
+                      }}
+                    >
+                      {musikLaeuft ? 'Musik wird erzeugt…' : 'ElevenLabs-Musik erzeugen'}
+                    </button>
+                    {musikFehler ? <span className="text-xs text-red-400">{musikFehler}</span> : null}
+                  </div>
+                )
+              })()}
+
+              <div className="ml-auto flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('chapter')}
+                  className={`rounded-lg px-2.5 py-1 text-xs ${
+                    previewMode === 'chapter' ? 'bg-sky-500 font-semibold text-slate-950' : 'border border-[var(--app-border)] text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  Aktives Kapitel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('full')}
+                  className={`rounded-lg px-2.5 py-1 text-xs ${
+                    previewMode === 'full' ? 'bg-sky-500 font-semibold text-slate-950' : 'border border-[var(--app-border)] text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  Ganzes Video
+                </button>
+                <button
+                  type="button"
+                  disabled={renderStatus.running || Boolean(busyLabel) || !allVoicesPresent}
+                  onClick={() => void ganzesVideoRendern()}
+                  className={LF_KNOPF_PRIMAER}
+                >
+                  {renderStatus.running ? `Rendere… ${renderStatus.prozent}%` : 'Ganzes Video rendern'}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <EarningsPreview
+                plan={plan}
+                chapterBlobUrls={chapterBlobUrls}
+                mode={previewMode}
+                activeChapterId={activeChapterId}
+              />
+
+              {renderStatus.running && (
+                <div className="space-y-1">
+                  <div className="text-xs text-[var(--app-text-muted)]">{renderStatus.phase} ({renderStatus.prozent}%)</div>
+                  <div className="h-2 overflow-hidden rounded-full bg-[var(--app-surface-muted)]">
+                    <div className="h-full bg-red-600 transition-[width]" style={{ width: `${renderStatus.prozent}%` }} />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                {renderStatus.blob && (
+                  <button type="button" onClick={downloadMp4} className={LF_KNOPF_PRIMAER}>
+                    Gesamt-MP4 herunterladen
+                  </button>
+                )}
+                <button type="button" onClick={downloadYoutubeMeta} className={LF_KNOPF}>
+                  youtube_meta.txt speichern
+                </button>
+              </div>
+
+              <div className="space-y-2 pt-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-[var(--app-text-muted)]">
+                  Einzelne Kapitel prüfen &amp; Test-MP4 laden
+                </div>
+                {plan.chapters.map((ch) => {
+                  const stimmeDa = Boolean(chapterBlobUrls[ch.id])
+                  const dran = ch.id === activeChapterId
+                  return (
+                    <div
+                      key={ch.id}
+                      className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                        dran ? 'border-red-600' : 'border-[var(--app-border)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updatePlanState((p) => ({ ...p, activeChapterId: ch.id }), false)
+                          setPreviewMode('chapter')
+                        }}
+                        className="min-w-48 text-left text-sm font-medium text-[var(--app-text)]"
+                      >
+                        {ch.nummer}. {ch.titel}
+                        {dran && <span className="ml-2 text-xs text-red-400">dran</span>}
+                      </button>
+                      <span className="text-[var(--app-text-muted)]">
+                        {stimmeDa
+                          ? `✓ Vertont (${formatDauerMs(ch.durationMs, currentTempo)})`
+                          : voiceRestoreRunning && ch.audioPath
+                            ? 'Lade Stimme…'
+                            : ch.scriptText
+                              ? 'Skript da · noch keine Stimme'
+                              : 'Kein Skript'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updatePlanState((p) => ({ ...p, activeChapterId: ch.id }), false)
+                          setPreviewMode('chapter')
+                        }}
+                        className={`${LF_KNOPF} ml-auto`}
+                      >
+                        Vorschau
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!stimmeDa || renderStatus.running || Boolean(busyLabel)}
+                        onClick={() => void einzelKapitelMp4Laden(ch.id)}
+                        className={LF_KNOPF}
+                      >
+                        Kapitel-MP4 laden
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           </section>
+
+          <section className="app-section-shell">
+            <div className="app-surface-card-header px-5 py-3">
+              <h3 className="text-base font-semibold text-[var(--app-text)]">YouTube Packaging &amp; Upload</h3>
+            </div>
+            <div className="space-y-3 p-5">
+              {(plan.youtubeMeta.titleOptions ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {plan.youtubeMeta.titleOptions!.map((opt, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setUploadTitle(opt)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs ${
+                        uploadTitle === opt
+                          ? 'border-sky-500 bg-sky-500/15 text-sky-200'
+                          : 'border-[var(--app-border)] text-[var(--app-text-muted)]'
+                      }`}
+                    >
+                      Titel {idx + 1}: {opt}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <input value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} className={LF_FELD} placeholder="Video-Titel" />
+              <textarea rows={5} value={uploadDesc} onChange={(e) => setUploadDesc(e.target.value)} className={`${LF_FELD} text-xs`} />
+              <div className="flex flex-wrap items-center gap-3">
+                <select value={ytPrivacy} onChange={(e) => setYtPrivacy(e.target.value as YoutubePrivacy)} className={`${LF_FELD} max-w-[160px]`}>
+                  <option value="private">Private</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="public">Public</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={uploading || !renderStatus.blob || !ytConnected}
+                  onClick={() => void nachYoutubeHochladen()}
+                  className={LF_KNOPF_PRIMAER}
+                >
+                  {uploading ? `Upload ${uploadPct}%` : 'Zu YouTube hochladen'}
+                </button>
+                {videoId && (
+                  <div className="flex gap-3 text-xs">
+                    <a href={youtubeWatchUrl(videoId)} target="_blank" rel="noreferrer" className="text-sky-400 underline">Watch</a>
+                    <a href={youtubeStudioUrl(videoId)} target="_blank" rel="noreferrer" className="text-sky-400 underline">Studio</a>
+                  </div>
+                )}
+              </div>
+              {pinnedComment && (
+                <div className="text-xs text-[var(--app-text-muted)]">
+                  Pinned Comment Vorschlag: <span className="italic">{pinnedComment}</span>
+                </div>
+              )}
+            </div>
+          </section>
         </div>
-      ) : null}
+      )}
     </div>
   )
 }

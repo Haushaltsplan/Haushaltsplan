@@ -1,20 +1,39 @@
 /**
  * POST multipart/form-data:
- *   - consensusImage?: File (Screenshot aus TIKR/Yahoo Finance)
- *   - consensusText?: string
- *   - pdfs?: File[] (1+ PDFs: Press Release + Investor Deck)
- *   - transcriptFile?: File (.txt)
- *   - transcriptText?: string
- *   - tickerHint?, quarterHint?, accountingBasisHint?, stockReactionPct?, stockReactionSession?
+ *   - Spalte 1 (Schätzungen): estimatesFiles[] (Bilder, Text, Excel .xlsx/.csv, PDF) + estimatesText?
+ *   - Spalte 2 (Ergebnisse & Call): actualsFiles[] (PDF, Text, Excel .xlsx/.csv, PPTX, Bilder) + actualsText?
+ *   - Spalte 3 (Vorquartale optional): priorQuartersFiles[] (PDF, Text, Excel .xlsx/.csv, PPTX, Bilder) + priorQuartersText?
+ *   - Frühe Kursreaktion: stockReactionPct?, stockReactionSession?, stockReactionNote?
+ *   - Hinweise & Direktiven: tickerHint?, quarterHint?, accountingBasisHint?, excludeGrossMargin?, customNotes?
+ *   - Abwärtskompatibel: consensusImage?, consensusText?, pdfs[]?, transcriptFile?, transcriptText?
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { extractQuarterlyEarnings } from '@/lib/youtube/earnings/earnings-extractor-server'
+import type { EarningsUploadedFile } from '@/lib/youtube/earnings/earnings-file-parser'
 import type { AccountingBasis } from '@/lib/youtube/earnings/earnings-types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 180
+
+const MAX_SINGLE_FILE_BYTES = 28 * 1024 * 1024
+
+async function readFormFiles(entries: FormDataEntryValue[]): Promise<{ files: EarningsUploadedFile[]; error?: string }> {
+  const files: EarningsUploadedFile[] = []
+  for (const entry of entries) {
+    if (!(entry instanceof File) || entry.size === 0) continue
+    if (entry.size > MAX_SINGLE_FILE_BYTES) {
+      return { files, error: `Datei "${entry.name}" ist größer als 28 MB.` }
+    }
+    files.push({
+      name: entry.name || 'upload',
+      mimeType: entry.type || '',
+      buffer: Buffer.from(await entry.arrayBuffer()),
+    })
+  }
+  return { files }
+}
 
 export async function POST(req: Request) {
   const out = await jsonMitOwner(req, async () => {
@@ -32,7 +51,7 @@ export async function POST(req: Request) {
       accountingRaw === 'GAAP' || accountingRaw === 'Non-GAAP' || accountingRaw === 'Mixed' ? accountingRaw : 'Auto'
 
     const reactionRaw = String(form.get('stockReactionPct') ?? '').trim()
-    const parsedReaction = reactionRaw ? Number(reactionRaw.replace(',', '.')) : NaN
+    const parsedReaction = reactionRaw ? Number(reactionRaw.replace(',', '.').replace('%', '')) : NaN
     const stockReactionPct = Number.isFinite(parsedReaction) ? parsedReaction : null
 
     const sessionRaw = String(form.get('stockReactionSession') ?? 'After-Hours').trim()
@@ -41,40 +60,36 @@ export async function POST(req: Request) {
         ? sessionRaw
         : 'After-Hours'
 
-    const consensusText = String(form.get('consensusText') ?? '')
-    let transcriptText = String(form.get('transcriptText') ?? '')
+    const stockReactionNote = String(form.get('stockReactionNote') ?? '').trim()
+    const excludeGrossMargin = String(form.get('excludeGrossMargin') ?? '').toLowerCase() === 'true'
+    const customNotes = String(form.get('customNotes') ?? '').trim()
+
+    const estimatesText = String(form.get('estimatesText') ?? form.get('consensusText') ?? '')
+    let actualsText = String(form.get('actualsText') ?? form.get('transcriptText') ?? '')
+    const priorQuartersText = String(form.get('priorQuartersText') ?? '')
 
     const transcriptFile = form.get('transcriptFile')
     if (transcriptFile instanceof File && transcriptFile.size > 0) {
       const fileText = await transcriptFile.text()
-      transcriptText = [transcriptText.trim(), fileText.trim()].filter(Boolean).join('\n\n')
+      actualsText = [actualsText.trim(), fileText.trim()].filter(Boolean).join('\n\n')
     }
 
-    let consensusImage: { mimeType: string; base64: string; name: string } | null = null
-    const imgEntry = form.get('consensusImage')
-    if (imgEntry instanceof File && imgEntry.size > 0) {
-      if (imgEntry.size > 12 * 1024 * 1024) {
-        return { ok: false as const, fehler: 'Der Konsens-Screenshot ist größer als 12 MB.' }
-      }
-      const buf = Buffer.from(await imgEntry.arrayBuffer())
-      consensusImage = {
-        mimeType: imgEntry.type || 'image/png',
-        base64: buf.toString('base64'),
-        name: imgEntry.name || 'consensus-screenshot.png',
-      }
-    }
+    const estRead = await readFormFiles([
+      ...form.getAll('estimatesFiles'),
+      ...(form.get('consensusImage') ? [form.get('consensusImage')!] : []),
+    ])
+    if (estRead.error) return { ok: false as const, fehler: estRead.error }
 
-    const pdfs: { name: string; buffer: Buffer }[] = []
-    for (const entry of form.getAll('pdfs')) {
-      if (!(entry instanceof File) || entry.size === 0) continue
-      if (entry.size > 25 * 1024 * 1024) {
-        return { ok: false as const, fehler: `PDF "${entry.name}" ist größer als 25 MB.` }
-      }
-      pdfs.push({
-        name: entry.name || 'earnings.pdf',
-        buffer: Buffer.from(await entry.arrayBuffer()),
-      })
-    }
+    const actRead = await readFormFiles([
+      ...form.getAll('actualsFiles'),
+      ...form.getAll('pdfs'),
+    ])
+    if (actRead.error) return { ok: false as const, fehler: actRead.error }
+
+    const priorRead = await readFormFiles([
+      ...form.getAll('priorQuartersFiles'),
+    ])
+    if (priorRead.error) return { ok: false as const, fehler: priorRead.error }
 
     try {
       const extraction = await extractQuarterlyEarnings({
@@ -83,10 +98,15 @@ export async function POST(req: Request) {
         accountingBasisHint,
         stockReactionPct,
         stockReactionSession,
-        consensusText,
-        consensusImage,
-        pdfs,
-        transcriptText,
+        stockReactionNote,
+        excludeGrossMargin,
+        customNotes,
+        estimatesFiles: estRead.files,
+        estimatesText,
+        actualsFiles: actRead.files,
+        actualsText,
+        priorQuartersFiles: priorRead.files,
+        priorQuartersText,
       })
       const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
       const safeTicker = (extraction.ticker || 'QE').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 12) || 'QE'

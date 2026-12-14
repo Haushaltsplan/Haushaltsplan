@@ -125,7 +125,7 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'kursreaktion_vs_headline',
     titel: 'Market Reaction vs. Surface Numbers',
     promptAnweisung:
-      'Open directly on the after-hours or post-earnings stock move and immediately contrast it against the surface headline numbers so the viewer learns right away whether the market is cheering, punishing, or questioning the beat/miss.',
+      'Open in the FIRST TWO SENTENCES with a punchy contrast hook: pair the exact initial after-hours/post-earnings stock move with a sharp twist showing WHY the market reacted that way — planting an open curiosity loop without spoiling Chapter 5 guidance.',
     visualFokusHinweis:
       'Lead with reaction_hero using a bold reaction callout badge, then order headline metric spotlights starting with whichever metric best explains the price move.',
   },
@@ -133,7 +133,7 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'erwartungs_luecke',
     titel: 'The Expectation Gap Opening',
     promptAnweisung:
-      'Open with the consensus bar Wall Street had set heading into the quarter and reveal straight away where reality cleared or missed that bar — avoiding generic "welcome/this quarter" filler.',
+      'Open in the FIRST TWO SENTENCES with a razor-sharp expectation collision: contrast the consensus bar Wall Street priced in against the surprise gap in reality (one short punchy line + one crisp explanation), avoiding generic "welcome/this quarter" filler.',
     visualFokusHinweis:
       'Spotlight the widest Consensus-vs-Actual surprise metric first before zooming out to reaction_hero and the forensic earnings-quality check.',
   },
@@ -141,15 +141,15 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'qualitaets_check_twist',
     titel: 'Headline vs. Forensic Quality Twist',
     promptAnweisung:
-      'Open by putting the headline Beat/Miss side-by-side with the forensic quality check (FX, one-off tax/other income, or GAAP vs. Non-GAAP gap), hooking the viewer on whether the headline result is as clean as it looks.',
+      'Open in the FIRST TWO SENTENCES with a detective hook putting the headline Beat/Miss side-by-side with the forensic quality check (FX, one-off tax/other income, or GAAP vs. Non-GAAP gap), making viewers immediately wonder whether the print is truly clean.',
     visualFokusHinweis:
       'Move briskly from the top headline comparison into an early forensic quality callout badge before wrapping up on verdict_summary.',
   },
   {
     id: 'segment_und_guidance_hebel',
-    titel: 'Cash & Guidance Signal First',
+    titel: 'Cash & Signal Paradox First',
     promptAnweisung:
-      'Open on the real cash/earnings signal behind the stock reaction — tying Free Cash Flow or EPS strength directly to why investors cared or shrugged — with zero boilerplate phrasing.',
+      'Open in the FIRST TWO SENTENCES on the real cash or EPS signal behind the stock reaction — pairing one short dramatic contrast line with the concrete fundamental reason investors cared or shrugged — with zero boilerplate phrasing and without spoiling Chapter 5.',
     visualFokusHinweis:
       'Highlight EPS and Free Cash Flow beats/misses prominently with distinct callout badges instead of defaulting every video to the same top-to-bottom sequence.',
   },

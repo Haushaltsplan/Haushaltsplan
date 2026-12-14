@@ -106,8 +106,8 @@ export function waehleDuelQaZeitpunkte(plan: DuelVideoPlan, maxFrames = 21): Age
   return out
 }
 
-/** Wählt 3 gleichmäßig verteilte Prüf-Frames pro Kapitel (12 gesamt) für Quarterly Earnings. */
-export function waehleEarningsQaZeitpunkte(plan: EarningsVideoPlan, maxFrames = 12): AgentQaZeitpunkt[] {
+/** Wählt 3 gleichmäßig verteilte Prüf-Frames pro Kapitel (15 gesamt bei 5 Kapiteln) für Quarterly Earnings. */
+export function waehleEarningsQaZeitpunkte(plan: EarningsVideoPlan, maxFrames = 15): AgentQaZeitpunkt[] {
   const tl = computeEarningsTimeline(plan)
   const out: AgentQaZeitpunkt[] = []
 

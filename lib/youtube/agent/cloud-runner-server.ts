@@ -1058,12 +1058,13 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
 
   // Quarterly Earnings
   let plan = await baueSignedEarningsProps(cp.earningsPlan!)
-  let zeitpunkte = waehleEarningsQaZeitpunkte(plan, 12)
+  let zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
 
   await schritt(auftrag.id, 'Cloud Vision-QA (QuarterlyEarnings Keyframes auf Lambda)…', 66)
   const stillProps = {
     ...plan,
     backgroundMusicSrc: null,
+    musicTracks: undefined,
     chapters: plan.chapters.map((c) => ({ ...c, audioPath: null, audioUrl: null })),
   }
   let visionQa = await pruefeCompositionVorabVisuellAufLambda({
@@ -1096,10 +1097,11 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       })
       plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
       plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
-      zeitpunkte = waehleEarningsQaZeitpunkte(plan, 12)
+      zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
       const recheckProps = {
         ...plan,
         backgroundMusicSrc: null,
+        musicTracks: undefined,
         chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
       }
       visionQa = await pruefeCompositionVorabVisuellAufLambda({

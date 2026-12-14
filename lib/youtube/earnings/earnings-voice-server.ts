@@ -9,12 +9,14 @@ import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { requireOwnerUserId } from '@/lib/request-owner'
+import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
 import { teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { berechneKapitelHash } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import {
   ladeHerunter,
   ladeHoch,
+  LONGFORM_BUCKET,
   signiereUrls,
 } from '@/lib/youtube/longform/longform-db-server'
 import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
@@ -76,8 +78,12 @@ function safeOwnerId(): string | null {
   }
 }
 
+function earningsCloudFolder(owner: string, projectId: string): string {
+  return `${owner}/earnings/${safeEarningsProjectSlug(projectId)}/audio`
+}
+
 function earningsCloudPaths(owner: string, projectId: string, nummer: number, hash: string) {
-  const dir = `${owner}/earnings/${safeEarningsProjectSlug(projectId)}/audio`
+  const dir = earningsCloudFolder(owner, projectId)
   return {
     audioPath: `${dir}/ch0${nummer}-${hash}.mp3`,
     metaPath: `${dir}/ch0${nummer}-${hash}.meta.json`,
@@ -141,11 +147,28 @@ async function rufeElevenLabsChunk(opts: {
 
   const align = j.alignment?.characters?.length ? j.alignment : j.normalized_alignment
   const ends = align?.character_end_times_seconds ?? []
-  const wordTimings = woerterAusZeichen(align?.characters ?? [], align?.character_start_times_seconds ?? [], ends)
+  let wordTimings = woerterAusZeichen(align?.characters ?? [], align?.character_start_times_seconds ?? [], ends)
   const mp3 = Buffer.from(j.audio_base64, 'base64')
   const fileMs = mp3DauerMs(mp3)
-  const alignMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 60
-  return { mp3, durationMs: Math.max(alignMs, fileMs ?? 0), wordTimings }
+  const rawAlignMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 60
+
+  // Falls ElevenLabs am Chunk-Ende über den letzten Text-Token hinaus spricht, Timing sauber kappen
+  const normTok = (w: string) => w.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const inputWords = opts.text.split(/\s+/).map(normTok).filter(Boolean)
+  let cleanDurationMs = Math.max(rawAlignMs, fileMs ?? 0)
+  if (wordTimings.length >= 6 && inputWords.length >= 4) {
+    const lastTwo = inputWords.slice(-2)
+    for (let i = wordTimings.length - 1; i >= Math.max(1, wordTimings.length - 12); i--) {
+      if (normTok(wordTimings[i]!.text) === lastTwo[1] && normTok(wordTimings[i - 1]!.text) === lastTwo[0]) {
+        if (i < wordTimings.length - 1) {
+          wordTimings = wordTimings.slice(0, i + 1)
+          cleanDurationMs = Math.round(wordTimings[i]!.endMs + 120)
+        }
+        break
+      }
+    }
+  }
+  return { mp3, durationMs: cleanDurationMs, wordTimings }
 }
 
 export async function vertoneEarningsKapitelMitCache(opts: {
@@ -265,8 +288,9 @@ export async function vertoneEarningsKapitelMitCache(opts: {
 
   for (let c = 0; c < chunks.length; c++) {
     const chunkText = chunks[c]!
-    const prevContext = c > 0 ? chunks[c - 1] : opts.prevTtsText
-    const nextContext = c < chunks.length - 1 ? chunks[c + 1] : opts.nextTtsText
+    // Nur innerhalb desselben Kapitels kontextualisieren, damit ElevenLabs nie Sätze des Folgekapitels einspricht
+    const prevContext = c > 0 ? chunks[c - 1] : undefined
+    const nextContext = c < chunks.length - 1 ? chunks[c + 1] : undefined
     const res = await rufeElevenLabsChunk({
       text: chunkText,
       previousText: prevContext,
@@ -329,4 +353,100 @@ export async function vertoneEarningsKapitelMitCache(opts: {
     audioUrl,
     cacheHit: false,
   }
+}
+
+export type RestoredEarningsVoice = {
+  available: boolean
+  url?: string
+  audioBase64?: string
+  audioStoragePath?: string
+}
+
+/**
+ * Stellt vorhandene Kapitel-Stimmen nach Page-Reload oder Vercel-Redeploy aus Supabase Storage
+ * (oder lokalem Disk-Cache) ohne ElevenLabs-Kosten wieder her.
+ */
+export async function ladeGecachteEarningsStimmen(opts: {
+  projectId: string
+  chapters: EarningsChapterPlan[]
+}): Promise<Record<string, RestoredEarningsVoice>> {
+  const out: Record<string, RestoredEarningsVoice> = {}
+  const owner = safeOwnerId()
+  const cloudFolder = owner ? earningsCloudFolder(owner, opts.projectId) : null
+
+  const availableCloudFiles = new Set<string>()
+  if (cloudFolder) {
+    try {
+      const { data } = await createSupabaseAdmin()
+        .storage.from(LONGFORM_BUCKET)
+        .list(cloudFolder, { limit: 200 })
+      for (const item of (data ?? []) as { name: string; metadata?: { size?: number } | null }[]) {
+        if (!item.name.endsWith('.mp3')) continue
+        if (item.metadata?.size != null && item.metadata.size < 500) continue
+        availableCloudFiles.add(`${cloudFolder}/${item.name}`)
+      }
+    } catch {
+      /* Cloud-Liste nicht verfügbar */
+    }
+  }
+
+  const matchedCloudPaths: Record<string, string> = {}
+  for (const ch of opts.chapters) {
+    const candidates: string[] = []
+    if (owner && ch.audioStoragePath && ch.audioStoragePath.startsWith(`${owner}/`)) {
+      candidates.push(ch.audioStoragePath)
+    }
+    if (owner && ch.textHash) {
+      candidates.push(earningsCloudPaths(owner, opts.projectId, ch.nummer, ch.textHash).audioPath)
+    }
+    if (cloudFolder && ch.audioPath && /^audio\/[A-Za-z0-9._-]+\.mp3$/i.test(ch.audioPath)) {
+      const file = ch.audioPath.replace(/^audio\//i, '')
+      candidates.push(`${cloudFolder}/${file}`)
+    }
+
+    const hit = candidates.find((c) => availableCloudFiles.has(c))
+    if (hit) {
+      matchedCloudPaths[ch.id] = hit
+    }
+  }
+
+  const pathsToSign = [...new Set(Object.values(matchedCloudPaths))]
+  let signed: Record<string, string> = {}
+  if (pathsToSign.length) {
+    try {
+      signed = await signiereUrls(pathsToSign)
+    } catch {
+      signed = {}
+    }
+  }
+
+  const projectDir = safeEarningsProjectDir(opts.projectId)
+  for (const ch of opts.chapters) {
+    const cloudPath = matchedCloudPaths[ch.id]
+    const url = cloudPath ? signed[cloudPath] : undefined
+    if (cloudPath && url) {
+      out[ch.id] = { available: true, url, audioStoragePath: cloudPath }
+      continue
+    }
+
+    const rel = ch.audioPath
+    if (rel && !/^(https?:|blob:|data:)/i.test(rel) && !rel.includes('..')) {
+      const abs = path.join(projectDir, rel.replace(/^\/+/, ''))
+      if (existsSync(abs)) {
+        try {
+          const buf = await fs.readFile(abs)
+          if (buf.length > 500) {
+            out[ch.id] = { available: true, audioBase64: buf.toString('base64') }
+            continue
+          }
+        } catch {
+          /* ignorieren */
+        }
+      }
+    }
+
+    out[ch.id] = { available: false }
+  }
+
+  return out
 }

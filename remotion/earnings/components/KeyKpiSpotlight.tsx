@@ -22,12 +22,14 @@ import {
 export function KeyKpiSpotlight({
   kpi,
   index,
+  revealFrame = 0,
   isFocused,
   isDimmed,
   accentColor,
 }: {
   kpi: EarningsFocusKpi
   index: number
+  revealFrame?: number
   isFocused: boolean
   isDimmed: boolean
   accentColor: string
@@ -36,7 +38,7 @@ export function KeyKpiSpotlight({
   const { fps } = useVideoConfig()
 
   const enter = spring({
-    frame: Math.max(0, frame - index * 8),
+    frame: Math.max(0, frame - Math.max(0, revealFrame) - (revealFrame === 0 ? index * 6 : 0)),
     fps,
     config: { damping: 16, mass: 0.72 },
   })

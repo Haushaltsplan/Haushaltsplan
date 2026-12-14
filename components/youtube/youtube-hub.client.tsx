@@ -118,7 +118,7 @@ export function YoutubeHubClient() {
         : modus === 'duel'
           ? 'Aktienduell (Head-to-Head · 13–15 Min.)'
           : modus === 'earnings'
-            ? 'Quarterly Earnings (6,5–8 Min.)'
+            ? 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
             : 'YouTube-Kommentare'
 
   const heroDescription =
@@ -129,7 +129,7 @@ export function YoutubeHubClient() {
         : modus === 'duel'
           ? 'Zwei Aktien (Ticker A vs. Ticker B) im tiefgehenden 7-Kapitel-Parallelvergleich: 10Y-Backtest, Segment-Donuts, Moat-Belege, ROIC vs. WACC, 10Y-Bewertungskorridor, Implied 5Y CAGR & 100-Punkte-Scorecard.'
           : modus === 'earnings'
-            ? 'Konsens-Screenshot, Quartalsbericht-PDFs und Call-Transkript einfügen. Die KI erkennt die wichtigsten Kurs-KPIs autonom, rechnet alle Beat/Miss-Werte deterministisch und rendert ein 6,5–8-Minuten-Video.'
+            ? '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
             : 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
 
   return (

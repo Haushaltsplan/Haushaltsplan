@@ -1,15 +1,22 @@
 /**
  * Multimodaler Earnings-Extraktor (`server-only`):
- * Liest Konsens-Screenshot (Bild) / Konsens-Freitext, 1+ Quartals-PDFs (Press Release + Investor Deck)
- * und das komplette Earnings-Call-Transkript inkl. Q&A via Gemini (`GEMINI_API_KEY`).
+ * Liest Spalte 1 (Quartalsschätzungen / Konsens: Bilder, Text, Excel .xlsx, CSV, PDF)
+ * und Spalte 2 (Quartalsergebnisse, Präsentation & Earnings Call: PDF, Text, Excel, PPTX, Bilder)
+ * plus die frühe After-Hours-Kursreaktion via Gemini (`GEMINI_API_KEY`).
  *
- * - Autonome KPI-Erkennung: identifiziert selbstständig die 2–3 kursbewegenden Wall-Street-KPIs.
- * - Zero Math: LLM liefert nur Rohzahlen + wörtliche `evidenceQuote`-Belege; alle Beat/Miss-%, YoY-%
- *   und Basispunkte berechnet danach deterministisch `recalculateAndGroundExtraction`.
+ * - Zero Math: LLM liefert nur Rohzahlen + wörtliche `evidenceQuote`-Belege; alle Beat/Miss-%, YoY-%,
+ *   Segment-Anteile, Netto-Cash & Basispunkte berechnet danach deterministisch `recalculateAndGroundExtraction`.
+ * - Anti-Halluzinations-Schutz: Strikte Spalten-Trennung, Einheiten-Disziplin, Sektor-Logik,
+ *   Accounting-Forensik (FX, Einmaleffekte, GAAP/Non-GAAP, Pull-Forward, SBC vs. Buybacks) und Fallbacks.
  */
 import 'server-only'
 
-import { recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import {
+  parseEarningsFile,
+  type EarningsUploadedFile,
+  type ParsedEarningsAttachment,
+} from '@/lib/youtube/earnings/earnings-file-parser'
+import { detectExcludeGrossMarginFromNotes, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
 import type {
   AccountingBasis,
   EarningsCallSpeakerRole,
@@ -17,13 +24,15 @@ import type {
   EarningsQualityStatus,
   GuidanceDirection,
   MetricUnit,
+  PriorQuarterPromiseStatus,
   SourceDocumentKind,
 } from '@/lib/youtube/earnings/earnings-types'
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 const MAX_INLINE_BYTES = 14 * 1024 * 1024
-const MAX_PDF_CHARS = 110_000
-const MAX_TRANSCRIPT_CHARS = 135_000
+const MAX_COL1_CHARS = 95_000
+const MAX_COL2_CHARS = 185_000
+const MAX_COL3_CHARS = 180_000
 
 function geminiModelle(): string[] {
   const env = process.env.EARNINGS_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean)
@@ -32,21 +41,9 @@ function geminiModelle(): string[] {
   return [...new Set([...env, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
 }
 
-async function pdfBufferZuText(buf: Buffer): Promise<string> {
-  try {
-    const pdfParse = (await import('pdf-parse/lib/pdf-parse.js')).default
-    const data = await pdfParse(buf)
-    return (data.text || '').replace(/\s+/g, ' ').trim()
-  } catch (e) {
-    console.warn('[earnings-extractor] pdf-parse Fehler:', e)
-    return ''
-  }
-}
-
 function capTranscriptPreservingQa(raw: string, maxChars: number): string {
   const clean = raw.replace(/\r\n/g, '\n').trim()
   if (clean.length <= maxChars) return clean
-  // Bewahrt sowohl Prepared Remarks (Anfang) als auch den Q&A-Teil (Ende)
   const head = Math.round(maxChars * 0.45)
   const tail = maxChars - head
   return `${clean.slice(0, head)}\n\n[... middle omitted due to length ...]\n\n${clean.slice(-tail)}`
@@ -58,10 +55,21 @@ export type EarningsExtractInput = {
   accountingBasisHint?: AccountingBasis | 'Auto'
   stockReactionPct?: number | null
   stockReactionSession?: 'After-Hours' | 'Pre-Market' | 'Intraday' | 'Close'
+  stockReactionNote?: string
+  excludeGrossMargin?: boolean
+  customNotes?: string
+  // Neues 3-Spalten-Interface
+  estimatesFiles?: EarningsUploadedFile[]
+  estimatesText?: string
+  actualsFiles?: EarningsUploadedFile[]
+  actualsText?: string
+  priorQuartersFiles?: EarningsUploadedFile[]
+  priorQuartersText?: string
+  // Abwärtskompatibles Interface (für autonomen Agenten)
   consensusText?: string
   consensusImage?: { mimeType: string; base64: string; name: string } | null
-  pdfs: { name: string; buffer: Buffer }[]
-  transcriptText: string
+  pdfs?: { name: string; buffer: Buffer }[]
+  transcriptText?: string
 }
 
 const EXTRACTION_SCHEMA = {
@@ -71,6 +79,9 @@ const EXTRACTION_SCHEMA = {
     companyName: { type: 'string' },
     quarterLabel: { type: 'string' },
     currency: { type: 'string' },
+    sector: { type: 'string', nullable: true },
+    excludeGrossMargin: { type: 'boolean' },
+    hasTranscript: { type: 'boolean' },
     accountingBasisDefault: { type: 'string', enum: ['GAAP', 'Non-GAAP', 'Mixed'] },
     stockReactionPct: { type: 'number', nullable: true },
     stockReactionSession: { type: 'string', enum: ['After-Hours', 'Pre-Market', 'Intraday', 'Close'] },
@@ -91,7 +102,7 @@ const EXTRACTION_SCHEMA = {
           consensusValue: { type: 'number', nullable: true },
           actualValue: { type: 'number', nullable: true },
           priorYearValue: { type: 'number', nullable: true },
-          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
           evidenceQuote: { type: 'string' },
         },
         required: ['id', 'label', 'unit', 'accountingBasis', 'actualValue', 'sourceDoc', 'evidenceQuote'],
@@ -110,10 +121,28 @@ const EXTRACTION_SCHEMA = {
           consensusValue: { type: 'number', nullable: true },
           unit: { type: 'string', enum: ['money_m', 'money_b', 'eps', 'pct', 'other'] },
           filingNote: { type: 'string', nullable: true },
-          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
           evidenceQuote: { type: 'string' },
         },
         required: ['id', 'name', 'whyItMovesStock', 'unit', 'sourceDoc', 'evidenceQuote'],
+      },
+    },
+    segments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          actualValue: { type: 'number', nullable: true },
+          priorYearValue: { type: 'number', nullable: true },
+          unit: { type: 'string', enum: ['money_m', 'money_b', 'eps', 'pct', 'other'] },
+          sharePct: { type: 'number', nullable: true },
+          note: { type: 'string', nullable: true },
+          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
+          evidenceQuote: { type: 'string' },
+        },
+        required: ['id', 'name', 'unit', 'sourceDoc', 'evidenceQuote'],
       },
     },
     marginCashflow: {
@@ -129,7 +158,7 @@ const EXTRACTION_SCHEMA = {
               actualPct: { type: 'number', nullable: true },
               priorYearPct: { type: 'number', nullable: true },
               accountingBasis: { type: 'string', enum: ['GAAP', 'Non-GAAP', 'Mixed'] },
-              sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+              sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
               evidenceQuote: { type: 'string' },
             },
             required: ['id', 'label', 'actualPct', 'accountingBasis', 'sourceDoc', 'evidenceQuote'],
@@ -140,7 +169,7 @@ const EXTRACTION_SCHEMA = {
         fcfActualM: { type: 'number', nullable: true },
         fcfPriorM: { type: 'number', nullable: true },
         oneTimeOrAccountingNote: { type: 'string', nullable: true },
-        sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+        sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
         evidenceQuote: { type: 'string' },
       },
       required: ['margins', 'sourceDoc', 'evidenceQuote'],
@@ -158,7 +187,7 @@ const EXTRACTION_SCHEMA = {
           topic: { type: 'string' },
           takeaway: { type: 'string' },
           verbatimQuote: { type: 'string' },
-          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+          sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
         },
         required: ['id', 'speakerRole', 'topic', 'takeaway', 'verbatimQuote', 'sourceDoc'],
       },
@@ -172,13 +201,14 @@ const EXTRACTION_SCHEMA = {
         consensusUnit: { type: 'string', enum: ['money_m', 'money_b', 'eps', 'pct', 'other'], nullable: true },
         guidanceCurrency: { type: 'string', nullable: true },
         consensusCurrency: { type: 'string', nullable: true },
+        guidanceStatus: { type: 'string', enum: ['NUMERIC_RANGE', 'QUALITATIVE_ONLY', 'NOT_PROVIDED'] },
         guidanceLow: { type: 'number', nullable: true },
         guidanceHigh: { type: 'number', nullable: true },
         consensusValue: { type: 'number', nullable: true },
         direction: { type: 'string', enum: ['RAISED', 'REAFFIRMED', 'LOWERED', 'INITIATED', 'MIXED'] },
         summaryNote: { type: 'string' },
         evidenceQuote: { type: 'string' },
-        sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+        sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
         fullYearPeriodLabel: { type: 'string', nullable: true },
         fullYearLow: { type: 'number', nullable: true },
         fullYearHigh: { type: 'number', nullable: true },
@@ -195,6 +225,7 @@ const EXTRACTION_SCHEMA = {
         'periodLabel',
         'metricLabel',
         'unit',
+        'guidanceStatus',
         'direction',
         'summaryNote',
         'evidenceQuote',
@@ -214,7 +245,7 @@ const EXTRACTION_SCHEMA = {
             summary: { type: 'string' },
             constantCurrencyNote: { type: 'string', nullable: true },
             gaapVsNonGaapNote: { type: 'string', nullable: true },
-            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
             evidenceQuote: { type: 'string' },
           },
           required: ['status', 'summary', 'sourceDoc', 'evidenceQuote'],
@@ -227,7 +258,7 @@ const EXTRACTION_SCHEMA = {
             fcfActualM: { type: 'number', nullable: true },
             capexActualM: { type: 'number', nullable: true },
             workingCapitalNote: { type: 'string', nullable: true },
-            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
             evidenceQuote: { type: 'string' },
           },
           required: ['incomeMetricLabel', 'sourceDoc', 'evidenceQuote'],
@@ -237,7 +268,7 @@ const EXTRACTION_SCHEMA = {
           properties: {
             detected: { type: 'boolean' },
             summary: { type: 'string' },
-            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
             evidenceQuote: { type: 'string' },
           },
           required: ['detected', 'summary', 'sourceDoc', 'evidenceQuote'],
@@ -250,7 +281,7 @@ const EXTRACTION_SCHEMA = {
             dilutedSharesActualM: { type: 'number', nullable: true },
             dilutedSharesPriorM: { type: 'number', nullable: true },
             summary: { type: 'string' },
-            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'transcript', 'user_text'] },
+            sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
             evidenceQuote: { type: 'string' },
           },
           required: ['summary', 'sourceDoc', 'evidenceQuote'],
@@ -258,16 +289,74 @@ const EXTRACTION_SCHEMA = {
       },
       required: ['earningsQuality', 'cashConversion', 'pullForward', 'capitalAllocation'],
     },
+    balanceSheet: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        cashM: { type: 'number', nullable: true },
+        debtM: { type: 'number', nullable: true },
+        summary: { type: 'string' },
+        sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
+        evidenceQuote: { type: 'string' },
+      },
+      required: ['summary', 'sourceDoc', 'evidenceQuote'],
+    },
+    priorQuarterContext: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        quartersIncluded: { type: 'array', items: { type: 'string' } },
+        sequentialTrendSummary: { type: 'string' },
+        guidanceTrackRecord: { type: 'string', nullable: true },
+        toneShiftNote: { type: 'string', nullable: true },
+        promiseVsDelivery: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              priorQuarterLabel: { type: 'string' },
+              promise: { type: 'string' },
+              deliveryStatus: { type: 'string', enum: ['DELIVERED', 'PARTIAL', 'MISSED', 'IN_PROGRESS'] },
+              outcomeDetail: { type: 'string' },
+              evidenceQuote: { type: 'string' },
+              sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
+            },
+            required: ['id', 'priorQuarterLabel', 'promise', 'deliveryStatus', 'outcomeDetail', 'evidenceQuote', 'sourceDoc'],
+          },
+        },
+        priorQuarterTrajectory: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              quarterLabel: { type: 'string' },
+              revenueDisplay: { type: 'string', nullable: true },
+              epsDisplay: { type: 'string', nullable: true },
+              operatingMarginPct: { type: 'number', nullable: true },
+              keyKpiSummary: { type: 'string', nullable: true },
+              evidenceQuote: { type: 'string' },
+              sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
+            },
+            required: ['quarterLabel', 'evidenceQuote', 'sourceDoc'],
+          },
+        },
+      },
+      required: ['quartersIncluded', 'sequentialTrendSummary', 'promiseVsDelivery', 'priorQuarterTrajectory'],
+    },
   },
   required: [
     'ticker',
     'companyName',
     'quarterLabel',
     'currency',
+    'excludeGrossMargin',
+    'hasTranscript',
     'accountingBasisDefault',
     'stockReactionSummary',
     'headlineMetrics',
     'focusKpis',
+    'segments',
     'marginCashflow',
     'callInsights',
     'guidance',
@@ -280,6 +369,9 @@ type RawGeminiExtraction = {
   companyName: string
   quarterLabel: string
   currency: string
+  sector?: string | null
+  excludeGrossMargin?: boolean
+  hasTranscript?: boolean
   accountingBasisDefault: AccountingBasis
   stockReactionPct?: number | null
   stockReactionSession?: 'After-Hours' | 'Pre-Market' | 'Intraday' | 'Close'
@@ -308,6 +400,17 @@ type RawGeminiExtraction = {
     consensusValue?: number | null
     unit: MetricUnit
     filingNote?: string | null
+    sourceDoc: SourceDocumentKind
+    evidenceQuote: string
+  }[]
+  segments?: {
+    id: string
+    name: string
+    actualValue?: number | null
+    priorYearValue?: number | null
+    unit: MetricUnit
+    sharePct?: number | null
+    note?: string | null
     sourceDoc: SourceDocumentKind
     evidenceQuote: string
   }[]
@@ -344,6 +447,7 @@ type RawGeminiExtraction = {
     consensusUnit?: MetricUnit | null
     guidanceCurrency?: string | null
     consensusCurrency?: string | null
+    guidanceStatus?: 'NUMERIC_RANGE' | 'QUALITATIVE_ONLY' | 'NOT_PROVIDED'
     guidanceLow?: number | null
     guidanceHigh?: number | null
     consensusValue?: number | null
@@ -398,107 +502,254 @@ type RawGeminiExtraction = {
       evidenceQuote: string
     }
   }
+  balanceSheet?: {
+    cashM?: number | null
+    debtM?: number | null
+    summary: string
+    sourceDoc: SourceDocumentKind
+    evidenceQuote: string
+  } | null
+  priorQuarterContext?: {
+    quartersIncluded: string[]
+    sequentialTrendSummary: string
+    guidanceTrackRecord?: string | null
+    toneShiftNote?: string | null
+    promiseVsDelivery: {
+      id: string
+      priorQuarterLabel: string
+      promise: string
+      deliveryStatus: PriorQuarterPromiseStatus
+      outcomeDetail: string
+      evidenceQuote: string
+      sourceDoc: SourceDocumentKind
+    }[]
+    priorQuarterTrajectory: {
+      quarterLabel: string
+      revenueDisplay?: string | null
+      epsDisplay?: string | null
+      operatingMarginPct?: number | null
+      keyKpiSummary?: string | null
+      evidenceQuote: string
+      sourceDoc: SourceDocumentKind
+    }[]
+  } | null
 }
 
-const EXTRACTOR_SYSTEM = `You are an institutional equity research parser extracting structured quarterly earnings data.
+const EXTRACTOR_SYSTEM = `You are a veteran Institutional Equity Analyst, Certified Public Accountant (CPA), and Forensic Earnings Specialist parsing quarterly earnings data.
 
-CRITICAL RULES — ZERO MATH / STRICT GROUNDING:
-1. NEVER compute beat/miss %, YoY %, margin bps, conversion ratios, or guidance deltas yourself. Only extract RAW numbers exactly as reported (e.g. actualValue, consensusValue, priorYearValue, actualPct, priorYearPct, guidanceLow, guidanceHigh, buybacksM, sbcM, dilutedSharesActualM, dilutedSharesPriorM).
-2. UNIT CONSISTENCY:
-   - Use "money_b" when values are in billions (e.g. $45.2B -> 45.2), "money_m" when in millions (e.g. $906M -> 906). Keep actualValue, consensusValue, and priorYearValue in the EXACT same unit!
-   - For margins & percentage KPIs ("pct"), use raw percentage numbers (e.g. 51.3 for 51.3%).
-   - For CapEx, FCF, Net/Operating Income, Buybacks, and SBC in marginCashflow & forensicQuality (capexActualM, fcfActualM, incomeActualM, buybacksM, sbcM), ALWAYS convert to MILLIONS (e.g. $2.4B -> 2400), and dilutedSharesActualM / dilutedSharesPriorM in MILLIONS of shares.
-   - Match GAAP vs Non-GAAP apples-to-apples (if consensus is Non-GAAP EPS, compare against Non-GAAP actual EPS).
-3. AUTONOMOUS FOCUS KPI IDENTIFICATION (2 to 3 KPIs):
-   - Do NOT expect the user to specify KPIs. Inspect the company, Press Release, Investor Deck, and especially what analysts probe repeatedly in the Earnings Call Q&A!
-   - Identify the 2–3 operational KPIs that actually move THIS company's stock (e.g. Net Bookings / EUV Systems for ASML, Cloud Revenue Growth for Alphabet/Microsoft, cRPO / Net New ARR for SaaS, Same-Store Sales for retail, FCF / Operating Margin if core driver).
-   - Provide a concise 1-sentence "whyItMovesStock" explanation and optional "filingNote" (e.g. accounting shift, backlog seasonality, CapEx jump, FX impact).
-4. FOUR MANDATORY FORENSIC EARNINGS-QUALITY CHECKS (strictly grounded with verbatim evidenceQuote):
-   - (A) One-Time Items & GAAP-vs-Non-GAAP Bridge ("earningsQuality"): Check Other Income/Expense, unusual tax rates, legal/restructuring charges, and Reported vs. Constant Currency FX impact. Set status "CLEAN", "MIXED", or "DISTORTED" with a concise flagLabel (e.g. "FX TAILWIND +200 BPS" or "TAX RATE ONE-OFF") when distorted/mixed.
-   - (B) Cash Conversion & CapEx ("cashConversion"): Extract quarterly Net Income or Operating Income in millions alongside FCF & CapEx in millions plus any working-capital drag/boost note.
-   - (C) Pull-Forward & Seasonality ("pullForward"): Check transcript & release for customer order pull-forwards, tariff front-running, or calendar/53rd-week effects inflating the quarter.
-   - (D) Quarterly Capital Allocation ("capitalAllocation"): Extract quarterly share buybacks ($M), Stock-Based Compensation ($M), and diluted share count (this quarter vs prior-year quarter in millions).
-5. STRICT VERBATIM EVIDENCE QUOTES:
-   - Every metric, KPI, margin line, forensic check, guidance item, and Call Decoder insight MUST include a short, verbatim "evidenceQuote" (or "verbatimQuote") copied word-for-word from the uploaded PDF text, transcript, consensus text, or visible in the consensus screenshot.
-   - For Call Decoder: extract EXACTLY 3 high-signal takeaways covering management remarks AND critical analyst Q&A topics (demand, pricing power, competition, risks/CapEx). Each "verbatimQuote" must be an exact short quote (10–35 words) verbatim from the transcript!
-6. GUIDANCE (NEXT QUARTER + FULL YEAR) & THESIS GUARDRAILS:
-   - Extract Next Quarter guidance vs consensus AND Full Year guidance vs consensus (if provided in PDF/transcript/screenshot).
-   - Provide exactly 2 crisp, measurable "thesisIntactIf" conditions (<= 11 words each) and 2 crisp "warningSignIf" conditions (<= 11 words each), grounded in the company's key KPIs and guidance.
-7. ENGLISH ONLY: All labels, notes, takeaways, and guardrails must be crisp English.`
+NON-NEGOTIABLE ANTI-HALLUCINATION & ACCOUNTING RULES:
+1. STRICT 3-COLUMN FIREWALL (ANTI-CONTAMINATION LOCK):
+   - COLUMN 1 contains Current-Quarter Wall Street Consensus Estimates (screenshots, Excel sheets, PDFs, text). Extract consensusValue / guidance consensus strictly from Column 1 (or explicit consensus tables).
+   - COLUMN 2 contains Current-Quarter Company Actuals, Investor Decks, Press Releases, and Earnings Call Transcripts. ALL current-quarter headlineMetrics, focusKpis, segments, marginCashflow, callInsights, guidance, forensicQuality, and balanceSheet MUST come strictly from Column 2 vs. Column 1!
+   - COLUMN 3 contains PRIOR QUARTERS' Historical Reports & Earnings Calls (read-only historical context). NEVER copy prior-quarter figures from Column 3 into current-quarter fields (headlineMetrics, focusKpis, marginCashflow, guidance, etc.)!
+   - Populate priorQuarterContext ONLY when Column 3 sources are provided (otherwise return priorQuarterContext: null). From Column 3 vs. Column 2, extract: quartersIncluded, sequentialTrendSummary, guidanceTrackRecord, toneShiftNote, up to 3 promiseVsDelivery items (did management deliver on prior-quarter promises?), and up to 4 priorQuarterTrajectory rows — each backed by a verbatim evidenceQuote.
+   - NEVER guess, interpolate, or invent a missing number. If a figure is absent from all sources, set it to null.
+2. ZERO MATH:
+   - NEVER compute beat/miss %, YoY %, margin bps, segment % shares, FCF conversion, or guidance deltas yourself. Return ONLY raw reported numbers. Deterministic TypeScript code calculates all derived math afterward.
+3. TABLE SCALE & UNIT DISCIPLINE (CRITICAL!):
+   - Read every table header carefully! Financial statements often say "(in thousands)" or "(in millions, except per share data)".
+   - Use "money_b" when extracting in billions (e.g. $45.2B -> 45.2) and "money_m" when extracting in millions (e.g. $906M -> 906, or $906,000 thousand -> 906). Keep actualValue, consensusValue, and priorYearValue in the EXACT same unit!
+   - For marginCashflow (capexActualM, capexPriorM, fcfActualM, fcfPriorM), forensicQuality (incomeActualM, fcfActualM, capexActualM, buybacksM, sbcM, dilutedSharesActualM, dilutedSharesPriorM), and balanceSheet (cashM, debtM), ALWAYS convert to MILLIONS (e.g. $2.4B -> 2400; $450,000 thousand -> 450).
+   - For margins & percentage KPIs ("pct"), extract raw percentage points (e.g. 51.3 for 51.3%).
+   - APPLES-TO-APPLES GAAP vs. NON-GAAP: Always match consensus accounting basis! If Wall Street consensus EPS is Non-GAAP / Adjusted / Core / Diluted Non-GAAP, pair it ONLY with the company's Non-GAAP Diluted EPS (never mix GAAP EPS actual against Non-GAAP EPS consensus). Flag any large GAAP-vs-Non-GAAP spread in forensicQuality.
+   - CURRENCY DISCIPLINE: Record consensusCurrency and actualCurrency accurately if EUR/GBP/CHF/CAD/etc. differs from USD (e.g. ADR vs. local reporting).
+4. SECTOR & BUSINESS MODEL INTELLIGENCE:
+   - Detect the company's sector accurately.
+   - For Banks, Insurers, REITs, Brokerages, Asset Managers (or if USER HINTS instruct excluding gross margin): set excludeGrossMargin = true, OMIT "gross_margin" from margins, and instead prioritize sector-native focusKpis (e.g. Net Interest Income, NIM, CET1, Provision for Credit Losses for banks; FFO/AFFO/Occupancy for REITs; TPV/Take Rate/Active Accounts for payments; ARR/cRPO/NRR/Billings for SaaS; Net Bookings/EUV/Data Center for semis; Comps/Traffic/Inventory for retail).
+5. SEGMENT / GEOGRAPHY BREAKDOWN (2 to 5 segments):
+   - Extract the key revenue segments (or geographic/product lines) with actualValue, priorYearValue, unit, and concise 1-line note from the release/deck/Excel.
+6. ALL FORENSIC & ACCOUNTING EDGE CASES (4 MANDATORY CHECKS + BALANCE SHEET):
+   - (A) earningsQuality: Check FX tailwind/headwind (Reported vs. Constant Currency growth), unusual tax rate swings, Other Income / mark-to-market equity investment gains/losses, legal/restructuring charges, 53-week calendar quirks, and GAAP vs. Non-GAAP bridge (SBC, amortization, restructuring). Set status "CLEAN", "MIXED", or "DISTORTED" with a concise flagLabel when relevant.
+   - (B) cashConversion: Net Income or Operating Income (M) vs. FCF (M) & CapEx (M), plus working capital / deferred revenue / inventory / customer prepayments note.
+   - (C) pullForward: Check release/call for customer order pull-forwards, tariff front-running, channel stuffing, or M&A vs. organic distortion.
+   - (D) capitalAllocation: Quarterly Share Buybacks ($M), Stock-Based Compensation ($M), and Diluted Share Count (this quarter vs. prior-year quarter in millions).
+   - (E) balanceSheet: Total Cash & Marketable Securities (M) and Total Debt (M) with a 1-sentence liquidity/leverage summary.
+7. CALL DECODER & NO-TRANSCRIPT FALLBACK:
+   - Check whether an actual Earnings Call Transcript (Prepared Remarks / Analyst Q&A) was provided in Column 2 and set hasTranscript accordingly.
+   - If hasTranscript = true: extract EXACTLY 3 high-signal insights covering management commentary AND the toughest analyst Q&A pushback, each with a verbatim 10–35 word quote copied word-for-word from the transcript.
+   - If hasTranscript = false: NEVER fabricate call quotes! Set hasTranscript = false and extract 3 key strategic management commentary / risk highlights verbatim from the Press Release or Investor Presentation (using sourceDoc "pdf" / "pptx" / "excel" / "user_text").
+8. GUIDANCE FALLBACKS & THESIS GUARDRAILS:
+   - Extract Next Quarter AND Full Year guidance vs. consensus if numeric ranges exist (guidanceStatus: "NUMERIC_RANGE").
+   - If management only gave qualitative commentary ("expects continued growth") -> set guidanceStatus: "QUALITATIVE_ONLY", guidanceLow: null, guidanceHigh: null, and summarize accurately in summaryNote.
+   - If management gave no guidance -> set guidanceStatus: "NOT_PROVIDED", guidanceLow: null, guidanceHigh: null.
+   - Provide 2 crisp, measurable "thesisIntactIf" and 2 crisp "warningSignIf" conditions (<= 11 words each).
+9. STRICT VERBATIM EVIDENCE & ENGLISH OUTPUT:
+   - Every metric, KPI, segment, margin, forensic check, balance sheet item, and guidance row MUST have a verbatim evidenceQuote from the uploaded sources (or visible text from a screenshot).
+   - Output all labels, notes, takeaways, and guardrails in crisp English.`
+
+function buildAttachmentTextSection(list: ParsedEarningsAttachment[], maxChars: number): string {
+  const parts: string[] = []
+  for (const item of list) {
+    if (!item.text.trim()) continue
+    parts.push(`=== FILE (${item.sourceKind.toUpperCase()}): ${item.name} ===\n${item.text}`)
+  }
+  const combined = parts.join('\n\n')
+  if (combined.length <= maxChars) return combined
+  return capTranscriptPreservingQa(combined, maxChars)
+}
 
 export async function extractQuarterlyEarnings(input: EarningsExtractInput): Promise<EarningsExtraction> {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '').trim()
   if (!apiKey) throw new Error('GEMINI_API_KEY fehlt in .env.local.')
 
-  const pdfTexts: { name: string; text: string }[] = []
-  for (const pdf of input.pdfs) {
-    const txt = await pdfBufferZuText(pdf.buffer)
-    pdfTexts.push({ name: pdf.name, text: txt })
+  const col1Files: EarningsUploadedFile[] = [...(input.estimatesFiles ?? [])]
+  if (input.consensusImage?.base64) {
+    const rawB64 = input.consensusImage.base64.replace(/^data:[^;]+;base64,/, '')
+    col1Files.push({
+      name: input.consensusImage.name || 'consensus-screenshot.png',
+      mimeType: input.consensusImage.mimeType || 'image/png',
+      buffer: Buffer.from(rawB64, 'base64'),
+    })
   }
 
-  const combinedPdfText = pdfTexts
-    .map((p) => (p.text ? `=== PDF: ${p.name} ===\n${p.text}` : ''))
+  const col2Files: EarningsUploadedFile[] = [...(input.actualsFiles ?? [])]
+  for (const pdf of input.pdfs ?? []) {
+    col2Files.push({
+      name: pdf.name || 'earnings.pdf',
+      mimeType: 'application/pdf',
+      buffer: pdf.buffer,
+    })
+  }
+
+  const parsedCol1: ParsedEarningsAttachment[] = []
+  for (const f of col1Files) {
+    parsedCol1.push(await parseEarningsFile(f, 'estimates'))
+  }
+  const parsedCol2: ParsedEarningsAttachment[] = []
+  for (const f of col2Files) {
+    parsedCol2.push(await parseEarningsFile(f, 'actuals'))
+  }
+  const parsedCol3: ParsedEarningsAttachment[] = []
+  for (const f of input.priorQuartersFiles ?? []) {
+    parsedCol3.push(await parseEarningsFile(f, 'prior_quarters'))
+  }
+
+  const parserWarnings = [
+    ...parsedCol1.map((p) => p.warning).filter((w): w is string => Boolean(w)),
+    ...parsedCol2.map((p) => p.warning).filter((w): w is string => Boolean(w)),
+    ...parsedCol3.map((p) => p.warning).filter((w): w is string => Boolean(w)),
+  ]
+
+  const col1FreeText = (input.estimatesText ?? input.consensusText ?? '').trim()
+  const col2FreeText = (input.actualsText ?? input.transcriptText ?? '').trim()
+  const col3FreeText = (input.priorQuartersText ?? '').trim()
+
+  const col1FileText = buildAttachmentTextSection(parsedCol1, MAX_COL1_CHARS)
+  const col2FileText = buildAttachmentTextSection(parsedCol2, MAX_COL2_CHARS)
+  const col3FileText = buildAttachmentTextSection(parsedCol3, MAX_COL3_CHARS)
+
+  const hasAnyCol1 = Boolean(col1FreeText || col1FileText || parsedCol1.some((p) => p.inlineData))
+  const hasAnyCol2 = Boolean(col2FreeText || col2FileText || parsedCol2.some((p) => p.inlineData))
+  const hasAnyCol3 = Boolean(col3FreeText || col3FileText || parsedCol3.some((p) => p.inlineData))
+
+  if (!hasAnyCol1 && !hasAnyCol2) {
+    throw new Error('Bitte mindestens Quartalsschätzungen (Spalte 1) oder Quartalsergebnisse/Call (Spalte 2) bereitstellen.')
+  }
+
+  // Getrennte Korpora für Firewall: Aktuelles Quartal (Spalte 1+2) vs. inkl. Vorquartale (Spalte 3)
+  const currentCorpusText = [
+    col1FreeText,
+    ...parsedCol1.map((p) => p.text),
+    col2FreeText,
+    ...parsedCol2.map((p) => p.text),
+  ]
     .filter(Boolean)
     .join('\n\n')
 
-  const transcriptClean = (input.transcriptText || '').trim()
-  const consensusClean = (input.consensusText || '').trim()
-
-  if (!input.consensusImage && !consensusClean && !combinedPdfText && !transcriptClean) {
-    throw new Error('Bitte mindestens Konsens-Daten, ein Earnings-PDF oder das Call-Transkript bereitstellen.')
-  }
-
-  // Vollständiger Korpus für deterministisches Verifizieren der wörtlichen Zitate
-  const fullCorpusText = [consensusClean, combinedPdfText, transcriptClean].filter(Boolean).join('\n\n')
+  const fullCorpusText = [
+    currentCorpusText,
+    col3FreeText,
+    ...parsedCol3.map((p) => p.text),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 
   const parts: Record<string, unknown>[] = []
   let inlineBytes = 0
-
-  if (input.consensusImage?.base64) {
-    const rawB64 = input.consensusImage.base64.replace(/^data:[^;]+;base64,/, '')
-    const approxBytes = Math.ceil((rawB64.length * 3) / 4)
-    if (approxBytes <= MAX_INLINE_BYTES) {
-      parts.push({ inlineData: { mimeType: input.consensusImage.mimeType, data: rawB64 } })
-      inlineBytes += approxBytes
+  for (const att of [...parsedCol1, ...parsedCol2, ...parsedCol3]) {
+    if (!att.inlineData) continue
+    if (inlineBytes + att.inlineData.byteLength <= MAX_INLINE_BYTES) {
+      const colLabel =
+        att.column === 'estimates'
+          ? 'COLUMN 1 ESTIMATE'
+          : att.column === 'actuals'
+            ? 'COLUMN 2 ACTUALS'
+            : 'COLUMN 3 PRIOR-QUARTER CONTEXT'
+      parts.push({
+        text: `[Attached ${colLabel} File: "${att.name}"]`,
+      })
+      parts.push({
+        inlineData: { mimeType: att.inlineData.mimeType, data: att.inlineData.data },
+      })
+      inlineBytes += att.inlineData.byteLength
+    } else {
+      parserWarnings.push(`Datei "${att.name}" übersteigt das Inline-Limit (14 MB) — es wird nur der extrahierte Text genutzt.`)
     }
   }
 
-  for (const pdf of input.pdfs) {
-    if (inlineBytes + pdf.buffer.byteLength <= MAX_INLINE_BYTES) {
-      parts.push({ inlineData: { mimeType: 'application/pdf', data: pdf.buffer.toString('base64') } })
-      inlineBytes += pdf.buffer.byteLength
-    }
-  }
+  const excludeGmHint =
+    input.excludeGrossMargin === true || detectExcludeGrossMarginFromNotes(input.customNotes)
 
   const promptBlocks: string[] = [
-    `USER HINTS:
+    `USER HINTS & MARKET REACTION:
 - Ticker hint: ${input.tickerHint?.trim() || '(infer from documents)'}
 - Quarter hint: ${input.quarterHint?.trim() || '(infer from documents)'}
 - Accounting basis preference: ${input.accountingBasisHint || 'Auto'}
-- Known stock reaction: ${input.stockReactionPct != null ? `${input.stockReactionPct}% (${input.stockReactionSession || 'After-Hours'})` : '(extract if mentioned, else null)'}`,
+- Exclude Gross Margin directive: ${excludeGmHint ? 'YES — omit gross_margin and focus on sector-appropriate margins/KPIs' : 'Auto (exclude automatically if Bank/Insurance/REIT)'}
+- Known stock reaction (first minutes): ${input.stockReactionPct != null ? `${input.stockReactionPct > 0 ? '+' : ''}${input.stockReactionPct}% (${input.stockReactionSession || 'After-Hours'})` : '(extract if mentioned, else null)'}
+- Stock reaction context note: ${input.stockReactionNote?.trim() || '(none)'}
+- Analyst / Creator custom notes: ${input.customNotes?.trim() || '(none)'}`,
   ]
 
-  if (input.consensusImage) {
-    promptBlocks.push(`CONSENSUS SCREENSHOT ATTACHED: "${input.consensusImage.name}" — read consensus estimates, actuals, segment estimates, or next-quarter consensus directly from the image.`)
+  const col1Images = parsedCol1.filter((p) => p.sourceKind === 'screenshot' && p.inlineData).map((p) => p.name)
+  const col1Section: string[] = []
+  if (col1Images.length) {
+    col1Section.push(`Attached Consensus Screenshots (${col1Images.length}): ${col1Images.join(', ')} — inspect every estimate, EPS, revenue, segment estimate, and forward consensus visible in the image(s).`)
   }
-  if (consensusClean) {
-    promptBlocks.push(`CONSENSUS & MARKET REACTION FREE TEXT:\n${consensusClean}`)
+  if (col1FileText) col1Section.push(col1FileText)
+  if (col1FreeText) col1Section.push(`Pasted Consensus Text:\n${col1FreeText}`)
+  if (col1Section.length) {
+    parts.push({ text: `=== COLUMN 1: QUARTERLY ESTIMATES / WALL STREET CONSENSUS ===\n${col1Section.join('\n\n')}` })
   }
-  if (combinedPdfText) {
-    promptBlocks.push(`EXTRACTED PDF TEXT (Press Release / Investor Presentation):\n${combinedPdfText.slice(0, MAX_PDF_CHARS)}`)
+
+  const col2Images = parsedCol2.filter((p) => p.sourceKind === 'screenshot' && p.inlineData).map((p) => p.name)
+  const col2Section: string[] = []
+  if (col2Images.length) {
+    col2Section.push(`Attached Results / Slide Screenshots (${col2Images.length}): ${col2Images.join(', ')}`)
   }
-  if (transcriptClean) {
-    promptBlocks.push(`EARNINGS CALL TRANSCRIPT (Prepared Remarks + Analyst Q&A):\n${capTranscriptPreservingQa(transcriptClean, MAX_TRANSCRIPT_CHARS)}`)
+  if (col2FileText) col2Section.push(col2FileText)
+  if (col2FreeText) {
+    col2Section.push(`Pasted Results / Earnings Call Text:\n${capTranscriptPreservingQa(col2FreeText, 120_000)}`)
+  }
+  if (col2Section.length) {
+    parts.push({ text: `=== COLUMN 2: QUARTERLY RESULTS, PRESENTATION & EARNINGS CALL ===\n${col2Section.join('\n\n')}` })
+  }
+
+  const col3Images = parsedCol3.filter((p) => p.sourceKind === 'screenshot' && p.inlineData).map((p) => p.name)
+  const col3Section: string[] = []
+  if (col3Images.length) {
+    col3Section.push(`Attached Prior-Quarter Screenshots (${col3Images.length}): ${col3Images.join(', ')}`)
+  }
+  if (col3FileText) col3Section.push(col3FileText)
+  if (col3FreeText) {
+    col3Section.push(`Pasted Prior-Quarter Reports / Transcripts:\n${capTranscriptPreservingQa(col3FreeText, 120_000)}`)
+  }
+  if (col3Section.length) {
+    parts.push({
+      text: `=== COLUMN 3: PRIOR QUARTERS CONTEXT (HISTORICAL REPORTS & CALLS — READ-ONLY CONTEXT, NEVER USE FOR CURRENT-QUARTER ACTUALS!) ===\n${col3Section.join('\n\n')}`,
+    })
   }
 
   promptBlocks.push(
-    `Extract:
-1. headlineMetrics: up to 3 core headline comparison rows (Revenue, EPS, Free Cash Flow — or whichever are available with consensus/actuals).
+    `EXTRACTION CHECKLIST:
+1. headlineMetrics: 2 to 4 core consensus vs. actual comparison rows (Revenue, EPS, Free Cash Flow / Operating Income if available) with apples-to-apples GAAP/Non-GAAP matching.
 2. focusKpis: 2 to 3 autonomously identified stock-moving operational KPIs (with actual, priorYear, consensus if known, whyItMovesStock, filingNote, evidenceQuote).
-3. marginCashflow: Gross Margin, Operating Margin, Net Margin (and/or FCF Margin) with actualPct & priorYearPct, plus CapEx & FCF in millions and any oneTimeOrAccountingNote (GAAP vs Non-GAAP gap, restructuring, CapEx spike).
-4. callInsights: EXACTLY 3 high-signal Earnings Call insights (management + critical Analyst Q&A) with verbatimQuote copied verbatim from the transcript.
-5. guidance: Next quarter guidance AND full-year guidance (fullYearLow/High/Consensus/Direction if provided) vs consensus, optional forward multiple, and 2+2 crisp Thesis Guardrails (thesisIntactIf / warningSignIf).
-6. forensicQuality: All 4 mandatory forensic checks (earningsQuality: one-time items, unusual tax/other income, GAAP vs Non-GAAP, Reported vs Constant Currency FX; cashConversion: Net/Operating Income vs FCF & CapEx + working capital; pullForward: pull-forward orders / calendar / seasonality; capitalAllocation: quarterly Buybacks $M, SBC $M, Diluted Share Count actual vs prior year in M) — each backed by a verbatim evidenceQuote.`,
+3. segments: 2 to 5 business/product/geographic revenue segments (actualValue, priorYearValue, unit, sharePct if given, note, evidenceQuote).
+4. marginCashflow: Gross Margin (unless excludeGrossMargin), Operating Margin, Net Margin, FCF Margin (actualPct & priorYearPct), plus CapEx & FCF in millions and oneTimeOrAccountingNote.
+5. callInsights: EXACTLY 3 high-signal insights (if transcript present: CEO/CFO remarks + toughest Analyst Q&A with verbatimQuote; if no transcript: set hasTranscript=false and extract 3 strategic release/deck quotes).
+6. guidance: Next Quarter + Full Year guidance vs consensus (set guidanceStatus accurately: NUMERIC_RANGE vs QUALITATIVE_ONLY vs NOT_PROVIDED), optional forward multiple, and 2+2 crisp Thesis Guardrails.
+7. forensicQuality & balanceSheet: All 4 forensic checks (earningsQuality, cashConversion, pullForward, capitalAllocation) + cashM & debtM in millions — each backed by a verbatim evidenceQuote.
+8. priorQuarterContext: ${hasAnyCol3 ? 'COLUMN 3 SOURCES PROVIDED — extract quartersIncluded, sequentialTrendSummary, guidanceTrackRecord, toneShiftNote, up to 3 promiseVsDelivery checks, and up to 4 priorQuarterTrajectory rows strictly from Column 3 vs Column 2.' : 'NO Column 3 sources provided — return priorQuarterContext: null.'}`,
   )
 
   parts.push({ text: promptBlocks.join('\n\n') })
@@ -515,13 +766,13 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
           systemInstruction: { parts: [{ text: EXTRACTOR_SYSTEM }] },
           contents: [{ role: 'user', parts }],
           generationConfig: {
-            temperature: 0.15,
-            maxOutputTokens: 12_000,
+            temperature: 0.12,
+            maxOutputTokens: 14_000,
             responseMimeType: 'application/json',
             responseSchema: EXTRACTION_SCHEMA,
           },
         }),
-        signal: AbortSignal.timeout(150_000),
+        signal: AbortSignal.timeout(160_000),
       })
       if (!res.ok) {
         const txt = await res.text()
@@ -546,16 +797,28 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
     throw new Error(`Earnings-Extraktion fehlgeschlagen: ${lastError}`)
   }
 
+  const combinedNotes = [input.customNotes?.trim(), input.stockReactionNote?.trim()].filter(Boolean).join(' | ')
   const normalized: Omit<EarningsExtraction, 'facts'> = {
     schemaVersion: 1,
     ticker: (raw.ticker || input.tickerHint || 'TICKER').trim().toUpperCase(),
     companyName: (raw.companyName || raw.ticker || input.tickerHint || 'Company').trim(),
     quarterLabel: (raw.quarterLabel || input.quarterHint || 'Latest Quarter').trim(),
     currency: (raw.currency || 'USD').trim().toUpperCase(),
+    sector: raw.sector?.trim() || null,
+    excludeGrossMargin: Boolean(input.excludeGrossMargin || raw.excludeGrossMargin),
+    hasTranscript: raw.hasTranscript ?? true,
     accountingBasisDefault: raw.accountingBasisDefault || 'Non-GAAP',
     stockReactionPct: input.stockReactionPct != null ? input.stockReactionPct : (raw.stockReactionPct ?? null),
     stockReactionSession: input.stockReactionSession ?? raw.stockReactionSession ?? 'After-Hours',
     stockReactionSummary: raw.stockReactionSummary?.trim() || 'Market reacted to headline results and forward commentary.',
+    stockReactionNote: input.stockReactionNote?.trim() || null,
+    directives:
+      combinedNotes || input.excludeGrossMargin != null
+        ? {
+            userNotes: combinedNotes || undefined,
+            excludeGrossMargin: input.excludeGrossMargin,
+          }
+        : undefined,
     headlineMetrics: (raw.headlineMetrics ?? []).slice(0, 4).map((m, idx) => ({
       id: m.id?.trim() || `metric_${idx + 1}`,
       label: m.label.trim(),
@@ -599,6 +862,21 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
       evidenceQuote: (k.evidenceQuote ?? '').trim(),
       groundingStatus: 'unverified',
     })),
+    segments: (raw.segments ?? []).slice(0, 5).map((s, idx) => ({
+      id: s.id?.trim() || `seg_${idx + 1}`,
+      name: s.name.trim(),
+      actualValue: s.actualValue ?? null,
+      priorYearValue: s.priorYearValue ?? null,
+      unit: s.unit,
+      actualDisplay: '—',
+      sharePct: s.sharePct ?? null,
+      yoyPct: null,
+      yoyDisplay: null,
+      note: s.note?.trim() || null,
+      sourceDoc: s.sourceDoc || 'pdf',
+      evidenceQuote: (s.evidenceQuote ?? '').trim(),
+      groundingStatus: 'unverified',
+    })),
     marginCashflow: {
       margins: (raw.marginCashflow?.margins ?? []).slice(0, 4).map((ml) => ({
         id: ml.id,
@@ -629,7 +907,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
       topic: c.topic.trim(),
       takeaway: c.takeaway.trim(),
       verbatimQuote: c.verbatimQuote.trim(),
-      sourceDoc: c.sourceDoc || 'transcript',
+      sourceDoc: c.sourceDoc || (raw.hasTranscript === false ? 'pdf' : 'transcript'),
       groundingStatus: 'unverified',
     })),
     guidance: {
@@ -639,6 +917,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
       consensusUnit: raw.guidance?.consensusUnit ?? raw.guidance?.unit ?? 'money_b',
       guidanceCurrency: raw.guidance?.guidanceCurrency?.trim().toUpperCase() || null,
       consensusCurrency: raw.guidance?.consensusCurrency?.trim().toUpperCase() || null,
+      guidanceStatus: raw.guidance?.guidanceStatus,
       guidanceLow: raw.guidance?.guidanceLow ?? null,
       guidanceHigh: raw.guidance?.guidanceHigh ?? null,
       guidanceMid: null,
@@ -715,29 +994,86 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
           },
         }
       : undefined,
+    balanceSheet: raw.balanceSheet
+      ? {
+          cashM: raw.balanceSheet.cashM ?? null,
+          debtM: raw.balanceSheet.debtM ?? null,
+          netCashM: null,
+          summary: raw.balanceSheet.summary.trim(),
+          sourceDoc: raw.balanceSheet.sourceDoc || 'pdf',
+          evidenceQuote: (raw.balanceSheet.evidenceQuote ?? '').trim(),
+          groundingStatus: 'unverified',
+        }
+      : undefined,
+    priorQuarterContext:
+      hasAnyCol3 && raw.priorQuarterContext
+        ? {
+            quartersIncluded: (raw.priorQuarterContext.quartersIncluded ?? []).map((q) => q.trim()).filter(Boolean),
+            sequentialTrendSummary: (raw.priorQuarterContext.sequentialTrendSummary ?? '').trim(),
+            guidanceTrackRecord: raw.priorQuarterContext.guidanceTrackRecord?.trim() || null,
+            toneShiftNote: raw.priorQuarterContext.toneShiftNote?.trim() || null,
+            promiseVsDelivery: (raw.priorQuarterContext.promiseVsDelivery ?? []).slice(0, 3).map((p, idx) => ({
+              id: p.id?.trim() || `promise_${idx + 1}`,
+              priorQuarterLabel: p.priorQuarterLabel.trim(),
+              promise: p.promise.trim(),
+              deliveryStatus: p.deliveryStatus || 'IN_PROGRESS',
+              outcomeDetail: p.outcomeDetail.trim(),
+              evidenceQuote: (p.evidenceQuote ?? '').trim(),
+              sourceDoc: p.sourceDoc || 'pdf',
+              groundingStatus: 'unverified',
+            })),
+            priorQuarterTrajectory: (raw.priorQuarterContext.priorQuarterTrajectory ?? []).slice(0, 4).map((t) => ({
+              quarterLabel: t.quarterLabel.trim(),
+              revenueDisplay: t.revenueDisplay?.trim() || null,
+              epsDisplay: t.epsDisplay?.trim() || null,
+              operatingMarginPct: t.operatingMarginPct ?? null,
+              keyKpiSummary: t.keyKpiSummary?.trim() || null,
+              evidenceQuote: (t.evidenceQuote ?? '').trim(),
+              sourceDoc: t.sourceDoc || 'pdf',
+              groundingStatus: 'unverified',
+            })),
+          }
+        : null,
     extractedAt: new Date().toISOString(),
     warnings: [],
   }
 
-  const grounded = recalculateAndGroundExtraction(normalized, fullCorpusText)
+  const grounded = recalculateAndGroundExtraction(normalized, currentCorpusText, fullCorpusText)
 
-  // Transparente Hinweise zu unbestätigten Zitaten ergänzen
-  const warnings: string[] = []
+  const warnings: string[] = [...parserWarnings]
   for (const m of grounded.headlineMetrics) {
     if (m.groundingStatus === 'unverified') warnings.push(`Headline "${m.label}": Zitat nicht wörtlich im Textkorpus gefunden — bitte kurz prüfen.`)
   }
   for (const k of grounded.focusKpis) {
-    if (k.groundingStatus === 'unverified') warnings.push(`Focus KPI "${k.name}": Beleg-Zitat bitte im 30s-Check verifizieren.`)
+    if (k.groundingStatus === 'unverified') warnings.push(`Focus KPI "${k.name}": Beleg-Zitat bitte im Fakten-Check verifizieren.`)
+  }
+  for (const s of grounded.segments ?? []) {
+    if (s.groundingStatus === 'unverified') warnings.push(`Segment "${s.name}": Beleg-Zitat bitte im Fakten-Check prüfen.`)
   }
   for (const c of grounded.callInsights) {
-    if (c.groundingStatus === 'unverified') warnings.push(`Call-Zitat "${c.topic}": Zitat weicht leicht vom Transkript ab — bitte prüfen.`)
+    if (c.groundingStatus === 'unverified') warnings.push(`Call-Zitat "${c.topic}": Zitat weicht leicht vom Quellenkorpus ab — bitte prüfen.`)
   }
   if (grounded.forensicQuality) {
     const fq = grounded.forensicQuality
-    if (fq.earningsQuality.groundingStatus === 'unverified') warnings.push('Forensic Check (Earnings Quality): Beleg-Zitat bitte im 30s-Check prüfen.')
-    if (fq.cashConversion.groundingStatus === 'unverified') warnings.push('Forensic Check (Cash Conversion): Beleg-Zitat bitte im 30s-Check prüfen.')
-    if (fq.pullForward.groundingStatus === 'unverified') warnings.push('Forensic Check (Pull-Forward): Beleg-Zitat bitte im 30s-Check prüfen.')
-    if (fq.capitalAllocation.groundingStatus === 'unverified') warnings.push('Forensic Check (Capital Allocation): Beleg-Zitat bitte im 30s-Check prüfen.')
+    if (fq.earningsQuality.groundingStatus === 'unverified') warnings.push('Forensic Check (Earnings Quality): Beleg-Zitat bitte prüfen.')
+    if (fq.cashConversion.groundingStatus === 'unverified') warnings.push('Forensic Check (Cash Conversion): Beleg-Zitat bitte prüfen.')
+    if (fq.pullForward.groundingStatus === 'unverified') warnings.push('Forensic Check (Pull-Forward): Beleg-Zitat bitte prüfen.')
+    if (fq.capitalAllocation.groundingStatus === 'unverified') warnings.push('Forensic Check (Capital Allocation): Beleg-Zitat bitte prüfen.')
+  }
+  if (grounded.balanceSheet && grounded.balanceSheet.groundingStatus === 'unverified') {
+    warnings.push('Bilanz (Cash vs. Debt): Beleg-Zitat bitte prüfen.')
+  }
+  if (grounded.priorQuarterContext) {
+    for (const p of grounded.priorQuarterContext.promiseVsDelivery) {
+      if (p.groundingStatus === 'unverified') {
+        warnings.push(`Vorquartal (${p.priorQuarterLabel}): Beleg-Zitat „${p.promise.slice(0, 40)}“ bitte prüfen.`)
+      }
+    }
+    for (const t of grounded.priorQuarterContext.priorQuarterTrajectory) {
+      if (t.groundingStatus === 'unverified') {
+        warnings.push(`Vorquartals-Verlauf (${t.quarterLabel}): Beleg-Zitat bitte prüfen.`)
+      }
+    }
   }
   grounded.warnings = [...new Set([...grounded.warnings, ...warnings])]
 

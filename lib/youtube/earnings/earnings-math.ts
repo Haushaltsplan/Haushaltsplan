@@ -3,11 +3,15 @@
  * Kein `server-only`, keine Node-Imports — läuft 100 % im Browser (Live-Edit in der Kontroll-Tabelle),
  * auf dem Next.js-Server und in Unit-Tests.
  */
+import { BRAND_COLOR_REGISTRY, ensureDarkBgContrast } from '@/lib/youtube/duel/duel-colors'
 import { waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
-  EARNINGS_CHAPTER_GAP_MS,
+  EARNINGS_KAPITEL_SPECS,
+  EARNINGS_STANDARD_TEMPO,
+  resolveEarningsTempo,
   type BeatMissStatus,
+  type EarningsBalanceSheet,
   type EarningsChapterPlan,
   type EarningsExtraction,
   type EarningsFact,
@@ -16,6 +20,7 @@ import {
   type EarningsGuidanceData,
   type EarningsMarginLine,
   type EarningsMetricRow,
+  type EarningsSegmentRow,
   type EarningsVideoPlan,
   type GroundingStatus,
   type GuidanceDirection,
@@ -23,6 +28,53 @@ import {
   type MetricUnit,
   type SourceDocumentKind,
 } from '@/lib/youtube/earnings/earnings-types'
+
+const EARNINGS_SECTOR_COLORS: Record<string, string> = {
+  technology: '#38BDF8',
+  'information technology': '#38BDF8',
+  semiconductors: '#38BDF8',
+  'communication services': '#60A5FA',
+  healthcare: '#F43F5E',
+  'health care': '#F43F5E',
+  financials: '#3B82F6',
+  'financial services': '#3B82F6',
+  'consumer discretionary': '#F97316',
+  'consumer cyclical': '#F97316',
+  'consumer staples': '#22C55E',
+  'consumer defensive': '#22C55E',
+  industrials: '#F59E0B',
+  energy: '#FB7185',
+  materials: '#14B8A6',
+  utilities: '#EAB308',
+  'real estate': '#A855F7',
+}
+
+const EARNINGS_HASH_POOL = ['#E9B44C', '#38BDF8', '#34D399', '#A855F7', '#F97316', '#60A5FA'] as const
+
+/**
+ * Liefert eine authentische, auf #0A0A0C kontrastgeprüfte Markenfarbe für das Unternehmen.
+ */
+export function resolveEarningsBrandColor(ticker: string, sector?: string | null): string {
+  const t = (ticker || '').trim().toUpperCase()
+  const curated =
+    BRAND_COLOR_REGISTRY[t] ??
+    BRAND_COLOR_REGISTRY[t.replace('.', '-')] ??
+    BRAND_COLOR_REGISTRY[t.replace('-', '.')] ??
+    BRAND_COLOR_REGISTRY[t.split('.')[0] ?? '']
+  if (curated?.[0]) return ensureDarkBgContrast(curated[0])
+
+  const secKey = (sector ?? '').trim().toLowerCase()
+  if (secKey && EARNINGS_SECTOR_COLORS[secKey]) {
+    return ensureDarkBgContrast(EARNINGS_SECTOR_COLORS[secKey]!)
+  }
+
+  let h = 2166136261
+  for (let i = 0; i < t.length; i++) {
+    h ^= t.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return ensureDarkBgContrast(EARNINGS_HASH_POOL[Math.abs(h) % EARNINGS_HASH_POOL.length]!)
+}
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10
@@ -312,6 +364,18 @@ export function computeYoY(
     return { yoyPct: round1(actual - priorYear), displayYoY: `${bps > 0 ? '+' : ''}${bps} bps YoY` }
   }
   if (priorYear === 0) return { yoyPct: null, displayYoY: null }
+  if (priorYear < 0 && actual > 0) {
+    return { yoyPct: null, displayYoY: 'Turned profitable' }
+  }
+  if (priorYear > 0 && actual < 0) {
+    return { yoyPct: null, displayYoY: 'Swung to loss' }
+  }
+  if (priorYear < 0 && actual < 0) {
+    return {
+      yoyPct: null,
+      displayYoY: actual > priorYear ? 'Loss narrowed YoY' : actual < priorYear ? 'Loss widened YoY' : 'Flat loss YoY',
+    }
+  }
   const pct = round1(((actual - priorYear) / Math.abs(priorYear)) * 100)
   return { yoyPct: pct, displayYoY: `${pct > 0 ? '+' : ''}${pct.toFixed(1)}% YoY` }
 }
@@ -497,6 +561,26 @@ export function verifyEvidenceQuote(
 }
 
 /**
+ * Erkennt aus Nutzer-Hinweisen oder Sektor, ob Bruttomargen bewusst weggelassen werden sollen
+ * (z. B. Banken, Versicherungen, REITs, Zahlungsnetzwerke oder explizite Anweisung).
+ */
+export function detectExcludeGrossMarginFromNotes(notes?: string | null, sector?: string | null): boolean {
+  const n = (notes ?? '').toLowerCase()
+  if (
+    /\b(?:ohne|kein[e]?|nicht\s+auf|weg\s*lassen|weglassen|ignore|exclude|skip|omit)\b[\s\S]{0,40}\b(?:brutto\s*marge|gross\s*margin|gm)\b/i.test(
+      n,
+    ) ||
+    /\b(?:brutto\s*marge|gross\s*margin)\b[\s\S]{0,40}\b(?:weg\s*lassen|weglassen|ignorieren|nicht|ausschließen|ausblenden|exclude|omit|skip)\b/i.test(
+      n,
+    )
+  ) {
+    return true
+  }
+  const sec = (sector ?? '').toLowerCase()
+  return /\b(?:bank|banking|insurance|reit|financials?|financial\s*services|brokerage|asset\s*management)\b/i.test(sec)
+}
+
+/**
  * Erzeugt das deterministische Fact-Sheet (`facts`) aus den berechneten Kennzahlen für den Skript-Validator.
  */
 export function buildEarningsFacts(ex: Omit<EarningsExtraction, 'facts'>): Record<string, EarningsFact> {
@@ -532,6 +616,9 @@ export function buildEarningsFacts(ex: Omit<EarningsExtraction, 'facts'>): Recor
 
   for (const kpi of ex.focusKpis) {
     add(`ch2.${kpi.id}_actual`, `${kpi.name} Actual`, kpi.actualValue, kpi.actualDisplay)
+    if (kpi.consensusValue != null) {
+      add(`ch2.${kpi.id}_consensus`, `${kpi.name} Consensus`, kpi.consensusValue, formatMetricValue(kpi.consensusValue, kpi.unit, ex.currency))
+    }
     if (kpi.yoyPct != null) {
       add(`ch2.${kpi.id}_yoy`, `${kpi.name} YoY`, kpi.yoyPct, kpi.yoyDisplay ?? `${kpi.yoyPct}%`)
     }
@@ -540,101 +627,150 @@ export function buildEarningsFacts(ex: Omit<EarningsExtraction, 'facts'>): Recor
     }
   }
 
+  for (const seg of ex.segments ?? []) {
+    add(`ch2.seg.${seg.id}_actual`, `${seg.name} Actual`, seg.actualValue, seg.actualDisplay)
+    if (seg.sharePct != null) {
+      add(`ch2.seg.${seg.id}_share`, `${seg.name} Mix %`, seg.sharePct, `${seg.sharePct.toFixed(1)}%`)
+    }
+    if (seg.yoyPct != null) {
+      add(`ch2.seg.${seg.id}_yoy`, `${seg.name} YoY %`, seg.yoyPct, seg.yoyDisplay ?? `${seg.yoyPct}%`)
+    }
+  }
+
   for (const ml of ex.marginCashflow.margins) {
+    if (ex.excludeGrossMargin && ml.id === 'gross_margin') continue
     if (ml.actualPct != null) {
-      add(`ch2.${ml.id}`, ml.label, ml.actualPct, `${ml.actualPct.toFixed(1)}%`)
+      add(`ch3.${ml.id}`, ml.label, ml.actualPct, `${ml.actualPct.toFixed(1)}%`)
     }
     if (ml.priorYearPct != null) {
-      add(`ch2.${ml.id}_prior`, `${ml.label} Prior Year`, ml.priorYearPct, `${ml.priorYearPct.toFixed(1)}%`)
+      add(`ch3.${ml.id}_prior`, `${ml.label} Prior Year`, ml.priorYearPct, `${ml.priorYearPct.toFixed(1)}%`)
     }
     if (ml.diffBps != null) {
-      add(`ch2.${ml.id}_bps`, `${ml.label} Change (bps)`, ml.diffBps, ml.diffBpsDisplay ?? `${ml.diffBps} bps`)
+      add(`ch3.${ml.id}_bps`, `${ml.label} Change (bps)`, ml.diffBps, ml.diffBpsDisplay ?? `${ml.diffBps} bps`)
     }
   }
 
   if (ex.marginCashflow.capexActualM != null) {
     add(
-      'ch2.capex_actual',
+      'ch3.capex_actual',
       'CapEx Actual',
       ex.marginCashflow.capexActualM,
       formatMetricValue(ex.marginCashflow.capexActualM, 'money_m', ex.currency),
     )
   }
   if (ex.marginCashflow.capexYoYPct != null) {
-    add('ch2.capex_yoy', 'CapEx YoY %', ex.marginCashflow.capexYoYPct, `${ex.marginCashflow.capexYoYPct.toFixed(1)}%`)
+    add('ch3.capex_yoy', 'CapEx YoY %', ex.marginCashflow.capexYoYPct, `${ex.marginCashflow.capexYoYPct.toFixed(1)}%`)
   }
   if (ex.marginCashflow.fcfActualM != null) {
     add(
-      'ch2.fcf_actual',
+      'ch3.fcf_actual',
       'Free Cash Flow Actual',
       ex.marginCashflow.fcfActualM,
       formatMetricValue(ex.marginCashflow.fcfActualM, 'money_m', ex.currency),
     )
   }
   if (ex.marginCashflow.fcfYoYPct != null) {
-    add('ch2.fcf_yoy', 'Free Cash Flow YoY %', ex.marginCashflow.fcfYoYPct, `${ex.marginCashflow.fcfYoYPct.toFixed(1)}%`)
-  }
-
-  const g = ex.guidance
-  if (g.guidanceLow != null) {
-    add('ch4.guidance_low', `${g.metricLabel} Guidance Low`, g.guidanceLow, formatMetricValue(g.guidanceLow, g.unit, ex.currency))
-  }
-  if (g.guidanceHigh != null) {
-    add('ch4.guidance_high', `${g.metricLabel} Guidance High`, g.guidanceHigh, formatMetricValue(g.guidanceHigh, g.unit, ex.currency))
-  }
-  if (g.guidanceMid != null) {
-    add('ch4.guidance_mid', `${g.metricLabel} Guidance Mid`, g.guidanceMid, formatMetricValue(g.guidanceMid, g.unit, ex.currency))
-  }
-  if (g.consensusValue != null) {
-    add('ch4.guidance_consensus', `${g.metricLabel} Consensus`, g.consensusValue, g.consensusDisplay)
-  }
-  if (g.deltaPct != null) {
-    add('ch4.guidance_delta', 'Guidance vs Consensus %', g.deltaPct, `${g.deltaPct > 0 ? '+' : ''}${g.deltaPct.toFixed(1)}%`)
-  }
-  if (g.forwardMultipleValue != null) {
-    add(
-      'ch4.forward_multiple',
-      g.forwardMultipleLabel ?? 'Forward Multiple',
-      g.forwardMultipleValue,
-      `${round1(g.forwardMultipleValue)}x`,
-    )
-  }
-  if (g.fullYearMid != null) {
-    add('ch4.fy_guidance_mid', `${g.fullYearPeriodLabel ?? 'Full Year'} Guidance Mid`, g.fullYearMid, formatMetricValue(g.fullYearMid, g.unit, ex.currency))
-  }
-  if (g.fullYearConsensus != null) {
-    add('ch4.fy_guidance_consensus', `${g.fullYearPeriodLabel ?? 'Full Year'} Consensus`, g.fullYearConsensus, g.fullYearConsensusDisplay ?? formatMetricValue(g.fullYearConsensus, g.unit, ex.currency))
-  }
-  if (g.fullYearDeltaPct != null) {
-    add('ch4.fy_guidance_delta', 'Full Year Guidance vs Consensus %', g.fullYearDeltaPct, `${g.fullYearDeltaPct > 0 ? '+' : ''}${g.fullYearDeltaPct.toFixed(1)}%`)
+    add('ch3.fcf_yoy', 'Free Cash Flow YoY %', ex.marginCashflow.fcfYoYPct, `${ex.marginCashflow.fcfYoYPct.toFixed(1)}%`)
   }
 
   const fq = ex.forensicQuality
   if (fq) {
     if (fq.cashConversion.fcfConversionPct != null) {
-      add('ch2.fcf_conversion_pct', 'FCF Conversion %', fq.cashConversion.fcfConversionPct, `${fq.cashConversion.fcfConversionPct.toFixed(1)}%`)
+      add('ch3.fcf_conversion_pct', 'FCF Conversion %', fq.cashConversion.fcfConversionPct, `${fq.cashConversion.fcfConversionPct.toFixed(1)}%`)
     }
     if (fq.cashConversion.incomeActualM != null) {
-      add('ch2.income_actual_m', fq.cashConversion.incomeMetricLabel, fq.cashConversion.incomeActualM, formatMetricValue(fq.cashConversion.incomeActualM, 'money_m', ex.currency))
+      add('ch3.income_actual_m', fq.cashConversion.incomeMetricLabel, fq.cashConversion.incomeActualM, formatMetricValue(fq.cashConversion.incomeActualM, 'money_m', ex.currency))
     }
     if (fq.cashConversion.capexToFcfPct != null) {
-      add('ch2.capex_to_fcf_pct', 'CapEx % of FCF', fq.cashConversion.capexToFcfPct, `${fq.cashConversion.capexToFcfPct.toFixed(1)}%`)
+      add('ch3.capex_to_fcf_pct', 'CapEx % of FCF', fq.cashConversion.capexToFcfPct, `${fq.cashConversion.capexToFcfPct.toFixed(1)}%`)
     }
     if (fq.capitalAllocation.buybacksM != null) {
-      add('ch2.buybacks_m', 'Quarterly Buybacks', fq.capitalAllocation.buybacksM, formatMetricValue(fq.capitalAllocation.buybacksM, 'money_m', ex.currency))
+      add('ch3.buybacks_m', 'Quarterly Buybacks', fq.capitalAllocation.buybacksM, formatMetricValue(fq.capitalAllocation.buybacksM, 'money_m', ex.currency))
     }
     if (fq.capitalAllocation.sbcM != null) {
-      add('ch2.sbc_m', 'Quarterly SBC', fq.capitalAllocation.sbcM, formatMetricValue(fq.capitalAllocation.sbcM, 'money_m', ex.currency))
+      add('ch3.sbc_m', 'Quarterly SBC', fq.capitalAllocation.sbcM, formatMetricValue(fq.capitalAllocation.sbcM, 'money_m', ex.currency))
     }
     if (fq.capitalAllocation.sbcToBuybacksPct != null) {
-      add('ch2.sbc_to_buybacks_pct', 'SBC as % of Buybacks', fq.capitalAllocation.sbcToBuybacksPct, `${fq.capitalAllocation.sbcToBuybacksPct.toFixed(1)}%`)
+      add('ch3.sbc_to_buybacks_pct', 'SBC as % of Buybacks', fq.capitalAllocation.sbcToBuybacksPct, `${fq.capitalAllocation.sbcToBuybacksPct.toFixed(1)}%`)
     }
     if (fq.capitalAllocation.dilutedSharesActualM != null) {
-      add('ch2.diluted_shares_m', 'Diluted Shares (M)', fq.capitalAllocation.dilutedSharesActualM, `${round1(fq.capitalAllocation.dilutedSharesActualM)}M`)
+      add('ch3.diluted_shares_m', 'Diluted Shares (M)', fq.capitalAllocation.dilutedSharesActualM, `${round1(fq.capitalAllocation.dilutedSharesActualM)}M`)
     }
     if (fq.capitalAllocation.dilutedShareCountYoYPct != null) {
-      add('ch2.diluted_shares_yoy', 'Diluted Share Count YoY %', fq.capitalAllocation.dilutedShareCountYoYPct, `${fq.capitalAllocation.dilutedShareCountYoYPct > 0 ? '+' : ''}${fq.capitalAllocation.dilutedShareCountYoYPct.toFixed(1)}%`)
+      add('ch3.diluted_shares_yoy', 'Diluted Share Count YoY %', fq.capitalAllocation.dilutedShareCountYoYPct, `${fq.capitalAllocation.dilutedShareCountYoYPct > 0 ? '+' : ''}${fq.capitalAllocation.dilutedShareCountYoYPct.toFixed(1)}%`)
     }
+  }
+
+  const bs = ex.balanceSheet
+  if (bs) {
+    if (bs.cashM != null) {
+      add('ch3.cash_m', 'Cash & Marketable Securities', bs.cashM, formatMetricValue(bs.cashM, 'money_m', ex.currency))
+    }
+    if (bs.debtM != null) {
+      add('ch3.debt_m', 'Total Debt', bs.debtM, formatMetricValue(bs.debtM, 'money_m', ex.currency))
+    }
+    if (bs.netCashM != null) {
+      add('ch3.net_cash_m', bs.netCashM >= 0 ? 'Net Cash' : 'Net Debt', bs.netCashM, formatMetricValue(bs.netCashM, 'money_m', ex.currency))
+    }
+  }
+
+  const g = ex.guidance
+  if (g.guidanceLow != null) {
+    add('ch5.guidance_low', `${g.metricLabel} Guidance Low`, g.guidanceLow, formatMetricValue(g.guidanceLow, g.unit, ex.currency))
+  }
+  if (g.guidanceHigh != null) {
+    add('ch5.guidance_high', `${g.metricLabel} Guidance High`, g.guidanceHigh, formatMetricValue(g.guidanceHigh, g.unit, ex.currency))
+  }
+  if (g.guidanceMid != null) {
+    add('ch5.guidance_mid', `${g.metricLabel} Guidance Mid`, g.guidanceMid, formatMetricValue(g.guidanceMid, g.unit, ex.currency))
+  }
+  if (g.consensusValue != null) {
+    add('ch5.guidance_consensus', `${g.metricLabel} Consensus`, g.consensusValue, g.consensusDisplay)
+  }
+  if (g.deltaPct != null) {
+    add('ch5.guidance_delta', 'Guidance vs Consensus %', g.deltaPct, `${g.deltaPct > 0 ? '+' : ''}${g.deltaPct.toFixed(1)}%`)
+  }
+  if (g.forwardMultipleValue != null) {
+    add(
+      'ch5.forward_multiple',
+      g.forwardMultipleLabel ?? 'Forward Multiple',
+      g.forwardMultipleValue,
+      `${round1(g.forwardMultipleValue)}x`,
+    )
+  }
+  if (g.fullYearLow != null) {
+    add('ch5.fy_guidance_low', `${g.fullYearPeriodLabel ?? 'Full Year'} Guidance Low`, g.fullYearLow, formatMetricValue(g.fullYearLow, g.unit, ex.currency))
+  }
+  if (g.fullYearHigh != null) {
+    add('ch5.fy_guidance_high', `${g.fullYearPeriodLabel ?? 'Full Year'} Guidance High`, g.fullYearHigh, formatMetricValue(g.fullYearHigh, g.unit, ex.currency))
+  }
+  if (g.fullYearMid != null) {
+    add('ch5.fy_guidance_mid', `${g.fullYearPeriodLabel ?? 'Full Year'} Guidance Mid`, g.fullYearMid, formatMetricValue(g.fullYearMid, g.unit, ex.currency))
+  }
+  if (g.fullYearConsensus != null) {
+    add('ch5.fy_guidance_consensus', `${g.fullYearPeriodLabel ?? 'Full Year'} Consensus`, g.fullYearConsensus, g.fullYearConsensusDisplay ?? formatMetricValue(g.fullYearConsensus, g.unit, ex.currency))
+  }
+  if (g.fullYearDeltaPct != null) {
+    add('ch5.fy_guidance_delta', 'Full Year Guidance vs Consensus %', g.fullYearDeltaPct, `${g.fullYearDeltaPct > 0 ? '+' : ''}${g.fullYearDeltaPct.toFixed(1)}%`)
+  }
+
+  const pqc = ex.priorQuarterContext
+  if (pqc?.priorQuarterTrajectory?.length) {
+    pqc.priorQuarterTrajectory.forEach((row, idx) => {
+      const qPrefix = `prior.q${idx + 1}`
+      if (row.revenueDisplay?.trim()) {
+        add(`${qPrefix}.revenue`, `${row.quarterLabel} Revenue`, null, row.revenueDisplay.trim())
+      }
+      if (row.epsDisplay?.trim()) {
+        add(`${qPrefix}.eps`, `${row.quarterLabel} EPS`, null, row.epsDisplay.trim())
+      }
+      if (row.operatingMarginPct != null && Number.isFinite(row.operatingMarginPct)) {
+        add(`${qPrefix}.op_margin`, `${row.quarterLabel} Operating Margin`, row.operatingMarginPct, `${row.operatingMarginPct.toFixed(1)}%`)
+      }
+      if (row.keyKpiSummary?.trim()) {
+        add(`${qPrefix}.kpi`, `${row.quarterLabel} Key KPI`, null, row.keyKpiSummary.trim())
+      }
+    })
   }
 
   return facts
@@ -648,6 +784,7 @@ export function buildEarningsFacts(ex: Omit<EarningsExtraction, 'facts'>): Recor
 export function recalculateAndGroundExtraction(
   raw: Omit<EarningsExtraction, 'facts'> & { facts?: Record<string, EarningsFact> },
   corpusText?: string | null,
+  priorCorpusText?: string | null,
 ): EarningsExtraction {
   const ccy = normalizeCurrencyCode(raw.currency, 'USD')
   const cleanCompany = bereinigeFirmenname(raw.companyName || raw.ticker)
@@ -773,13 +910,66 @@ export function recalculateAndGroundExtraction(
     }
   })
 
-  const margins: EarningsMarginLine[] = raw.marginCashflow.margins.map((ml) => {
-    const bps = computeMarginBps(ml.actualPct, ml.priorYearPct)
+  const excludeGrossMargin =
+    raw.directives?.excludeGrossMargin === true ||
+    raw.excludeGrossMargin === true ||
+    (raw.directives?.excludeGrossMargin !== false &&
+      detectExcludeGrossMarginFromNotes(raw.directives?.userNotes, raw.sector))
+
+  const margins: EarningsMarginLine[] = raw.marginCashflow.margins
+    .filter((ml) => !(excludeGrossMargin && ml.id === 'gross_margin'))
+    .map((ml) => {
+      const bps = computeMarginBps(ml.actualPct, ml.priorYearPct)
+      return {
+        ...ml,
+        diffBps: bps.diffBps,
+        diffBpsDisplay: bps.displayBps,
+        groundingStatus: ground(ml.evidenceQuote, ml.sourceDoc, ml.groundingStatus),
+      }
+    })
+
+  const revRow = headlineMetrics.find((m) => m.id.toLowerCase().includes('rev') || /sales|revenue/i.test(m.label)) ?? headlineMetrics[0]
+  const revActualM =
+    revRow?.actualValue != null && (revRow.unit === 'money_m' || revRow.unit === 'money_b')
+      ? revRow.unit === 'money_b'
+        ? revRow.actualValue * 1000
+        : revRow.actualValue
+      : null
+
+  const segments: EarningsSegmentRow[] = (raw.segments ?? []).map((seg) => {
+    const norm = normalizeMoneyPairToMillions({
+      label: seg.name,
+      actualValue: seg.actualValue,
+      consensusValue: null,
+      priorYearValue: seg.priorYearValue,
+      actualUnit: seg.actualUnit ?? seg.unit,
+      priorYearUnit: seg.priorYearUnit ?? seg.actualUnit ?? seg.unit,
+      fallbackCurrency: ccy,
+    })
+    const yoy = computeYoY(norm.actualValue, norm.priorYearValue, norm.unit)
+    let sharePct = seg.sharePct != null && Number.isFinite(seg.sharePct) ? round1(seg.sharePct) : null
+    if (
+      sharePct == null &&
+      norm.unit === 'money_m' &&
+      norm.actualValue != null &&
+      revActualM != null &&
+      revActualM > 0
+    ) {
+      const pct = (norm.actualValue / revActualM) * 100
+      if (pct >= 0 && pct <= 105) sharePct = round1(pct)
+    }
     return {
-      ...ml,
-      diffBps: bps.diffBps,
-      diffBpsDisplay: bps.displayBps,
-      groundingStatus: ground(ml.evidenceQuote, ml.sourceDoc, ml.groundingStatus),
+      ...seg,
+      unit: norm.unit,
+      actualUnit: norm.unit,
+      priorYearUnit: norm.unit,
+      actualValue: norm.actualValue,
+      priorYearValue: norm.priorYearValue,
+      actualDisplay: formatMetricValue(norm.actualValue, norm.unit, norm.currency),
+      sharePct,
+      yoyPct: yoy.yoyPct,
+      yoyDisplay: yoy.displayYoY,
+      groundingStatus: ground(seg.evidenceQuote, seg.sourceDoc, seg.groundingStatus),
     }
   })
 
@@ -882,10 +1072,18 @@ export function recalculateAndGroundExtraction(
     fullYearDeltaPct: fyCalc?.deltaPct ?? null,
   })
 
+  const guidanceStatus: EarningsGuidanceData['guidanceStatus'] =
+    gLow != null || gHigh != null
+      ? 'NUMERIC_RANGE'
+      : gRaw.summaryNote?.trim()
+        ? 'QUALITATIVE_ONLY'
+        : 'NOT_PROVIDED'
+
   const guidance: EarningsGuidanceData = {
     ...gRaw,
     unit: gUnit,
     consensusUnit: gUnit,
+    guidanceStatus,
     guidanceLow: gLow,
     guidanceHigh: gHigh,
     consensusValue: gCon,
@@ -912,6 +1110,20 @@ export function recalculateAndGroundExtraction(
     fullYearDisplay,
     fullYearConsensusDisplay: fyCon != null ? formatMetricValue(fyCon, gUnit, gNormLow.currency) : null,
     groundingStatus: ground(gRaw.evidenceQuote, gRaw.sourceDoc, gRaw.groundingStatus),
+  }
+
+  let balanceSheet: EarningsBalanceSheet | undefined = raw.balanceSheet
+  if (balanceSheet) {
+    const cashM = balanceSheet.cashM != null && Number.isFinite(balanceSheet.cashM) ? round2(balanceSheet.cashM) : null
+    const debtM = balanceSheet.debtM != null && Number.isFinite(balanceSheet.debtM) ? round2(balanceSheet.debtM) : null
+    const netCashM = cashM != null && debtM != null ? round2(cashM - debtM) : balanceSheet.netCashM ?? null
+    balanceSheet = {
+      ...balanceSheet,
+      cashM,
+      debtM,
+      netCashM,
+      groundingStatus: ground(balanceSheet.evidenceQuote, balanceSheet.sourceDoc, balanceSheet.groundingStatus),
+    }
   }
 
   let forensicQuality: EarningsForensicQuality | undefined = raw.forensicQuality
@@ -972,19 +1184,44 @@ export function recalculateAndGroundExtraction(
 
   const mergedWarnings = [...new Set([...(raw.warnings ?? []).filter((w) => !w.includes('Währungskonflikt') && !w.includes('normalisiert')), ...normWarnings])]
 
+  const priorCorpus = priorCorpusText ?? corpusText
+  const groundPrior = (quote: string, sourceDoc: SourceDocumentKind, existing?: GroundingStatus): GroundingStatus => {
+    if (priorCorpus != null) return verifyEvidenceQuote(quote, sourceDoc, priorCorpus)
+    if (sourceDoc === 'screenshot' && quote.trim().length >= 4) return 'screenshot_visual'
+    return existing ?? 'unverified'
+  }
+
+  const priorQuarterContext = raw.priorQuarterContext
+    ? {
+        ...raw.priorQuarterContext,
+        promiseVsDelivery: (raw.priorQuarterContext.promiseVsDelivery ?? []).map((p) => ({
+          ...p,
+          groundingStatus: groundPrior(p.evidenceQuote, p.sourceDoc, p.groundingStatus),
+        })),
+        priorQuarterTrajectory: (raw.priorQuarterContext.priorQuarterTrajectory ?? []).map((t) => ({
+          ...t,
+          groundingStatus: groundPrior(t.evidenceQuote, t.sourceDoc, t.groundingStatus),
+        })),
+      }
+    : raw.priorQuarterContext ?? null
+
   const base: Omit<EarningsExtraction, 'facts'> = {
     ...raw,
     schemaVersion: 1,
     ticker: raw.ticker.trim().toUpperCase(),
     companyName: cleanCompany,
     currency: ccy,
+    excludeGrossMargin,
     headlineMetrics,
     focusKpis,
+    segments,
     marginCashflow,
     callInsights,
     guidance,
+    priorQuarterContext,
     warnings: mergedWarnings,
     ...(forensicQuality ? { forensicQuality } : {}),
+    ...(balanceSheet ? { balanceSheet } : {}),
   }
 
   return {
@@ -993,15 +1230,99 @@ export function recalculateAndGroundExtraction(
   }
 }
 
-export function berechneEarningsYoutubeChapters(chapters: EarningsChapterPlan[]): { timestamp: string; title: string }[] {
+const BUMPER_DURATION_MS = 1500 // 45 Frames @ 30fps
+
+export function berechneEarningsYoutubeChapters(
+  chapters: EarningsChapterPlan[],
+  wiedergabeTempo?: 1 | 1.1,
+): { timestamp: string; title: string }[] {
+  const tempo = resolveEarningsTempo(wiedergabeTempo)
   let cursorMs = 0
   return chapters.map((ch, idx) => {
     const s = idx === 0 ? 0 : Math.floor(cursorMs / 1000)
     const ts = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
-    const dur = ch.durationMs ?? Math.round((Math.max(10, ch.wordCount) / 2.53) * 1000)
-    cursorMs += dur + EARNINGS_CHAPTER_GAP_MS
+    const rawDur = ch.durationMs ?? Math.round((Math.max(10, ch.wordCount) / 2.53) * 1000)
+    const playedDur = Math.max(3000, Math.round(rawDur / tempo))
+    cursorMs += BUMPER_DURATION_MS + playedDur
     return { timestamp: ts, title: ch.titel }
   })
+}
+
+export function baueLeerenEarningsPlan(opts: {
+  projectId: string
+  extraction: EarningsExtraction
+  owned?: boolean | null
+  logoUrl?: string | null
+  kanalName?: string
+  kanalLogoUrl?: string | null
+  customAngle?: string
+}): EarningsVideoPlan {
+  const ex = opts.extraction
+  const now = new Date().toISOString()
+  const accentColor = resolveEarningsBrandColor(ex.ticker, ex.sector)
+  const verdictHeadline = `${ex.ticker} ${ex.quarterLabel}: ${ex.guidance.guidanceVerdict ?? 'Results Breakdown'}`
+
+  const chapters: EarningsChapterPlan[] = EARNINGS_KAPITEL_SPECS.map((spec) => ({
+    id: spec.id,
+    nummer: spec.nummer,
+    titel: spec.titel,
+    targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
+    wordCount: 0,
+    scriptText: '',
+    ttsText: '',
+    textHash: null,
+    audioPath: null,
+    durationMs: null,
+    wordTimings: [],
+    beats: [],
+    faktIds: [],
+  }))
+
+  const plan: EarningsVideoPlan = {
+    schemaVersion: 1,
+    mode: 'quarterly_earnings',
+    projectId: opts.projectId,
+    ticker: ex.ticker,
+    companyName: ex.companyName,
+    quarterLabel: ex.quarterLabel,
+    logoUrl: opts.logoUrl ?? null,
+    kanalName: opts.kanalName ?? 'DailyMoat',
+    kanalLogoUrl: opts.kanalLogoUrl ?? 'youtube-longform/dailymoat.jpg',
+    accentColor,
+    generatedAt: now,
+    updatedAt: now,
+    owned: opts.owned ?? null,
+    verdictHeadline,
+    wiedergabeTempo: EARNINGS_STANDARD_TEMPO,
+    activeChapterId: 'ch01_verdict',
+    approvedChapters: [],
+    customAngle: opts.customAngle?.trim() || ex.directives?.userNotes || undefined,
+    musicEnabled: true,
+    musicVolume: 50,
+    backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
+    extraction: ex,
+    chapters,
+    youtubeChapters: [],
+    youtubeMeta: {
+      title: `${ex.companyName} (${ex.ticker}) ${ex.quarterLabel} Earnings Breakdown`,
+      titleOptions: [],
+      description: '',
+      pinnedComment: '',
+      tags: [
+        `${ex.companyName} earnings`,
+        `${ex.ticker} ${ex.quarterLabel}`,
+        `${ex.ticker} stock analysis`,
+        `${ex.companyName} stock`,
+        'quarterly earnings',
+        'earnings call breakdown',
+        'fundamental investing',
+      ],
+      privacy: 'private',
+    },
+  }
+  plan.youtubeChapters = berechneEarningsYoutubeChapters(plan.chapters, plan.wiedergabeTempo)
+  plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
+  return plan
 }
 
 export function aktualisiereEarningsBeschreibung(plan: EarningsVideoPlan): string {
