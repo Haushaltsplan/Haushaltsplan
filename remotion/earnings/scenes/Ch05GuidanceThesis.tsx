@@ -1,13 +1,15 @@
 /**
  * Kapitel 5 (05:55 – 07:20): Guidance, Valuation & What To Watch Next
- * - Phase A: SVG Guidance-Range-Korridor (Low – Mid – High vs. gestrichelte Konsens-Linie)
- *            für Next Quarter & Full Year (oder edle Qualitative-Box falls keine Zahlen),
- *            3-Ebenen-Verdict-Banner (`BEAT & RAISE` / `BEAT & MAINTAIN` / `GUIDANCE CUT` / `MISS`)
- *            + Forward-Multiple-Bewertung.
- * - Phase B: Split-Screen Thesis Guardrails (`✓ THESIS INTACT IF` vs. `▲ WARNING SIGN IF`) + Disclosure.
+ * 2-Stufen Motion-Showcase ohne Standbilder:
+ * - Stufe A (Living Guidance Corridor + Animated Valuation Arc Gauge):
+ *   Dynamischer Fokus-Wechsel vom Guidance-Korridor (links) zum animierten Valuation-Gauge (rechts)
+ *   + Rolling Count-Up + pulsierender Midpoint & animiertes Verdict-Banner.
+ * - Stufe B (Sequential Guardrails & Disclosure Finale):
+ *   Punkt-für-Punkt animierte Execution-Checkliste (`✓ THESIS INTACT IF` vs. `▲ WARNING SIGN IF`),
+ *   Fokus-Dimming während der Gegenüberstellung und gemeinsames Aufleuchten beim Schlussfazit.
  */
 import { useMemo } from 'react'
-import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import {
   classifyGuidanceVerdict,
   formatMetricValue,
@@ -15,6 +17,12 @@ import {
 } from '../../../lib/youtube/earnings/earnings-math'
 import { computeEarningsCh05Sync } from '../../../lib/youtube/earnings/earnings-scene-sync'
 import type { EarningsVideoPlan, MetricUnit } from '../../../lib/youtube/earnings/earnings-types'
+import {
+  BeatProgressTrack,
+  LivePulseDot,
+  computeLivingCameraStyle,
+  formatAnimatedDisplay,
+} from '../components/EarningsMotion'
 import {
   EARNINGS_BORDER,
   EARNINGS_CARD,
@@ -41,6 +49,7 @@ function GuidanceRangeCorridorSvg({
   currency,
   color,
   progress,
+  frame,
 }: {
   label: string
   low: number | null
@@ -51,6 +60,7 @@ function GuidanceRangeCorridorSvg({
   currency: string
   color: string
   progress: number
+  frame: number
 }) {
   const vals = [low, high, mid, consensus].filter((v): v is number => v != null && Number.isFinite(v))
   if (vals.length === 0) return null
@@ -67,13 +77,14 @@ function GuidanceRangeCorridorSvg({
   const xHi = Math.max(xLo + 10, toX(hiV))
   const xMid = mid != null ? toX(mid) : (xLo + xHi) / 2
   const xCon = consensus != null ? toX(consensus) : null
+  const pulse = 0.5 + 0.5 * Math.sin(frame * 0.24)
 
   return (
     <div style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED, marginBottom: 4 }}>
         <span>{label} RANGE</span>
         {mid != null && (
-          <span style={{ color }}>MID: {formatMetricValue(mid, unit, currency)}</span>
+          <span style={{ color }}>MID: {formatAnimatedDisplay(formatMetricValue(mid, unit, currency), progress)}</span>
         )}
       </div>
       <svg width="100%" height={46} viewBox="0 0 500 46" style={{ display: 'block' }}>
@@ -88,7 +99,8 @@ function GuidanceRangeCorridorSvg({
           stroke={color}
           strokeWidth={1.6}
         />
-        <circle cx={xMid} cy={24} r={5.5} fill={color} />
+        <circle cx={xMid} cy={24} r={7 + pulse * 3} fill={mitAlpha(color, 0.24)} opacity={progress} />
+        <circle cx={xMid} cy={24} r={5.5} fill={color} opacity={progress} />
         {xCon != null && (
           <g>
             <line x1={xCon} y1={5} x2={xCon} y2={42} stroke="#F3F1EC" strokeWidth={2} strokeDasharray="3 3" />
@@ -97,6 +109,48 @@ function GuidanceRangeCorridorSvg({
         )}
       </svg>
     </div>
+  )
+}
+
+function ValuationArcGaugeSvg({
+  multiple,
+  color,
+  progress,
+}: {
+  multiple: number | null
+  color: string
+  progress: number
+}) {
+  const cx = 140
+  const cy = 104
+  const r = 78
+  const startDeg = -195
+  const spanDeg = 210
+  const polar = (deg: number) => {
+    const rad = (deg * Math.PI) / 180
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) }
+  }
+  const arcPath = (degEnd: number) => {
+    const s = polar(startDeg)
+    const e = polar(degEnd)
+    const largeArc = degEnd - startDeg > 180 ? 1 : 0
+    return `M ${s.x.toFixed(1)} ${s.y.toFixed(1)} A ${r} ${r} 0 ${largeArc} 1 ${e.x.toFixed(1)} ${e.y.toFixed(1)}`
+  }
+
+  const ratio = multiple != null ? Math.max(0.18, Math.min(0.95, multiple / 55)) : 0.5
+  const curDeg = startDeg + spanDeg * ratio * progress
+  const tip = polar(curDeg)
+  const displayStr = multiple != null ? formatAnimatedDisplay(`${multiple.toFixed(1)}x`, progress) : 'N/A'
+
+  return (
+    <svg width={280} height={154} viewBox="0 0 280 154" style={{ display: 'block', margin: '0 auto' }}>
+      <path d={arcPath(startDeg + spanDeg)} fill="none" stroke="rgba(243,241,236,0.1)" strokeWidth={14} strokeLinecap="round" />
+      <path d={arcPath(Math.max(startDeg + 4, curDeg))} fill="none" stroke={color} strokeWidth={14} strokeLinecap="round" />
+      {multiple != null && <circle cx={tip.x} cy={tip.y} r={6.5} fill="#F3F1EC" stroke={color} strokeWidth={3} opacity={progress} />}
+      <text x={cx} y={cy + 8} textAnchor="middle" fill={color} fontFamily={LONG_DISPLAY} fontSize={44} fontWeight={900}>
+        {displayStr}
+      </text>
+    </svg>
   )
 }
 
@@ -145,56 +199,64 @@ export function Ch05GuidanceThesis({
   const bannerColor = banner.tone === 'green' ? LONG_GRUEN : banner.tone === 'red' ? LONG_ROT : accent
 
   // =========================================================================
-  // PHASE A: GUIDANCE RANGE CORRIDOR + VERDICT BANNER + FORWARD VALUATION
+  // STUFE A: LIVING GUIDANCE CORRIDOR + ANIMATED VALUATION GAUGE
   // =========================================================================
   if (!showGuardrails) {
     const anim = spring({ frame, fps, config: { damping: 17, mass: 0.78 } })
+    const valProg = spring({ frame: Math.max(0, frame - sync.valuationFrame + 14), fps, config: { damping: 17, mass: 0.8 } })
+    const camStyle = computeLivingCameraStyle(frame, Math.max(45, sync.guardrailsStart), 1.016)
     const hasNumericNq = g.guidanceLow != null || g.guidanceHigh != null
     const hasNumericFy = g.fullYearLow != null || g.fullYearHigh != null
-    const focusValuation = focus.includes('multiple') || focus.includes('valuation')
+    const focusValuation =
+      focus.includes('multiple') || focus.includes('valuation') || frame >= sync.valuationFrame
+    const stageProg = Math.min(1, frame / Math.max(1, sync.guardrailsStart))
 
     return (
-      <AbsoluteFill style={{ padding: '80px 96px 56px', justifyContent: 'space-between', opacity: anim }}>
+      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: anim, ...camStyle }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.2, color: accent }}>
               FORWARD OUTLOOK &amp; EXPECTATION BAR
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 54, color: LONG_TEXT, marginTop: 4 }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
               Guidance Range vs. Wall Street Consensus
             </div>
           </div>
 
           <div
             style={{
-              padding: '12px 24px',
+              padding: '10px 22px',
               borderRadius: 16,
               background: mitAlpha(bannerColor, 0.16),
               border: `1.5px solid ${mitAlpha(bannerColor, 0.6)}`,
               fontFamily: LONG_DISPLAY,
               fontWeight: 900,
-              fontSize: 26,
+              fontSize: 25,
               color: bannerColor,
               letterSpacing: 1,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
             }}
           >
-            {banner.badge}
+            <LivePulseDot color={bannerColor} frame={frame} size={6} />
+            <span>{banner.badge}</span>
           </div>
         </div>
 
-        {/* Hauptbereich: Links Next Quarter + Full Year Corridor, Rechts Forward Valuation */}
-        <div style={{ display: 'flex', gap: 26, flex: 1, marginTop: 22, marginBottom: 16 }}>
+        <div style={{ display: 'flex', gap: 26, flex: 1, marginTop: 18, marginBottom: 14 }}>
           <div
             style={{
               flex: 1.45,
               background: EARNINGS_CARD,
-              border: `1px solid ${!focusValuation ? mitAlpha(dirColor, 0.62) : EARNINGS_BORDER}`,
+              border: `1.5px solid ${!focusValuation ? mitAlpha(dirColor, 0.72) : EARNINGS_BORDER}`,
               borderRadius: 20,
-              padding: '26px 30px',
+              padding: '24px 30px',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              opacity: focusValuation ? 0.38 : 1,
+              opacity: focusValuation ? 0.44 : 1,
+              transform: `scale(${!focusValuation ? 1.012 : 1})`,
             }}
           >
             <div>
@@ -203,7 +265,7 @@ export function Ch05GuidanceThesis({
                   <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: LONG_MUTED }}>
                     {g.periodLabel.toUpperCase()} · {g.metricLabel.toUpperCase()} OUTLOOK
                   </div>
-                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 42, color: LONG_TEXT, marginTop: 6 }}>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 40, color: LONG_TEXT, marginTop: 6 }}>
                     {hasNumericNq ? g.guidanceDisplay : g.direction}
                   </div>
                 </div>
@@ -211,7 +273,7 @@ export function Ch05GuidanceThesis({
                 {g.consensusValue != null && (
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
-                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 32, color: 'rgba(243,241,236,0.8)', marginTop: 4 }}>
+                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 30, color: 'rgba(243,241,236,0.8)', marginTop: 4 }}>
                       {g.consensusDisplay}
                     </div>
                     {g.deltaDisplay && (
@@ -234,11 +296,12 @@ export function Ch05GuidanceThesis({
                   currency={ex.currency}
                   color={dirColor}
                   progress={anim}
+                  frame={frame}
                 />
               )}
 
               {hasNumericFy && (
-                <div style={{ marginTop: 18, paddingTop: 16, borderTop: `1px solid ${EARNINGS_BORDER}` }}>
+                <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${EARNINGS_BORDER}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                     <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_TEXT }}>
                       {(g.fullYearPeriodLabel ?? 'FULL YEAR').toUpperCase()}: {g.fullYearDisplay}
@@ -258,77 +321,89 @@ export function Ch05GuidanceThesis({
                     currency={ex.currency}
                     color={dirColor}
                     progress={anim}
+                    frame={frame}
                   />
                 </div>
               )}
             </div>
 
-            <div style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_MUTED, marginTop: 12, lineHeight: 1.4 }}>
+            <div style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_MUTED, marginTop: 10, lineHeight: 1.38 }}>
               {g.summaryNote}
             </div>
           </div>
 
-          {/* Rechte Karte: Forward Multiple & Valuation Context */}
+          {/* Rechte Karte: Animierter Valuation Gauge */}
           <div
             style={{
               flex: 0.78,
               background: EARNINGS_CARD,
-              border: `1px solid ${focusValuation ? mitAlpha(accent, 0.78) : EARNINGS_BORDER}`,
+              border: `1.5px solid ${focusValuation ? mitAlpha(accent, 0.85) : EARNINGS_BORDER}`,
               borderRadius: 20,
-              padding: '26px 28px',
+              padding: '24px 28px',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
+              opacity: !focusValuation ? 0.65 : 1,
+              transform: `scale(${focusValuation ? 1.018 : 1})`,
             }}
           >
             <div>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: LONG_MUTED }}>
-                {(g.forwardMultipleLabel || 'FORWARD VALUATION').toUpperCase()}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {focusValuation && <LivePulseDot color={accent} frame={frame} size={5} />}
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: focusValuation ? accent : LONG_MUTED }}>
+                  {(g.forwardMultipleLabel || 'FORWARD VALUATION').toUpperCase()}
+                </span>
               </div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 64, color: accent, marginTop: 14, lineHeight: 1 }}>
-                {g.forwardMultipleValue != null ? `${g.forwardMultipleValue.toFixed(1)}x` : 'N/A'}
+
+              <div style={{ marginTop: 16 }}>
+                <ValuationArcGaugeSvg multiple={g.forwardMultipleValue} color={accent} progress={focusValuation ? valProg : anim} />
               </div>
-              <div style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT, marginTop: 18, lineHeight: 1.45 }}>
+
+              <div style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT, marginTop: 12, lineHeight: 1.42 }}>
                 {g.forwardMultipleNote || `Updated valuation post-${ex.quarterLabel} results.`}
               </div>
             </div>
 
-            <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 14, fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+            <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 12, fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
               POST-PRINT EXPECTATION CHECK
             </div>
           </div>
         </div>
 
-        {/* Klassifiziertes Guidance-Urteil */}
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '14px 24px',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '13px 22px 10px',
             borderRadius: 16,
             background: mitAlpha(bannerColor, 0.12),
             border: `1px solid ${mitAlpha(bannerColor, 0.5)}`,
           }}
         >
-          <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>
-            {banner.detail}
-          </span>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: bannerColor }}>
-            GUIDANCE DIRECTION: {g.direction}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>{banner.detail}</span>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: bannerColor }}>GUIDANCE: {g.direction}</span>
+          </div>
+          <BeatProgressTrack progress={stageProg} color={bannerColor} height={3} />
         </div>
       </AbsoluteFill>
     )
   }
 
   // =========================================================================
-  // PHASE B: SPLIT-SCREEN THESIS GUARDRAILS & DISCLOSURE
+  // STUFE B: SEQUENTIAL ANIMATED SPLIT-SCREEN GUARDRAILS & DISCLOSURE
   // =========================================================================
   const localF = Math.max(0, frame - sync.guardrailsStart)
   const enter = spring({ frame: localF, fps, config: { damping: 17, mass: 0.78 } })
-  const dimWarning = focus === 'thesis_intact'
-  const dimIntact = focus === 'warning_sign'
+  const stageCam = computeLivingCameraStyle(localF, Math.max(45, durationInFrames - sync.guardrailsStart), 1.015)
+  const isFinalDisclosure = focus === 'final_disclosure' || localF > (durationInFrames - sync.guardrailsStart) * 0.76
+  const dimWarning = focus === 'thesis_intact' && !isFinalDisclosure
+  const dimIntact = focus === 'warning_sign' && !isFinalDisclosure
+  const sweep = interpolate(localF, [0, Math.max(40, durationInFrames - sync.guardrailsStart - 6)], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
 
   const disclosureText =
     plan.owned === true
@@ -338,13 +413,13 @@ export function Ch05GuidanceThesis({
         : 'Disclosure: Informational & educational analysis only. Not financial advice.'
 
   return (
-    <AbsoluteFill style={{ padding: '80px 96px 52px', justifyContent: 'space-between', opacity: enter }}>
+    <AbsoluteFill style={{ padding: '78px 96px 50px', justifyContent: 'space-between', opacity: enter, ...stageCam }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.2, color: accent }}>
             THESIS GUARDRAILS · WHAT TO WATCH NEXT
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 54, color: LONG_TEXT, marginTop: 4 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
             Two-Sided Execution Checklist For {ex.ticker}
           </div>
         </div>
@@ -364,51 +439,67 @@ export function Ch05GuidanceThesis({
         </span>
       </div>
 
-      <div style={{ display: 'flex', gap: 28, flex: 1, marginTop: 26, marginBottom: 18 }}>
+      <div style={{ display: 'flex', gap: 28, flex: 1, marginTop: 22, marginBottom: 16 }}>
         {/* THESIS INTACT IF */}
         <div
           style={{
             flex: 1,
             background: EARNINGS_CARD,
-            border: `1px solid ${dimIntact ? EARNINGS_BORDER : mitAlpha(LONG_GRUEN, 0.65)}`,
+            border: `1.5px solid ${dimIntact ? EARNINGS_BORDER : mitAlpha(LONG_GRUEN, 0.7)}`,
             borderRadius: 22,
-            padding: '30px 32px',
+            padding: '28px 32px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
             gap: 24,
-            opacity: dimIntact ? 0.3 : 1,
+            opacity: dimIntact ? 0.34 : 1,
+            transform: `scale(${!dimIntact && focus === 'thesis_intact' ? 1.015 : 1})`,
           }}
         >
-          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 2, color: LONG_GRUEN }}>
-            ✓ THESIS INTACT IF
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {!dimIntact && <LivePulseDot color={LONG_GRUEN} frame={frame} size={6} />}
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 2, color: LONG_GRUEN }}>
+              ✓ THESIS INTACT IF
+            </span>
           </div>
-          {g.thesisIntactIf.slice(0, 2).map((item, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 16 }}>
-              <span
+          {g.thesisIntactIf.slice(0, 2).map((item, i) => {
+            const bEnter = spring({ frame: Math.max(0, localF - i * 12), fps, config: { damping: 16, mass: 0.72 } })
+            return (
+              <div
+                key={i}
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: mitAlpha(LONG_GRUEN, 0.16),
-                  border: `1px solid ${LONG_GRUEN}`,
-                  color: LONG_GRUEN,
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontFamily: LONG_SANS,
-                  fontWeight: 900,
-                  fontSize: 18,
-                  flexShrink: 0,
+                  alignItems: 'flex-start',
+                  gap: 16,
+                  opacity: bEnter,
+                  transform: `translateX(${(1 - bEnter) * -18}px)`,
                 }}
               >
-                ✓
-              </span>
-              <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 26, color: LONG_TEXT, lineHeight: 1.32 }}>
-                {item}
-              </span>
-            </div>
-          ))}
+                <span
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: mitAlpha(LONG_GRUEN, 0.16),
+                    border: `1px solid ${LONG_GRUEN}`,
+                    color: LONG_GRUEN,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: LONG_SANS,
+                    fontWeight: 900,
+                    fontSize: 18,
+                    flexShrink: 0,
+                  }}
+                >
+                  ✓
+                </span>
+                <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 25, color: LONG_TEXT, lineHeight: 1.32 }}>
+                  {item}
+                </span>
+              </div>
+            )
+          })}
         </div>
 
         {/* WARNING SIGN IF */}
@@ -416,63 +507,82 @@ export function Ch05GuidanceThesis({
           style={{
             flex: 1,
             background: EARNINGS_CARD,
-            border: `1px solid ${dimWarning ? EARNINGS_BORDER : mitAlpha(LONG_ROT, 0.65)}`,
+            border: `1.5px solid ${dimWarning ? EARNINGS_BORDER : mitAlpha(LONG_ROT, 0.7)}`,
             borderRadius: 22,
-            padding: '30px 32px',
+            padding: '28px 32px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
             gap: 24,
-            opacity: dimWarning ? 0.3 : 1,
+            opacity: dimWarning ? 0.34 : 1,
+            transform: `scale(${!dimWarning && focus === 'warning_sign' ? 1.015 : 1})`,
           }}
         >
-          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 2, color: LONG_ROT }}>
-            ▲ WARNING SIGN IF
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {!dimWarning && <LivePulseDot color={LONG_ROT} frame={frame} size={6} />}
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 2, color: LONG_ROT }}>
+              ▲ WARNING SIGN IF
+            </span>
           </div>
-          {g.warningSignIf.slice(0, 2).map((item, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 16 }}>
-              <span
+          {g.warningSignIf.slice(0, 2).map((item, i) => {
+            const wsRel = Math.max(0, sync.warningSignFrame - sync.guardrailsStart)
+            const bEnter = spring({ frame: Math.max(0, localF - Math.min(24, wsRel) - i * 12), fps, config: { damping: 16, mass: 0.72 } })
+            return (
+              <div
+                key={i}
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: mitAlpha(LONG_ROT, 0.16),
-                  border: `1px solid ${LONG_ROT}`,
-                  color: LONG_ROT,
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontFamily: LONG_SANS,
-                  fontWeight: 900,
-                  fontSize: 18,
-                  flexShrink: 0,
+                  alignItems: 'flex-start',
+                  gap: 16,
+                  opacity: bEnter,
+                  transform: `translateX(${(1 - bEnter) * 18}px)`,
                 }}
               >
-                !
-              </span>
-              <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 26, color: LONG_TEXT, lineHeight: 1.32 }}>
-                {item}
-              </span>
-            </div>
-          ))}
+                <span
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: mitAlpha(LONG_ROT, 0.16),
+                    border: `1px solid ${LONG_ROT}`,
+                    color: LONG_ROT,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: LONG_SANS,
+                    fontWeight: 900,
+                    fontSize: 18,
+                    flexShrink: 0,
+                  }}
+                >
+                  !
+                </span>
+                <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 25, color: LONG_TEXT, lineHeight: 1.32 }}>
+                  {item}
+                </span>
+              </div>
+            )
+          })}
         </div>
       </div>
 
-      {/* Offenlegungszeile */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          paddingTop: 14,
-          borderTop: `1px solid ${EARNINGS_BORDER}`,
-          fontFamily: LONG_MONO,
-          fontSize: 14,
-          color: LONG_MUTED,
-        }}
-      >
-        <span>{disclosureText}</span>
-        <span>{(plan.kanalName || 'DailyMoat').toUpperCase()} · QUARTERLY EARNINGS</span>
+      {/* Offenlegungszeile + Abschluss-Sweep */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <BeatProgressTrack progress={sweep} color={accent} height={3} />
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingTop: 8,
+            fontFamily: LONG_MONO,
+            fontSize: 14,
+            color: isFinalDisclosure ? LONG_TEXT : LONG_MUTED,
+          }}
+        >
+          <span>{disclosureText}</span>
+          <span>{(plan.kanalName || 'DailyMoat').toUpperCase()} · QUARTERLY EARNINGS</span>
+        </div>
       </div>
     </AbsoluteFill>
   )

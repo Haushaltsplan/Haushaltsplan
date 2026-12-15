@@ -27,6 +27,7 @@ export function EstimateVsActualCard({
   isDimmed,
   accentColor,
   qualityFlag,
+  compact = false,
 }: {
   metric: EarningsMetricRow
   index: number
@@ -35,25 +36,32 @@ export function EstimateVsActualCard({
   isDimmed: boolean
   accentColor: string
   qualityFlag?: string | null
+  compact?: boolean
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
 
-  const localFrame = Math.max(0, frame - Math.max(0, revealFrame))
-  const enter = spring({
-    frame: localFrame > 0 ? localFrame : Math.max(0, frame - index * 5),
-    fps,
-    config: { damping: 16, mass: 0.75 },
-  })
-  const barGrow = spring({
-    frame: Math.max(0, frame - Math.max(0, revealFrame) - 4),
-    fps,
-    config: { damping: 18, mass: 0.8 },
-  })
+  const safeReveal = Math.max(0, revealFrame)
+  const isRevealed = frame >= safeReveal
+  const localFrame = isRevealed ? frame - safeReveal : 0
+  const enter = isRevealed
+    ? spring({
+        frame: Math.max(0, localFrame - (safeReveal === 0 ? index * 4 : 0)),
+        fps,
+        config: { damping: 16, mass: 0.72 },
+      })
+    : 0
+  const barGrow = isRevealed
+    ? spring({
+        frame: Math.max(0, localFrame - 4),
+        fps,
+        config: { damping: 18, mass: 0.8 },
+      })
+    : 0
 
   const statusColor =
     metric.status === 'BEAT' ? LONG_GRUEN : metric.status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
-  const borderColor = isFocused ? mitAlpha(statusColor, 0.78) : EARNINGS_BORDER
+  const borderColor = isFocused ? mitAlpha(statusColor, 0.86) : EARNINGS_BORDER
 
   const conVal = metric.consensusValue ?? 0
   const actVal = metric.actualValue ?? 0
@@ -65,16 +73,17 @@ export function EstimateVsActualCard({
     <div
       style={{
         flex: 1,
+        minWidth: 0,
         background: EARNINGS_CARD,
-        border: `1px solid ${borderColor}`,
+        border: `1.5px solid ${borderColor}`,
         borderRadius: 20,
-        padding: '24px 28px',
+        padding: compact ? '20px 22px' : '24px 28px',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        opacity: isDimmed ? 0.3 : enter,
-        transform: `translateY(${(1 - enter) * 20}px) scale(${isFocused ? 1.018 : 1})`,
-        boxShadow: isFocused ? `0 22px 60px ${mitAlpha(statusColor, 0.18)}` : '0 14px 40px rgba(0,0,0,0.42)',
+        opacity: enter * (isDimmed ? 0.34 : 1),
+        transform: `translateY(${(1 - enter) * 20}px) scale(${isFocused ? 1.022 : 1})`,
+        boxShadow: isFocused ? `0 24px 64px ${mitAlpha(statusColor, 0.22)}` : '0 14px 40px rgba(0,0,0,0.42)',
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -85,34 +94,44 @@ export function EstimateVsActualCard({
           left: 0,
           right: 0,
           top: 0,
-          height: 3,
+          height: isFocused ? 4 : 3,
           background: isFocused ? statusColor : mitAlpha(accentColor, 0.35),
         }}
       />
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-        <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: LONG_MUTED }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: compact ? 11 : 12, letterSpacing: 1.5, color: isFocused ? statusColor : LONG_MUTED }}>
             {metric.accountingBasis.toUpperCase()}
+            {isFocused ? ' · ACTIVE' : ''}
             {qualityFlag ? (
               <span style={{ marginLeft: 8, color: accentColor }}>· {qualityFlag}</span>
             ) : null}
           </div>
-          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 27, color: LONG_TEXT, marginTop: 4 }}>
+          <div
+            style={{
+              fontFamily: LONG_DISPLAY,
+              fontWeight: 800,
+              fontSize: compact ? 22 : 27,
+              color: LONG_TEXT,
+              marginTop: 4,
+              lineHeight: 1.15,
+            }}
+          >
             {metric.label}
           </div>
         </div>
 
         <div
           style={{
-            padding: '7px 14px',
+            padding: compact ? '5px 11px' : '7px 14px',
             borderRadius: 999,
             background: mitAlpha(statusColor, 0.16),
             border: `1px solid ${mitAlpha(statusColor, 0.55)}`,
             color: statusColor,
             fontFamily: LONG_MONO,
             fontWeight: 800,
-            fontSize: 14,
+            fontSize: compact ? 12 : 14,
             letterSpacing: 1.3,
             flexShrink: 0,
           }}
@@ -124,21 +143,21 @@ export function EstimateVsActualCard({
       {/* Zwei-Spalten-Zahlen + Animierter Balkenvergleich */}
       <div
         style={{
-          marginTop: 18,
-          padding: '16px 18px',
+          marginTop: compact ? 14 : 18,
+          padding: compact ? '13px 14px' : '16px 18px',
           borderRadius: 14,
           background: 'rgba(243, 241, 236, 0.03)',
           border: `1px solid ${EARNINGS_BORDER}`,
         }}
       >
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compact ? 10 : 16 }}>
           <div>
             <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
             <div
               style={{
                 fontFamily: LONG_DISPLAY,
                 fontWeight: 700,
-                fontSize: 34,
+                fontSize: compact ? 26 : 34,
                 color: 'rgba(243, 241, 236, 0.72)',
                 marginTop: 4,
               }}
@@ -147,13 +166,13 @@ export function EstimateVsActualCard({
             </div>
           </div>
 
-          <div style={{ borderLeft: `1px solid ${EARNINGS_BORDER}`, paddingLeft: 16 }}>
+          <div style={{ borderLeft: `1px solid ${EARNINGS_BORDER}`, paddingLeft: compact ? 10 : 16 }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: statusColor }}>ACTUAL</div>
             <div
               style={{
                 fontFamily: LONG_DISPLAY,
                 fontWeight: 900,
-                fontSize: 38,
+                fontSize: compact ? 29 : 38,
                 color: LONG_TEXT,
                 marginTop: 2,
               }}
@@ -166,25 +185,31 @@ export function EstimateVsActualCard({
         {/* Visuelle Balken-Gegenüberstellung */}
         {metric.consensusValue != null && metric.actualValue != null && (
           <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <div style={{ height: 7, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
-              <div
-                style={{
-                  width: `${conPct * barGrow}%`,
-                  height: '100%',
-                  borderRadius: 4,
-                  background: 'rgba(243,241,236,0.34)',
-                }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: 28, fontFamily: LONG_MONO, fontSize: 10, color: LONG_MUTED }}>EST</span>
+              <div style={{ flex: 1, height: 7, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${conPct * barGrow}%`,
+                    height: '100%',
+                    borderRadius: 4,
+                    background: 'rgba(243,241,236,0.36)',
+                  }}
+                />
+              </div>
             </div>
-            <div style={{ height: 9, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
-              <div
-                style={{
-                  width: `${actPct * barGrow}%`,
-                  height: '100%',
-                  borderRadius: 4,
-                  background: statusColor,
-                }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: 28, fontFamily: LONG_MONO, fontSize: 10, color: statusColor, fontWeight: 700 }}>ACT</span>
+              <div style={{ flex: 1, height: 9, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${actPct * barGrow}%`,
+                    height: '100%',
+                    borderRadius: 4,
+                    background: statusColor,
+                  }}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -195,14 +220,14 @@ export function EstimateVsActualCard({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginTop: 16,
-          paddingTop: 14,
+          marginTop: compact ? 12 : 16,
+          paddingTop: compact ? 11 : 14,
           borderTop: `1px solid ${EARNINGS_BORDER}`,
         }}
       >
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.4, color: LONG_MUTED }}>SURPRISE</div>
-          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: statusColor, marginTop: 2 }}>
+          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: compact ? 18 : 22, color: statusColor, marginTop: 2 }}>
             {metric.deltaDisplay}
           </div>
         </div>
@@ -210,7 +235,7 @@ export function EstimateVsActualCard({
         {metric.yoyDisplay && (
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.4, color: LONG_MUTED }}>YEAR OVER YEAR</div>
-            <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT, marginTop: 2 }}>
+            <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: compact ? 15 : 18, color: LONG_TEXT, marginTop: 2 }}>
               {metric.yoyDisplay}
             </div>
           </div>

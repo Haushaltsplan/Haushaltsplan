@@ -27,6 +27,7 @@ import {
 } from '@/lib/youtube/earnings/earnings-math'
 import { resolveEarningsChapterMusicSrc } from '@/lib/youtube/earnings/earnings-music'
 import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
+import { formatAnimatedDisplay } from '../remotion/earnings/components/EarningsMotion'
 import {
   computeEarningsCh01Sync,
   computeEarningsCh02Sync,
@@ -310,31 +311,45 @@ test('Timeline (1,5s Bumper + 1,1× Tempo + Stotter-Cut), Scene-Sync & YouTube-K
     beats: tl11.chapters[0]!.beats,
     durationInFrames: tl11.chapters[0]!.durationInFrames,
   })
+  assert.ok(ch1Sync.scoreboardStartFrame > 0)
+  assert.equal(ch1Sync.activeMetricIdAt(0, 'reaction_hero'), null)
   assert.ok(ch1Sync.metricRevealFrames['revenue'] != null)
+  assert.ok((ch1Sync.metricRevealFrames['eps'] ?? 0) > (ch1Sync.metricRevealFrames['revenue'] ?? 0))
+  assert.equal(ch1Sync.activeMetricIdAt(ch1Sync.metricRevealFrames['eps']! + 5, 'eps_zoom'), 'eps')
+  assert.equal(ch1Sync.activeMetricIdAt(ch1Sync.metricRevealFrames['fcf']! + 5, ''), 'fcf')
+  assert.ok(ch1Sync.activeMetricRangeAt(ch1Sync.metricRevealFrames['eps']! + 5, 'eps_zoom') != null)
+  assert.equal(formatAnimatedDisplay('€9.26B', 1), '€9.26B')
+  assert.equal(formatAnimatedDisplay('€9.26B', 0), '€0.00B')
+  assert.equal(formatAnimatedDisplay('+6.4%', 0.5), '+5.6%')
   const ch2Sync = computeEarningsCh02Sync({
     plan: DEFAULT_EARNINGS_PLAN,
     beats: tl11.chapters[1]!.beats,
     durationInFrames: tl11.chapters[1]!.durationInFrames,
   })
   assert.ok(ch2Sync.segmentsStart > 0)
+  assert.ok(ch2Sync.activeKpiRangeAt(5, '') != null)
   const ch3Sync = computeEarningsCh03Sync({
     plan: DEFAULT_EARNINGS_PLAN,
     beats: tl11.chapters[2]!.beats,
     durationInFrames: tl11.chapters[2]!.durationInFrames,
   })
   assert.ok(ch3Sync.cashPhaseStart > 0)
+  assert.equal(ch3Sync.activeMarginIdAt(5, 'gross_margin'), 'gross_margin')
   const ch4Sync = computeEarningsCh04Sync({
     plan: DEFAULT_EARNINGS_PLAN,
     beats: tl11.chapters[3]!.beats,
     durationInFrames: tl11.chapters[3]!.durationInFrames,
   })
   assert.ok(ch4Sync.revealFrames['call_1'] === 0)
+  assert.ok(ch4Sync.qaSummaryFrame > 0)
+  assert.ok(ch4Sync.activeInsightRangeAt(0, '') != null)
   const ch5Sync = computeEarningsCh05Sync({
     plan: DEFAULT_EARNINGS_PLAN,
     beats: tl11.chapters[4]!.beats,
     durationInFrames: tl11.chapters[4]!.durationInFrames,
   })
   assert.ok(ch5Sync.guardrailsStart > 0)
+  assert.ok(ch5Sync.valuationFrame > 0 && ch5Sync.valuationFrame <= ch5Sync.guardrailsStart)
 
   const planWithAudio = structuredClone(DEFAULT_EARNINGS_PLAN)
   planWithAudio.chapters.forEach((c, idx) => {

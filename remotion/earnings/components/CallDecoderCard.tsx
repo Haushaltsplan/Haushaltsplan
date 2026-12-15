@@ -36,11 +36,15 @@ export function CallDecoderCard({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
 
-  const enter = spring({
-    frame: Math.max(0, frame - Math.max(0, revealFrame) - (revealFrame === 0 ? index * 7 : 0)),
-    fps,
-    config: { damping: 16, mass: 0.72 },
-  })
+  const safeReveal = Math.max(0, revealFrame)
+  const isRevealed = frame >= safeReveal
+  const enter = isRevealed
+    ? spring({
+        frame: Math.max(0, frame - safeReveal - (safeReveal === 0 ? index * 7 : 0)),
+        fps,
+        config: { damping: 16, mass: 0.72 },
+      })
+    : 0
 
   const isQa = insight.speakerRole.includes('Q&A')
   const roleColor = isQa ? accentColor : LONG_GRUEN
@@ -57,11 +61,10 @@ export function CallDecoderCard({
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        opacity: isDimmed ? 0.3 : enter,
+        opacity: enter * (isDimmed ? 0.34 : 1),
         transform: `translateY(${(1 - enter) * 22}px) scale(${isFocused ? 1.018 : 1})`,
         boxShadow: isFocused ? `0 24px 64px ${mitAlpha(roleColor, 0.16)}` : '0 14px 40px rgba(0,0,0,0.45)',
         backdropFilter: 'blur(14px)',
-        transition: 'opacity 0.25s, transform 0.25s, border-color 0.25s',
         position: 'relative',
         overflow: 'hidden',
       }}

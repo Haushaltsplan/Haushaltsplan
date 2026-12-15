@@ -37,11 +37,15 @@ export function KeyKpiSpotlight({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
 
-  const enter = spring({
-    frame: Math.max(0, frame - Math.max(0, revealFrame) - (revealFrame === 0 ? index * 6 : 0)),
-    fps,
-    config: { damping: 16, mass: 0.72 },
-  })
+  const safeReveal = Math.max(0, revealFrame)
+  const isRevealed = frame >= safeReveal
+  const enter = isRevealed
+    ? spring({
+        frame: Math.max(0, frame - safeReveal - (safeReveal === 0 ? index * 6 : 0)),
+        fps,
+        config: { damping: 16, mass: 0.72 },
+      })
+    : 0
 
   const yoyUp = kpi.yoyPct != null ? kpi.yoyPct >= 0 : true
   const yoyColor = kpi.yoyPct == null ? EARNINGS_SILVER : yoyUp ? LONG_GRUEN : LONG_ROT
@@ -58,10 +62,9 @@ export function KeyKpiSpotlight({
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        opacity: isDimmed ? 0.3 : enter,
+        opacity: enter * (isDimmed ? 0.34 : 1),
         transform: `translateY(${(1 - enter) * 20}px) scale(${isFocused ? 1.016 : 1})`,
         boxShadow: isFocused ? `0 22px 58px ${mitAlpha(accentColor, 0.16)}` : '0 14px 36px rgba(0,0,0,0.4)',
-        transition: 'opacity 0.25s, transform 0.25s, border-color 0.25s',
       }}
     >
       <div>
