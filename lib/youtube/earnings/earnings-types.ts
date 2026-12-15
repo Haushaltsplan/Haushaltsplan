@@ -233,6 +233,9 @@ export type EarningsForensicQuality = {
     summary: string
     constantCurrencyNote: string | null
     gaapVsNonGaapNote: string | null
+    core_eps_yoy_pct?: number | null
+    headline_eps_yoy_pct?: number | null
+    one_off_label?: string | null
     visuals?: EarningsQualityVisuals | null
     sourceDoc: SourceDocumentKind
     evidenceQuote: string

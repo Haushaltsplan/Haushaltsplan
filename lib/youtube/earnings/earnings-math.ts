@@ -198,26 +198,30 @@ export function normalizeMoneyPairToMillions(opts: {
     warning = `${opts.label || 'Metric'}: Einheiten (${cUnit} vs. ${opts.actualUnit}) automatisch auf ${resolvedCcy} Millionen normalisiert.`
   }
 
-  // 1000x-Skalen-Plausibilitätsprüfung (falls beide Quellen gleich getaggt wurden, aber ~1000x auseinanderliegen)
-  if (actM != null && conM != null && actM > 0 && conM > 0) {
-    const ratio = Math.max(actM, conM) / Math.min(actM, conM)
+  // 1000x-Skalen-Plausibilitätsprüfung (auch bei negativen Cashflows z. B. -$24.42B vs -$18,000M!)
+  if (actM != null && conM != null && actM !== 0 && conM !== 0) {
+    const absAct = Math.abs(actM)
+    const absCon = Math.abs(conM)
+    const ratio = Math.max(absAct, absCon) / Math.min(absAct, absCon)
     if (ratio >= 400 && ratio <= 2500) {
       if (opts.actualUnit === 'money_b' && cUnit === 'money_b') {
-        // Beide waren als Milliarden getaggt, der größere Rohwert lag aber faktisch in Millionen vor
-        if (actM > conM) actM = round2(actM / 1000)
+        // Beide waren als Milliarden getaggt, der größere Betrag lag aber faktisch in Millionen vor
+        if (absAct > absCon) actM = round2(actM / 1000)
         else conM = round2(conM / 1000)
       } else {
-        // Beide waren als Millionen getaggt, der kleinere Rohwert lag aber faktisch in Milliarden vor
-        if (actM < conM) actM = round2(actM * 1000)
+        // Beide waren als Millionen getaggt, der kleinere Betrag lag aber faktisch in Milliarden vor
+        if (absAct < absCon) actM = round2(actM * 1000)
         else conM = round2(conM * 1000)
       }
       warning = `${opts.label || 'Metric'}: 1000x-Einheitenabweichung erkannt und auf ${resolvedCcy} Millionen normalisiert.`
     }
   }
 
-  if (priorM != null && actM != null && priorM > 0 && actM > 0) {
-    const pRatio = Math.max(actM, priorM) / Math.min(actM, priorM)
-    if (pRatio >= 400 && pRatio <= 2500 && priorM < actM) {
+  if (priorM != null && actM != null && priorM !== 0 && actM !== 0) {
+    const absAct = Math.abs(actM)
+    const absPrior = Math.abs(priorM)
+    const pRatio = Math.max(absAct, absPrior) / Math.min(absAct, absPrior)
+    if (pRatio >= 400 && pRatio <= 2500 && absPrior < absAct) {
       priorM = round2(priorM * 1000)
     }
   }
@@ -675,6 +679,22 @@ export function buildEarningsFacts(ex: Omit<EarningsExtraction, 'facts'>): Recor
 
   const fq = ex.forensicQuality
   if (fq) {
+    if (fq.earningsQuality.core_eps_yoy_pct != null && Number.isFinite(fq.earningsQuality.core_eps_yoy_pct)) {
+      add(
+        'ch1.core_eps_yoy_pct',
+        'Core EPS YoY % (ex-One-Off)',
+        fq.earningsQuality.core_eps_yoy_pct,
+        `${fq.earningsQuality.core_eps_yoy_pct > 0 ? '+' : ''}${fq.earningsQuality.core_eps_yoy_pct.toFixed(1)}%`,
+      )
+    }
+    if (fq.earningsQuality.headline_eps_yoy_pct != null && Number.isFinite(fq.earningsQuality.headline_eps_yoy_pct)) {
+      add(
+        'ch1.headline_eps_yoy_pct',
+        'Headline EPS YoY %',
+        fq.earningsQuality.headline_eps_yoy_pct,
+        `${fq.earningsQuality.headline_eps_yoy_pct > 0 ? '+' : ''}${fq.earningsQuality.headline_eps_yoy_pct.toFixed(1)}%`,
+      )
+    }
     if (fq.cashConversion.fcfConversionPct != null) {
       add('ch3.fcf_conversion_pct', 'FCF Conversion %', fq.cashConversion.fcfConversionPct, `${fq.cashConversion.fcfConversionPct.toFixed(1)}%`)
     }

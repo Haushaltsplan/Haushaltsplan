@@ -4,6 +4,7 @@
  * Schätzwert (CONSENSUS), Ist-Wert (ACTUAL), Abweichung und Status-Badge (BEAT / MISS / IN-LINE).
  */
 import { useCurrentFrame } from 'remotion'
+import { resolveMetricBeatMissStatus } from '../../../lib/youtube/earnings/earnings-scene-sync'
 import type { EarningsMetricRow } from '../../../lib/youtube/earnings/earnings-types'
 import { easeOutCubic } from './EarningsMotion'
 import {
@@ -49,8 +50,9 @@ export function EstimateVsActualCard({
     : 0
   const barGrow = isRevealed ? easeOutCubic(localFrame, 2, 10) : 0
 
+  const status = resolveMetricBeatMissStatus(metric)
   const statusColor =
-    metric.status === 'BEAT' ? LONG_GRUEN : metric.status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
+    status === 'BEAT' ? LONG_GRUEN : status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
   const borderColor = isFocused ? mitAlpha(statusColor, 0.86) : EARNINGS_BORDER
 
   const conVal = metric.consensusValue ?? 0
@@ -126,7 +128,7 @@ export function EstimateVsActualCard({
             flexShrink: 0,
           }}
         >
-          {metric.status}
+          {status}
         </div>
       </div>
 
@@ -142,7 +144,7 @@ export function EstimateVsActualCard({
       >
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compact ? 10 : 16 }}>
           <div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
             <div
               style={{
                 fontFamily: LONG_DISPLAY,
@@ -157,7 +159,7 @@ export function EstimateVsActualCard({
           </div>
 
           <div style={{ borderLeft: `1px solid ${EARNINGS_BORDER}`, paddingLeft: compact ? 10 : 16 }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: statusColor }}>ACTUAL</div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: statusColor }}>ACTUAL</div>
             <div
               style={{
                 fontFamily: LONG_DISPLAY,
@@ -176,7 +178,7 @@ export function EstimateVsActualCard({
         {metric.consensusValue != null && metric.actualValue != null && (
           <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 7 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 28, fontFamily: LONG_MONO, fontSize: 10, color: LONG_MUTED }}>EST</span>
+              <span style={{ width: 34, fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, fontWeight: 700 }}>EST</span>
               <div style={{ flex: 1, height: 7, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                 <div
                   style={{
@@ -189,7 +191,7 @@ export function EstimateVsActualCard({
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 28, fontFamily: LONG_MONO, fontSize: 10, color: statusColor, fontWeight: 700 }}>ACT</span>
+              <span style={{ width: 34, fontFamily: LONG_MONO, fontSize: 12, color: statusColor, fontWeight: 800 }}>ACT</span>
               <div style={{ flex: 1, height: 9, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                 <div
                   style={{
@@ -216,16 +218,16 @@ export function EstimateVsActualCard({
         }}
       >
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.4, color: LONG_MUTED }}>SURPRISE</div>
-          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: compact ? 18 : 22, color: statusColor, marginTop: 2 }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>SURPRISE</div>
+          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: compact ? 21 : 25, color: statusColor, marginTop: 2 }}>
             {metric.deltaDisplay}
           </div>
         </div>
 
         {metric.yoyDisplay && (
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.4, color: LONG_MUTED }}>YEAR OVER YEAR</div>
-            <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: compact ? 15 : 18, color: LONG_TEXT, marginTop: 2 }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>YEAR OVER YEAR</div>
+            <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: compact ? 18 : 21, color: LONG_TEXT, marginTop: 2 }}>
               {metric.yoyDisplay}
             </div>
           </div>

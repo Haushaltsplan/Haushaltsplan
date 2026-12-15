@@ -12,10 +12,39 @@ import {
 } from '../../../remotion/earnings/earnings-timeline'
 import {
   resolveEarningsTempo,
+  type BeatMissStatus,
   type EarningsExtraction,
   type EarningsMetricRow,
   type EarningsVideoPlan,
 } from './earnings-types'
+
+/**
+ * Einheitliche Source-of-Truth für BEAT / MISS / IN-LINE einer Headline-Metrik
+ * (verhindert Abweichungen zwischen Live-Spotlight und Recap-Scorecard).
+ */
+export function resolveMetricBeatMissStatus(metric: EarningsMetricRow): BeatMissStatus {
+  if (
+    metric.actualValue != null &&
+    metric.consensusValue != null &&
+    Number.isFinite(metric.actualValue) &&
+    Number.isFinite(metric.consensusValue)
+  ) {
+    const absDiff = metric.actualValue - metric.consensusValue
+    if (metric.unit === 'pct') {
+      const diffBps = Math.round(absDiff * 100)
+      return diffBps > 15 ? 'BEAT' : diffBps < -15 ? 'MISS' : 'IN-LINE'
+    }
+    if (metric.consensusValue !== 0) {
+      const pct = Math.round((absDiff / Math.abs(metric.consensusValue)) * 1000) / 10
+      return pct > 0.5 ? 'BEAT' : pct < -0.5 ? 'MISS' : 'IN-LINE'
+    }
+    return absDiff > 0 ? 'BEAT' : absDiff < 0 ? 'MISS' : 'IN-LINE'
+  }
+  if (metric.deltaDisplay && /^-\s*[$€£¥]?\s*\d/.test(metric.deltaDisplay.trim())) {
+    return 'MISS'
+  }
+  return metric.status
+}
 
 const SHORT_FINANCIAL_ACRONYMS = new Set([
   'eps',
@@ -394,23 +423,61 @@ export function computeEarningsCh01Sync(opts: {
   }
 
   const qSpan = Math.max(45, verdictSummaryFrame - qualityFlagFrame)
+  const validQualityBeatFrame = (b: TimedEarningsBeat | undefined): number | null =>
+    b && b.localFrom >= qualityFlagFrame && b.localFrom < verdictSummaryFrame ? b.localFrom : null
+
+  const qualBeat0 = beats.find((x) => {
+    const f = normalizeFocusId(x.focusTarget ?? '')
+    return f.includes('gaap') || f.includes('bridge')
+  })
+  const qualBeat1 = beats.find((x) => {
+    const f = normalizeFocusId(x.focusTarget ?? '')
+    return f.includes('fx') || f.includes('currency')
+  })
+  const qualBeat2 = beats.find((x) => {
+    const f = normalizeFocusId(x.focusTarget ?? '')
+    return f.includes('oneoff') || f.includes('one_off') || f.includes('core')
+  })
+
   const qSent0 = sentences.find((s) => s.startFrame >= qualityFlagFrame && s.startFrame < verdictSummaryFrame && QUALITY_CARD0_RE.test(s.text))
-  const qSent1 = sentences.find(
-    (s) => s.startFrame >= qualityFlagFrame + 15 && s.startFrame < verdictSummaryFrame && QUALITY_CARD1_RE.test(s.text),
+  const qSent1 = sentences.find((s) => s.startFrame >= qualityFlagFrame && s.startFrame < verdictSummaryFrame && QUALITY_CARD1_RE.test(s.text))
+  const qSent2 = sentences.find((s) => s.startFrame >= qualityFlagFrame && s.startFrame < verdictSummaryFrame && QUALITY_CARD2_RE.test(s.text))
+
+  const rawQ0 = Math.max(
+    qualityFlagFrame,
+    earliestFrame([validQualityBeatFrame(qualBeat0), qSent0?.startFrame]) ?? qualityFlagFrame,
   )
-  const qSent2 = sentences.find(
-    (s) => s.startFrame >= qualityFlagFrame + 30 && s.startFrame < verdictSummaryFrame && QUALITY_CARD2_RE.test(s.text),
+  const rawQ1 = Math.max(
+    qualityFlagFrame,
+    earliestFrame([validQualityBeatFrame(qualBeat1), qSent1?.startFrame]) ?? Math.round(qualityFlagFrame + qSpan * 0.34),
+  )
+  const rawQ2 = Math.max(
+    qualityFlagFrame,
+    earliestFrame([validQualityBeatFrame(qualBeat2), qSent2?.startFrame]) ?? Math.round(qualityFlagFrame + qSpan * 0.68),
   )
 
-  const c0 = qualityFlagFrame
-  const rawC1 = qSent1?.startFrame ?? Math.round(qualityFlagFrame + qSpan * 0.34)
-  const c1 = Math.max(c0 + 18, Math.min(verdictSummaryFrame - 30, rawC1))
-  const rawC2 = qSent2?.startFrame ?? Math.round(qualityFlagFrame + qSpan * 0.68)
-  const c2 = Math.max(c1 + 18, Math.min(verdictSummaryFrame - 15, rawC2))
-  // Falls Card 0 ausdrücklich nach Card 1 im Skript steht, bleiben c0/c1/c2 trotzdem sauber geordnet;
-  // c0 markiert immer den Start der Quality-Bühne.
-  void qSent0
-  const qualityCardFrames: [number, number, number] = [c0, c1, c2]
+  const orderedQCards = (
+    [
+      { cardIdx: 0 as const, startFrame: rawQ0 },
+      { cardIdx: 1 as const, startFrame: rawQ1 },
+      { cardIdx: 2 as const, startFrame: rawQ2 },
+    ] as { cardIdx: 0 | 1 | 2; startFrame: number }[]
+  ).sort((a, b) => (a.startFrame !== b.startFrame ? a.startFrame - b.startFrame : a.cardIdx - b.cardIdx))
+
+  const resolvedQCards: { cardIdx: 0 | 1 | 2; startFrame: number }[] = []
+  let prevQFrame = qualityFlagFrame - 15
+  for (let i = 0; i < orderedQCards.length; i++) {
+    const item = orderedQCards[i]!
+    const f = i === 0 ? qualityFlagFrame : Math.max(prevQFrame + 15, Math.min(verdictSummaryFrame - 12, item.startFrame))
+    resolvedQCards.push({ cardIdx: item.cardIdx, startFrame: f })
+    prevQFrame = f
+  }
+
+  const qualityCardFrames: [number, number, number] = [
+    resolvedQCards.find((x) => x.cardIdx === 0)?.startFrame ?? qualityFlagFrame,
+    resolvedQCards.find((x) => x.cardIdx === 1)?.startFrame ?? Math.round(qualityFlagFrame + qSpan * 0.34),
+    resolvedQCards.find((x) => x.cardIdx === 2)?.startFrame ?? Math.round(qualityFlagFrame + qSpan * 0.68),
+  ]
 
   const orderedMetricWindows = orderedMetricIds.map((id) => ({
     id,
@@ -452,9 +519,10 @@ export function computeEarningsCh01Sync(opts: {
   }
 
   const activeQualityCardAt = (frame: number): 0 | 1 | 2 => {
-    if (frame < qualityCardFrames[1]) return 0
-    if (frame < qualityCardFrames[2]) return 1
-    return 2
+    for (let i = resolvedQCards.length - 1; i >= 0; i--) {
+      if (frame >= resolvedQCards[i]!.startFrame) return resolvedQCards[i]!.cardIdx
+    }
+    return resolvedQCards[0]?.cardIdx ?? 0
   }
 
   return {
@@ -499,7 +567,7 @@ export function deriveCh01HookContrast(ex: EarningsExtraction): Ch01HookContrast
   let eyebrow = 'HEADLINE CATALYST · MARKET VS. PRINT'
 
   if (reactionUp) {
-    const negOrMiss = metrics.filter((m) => (m.actualValue != null && m.actualValue < 0) || m.status === 'MISS')
+    const negOrMiss = metrics.filter((m) => (m.actualValue != null && m.actualValue < 0) || resolveMetricBeatMissStatus(m) === 'MISS')
     if (negOrMiss.length > 0) {
       chosen =
         negOrMiss.find((m) => m.actualValue != null && m.actualValue < 0) ??
@@ -510,7 +578,7 @@ export function deriveCh01HookContrast(ex: EarningsExtraction): Ch01HookContrast
       eyebrow = 'THE CATALYST · MARKET VS. PRINT'
     }
   } else if (reactionDown) {
-    const beatsList = metrics.filter((m) => m.status === 'BEAT')
+    const beatsList = metrics.filter((m) => resolveMetricBeatMissStatus(m) === 'BEAT')
     if (beatsList.length > 0) {
       chosen = [...beatsList].sort((a, b) => Math.abs(b.surprisePct ?? 0) - Math.abs(a.surprisePct ?? 0))[0]
       eyebrow = 'THE PARADOX · SELL THE NEWS'
@@ -523,10 +591,11 @@ export function deriveCh01HookContrast(ex: EarningsExtraction): Ch01HookContrast
   }
 
   chosen = chosen ?? metrics[0]
+  const chosenStatus = chosen ? resolveMetricBeatMissStatus(chosen) : 'IN-LINE'
   const metricTone: 'green' | 'red' | 'neutral' =
-    chosen?.status === 'BEAT' && !(chosen.actualValue != null && chosen.actualValue < 0)
+    chosenStatus === 'BEAT' && !(chosen?.actualValue != null && chosen.actualValue < 0)
       ? 'green'
-      : chosen?.status === 'MISS' || (chosen?.actualValue != null && chosen.actualValue < 0)
+      : chosenStatus === 'MISS' || (chosen?.actualValue != null && chosen.actualValue < 0)
         ? 'red'
         : 'neutral'
 
@@ -534,7 +603,7 @@ export function deriveCh01HookContrast(ex: EarningsExtraction): Ch01HookContrast
     eyebrow,
     metricLabel: (chosen?.label ?? 'HEADLINE METRIC').toUpperCase(),
     metricDisplay: chosen?.actualDisplay ?? 'N/A',
-    metricBadge: chosen ? `${chosen.status} · ${chosen.deltaDisplay}` : 'REPORTED',
+    metricBadge: chosen ? `${chosenStatus} · ${chosen.deltaDisplay}` : 'REPORTED',
     metricTone,
     reactionLabel,
     reactionDisplay,
@@ -578,12 +647,41 @@ export type Ch01QualityCardsData = {
   }
 }
 
-function clampQualityBullet(raw: string | null | undefined, maxLen = 72): string {
+function fitCleanBullet(
+  raw: string | null | undefined,
+  fallback: string,
+  opts?: { maxLen?: number; excludeRe?: RegExp; requireRe?: RegExp },
+): string {
+  const maxLen = opts?.maxLen ?? 75
   const clean = (raw ?? '').replace(/\s+/g, ' ').trim()
-  if (!clean) return ''
-  const firstClause = clean.split(/(?<=[.!?])\s+/)[0] ?? clean
-  if (firstClause.length <= maxLen) return firstClause
-  return `${firstClause.slice(0, maxLen - 1).trim()}…`
+  if (clean) {
+    const clauses = clean
+      .split(/(?<=[.!?])\s+|\s*[;|]\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    for (const clause of clauses) {
+      if (opts?.excludeRe && opts.excludeRe.test(clause)) continue
+      if (opts?.requireRe && !opts.requireRe.test(clause)) continue
+      if (clause.length <= maxLen && !clause.endsWith('…') && !clause.endsWith('...')) {
+        return clause
+      }
+      const commaHead = clause.split(/\s*,\s+/)[0]?.trim()
+      if (
+        commaHead &&
+        commaHead.length >= 22 &&
+        commaHead.length <= maxLen - 1 &&
+        (!opts?.excludeRe || !opts.excludeRe.test(commaHead)) &&
+        (!opts?.requireRe || opts.requireRe.test(commaHead))
+      ) {
+        return /[.!?]$/.test(commaHead) ? commaHead : `${commaHead}.`
+      }
+    }
+  }
+  return fallback.length <= maxLen ? fallback : fallback.slice(0, maxLen)
+}
+
+function formatPctOneDecimal(v: number): string {
+  return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`
 }
 
 function compactMoneyMToDisplay(amountM: number | null | undefined, currencySymbol = '$'): string | null {
@@ -660,7 +758,9 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
       nonGaapDisplay: visuals.gaapBridge.nonGaapDisplay,
       nonGaapValue: visuals.gaapBridge.nonGaapValue,
       drivers: visuals.gaapBridge.drivers.slice(0, 3),
-      bullet: clampQualityBullet(visuals.gaapBridge.bullet),
+      bullet: fitCleanBullet(visuals.gaapBridge.bullet, 'GAAP-to-Non-GAAP adjustments tracked cleanly.', {
+        excludeRe: /\b(?:constant[-\s]?currency|foreign\s+exchange|\bfx\b)\b/i,
+      }),
     }
   } else {
     const gaapSrc = eq?.gaapVsNonGaapNote?.trim() || combinedText
@@ -709,11 +809,12 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
       nonGaapDisplay: nonGaapRaw ?? gaapRaw ?? epsMetric?.actualDisplay ?? 'GAAP',
       nonGaapValue: nonGaapVal ?? gaapVal,
       drivers: drivers.slice(0, 2),
-      bullet: clampQualityBullet(
-        eq?.gaapVsNonGaapNote ||
-          (hasSpread && drivers.length > 0
-            ? `Spread driven by ${drivers.map((d) => `${d.amountDisplay} ${d.label}`).join(' & ')}.`
-            : 'Clean accounting print without restructuring add-backs.'),
+      bullet: fitCleanBullet(
+        eq?.gaapVsNonGaapNote,
+        hasSpread && drivers.length > 0
+          ? `Spread driven by ${drivers.map((d) => `${d.amountDisplay} ${d.label}`).join(' & ')}.`
+          : 'Clean GAAP print with zero restructuring add-backs.',
+        { excludeRe: /\b(?:constant[-\s]?currency|foreign\s+exchange|\bfx\b)\b/i },
       ),
     }
   }
@@ -734,7 +835,9 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
       constantCurrencyDisplay: visuals.fxComparison.constantCurrencyDisplay,
       statusBadge: visuals.fxComparison.statusBadge,
       badgeTone: tone,
-      bullet: clampQualityBullet(visuals.fxComparison.bullet),
+      bullet: fitCleanBullet(visuals.fxComparison.bullet, 'Growth matches on reported & constant-FX basis.', {
+        excludeRe: /\b(?:non[-\s]?gaap|restructuring|\bsbc\b|ex[-\s][a-z]+)\b/i,
+      }),
     }
   } else {
     const fxNote = eq?.constantCurrencyNote?.trim() ?? ''
@@ -772,6 +875,11 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
       }
     }
 
+    const fxFallback =
+      diff != null && Math.abs(diff) <= 0.25
+        ? 'Reported growth matches constant-currency demand.'
+        : 'Currency translation added a minor topline swing.'
+
     fxComparison = {
       title: 'REPORTED VS. CONSTANT FX',
       reportedPct: repVal,
@@ -780,91 +888,102 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
       constantCurrencyDisplay: ccVal != null ? formatPctBadgeNum(ccVal) : 'N/A',
       statusBadge,
       badgeTone,
-      bullet: clampQualityBullet(
-        diff != null && Math.abs(diff) <= 0.25
-          ? 'Headline revenue growth matches underlying demand.'
-          : eq?.constantCurrencyNote || 'Organic demand aligns closely with reported sales.',
+      bullet: fitCleanBullet(
+        diff != null && Math.abs(diff) <= 0.25 ? fxFallback : eq?.constantCurrencyNote,
+        fxFallback,
+        { excludeRe: /\b(?:non[-\s]?gaap|restructuring|\bsbc\b)\b/i },
       ),
     }
   }
 
-  // 3. Headline vs Core / One-Off Check
+  // 3. Headline vs Core / One-Off Check (strikt auf core_eps_yoy_pct gebunden, niemals auf FCF/493%)
+  const FX_EXCLUDE_RE = /\b(?:constant[-\s]?currency|foreign\s+exchange|\bfx\b|fx\s+added)\b/i
+  const epsMetricForCard3 = ex.headlineMetrics.find((m) => m.unit === 'eps' || m.id.toLowerCase().includes('eps'))
+  const summaryFirst = [eq?.summary, eq?.gaapVsNonGaapNote].filter(Boolean).join(' ').trim()
+  const extractOneOffPair = (src: string) => {
+    const headM =
+      src.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+headline\b/i) ??
+      src.match(/(?:headline(?:\s+eps)?|headline\s+yoy)[^0-9+-.;!?]{0,24}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
+    const coreM =
+      src.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+(?:in\s+)?core(?:\s+eps)?\b/i) ??
+      src.match(/(?:core(?:\s+eps)?|underlying(?:\s+eps)?|adjusted(?:\s+eps)?)[^0-9+-.;!?]{0,36}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i) ??
+      src.match(/(?:ex|excluding)[-\s][A-Za-z0-9-]+[^0-9+-.;!?]{0,24}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
+    const exQualMatch = src.match(/\b(ex[-\s][A-Za-z][A-Za-z0-9-]{1,18})\b/i)
+    return { headM, coreM, exQualifier: exQualMatch ? ` ${exQualMatch[1]}` : '' }
+  }
+  const fromSum = summaryFirst ? extractOneOffPair(summaryFirst) : { headM: null, coreM: null, exQualifier: '' }
+  const fromScript = !fromSum.headM || !fromSum.coreM ? extractOneOffPair(ch1Script) : { headM: null, coreM: null, exQualifier: '' }
+  const headM = fromSum.headM ?? fromScript.headM
+  const coreM = fromSum.coreM ?? fromScript.coreM
+  const exQualifier = (eq?.one_off_label ? ` ${eq.one_off_label}` : '') || fromSum.exQualifier || fromScript.exQualifier
+
   let oneOffComparison: Ch01QualityCardsData['oneOffComparison']
-  if (visuals?.oneOffComparison) {
-    const v = visuals.oneOffComparison
+  const explicitCorePct = eq?.core_eps_yoy_pct ?? visuals?.oneOffComparison?.coreValue ?? null
+  const explicitHeadlinePct = eq?.headline_eps_yoy_pct ?? visuals?.oneOffComparison?.headlineValue ?? null
+
+  if (visuals?.oneOffComparison || explicitCorePct != null || (headM && coreM)) {
+    const hVal =
+      explicitHeadlinePct ??
+      (headM ? Number(headM[1]) : null) ??
+      epsMetricForCard3?.yoyPct ??
+      null
+    const cVal =
+      explicitCorePct ??
+      (coreM ? Number(coreM[1]) : null) ??
+      epsMetricForCard3?.yoyPct ??
+      hVal
+
+    const hasDivergence = hVal != null && cVal != null && Math.abs(cVal - hVal) > 1.5
+    const fallbackBullet =
+      hVal != null && cVal != null && hVal < 0 && cVal > 0
+        ? `One-off charge hid ${formatPctOneDecimal(cVal)} core EPS growth.`
+        : cVal != null
+          ? `Core EPS grew ${formatPctOneDecimal(cVal)} YoY excluding one-offs.`
+          : 'Core earnings track cleanly without one-off noise.'
+
     oneOffComparison = {
       title: 'HEADLINE VS. CORE EARNINGS',
-      headlineLabel: v.headlineLabel,
-      headlineDisplay: v.headlineDisplay,
-      headlineValue: v.headlineValue,
-      coreLabel: v.coreLabel,
-      coreDisplay: v.coreDisplay,
-      coreValue: v.coreValue,
-      statusBadge: v.statusBadge,
-      badgeTone: eq?.status === 'CLEAN' ? 'green' : v.coreValue != null && v.headlineValue != null && v.coreValue > v.headlineValue ? 'amber' : 'red',
-      bullet: clampQualityBullet(v.bullet),
+      headlineLabel: visuals?.oneOffComparison?.headlineLabel || 'HEADLINE EPS YOY',
+      headlineDisplay:
+        hVal != null
+          ? formatPctOneDecimal(hVal)
+          : visuals?.oneOffComparison?.headlineDisplay || 'N/A',
+      headlineValue: hVal,
+      coreLabel: 'CORE EPS (EX-ONE-OFF)',
+      coreDisplay:
+        cVal != null
+          ? formatPctOneDecimal(cVal)
+          : visuals?.oneOffComparison?.coreDisplay || 'N/A',
+      coreValue: cVal,
+      statusBadge:
+        visuals?.oneOffComparison?.statusBadge ||
+        (hasDivergence || exQualifier ? 'ONE-OFF DISTORTION' : 'CLEAN CORE PRINT'),
+      badgeTone: eq?.status === 'CLEAN' ? 'green' : hVal != null && cVal != null && cVal > hVal ? 'amber' : 'red',
+      bullet: fitCleanBullet(
+        visuals?.oneOffComparison?.bullet || eq?.summary,
+        fallbackBullet,
+        { excludeRe: FX_EXCLUDE_RE },
+      ),
     }
   } else {
-    const summaryFirst = [eq?.summary, eq?.gaapVsNonGaapNote].filter(Boolean).join(' ').trim()
-    const extractOneOffPair = (src: string) => {
-      const headM =
-        src.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+headline\b/i) ??
-        src.match(/(?:headline(?:\s+eps)?|headline\s+yoy)[^0-9+-.;!?]{0,24}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
-      const coreM =
-        src.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+core\b/i) ??
-        src.match(/(?:core(?:\s+eps)?|underlying(?:\s+eps)?)[^0-9+-.;!?]{0,32}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
-      const exQualMatch = src.match(/\b(ex[-\s][A-Za-z][A-Za-z0-9-]{1,18})\b/i)
-      return { headM, coreM, exQualifier: exQualMatch ? ` ${exQualMatch[1]}` : '' }
-    }
-    const fromSum = summaryFirst ? extractOneOffPair(summaryFirst) : { headM: null, coreM: null, exQualifier: '' }
-    const fromScript = !fromSum.headM || !fromSum.coreM ? extractOneOffPair(ch1Script) : { headM: null, coreM: null, exQualifier: '' }
-    const headM = fromSum.headM ?? fromScript.headM
-    const coreM = fromSum.coreM ?? fromScript.coreM
-    const exQualifier = fromSum.exQualifier || fromScript.exQualifier
+    const hVal = epsMetricForCard3?.yoyPct ?? null
+    const cVal = hVal
+    const fallbackBullet =
+      cVal != null
+        ? `Core EPS rose ${formatPctOneDecimal(cVal)} YoY with clean quality.`
+        : 'Core earnings match reported operating momentum.'
 
-    if (headM && coreM) {
-      const hVal = Number(headM[1])
-      const cVal = Number(coreM[1])
-      oneOffComparison = {
-        title: 'HEADLINE VS. CORE EARNINGS',
-        headlineLabel: 'Headline YoY',
-        headlineDisplay: formatPctBadgeNum(hVal),
-        headlineValue: hVal,
-        coreLabel: `Core EPS${exQualifier}`,
-        coreDisplay: formatPctBadgeNum(cVal),
-        coreValue: cVal,
-        statusBadge: exQualifier ? `ONE-OFF DISTORTION` : 'CORE ADJUSTED',
-        badgeTone: hVal < 0 && cVal > 0 ? 'amber' : 'neutral',
-        bullet: clampQualityBullet(
-          hVal < 0 && cVal > 0
-            ? `One-off item masked ${formatPctBadgeNum(cVal)} core earnings growth.`
-            : eq?.summary,
-        ),
-      }
-    } else {
-      const epsMetric = ex.headlineMetrics.find((m) => m.unit === 'eps' || m.id.toLowerCase().includes('eps'))
-      const fcfMetric = ex.headlineMetrics.find((m) => m.id.toLowerCase().includes('fcf') || m.label.toLowerCase().includes('free cash'))
-      const fcfConv = ex.forensicQuality?.cashConversion?.fcfConversionPct
-      const hVal = epsMetric?.yoyPct ?? null
-      const cVal = fcfMetric?.yoyPct ?? fcfConv ?? hVal
-
-      oneOffComparison = {
-        title: 'EARNINGS & CASH QUALITY',
-        headlineLabel: epsMetric ? `${epsMetric.label} YoY` : 'Headline EPS YoY',
-        headlineDisplay: hVal != null ? formatPctBadgeNum(hVal) : (epsMetric?.actualDisplay ?? 'N/A'),
-        headlineValue: hVal,
-        coreLabel: fcfMetric?.yoyPct != null ? 'FCF Growth YoY' : 'FCF Conversion',
-        coreDisplay:
-          fcfMetric?.yoyPct != null
-            ? formatPctBadgeNum(fcfMetric.yoyPct)
-            : fcfConv != null
-              ? `${fcfConv.toFixed(0)}%`
-              : 'CLEAN',
-        coreValue: cVal,
-        statusBadge: eq?.flagLabel ? eq.flagLabel.slice(0, 22) : eq?.status === 'CLEAN' ? 'CLEAN CORE PRINT' : 'WATCH CASH MIX',
-        badgeTone: eq?.status === 'CLEAN' ? 'green' : eq?.status === 'DISTORTED' ? 'red' : 'amber',
-        bullet: clampQualityBullet(eq?.summary || 'Core earnings match reported operating momentum.'),
-      }
+    oneOffComparison = {
+      title: 'HEADLINE VS. CORE EARNINGS',
+      headlineLabel: 'HEADLINE EPS YOY',
+      headlineDisplay: hVal != null ? formatPctOneDecimal(hVal) : (epsMetricForCard3?.actualDisplay ?? 'N/A'),
+      headlineValue: hVal,
+      coreLabel: 'CORE EPS (EX-ONE-OFF)',
+      coreDisplay: cVal != null ? formatPctOneDecimal(cVal) : (epsMetricForCard3?.actualDisplay ?? 'N/A'),
+      coreValue: cVal,
+      statusBadge: eq?.flagLabel ? eq.flagLabel.slice(0, 22) : eq?.status === 'CLEAN' ? 'CLEAN CORE PRINT' : 'CLEAN CORE EPS',
+      badgeTone: eq?.status === 'CLEAN' ? 'green' : eq?.status === 'DISTORTED' ? 'red' : 'amber',
+      bullet: fitCleanBullet(eq?.summary, fallbackBullet, { excludeRe: FX_EXCLUDE_RE }),
     }
   }
 

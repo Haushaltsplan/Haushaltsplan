@@ -37,10 +37,12 @@ import {
   deriveCh01HookContrast,
   deriveCh01QualityCards,
   extractCh01GuidingQuestion,
+  resolveMetricBeatMissStatus,
 } from '@/lib/youtube/earnings/earnings-scene-sync'
 import {
   bereinigeEarningsStotterer,
   formatiereEarningsFuerElevenLabs,
+  normalisiereGrosseMillionenImSkript,
   pruefeEarningsTtsSanity,
 } from '@/lib/youtube/earnings/earnings-tts'
 import {
@@ -207,21 +209,27 @@ test('TTS Sanitizer für Earnings formatiert Finanzkürzel (CET1, NII, ROIC, FFO
   assert.equal(pruefeEarningsTtsSanity(tts).length, 0, JSON.stringify(pruefeEarningsTtsSanity(tts)))
 
   const billionConvTts = formatiereEarningsFuerElevenLabs(
-    'GAAP EPS was $1.58 while SBC hit $1,140 million, CapEx reached $1,907 million, add-backs jumped $1,140M and restructuring cost $688 million.',
+    'GAAP EPS was $1.58 while SBC hit $1,140 million, CapEx reached $1,907 million, add-backs jumped $1,500M and restructuring cost $688 million.',
   )
   assert.ok(!/\bGAAP\b/.test(billionConvTts), billionConvTts)
   assert.ok(billionConvTts.includes('gap earnings per share was 1.58 dollars'), billionConvTts)
   assert.ok(billionConvTts.includes('1.14 billion dollars'), billionConvTts)
   assert.ok(billionConvTts.includes('1.91 billion dollars'), billionConvTts)
+  assert.ok(billionConvTts.includes('1.50 billion dollars'), billionConvTts)
   assert.ok(billionConvTts.includes('688 million dollars'), billionConvTts)
   assert.equal(pruefeEarningsTtsSanity(billionConvTts).length, 0, JSON.stringify(pruefeEarningsTtsSanity(billionConvTts)))
 
+  assert.equal(
+    normalisiereGrosseMillionenImSkript('CapEx hit $1,907 million while SBC reached $1,140 million and buybacks were $1,500M.'),
+    'CapEx hit $1.91 billion while SBC reached $1.14 billion and buybacks were $1.50B.',
+  )
+
   const unstuttered = bereinigeEarningsStotterer(
-    'The the company delivered oper-operating income and revenue. revenue with re-rating potential for co-ceo.',
+    'The the company delivered oper-operating income on the balance on the sheet and revenue. revenue with re-rating potential for co-ceo.',
   )
   assert.equal(
     unstuttered,
-    'The company delivered operating income and revenue with re-rating potential for co-ceo.',
+    'The company delivered operating income on the balance sheet and revenue with re-rating potential for co-ceo.',
   )
 
   const badTts = 'In Q4 revenue grew 12% YoY, margin margin hit GAAP $1,907 million and +50 bps.'
@@ -422,6 +430,19 @@ test('Einheiten- & Währungs-Normalisierung (M vs B, 1000x Guard, EUR vs USD Blo
   assert.equal(scaleGuard.actualValue, 9260)
   assert.equal(scaleGuard.consensusValue, 9020)
 
+  const negScaleGuard = normalizeMoneyPairToMillions({
+    label: 'Free Cash Flow',
+    actualValue: -24.42,
+    consensusValue: -18000,
+    actualUnit: 'money_m',
+    consensusUnit: 'money_m',
+    fallbackCurrency: 'USD',
+  })
+  assert.equal(negScaleGuard.unit, 'money_m')
+  assert.equal(negScaleGuard.actualValue, -24420)
+  assert.equal(negScaleGuard.consensusValue, -18000)
+  assert.equal(computeBeatMiss(negScaleGuard.actualValue, negScaleGuard.consensusValue, 'money_m', 'USD').status, 'MISS')
+
   const edited = structuredClone(DEFAULT_EARNINGS_PLAN.extraction)
   edited.headlineMetrics[0]!.consensusCurrency = 'USD'
   edited.headlineMetrics[0]!.actualCurrency = 'EUR'
@@ -600,8 +621,8 @@ test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-M
       surprisePct: -35.7,
       surpriseAbs: -6.42,
       surpriseBps: null,
-      yoyPct: null,
-      status: 'MISS',
+      yoyPct: 493.0,
+      status: 'BEAT', // Absichtlich falscher Rohstatus -> resolveMetricBeatMissStatus muss MISS erzwingen
       consensusDisplay: '-$18.00B',
       actualDisplay: '-$24.42B',
       deltaDisplay: '-$6.42B',
@@ -611,12 +632,17 @@ test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-M
       groundingStatus: 'verified',
     },
   ]
+  assert.equal(resolveMetricBeatMissStatus(synthPlan.extraction.headlineMetrics[3]!), 'MISS')
+  synthPlan.extraction.forensicQuality!.cashConversion.fcfConversionPct = 493.0
   synthPlan.extraction.forensicQuality!.earningsQuality = {
     status: 'MIXED',
     flagLabel: 'GAAP BRIDGE & ONE-OFF CHECK',
-    summary: 'Headline YoY -9.7% vs +33.0% Core EPS ex-Ampere.',
+    summary: 'Headline YoY -9.7% vs +33.0% Core EPS ex-Ampere. FX added zero distortion.',
     constantCurrencyNote: 'Revenue rose +38% reported vs +38% constant currency.',
     gaapVsNonGaapNote: 'GAAP EPS $1.58 vs Non-GAAP $2.04 with $1,140M SBC and $688M restructuring.',
+    core_eps_yoy_pct: 33.0,
+    headline_eps_yoy_pct: -9.7,
+    one_off_label: 'ex-Ampere',
     sourceDoc: 'pdf',
     evidenceQuote: 'GAAP EPS $1.58 vs Non-GAAP $2.04',
     groundingStatus: 'verified',
@@ -652,8 +678,10 @@ test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-M
     { id: 's3', anchorPhrase: 'Total revenue reached', visualType: 'estimate_vs_actual', focusTarget: 'revenue' },
     { id: 's4', anchorPhrase: 'Non-GAAP operating income', visualType: 'estimate_vs_actual', focusTarget: 'operating_income' },
     { id: 's5', anchorPhrase: 'Non-GAAP diluted EPS', visualType: 'estimate_vs_actual', focusTarget: 'eps' },
-    { id: 's6', anchorPhrase: 'GAAP EPS of $1.58', visualType: 'estimate_vs_actual', focusTarget: 'quality_flag' },
-    { id: 's7', anchorPhrase: 'Is Oracle buying unstoppable', visualType: 'estimate_vs_actual', focusTarget: 'verdict_summary' },
+    { id: 's6', anchorPhrase: 'GAAP EPS of $1.58', visualType: 'estimate_vs_actual', focusTarget: 'quality_gaap' },
+    { id: 's7', anchorPhrase: 'Foreign exchange showed', visualType: 'estimate_vs_actual', focusTarget: 'quality_fx' },
+    { id: 's8', anchorPhrase: 'Headline EPS fell', visualType: 'estimate_vs_actual', focusTarget: 'quality_oneoff' },
+    { id: 's9', anchorPhrase: 'Is Oracle buying unstoppable', visualType: 'estimate_vs_actual', focusTarget: 'verdict_summary' },
   ]
 
   const tl = computeEarningsTimeline(synthPlan)
@@ -688,8 +716,14 @@ test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-M
   assert.equal(qCards.fxComparison.reportedDisplay, '+38%')
   assert.equal(qCards.fxComparison.constantCurrencyDisplay, '+38%')
   assert.equal(qCards.oneOffComparison.headlineDisplay, '-9.7%')
-  assert.ok(['+33%', '+33.0%'].includes(qCards.oneOffComparison.coreDisplay))
-  assert.ok(qCards.oneOffComparison.coreLabel.includes('ex-Ampere'))
+  assert.equal(qCards.oneOffComparison.coreDisplay, '+33.0%')
+  assert.equal(qCards.oneOffComparison.coreLabel, 'CORE EPS (EX-ONE-OFF)')
+  assert.ok(!qCards.oneOffComparison.coreDisplay.includes('493'))
+  assert.ok(!/\b(?:fx|constant currency|foreign exchange)\b/i.test(qCards.oneOffComparison.bullet), qCards.oneOffComparison.bullet)
+  for (const b of [qCards.gaapBridge.bullet, qCards.fxComparison.bullet, qCards.oneOffComparison.bullet]) {
+    assert.ok(b.length > 0 && b.length <= 75, `Bullet > 75 Zeichen: ${b}`)
+    assert.ok(!b.endsWith('…') && !b.endsWith('...'), `Abgeschnittener Bullet: ${b}`)
+  }
 
   const q = extractCh01GuidingQuestion(synthPlan)
   assert.equal(q, 'Is Oracle buying unstoppable cloud backlog or burning cash too fast?')

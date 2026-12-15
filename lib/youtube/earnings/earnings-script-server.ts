@@ -13,7 +13,11 @@ import {
   resolveEarningsBrandColor,
 } from '@/lib/youtube/earnings/earnings-math'
 import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
-import { bereinigeEarningsStotterer, formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
+import {
+  bereinigeEarningsStotterer,
+  formatiereEarningsFuerElevenLabs,
+  normalisiereGrosseMillionenImSkript,
+} from '@/lib/youtube/earnings/earnings-tts'
 import {
   EARNINGS_KAPITEL_SPECS,
   EARNINGS_STANDARD_TEMPO,
@@ -179,7 +183,6 @@ TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spo
     case 'ch01_verdict': {
       const perspektive = waehleEinstiegsPerspektive('earnings', ex.ticker)
       const eq = ex.forensicQuality?.earningsQuality
-      const showFlag = Boolean(eq && (eq.status === 'DISTORTED' || eq.status === 'MIXED'))
       return {
         allowedVisuals: ['estimate_vs_actual'],
         prompt: `${header}
@@ -213,11 +216,15 @@ ${JSON.stringify(eq ?? { status: 'CLEAN', summary: 'No distortions flagged.' })}
 INSTRUCTIONS:
 - Start IMMEDIATELY at 00:00 (no intro title card exists) with a gripping 10–12 second Breaking-Earnings hook following the Opening Perspective above — contrast the initial ${ex.stockReactionSession} stock move directly against the single biggest headline paradox or catalyst in the print.
 - Walk through EVERY headline metric (${ex.headlineMetrics.map((m) => m.label).join(', ')}) cleanly ONE-BY-ONE in dedicated sentences (never cram multiple headline metrics into one sentence) so each spoken metric switches the left chart and reveals the right scoreboard step-by-step in exact 1:1 sync! Cite Consensus vs. Actual, surprise, YoY growth, and a crisp "So What?" clause.
-- Then run a crisp 3-part Earnings Quality Check covering: (1) GAAP vs. Non-GAAP bridge and key adjustment drivers, (2) Reported vs. Constant Currency FX impact, and (3) any Headline vs. Core / one-off item or cash distortion. Express all dollar/euro figures >= 1,000 million directly in billions (e.g. "$1.91 billion", "$1.14 billion").
+- Then run the 3-part Earnings Quality Check ("Looking Beneath the Headline Numbers") in THIS EXACT 1 -> 2 -> 3 ORDER matching the 3 visual cards left-to-right (each topic in its own clean sentence so the active card highlights 1:1 on the exact sentence timestamp):
+  1. FIRST: GAAP vs. Non-GAAP Bridge (Card 1 left — GAAP vs. Non-GAAP EPS and top adjustment drivers like SBC / restructuring).
+  2. SECOND: Reported vs. Constant Currency (Card 2 center — Reported YoY % vs. Constant Currency YoY %).
+  3. THIRD: Headline vs. Core EPS / One-Off Check (Card 3 right — Headline EPS YoY % vs. Core EPS ex-one-off YoY %).
+- Express ALL amounts >= 1,000 million directly in billions with 2 decimal places (e.g. "$1.91 billion", "$1.14 billion" — NEVER "$1,907 million" or "$1,140 million"). Keep bullet statements crisp and complete (zero filler or unfinished phrases).
 - Weave 1 crisp Investor Playbook insight tied to a verified figure here, and NEVER spoil Chapter 5's guidance punchline or Chapter 2's detailed KPI walkthrough.
 - Close on ONE crisp, single-sentence Master Question ending with "?" pulling the viewer straight into Chapter 2 without boilerplate transitions.
 - Also return verdictHeadline (4–7 punchy words summarizing the print, e.g. "Bookings Shock Ignites 6.4% Rally").
-- Visual beats (5 to 7 beats, chronological): visualType "estimate_vs_actual", ordering focusTarget across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')})${showFlag ? ', "quality_flag"' : ''}, and "verdict_summary" (set dimOthers: true when spotlighting a single metric card). ${perspektive.visualFokusHinweis}`,
+- Visual beats (7 to 9 beats, chronological): visualType "estimate_vs_actual", ordering focusTarget strictly across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')}), "quality_gaap", "quality_fx", "quality_oneoff", and "verdict_summary" (set dimOthers: true when spotlighting a single metric card). ${perspektive.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -542,7 +549,9 @@ export async function generiereEarningsEinzelKapitel(opts: {
       : undefined
 
   const scriptText = bereinigeEarningsStotterer(
-    bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
+    normalisiereGrosseMillionenImSkript(
+      bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
+    ),
   )
     .replace(/\s+/g, ' ')
     .trim()
@@ -614,7 +623,9 @@ export async function schreibeEarningsKapitelUm(opts: {
   })
 
   const scriptText = bereinigeEarningsStotterer(
-    bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
+    normalisiereGrosseMillionenImSkript(
+      bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
+    ),
   )
     .replace(/\s+/g, ' ')
     .trim()

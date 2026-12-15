@@ -14,7 +14,7 @@ import {
   type EarningsVideoPlan,
 } from '../../lib/youtube/earnings/earnings-types'
 import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
-import { DuelBrandLogo } from '../duel/components/DuelBrandLogo'
+import { EarningsCompanyLogo } from './components/EarningsCompanyLogo'
 import { oeffentlichSrc } from '../longform/long-bausteine'
 import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
@@ -88,12 +88,12 @@ function EarningsTopStatusBar({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <DuelBrandLogo
+          <EarningsCompanyLogo
             ticker={plan.ticker}
             companyName={plan.companyName}
+            logoUrl={plan.logoUrl}
             color={accent}
-            size={24}
-            idSuffix="topbar"
+            size={28}
           />
           <span
             style={{

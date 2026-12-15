@@ -25,18 +25,69 @@ function formatScaleNumberAndUnit(
   }
   const parsed = Number(rawNum.replace(/,/g, ''))
   if (Number.isFinite(parsed) && Math.abs(parsed) >= 1000) {
-    const billions = Math.round((parsed / 1000) * 100) / 100
-    return { numStr: String(billions), scaleWord: 'billion' }
+    const billions = (Math.round((parsed / 1000) * 100) / 100).toFixed(2)
+    return { numStr: billions, scaleWord: 'billion' }
   }
   return { numStr: rawNum, scaleWord: 'million' }
 }
 
 /**
- * Entfernt Wortstotterer, doppelte Wörter/Phrasen, Bindestrich-Silbenstotterer und Punkt-Neustarts.
+ * Wandelt große Millionenbeträge (>= 1.000 million / >= 1.000M) im geschriebenen Skript direkt
+ * in Milliarden mit 2 Nachkommastellen um ($1,907 million -> $1.91 billion, $1,140M -> $1.14B).
+ */
+export function normalisiereGrosseMillionenImSkript(raw: string): string {
+  if (!raw) return raw
+  let t = raw
+  t = t.replace(
+    /([$€£¥])\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*million\b/gi,
+    (full, sym: string, num: string) => {
+      const n = Number(num.replace(/,/g, ''))
+      if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
+      return `${sym}${(Math.round((n / 1000) * 100) / 100).toFixed(2)} billion`
+    },
+  )
+  t = t.replace(
+    /([$€£¥])\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*M\b/g,
+    (full, sym: string, num: string) => {
+      const n = Number(num.replace(/,/g, ''))
+      if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
+      return `${sym}${(Math.round((n / 1000) * 100) / 100).toFixed(2)}B`
+    },
+  )
+  t = t.replace(
+    /(?<![A-Za-z$€£¥])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*million\b/gi,
+    (full, num: string) => {
+      const n = Number(num.replace(/,/g, ''))
+      if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
+      return `${(Math.round((n / 1000) * 100) / 100).toFixed(2)} billion`
+    },
+  )
+  return t
+}
+
+const ARTIFACT_REPLACEMENTS: [RegExp, string][] = [
+  [/\bon\s+the\s+balance\s+on\s+the\s+sheet\b/gi, 'on the balance sheet'],
+  [/\bbalance\s+on\s+the\s+sheet\b/gi, 'balance sheet'],
+  [/\bfree\s+on\s+the\s+cash\s+flow\b/gi, 'free cash flow'],
+  [/\bearnings\s+on\s+per\s+share\b/gi, 'earnings per share'],
+  [/\bconstant\s+in\s+currency\b/gi, 'constant currency'],
+  [/\byear\s+on\s+over\s+year\b/gi, 'year over year'],
+  [/\bquarter\s+on\s+over\s+quarter\b/gi, 'quarter over quarter'],
+]
+
+/**
+ * Entfernt Satz-Artefakte ("balance on the sheet" -> "balance sheet"), Wortstotterer,
+ * doppelte Wörter/Phrasen, Bindestrich-Silbenstotterer und Punkt-Neustarts.
  */
 export function bereinigeEarningsStotterer(raw: string): string {
   if (!raw) return raw
   let t = raw
+  for (const [re, rep] of ARTIFACT_REPLACEMENTS) {
+    t = t.replace(re, (m) => {
+      const startsUpper = m[0] === m[0]?.toUpperCase() && m[0] !== m[0]?.toLowerCase()
+      return startsUpper ? `${rep[0]!.toUpperCase()}${rep.slice(1)}` : rep
+    })
+  }
   // 1. Bindestrich-Silbenstotterer wie "oper-operating", "deliv-delivered" (aber keine echten re-/co-/de-Wörter wie "re-read")
   t = t.replace(/\b([a-zA-Z]{2,})[-–—]\s*([a-zA-Z]{3,})\b/g, (full, prefix: string, word: string) => {
     const pLow = prefix.toLowerCase()

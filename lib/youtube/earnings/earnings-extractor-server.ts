@@ -245,6 +245,9 @@ const EXTRACTION_SCHEMA = {
             summary: { type: 'string' },
             constantCurrencyNote: { type: 'string', nullable: true },
             gaapVsNonGaapNote: { type: 'string', nullable: true },
+            core_eps_yoy_pct: { type: 'number', nullable: true },
+            headline_eps_yoy_pct: { type: 'number', nullable: true },
+            one_off_label: { type: 'string', nullable: true },
             visuals: {
               type: 'object',
               nullable: true,
@@ -533,6 +536,9 @@ type RawGeminiExtraction = {
       summary: string
       constantCurrencyNote?: string | null
       gaapVsNonGaapNote?: string | null
+      core_eps_yoy_pct?: number | null
+      headline_eps_yoy_pct?: number | null
+      one_off_label?: string | null
       visuals?: {
         gaapBridge?: {
           gaapLabel: string
@@ -648,7 +654,7 @@ NON-NEGOTIABLE ANTI-HALLUCINATION & ACCOUNTING RULES:
 5. SEGMENT / GEOGRAPHY BREAKDOWN (2 to 5 segments):
    - Extract the key revenue segments (or geographic/product lines) with actualValue, priorYearValue, unit, and concise 1-line note from the release/deck/Excel.
 6. ALL FORENSIC & ACCOUNTING EDGE CASES (4 MANDATORY CHECKS + BALANCE SHEET):
-   - (A) earningsQuality: Check FX tailwind/headwind (Reported vs. Constant Currency growth), unusual tax rate swings, Other Income / mark-to-market equity investment gains/losses, legal/restructuring charges, 53-week calendar quirks, and GAAP vs. Non-GAAP bridge (SBC, amortization, restructuring). Set status "CLEAN", "MIXED", or "DISTORTED" with a concise flagLabel when relevant. Also populate visuals when the numbers appear in sources: gaapBridge (GAAP vs. Non-GAAP EPS + top 2 drivers like SBC / Restructuring + 1 short <=10 word bullet), fxComparison (reported % vs. constant currency % + statusBadge e.g. "ZERO FX DISTORTION" + 1 short bullet), and oneOffComparison (headline YoY % vs. core/ex-one-off % + statusBadge + 1 short bullet).
+   - (A) earningsQuality: Check FX tailwind/headwind (Reported vs. Constant Currency growth), unusual tax rate swings, Other Income / mark-to-market equity investment gains/losses, legal/restructuring charges, 53-week calendar quirks, and GAAP vs. Non-GAAP bridge (SBC, amortization, restructuring). Set status "CLEAN", "MIXED", or "DISTORTED" with a concise flagLabel when relevant. Also populate core_eps_yoy_pct (the ex-one-off Core/Underlying EPS YoY % growth, e.g. 33.0 for +33.0% Core EPS), headline_eps_yoy_pct (reported headline GAAP EPS YoY %), one_off_label (e.g. "ex-Ampere"), AND visuals when numbers appear in sources: gaapBridge (GAAP vs. Non-GAAP EPS + top 2 drivers like SBC / Restructuring), fxComparison (reported % vs. constant currency % + statusBadge e.g. "ZERO FX DISTORTION"), and oneOffComparison (headline YoY % vs. core/ex-one-off % + statusBadge). CRITICAL BULLET RULE: gaapBridge.bullet, fxComparison.bullet, and oneOffComparison.bullet MUST each be a complete, punchy sentence of strictly <= 75 characters (ZERO trailing "..." truncation) and strictly about ONLY that card's topic (NEVER put FX text in oneOffComparison.bullet or GAAP text in fxComparison.bullet).
    - (B) cashConversion: Net Income or Operating Income (M) vs. FCF (M) & CapEx (M), plus working capital / deferred revenue / inventory / customer prepayments note.
    - (C) pullForward: Check release/call for customer order pull-forwards, tariff front-running, channel stuffing, or M&A vs. organic distortion.
    - (D) capitalAllocation: Quarterly Share Buybacks ($M), Stock-Based Compensation ($M), and Diluted Share Count (this quarter vs. prior-year quarter in millions).
@@ -1046,6 +1052,9 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
             summary: raw.forensicQuality.earningsQuality?.summary?.trim() || 'Operationally clean quarter with no material distortions.',
             constantCurrencyNote: raw.forensicQuality.earningsQuality?.constantCurrencyNote?.trim() || null,
             gaapVsNonGaapNote: raw.forensicQuality.earningsQuality?.gaapVsNonGaapNote?.trim() || null,
+            core_eps_yoy_pct: raw.forensicQuality.earningsQuality?.core_eps_yoy_pct ?? null,
+            headline_eps_yoy_pct: raw.forensicQuality.earningsQuality?.headline_eps_yoy_pct ?? null,
+            one_off_label: raw.forensicQuality.earningsQuality?.one_off_label?.trim() || null,
             visuals: raw.forensicQuality.earningsQuality?.visuals
               ? {
                   gaapBridge: raw.forensicQuality.earningsQuality.visuals.gaapBridge
