@@ -4,6 +4,8 @@
  * Aufruf: npm run test:earnings
  */
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import {
   parseEarningsFile,
@@ -775,6 +777,185 @@ test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-M
   assert.ok(legacyCards.gaapBridge.bullet.length <= 75, legacyCards.gaapBridge.bullet)
   assert.ok(!legacyCards.gaapBridge.bullet.endsWith('…') && !legacyCards.gaapBridge.bullet.endsWith('...'))
   assert.ok(legacyCards.gaapBridge.bullet.includes('$1.91B') || legacyCards.gaapBridge.bullet.includes('$1.58'))
+})
+
+test('Teil A (5 Ch01-Fixes) & Teil B (Ch02-Ch05 Sync + Clean-Motion Guard)', () => {
+  // 1. Bug 1: Non-GAAP 33.0% vor GAAP -9.7% darf NIEMALS beide Balken auf +33.0% setzen
+  const bug1Plan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  bug1Plan.extraction.headlineMetrics = [
+    {
+      id: 'eps',
+      label: 'Non-GAAP Diluted EPS',
+      unit: 'eps',
+      accountingBasis: 'Non-GAAP',
+      consensusValue: 1.71,
+      actualValue: 2.04,
+      consensusDisplay: '$1.71',
+      actualDisplay: '$2.04',
+      surpriseAbs: 0.33,
+      surprisePct: 19.3,
+      deltaDisplay: '+19.3%',
+      yoyPct: 33.0,
+      yoyDisplay: '+33.0% YoY',
+      status: 'BEAT',
+      sourceDoc: 'release',
+      evidenceQuote: '$2.04',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'fcf',
+      label: 'Free Cash Flow',
+      unit: 'money_m',
+      accountingBasis: 'GAAP',
+      consensusValue: -15800,
+      actualValue: -24420,
+      consensusDisplay: '-$15.80B',
+      actualDisplay: '-$24.42B',
+      surpriseAbs: -8620,
+      surprisePct: -54.6,
+      deltaDisplay: '-54.6%',
+      yoyPct: null,
+      yoyDisplay: null,
+      status: 'MISS',
+      sourceDoc: 'release',
+      evidenceQuote: '-$24.42B',
+      groundingStatus: 'verified',
+    },
+  ]
+  bug1Plan.extraction.forensicQuality!.earningsQuality = {
+    status: 'MIXED',
+    flagLabel: 'ONE-OFF IMPACT',
+    summary: 'Non-GAAP diluted EPS jumped 33.0% YoY, while GAAP diluted EPS fell 9.7% YoY excluding the prior-year Ampere gain.',
+    constantCurrencyNote: '+38% reported vs +38% constant currency',
+    gaapVsNonGaapNote: '$1.58 GAAP vs $2.04 Non-GAAP EPS (+$1,907 million pre-tax adjustments).',
+    visuals: {
+      gaapBridge: {
+        gaapLabel: 'GAAP EPS',
+        gaapDisplay: '$1.58',
+        gaapValue: 1.58,
+        nonGaapLabel: 'Non-GAAP EPS',
+        nonGaapDisplay: '$2.04',
+        nonGaapValue: 2.04,
+        drivers: [{ label: 'Pre-Tax Adj', amountDisplay: '$1.91B' }],
+        bullet: '$1.58 GAAP vs. $2.04 Non-GAAP EPS (+$1.91B pre-tax...',
+      },
+      oneOffComparison: {
+        headlineLabel: 'HEADLINE EPS YOY',
+        headlineDisplay: '+33.0%',
+        headlineValue: 33.0,
+        coreLabel: 'CORE EPS (EX-ONE-OFF)',
+        coreDisplay: '+33.0%',
+        coreValue: 33.0,
+        statusBadge: 'ONE-OFF DISTORTION',
+        bullet: 'One-off charge masked core EPS momentum.',
+      },
+    },
+    sourceDoc: 'release',
+    evidenceQuote: 'Non-GAAP diluted EPS jumped 33.0%',
+    groundingStatus: 'verified',
+  }
+  const bug1Cards = deriveCh01QualityCards(bug1Plan)
+  assert.equal(bug1Cards.oneOffComparison.headlineValue, -9.7)
+  assert.equal(bug1Cards.oneOffComparison.headlineDisplay, '-9.7%')
+  assert.equal(bug1Cards.oneOffComparison.coreValue, 33.0)
+  assert.equal(bug1Cards.oneOffComparison.coreDisplay, '+33.0%')
+  // Bug 3: Kein "..." in Karte 1
+  assert.ok(!bug1Cards.gaapBridge.bullet.includes('...') && !bug1Cards.gaapBridge.bullet.includes('…'), bug1Cards.gaapBridge.bullet)
+  assert.ok(bug1Cards.gaapBridge.bullet.length <= 75, bug1Cards.gaapBridge.bullet)
+  // Bug 4: FCF Status-Badge MISS auch ohne Konsensus
+  assert.equal(
+    resolveMetricBeatMissStatus({
+      ...bug1Plan.extraction.headlineMetrics[1]!,
+      consensusValue: null,
+      actualValue: -24420,
+      status: 'MISS',
+    }),
+    'MISS',
+  )
+
+  // 2. Bug 2: 3-Card Quality Sync (Card 0 -> Card 1 mit "zero FX distortion" -> Card 2)
+  const syncPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  syncPlan.chapters[0]!.scriptText =
+    'Shares jumped 10% after hours despite negative free cash flow. ' +
+    'Free cash flow printed minus 24.42 billion. ' +
+    'Non-GAAP earnings per share reached 2.04 dollars. ' +
+    'Looking at quality, GAAP versus Non-GAAP bridge reflects 1.14 billion dollars in SBC. ' +
+    'Constant currency growth matched reported with zero FX distortion. ' +
+    'Finally, headline EPS fell 9.7 percent while core EPS rose 33.0 percent excluding one-off items. ' +
+    'Can growth justify the spend?'
+  syncPlan.chapters[0]!.wordTimings = []
+  syncPlan.chapters[0]!.durationMs = 70_000
+  const tlSync = computeEarningsTimeline(syncPlan)
+  const ch1Strict = computeEarningsCh01Sync({
+    plan: syncPlan,
+    beats: tlSync.chapters[0]!.beats,
+    durationInFrames: tlSync.chapters[0]!.durationInFrames,
+  })
+  assert.ok(
+    ch1Strict.qualityCardFrames[0] < ch1Strict.qualityCardFrames[1] &&
+      ch1Strict.qualityCardFrames[1] < ch1Strict.qualityCardFrames[2],
+    `Quality Card Frames nicht strikt 1->2->3: ${ch1Strict.qualityCardFrames.join(', ')}`,
+  )
+  assert.equal(ch1Strict.activeQualityCardAt(ch1Strict.qualityCardFrames[0]), 0)
+  assert.equal(ch1Strict.activeQualityCardAt(ch1Strict.qualityCardFrames[1] + 2), 1)
+  assert.equal(ch1Strict.activeQualityCardAt(ch1Strict.qualityCardFrames[2] + 2), 2)
+
+  // 3. Bug 5: TTS-Normalisierung ("balance on a sheet" + >= 1,000 million)
+  const ttsCleaned = formatiereEarningsFuerElevenLabs(
+    'Pre-tax adjustments of $1,907 million and $1,140 million SBC sit on a balance on a sheet.',
+  )
+  assert.ok(ttsCleaned.includes('1.91 billion dollars'), ttsCleaned)
+  assert.ok(ttsCleaned.includes('1.14 billion dollars'), ttsCleaned)
+  assert.ok(ttsCleaned.includes('balance sheet'), ttsCleaned)
+  assert.ok(!/balance\s+on\s+a\s+sheet/i.test(ttsCleaned), ttsCleaned)
+  assert.ok(!/1,907\s+million/i.test(ttsCleaned), ttsCleaned)
+
+  // 4. Teil B: Ch02-Ch05 Sync + Statischer Clean-Motion Guard (kein spring, kein computeLivingCameraStyle, kein LivePulseDot, kein Math.sin)
+  const ch2 = computeEarningsCh02Sync({
+    plan: syncPlan,
+    beats: tlSync.chapters[1]!.beats,
+    durationInFrames: tlSync.chapters[1]!.durationInFrames,
+  })
+  assert.ok(ch2.orderedKpiIds.length >= 1)
+  assert.ok(ch2.activeSegmentIndexAt(ch2.segmentsStart) >= 0)
+
+  const ch3 = computeEarningsCh03Sync({
+    plan: syncPlan,
+    beats: tlSync.chapters[2]!.beats,
+    durationInFrames: tlSync.chapters[2]!.durationInFrames,
+  })
+  assert.ok(ch3.orderedMarginIds.length >= 1)
+  assert.ok(ch3.accountingNoteFrame >= 0 && ch3.accountingNoteFrame < ch3.cashPhaseStart)
+
+  const ch4 = computeEarningsCh04Sync({
+    plan: syncPlan,
+    beats: tlSync.chapters[3]!.beats,
+    durationInFrames: tlSync.chapters[3]!.durationInFrames,
+  })
+  assert.ok(ch4.orderedInsightIds.length >= 1)
+
+  const ch5 = computeEarningsCh05Sync({
+    plan: syncPlan,
+    beats: tlSync.chapters[4]!.beats,
+    durationInFrames: tlSync.chapters[4]!.durationInFrames,
+  })
+  assert.ok(ch5.guidanceNqFrame === 0 && ch5.guidanceFyFrame >= 0 && ch5.disclosureFrame >= ch5.guardrailsStart)
+
+  const uiFiles = [
+    'remotion/earnings/scenes/Ch01VerdictBeatMiss.tsx',
+    'remotion/earnings/scenes/Ch02GrowthDrivers.tsx',
+    'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx',
+    'remotion/earnings/scenes/Ch04CallDecoder.tsx',
+    'remotion/earnings/scenes/Ch05GuidanceThesis.tsx',
+    'remotion/earnings/components/CallDecoderCard.tsx',
+  ]
+  for (const rel of uiFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    assert.equal(/\bspring\s*\(/.test(src), false, `${rel} enthält noch spring()`)
+    assert.equal(src.includes('computeLivingCameraStyle'), false, `${rel} enthält noch computeLivingCameraStyle`)
+    assert.equal(src.includes('LivePulseDot'), false, `${rel} enthält noch LivePulseDot`)
+    assert.equal(/Math\.sin\s*\([^)]*frame/i.test(src), false, `${rel} enthält noch frame-basiertes Math.sin()-Pulsieren`)
+  }
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

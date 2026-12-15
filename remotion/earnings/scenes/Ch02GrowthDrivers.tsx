@@ -1,19 +1,23 @@
 /**
  * Kapitel 2 (01:15 – 02:55): Growth Engine: Segments & Stock-Moving KPIs
- * 3-Stufen Motion-Showcase ohne Standbilder:
- * - Stufe A (KPI Spotlight + Progressive KPI Rail): Links Wechsel zwischen Trajectory-Bar-SVG &
- *   220°-Momentum-Speedometer + Rolling Counter; rechts Live-KPI-Fortschrittsleiste (ohne Spoiler vorab).
- * - Stufe B (Segment Donut + Animated Mix Bars): SVG-Donut-Ring + animierte horizontale Balken.
- * - Stufe C (Demand Durability / Pull-Forward Detective Panel): Dedizierte Diagnose-Bühne + Chapter-03-Bridge.
+ * Cleanes Dark-UI (#0A0A0C / EARNINGS_CARD) im exakten Stil von Kapitel 1:
+ * - Ruhige Ease-Out-Transitions (250–350ms), kein Wackeln, kein Dauer-Pulsieren.
+ * - Akt 1: 1:1 synchronisierter KPI-Spotlight (abwechselnd Trajectory-Bars & Radial-Arc-Gauge)
+ *          + Anti-Spoiler Live-Driver-Rail (echte KPI-Namen mit PENDING statt DRIVER 02).
+ * - Akt 2: Segment-Donut + horizontale Mix-Balken mit Live-Stimmen-Highlight pro Segment.
+ * - Akt 3: Kompakter Demand-Durability-/Pull-Forward-Check (2 knappe Bullets + Chapter-03-Bridge).
  */
 import { useMemo } from 'react'
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { computeEarningsCh02Sync } from '../../../lib/youtube/earnings/earnings-scene-sync'
+import { AbsoluteFill, useCurrentFrame } from 'remotion'
+import { formatMetricValue } from '../../../lib/youtube/earnings/earnings-math'
+import { computeEarningsCh02Sync, fitCleanBullet } from '../../../lib/youtube/earnings/earnings-scene-sync'
 import type { EarningsFocusKpi, EarningsSegmentRow, EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-types'
+import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
+import { EarningsCompanyLogo } from '../components/EarningsCompanyLogo'
 import {
   BeatProgressTrack,
-  LivePulseDot,
-  computeLivingCameraStyle,
+  StaticStatusDot,
+  easeOutCubic,
   formatAnimatedDisplay,
 } from '../components/EarningsMotion'
 import {
@@ -32,53 +36,69 @@ import {
 } from '../earnings-look'
 import { activeEarningsBeatAt, type TimedEarningsBeat } from '../earnings-timeline'
 
-function KpiTrajectoryBarSvg({ kpi, grow, localF, color }: { kpi: EarningsFocusKpi; grow: number; localF: number; color: string }) {
+function KpiTrajectoryBarSvg({ kpi, grow, localF, color, currency }: { kpi: EarningsFocusKpi; grow: number; localF: number; color: string; currency: string }) {
   const vals = [kpi.priorYearValue, kpi.consensusValue, kpi.actualValue].filter(
     (v): v is number => v != null && Number.isFinite(v),
   )
   const maxVal = Math.max(...vals.map((v) => Math.abs(v)), 0.0001)
-  const baseY = 224
-  const maxH = 166
+  const baseY = 216
+  const maxH = 152
   const hOf = (v: number | null | undefined) =>
-    v != null && Number.isFinite(v) ? Math.max(18, (Math.abs(v) / maxVal) * maxH) : 0
+    v != null && Number.isFinite(v) ? Math.max(20, (Math.abs(v) / maxVal) * maxH) : 0
 
-  const cols: Array<{ key: string; label: string; value: number | null; fill: string; x: number }> = []
+  const priorDisp = kpi.priorYearValue != null ? formatMetricValue(kpi.priorYearValue, kpi.unit, currency) : ''
+  const consDisp = kpi.consensusValue != null ? formatMetricValue(kpi.consensusValue, kpi.unit, currency) : ''
+
+  const cols: Array<{ key: string; label: string; display: string; value: number | null; fill: string; x: number }> = []
   if (kpi.priorYearValue != null && kpi.consensusValue != null) {
-    cols.push({ key: 'prior', label: 'PRIOR YEAR', value: kpi.priorYearValue, fill: 'rgba(243,241,236,0.24)', x: 85 })
-    cols.push({ key: 'cons', label: 'CONSENSUS', value: kpi.consensusValue, fill: 'rgba(243,241,236,0.46)', x: 250 })
-    cols.push({ key: 'act', label: 'ACTUAL', value: kpi.actualValue, fill: color, x: 415 })
+    cols.push({ key: 'prior', label: 'PRIOR YEAR', display: priorDisp, value: kpi.priorYearValue, fill: 'rgba(243,241,236,0.24)', x: 76 })
+    cols.push({ key: 'cons', label: 'CONSENSUS', display: consDisp, value: kpi.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 244 })
+    cols.push({ key: 'act', label: 'ACTUAL', display: kpi.actualDisplay, value: kpi.actualValue, fill: color, x: 412 })
   } else if (kpi.priorYearValue != null) {
-    cols.push({ key: 'prior', label: 'PRIOR YEAR', value: kpi.priorYearValue, fill: 'rgba(243,241,236,0.32)', x: 145 })
-    cols.push({ key: 'act', label: 'ACTUAL', value: kpi.actualValue, fill: color, x: 365 })
+    cols.push({ key: 'prior', label: 'PRIOR YEAR', display: priorDisp, value: kpi.priorYearValue, fill: 'rgba(243,241,236,0.3)', x: 140 })
+    cols.push({ key: 'act', label: 'ACTUAL', display: kpi.actualDisplay, value: kpi.actualValue, fill: color, x: 360 })
   } else {
-    cols.push({ key: 'act', label: 'ACTUAL', value: kpi.actualValue ?? 1, fill: color, x: 250 })
+    cols.push({ key: 'act', label: 'ACTUAL', display: kpi.actualDisplay, value: kpi.actualValue ?? 1, fill: color, x: 246 })
   }
 
   const consH = hOf(kpi.consensusValue)
   const consY = baseY - consH
-  const badgePop = Math.max(0, Math.min(1, (localF - 14) / 10))
+  const badgePop = easeOutCubic(localF, 5, 8)
 
   return (
-    <svg width="100%" height={264} viewBox="0 0 600 264" style={{ display: 'block' }}>
+    <svg width="100%" height={268} viewBox="0 0 600 268" style={{ display: 'block' }}>
       {[0.25, 0.5, 0.75, 1].map((r) => (
-        <line key={r} x1={36} y1={baseY - maxH * r} x2={564} y2={baseY - maxH * r} stroke="rgba(243,241,236,0.06)" strokeWidth={1} />
+        <line key={r} x1={34} y1={baseY - maxH * r} x2={566} y2={baseY - maxH * r} stroke="rgba(243,241,236,0.06)" strokeWidth={1} />
       ))}
-      <line x1={36} y1={baseY} x2={564} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.5} />
+      <line x1={34} y1={baseY} x2={566} y2={baseY} stroke="rgba(243,241,236,0.24)" strokeWidth={1.6} />
 
       {cols.map((c, idx) => {
-        const stag = Math.max(0, Math.min(1, grow * 1.15 - idx * 0.1))
+        const stag = Math.max(0, Math.min(1, grow * 1.12 - idx * 0.08))
         const h = hOf(c.value) * stag
         return (
           <g key={c.key}>
-            <rect x={c.x} y={baseY - h} width={96} height={Math.max(0, h)} rx={10} fill={c.fill} />
+            <rect x={c.x} y={baseY - h} width={104} height={Math.max(0, h)} rx={10} fill={c.fill} />
+            {c.display && (
+              <text
+                x={c.x + 52}
+                y={baseY - h - 12}
+                textAnchor="middle"
+                fill={c.key === 'act' ? LONG_TEXT : 'rgba(243,241,236,0.72)'}
+                fontFamily={LONG_DISPLAY}
+                fontSize={c.key === 'act' ? 24 : 20}
+                fontWeight={900}
+              >
+                {c.display}
+              </text>
+            )}
             <text
-              x={c.x + 48}
-              y={baseY + 24}
+              x={c.x + 52}
+              y={baseY + 28}
               textAnchor="middle"
-              fill={c.key === 'act' ? color : 'rgba(243,241,236,0.62)'}
+              fill={c.key === 'act' ? color : 'rgba(243,241,236,0.68)'}
               fontFamily={LONG_MONO}
-              fontSize={12}
-              fontWeight={c.key === 'act' ? 800 : 600}
+              fontSize={14.5}
+              fontWeight={c.key === 'act' ? 800 : 700}
             >
               {c.label}
             </text>
@@ -87,14 +107,14 @@ function KpiTrajectoryBarSvg({ kpi, grow, localF, color }: { kpi: EarningsFocusK
       })}
 
       {kpi.consensusValue != null && (
-        <g opacity={Math.min(1, grow * 1.3)}>
-          <line x1={52} y1={consY} x2={548} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.8} opacity={0.55} />
+        <g opacity={grow}>
+          <line x1={50} y1={consY} x2={550} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.8} opacity={0.55} />
         </g>
       )}
       {kpi.yoyDisplay && (
         <g opacity={badgePop}>
-          <rect x={428} y={14} width={144} height={28} rx={14} fill={mitAlpha(color, 0.18)} stroke={color} strokeWidth={1.3} />
-          <text x={500} y={33} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={12} fontWeight={800}>
+          <rect x={412} y={12} width={156} height={32} rx={16} fill={mitAlpha(color, 0.18)} stroke={color} strokeWidth={1.4} />
+          <text x={490} y={33} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
             {kpi.yoyDisplay}
           </text>
         </g>
@@ -103,12 +123,12 @@ function KpiTrajectoryBarSvg({ kpi, grow, localF, color }: { kpi: EarningsFocusK
   )
 }
 
-function KpiMomentumArcSvg({ kpi, grow, localF, color }: { kpi: EarningsFocusKpi; grow: number; localF: number; color: string }) {
-  const cx = 190
-  const cy = 148
-  const r = 102
-  const startDeg = -200
-  const spanDeg = 220
+function KpiMomentumArcSvg({ kpi, grow, localF, color, currency }: { kpi: EarningsFocusKpi; grow: number; localF: number; color: string; currency: string }) {
+  const cx = 186
+  const cy = 152
+  const r = 104
+  const startDeg = -205
+  const spanDeg = 230
   const polar = (deg: number) => {
     const rad = (deg * Math.PI) / 180
     return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) }
@@ -125,29 +145,41 @@ function KpiMomentumArcSvg({ kpi, grow, localF, color }: { kpi: EarningsFocusKpi
   const ratio = baseRef !== 0 ? Math.max(0.25, Math.min(0.95, 0.65 * (Math.abs(act) / Math.abs(baseRef)))) : 0.74
   const actDeg = startDeg + spanDeg * ratio * grow
   const tip = polar(actDeg)
-  const pop = Math.max(0, Math.min(1, (localF - 14) / 10))
+  const pop = easeOutCubic(localF, 4, 8)
+  const compactReason = fitCleanBullet(kpi.whyItMovesStock, kpi.filingNote || 'Key forward operating driver.', { maxLen: 72 })
+  const consDisp = kpi.consensusValue != null ? formatMetricValue(kpi.consensusValue, kpi.unit, currency) : null
+  const priorDisp = kpi.priorYearValue != null ? formatMetricValue(kpi.priorYearValue, kpi.unit, currency) : null
 
   return (
-    <svg width="100%" height={248} viewBox="0 0 600 248" style={{ display: 'block' }}>
+    <svg width="100%" height={268} viewBox="0 0 600 268" style={{ display: 'block' }}>
       <path d={arcPath(startDeg + spanDeg)} fill="none" stroke="rgba(243,241,236,0.1)" strokeWidth={18} strokeLinecap="round" />
       <path d={arcPath(Math.max(startDeg + 4, actDeg))} fill="none" stroke={color} strokeWidth={18} strokeLinecap="round" />
       <circle cx={tip.x} cy={tip.y} r={8} fill="#F3F1EC" stroke={color} strokeWidth={3} opacity={grow} />
 
-      <text x={cx} y={cy - 8} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={12} fontWeight={800}>
-        {kpi.yoyDisplay || 'OPERATIONAL KPI'}
+      <text x={cx} y={cy - 10} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+        {kpi.yoyDisplay || 'ACTUAL PRINT'}
       </text>
-      <text x={cx} y={cy + 28} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={34} fontWeight={900}>
+      <text x={cx} y={cy + 30} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={36} fontWeight={900}>
         {formatAnimatedDisplay(kpi.actualDisplay, grow)}
       </text>
 
+      {/* Kompakte visuelle Vergleichs-Karten rechts statt Textwand */}
       <g opacity={pop}>
-        <rect x={338} y={38} width={236} height={164} rx={16} fill="rgba(243,241,236,0.03)" stroke="rgba(243,241,236,0.1)" />
-        <text x={358} y={68} fill="rgba(243,241,236,0.55)" fontFamily={LONG_MONO} fontSize={11}>
-          WHY IT MOVES THE STOCK
+        <rect x={326} y={32} width={246} height={92} rx={16} fill="rgba(243,241,236,0.035)" stroke="rgba(243,241,236,0.12)" />
+        <text x={346} y={60} fill="rgba(243,241,236,0.62)" fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
+          {consDisp ? 'VS. CONSENSUS' : priorDisp ? 'VS. PRIOR YEAR' : 'DRIVER SIGNAL'}
         </text>
-        <foreignObject x={356} y={78} width={202} height={112}>
-          <div style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_TEXT, lineHeight: 1.38 }}>
-            {kpi.whyItMovesStock}
+        <text x={346} y={102} fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={28} fontWeight={900}>
+          {consDisp || priorDisp || kpi.status || 'VERIFIED'}
+        </text>
+
+        <rect x={326} y={138} width={246} height={96} rx={16} fill="rgba(243,241,236,0.035)" stroke={mitAlpha(color, 0.35)} />
+        <text x={346} y={166} fill={color} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
+          STOCK CATALYST
+        </text>
+        <foreignObject x={344} y={174} width={210} height={52}>
+          <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_TEXT, lineHeight: 1.32, fontWeight: 600 }}>
+            {compactReason}
           </div>
         </foreignObject>
       </g>
@@ -159,12 +191,12 @@ function SegmentMixDonutSvg({
   segments,
   accent,
   progress,
-  focusId,
+  activeIdx,
 }: {
   segments: EarningsSegmentRow[]
   accent: string
   progress: number
-  focusId: string
+  activeIdx: number
 }) {
   const r = 104
   const cx = 148
@@ -182,10 +214,10 @@ function SegmentMixDonutSvg({
         : Math.max(0, Math.abs(seg.actualValue ?? 0)) / totalVal
     const startFrac = offsetFrac
     offsetFrac += rawFrac
-    return { seg, rawFrac, startFrac, color: palette[idx % palette.length]! }
+    return { seg, idx, rawFrac, startFrac, color: palette[idx % palette.length]! }
   })
 
-  const activeSlice = slices.find((s) => s.seg.id.toLowerCase() === focusId) ?? slices[0]
+  const activeSlice = (activeIdx >= 0 ? slices[activeIdx] : undefined) ?? slices[0]
 
   return (
     <svg width={296} height={296} viewBox="0 0 296 296" style={{ display: 'block' }}>
@@ -202,19 +234,19 @@ function SegmentMixDonutSvg({
             r={r}
             fill="none"
             stroke={sl.color}
-            strokeWidth={isHit ? 32 : 26}
+            strokeWidth={isHit ? 32 : 25}
             strokeDasharray={`${dash.toFixed(1)} ${circ.toFixed(1)}`}
             transform={`rotate(${rot.toFixed(1)} ${cx} ${cy})`}
-            opacity={focusId && !isHit ? 0.38 : 1}
+            opacity={activeSlice && !isHit ? 0.36 : 1}
           />
         )
       })}
       {activeSlice && (
         <g>
-          <text x={cx} y={cy - 10} textAnchor="middle" fill={activeSlice.color} fontFamily={LONG_MONO} fontSize={12} fontWeight={800}>
+          <text x={cx} y={cy - 10} textAnchor="middle" fill={activeSlice.color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
             {activeSlice.seg.sharePct != null ? `${activeSlice.seg.sharePct.toFixed(1)}% MIX` : 'SEGMENT MIX'}
           </text>
-          <text x={cx} y={cy + 22} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
+          <text x={cx} y={cy + 22} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={27} fontWeight={900}>
             {formatAnimatedDisplay(activeSlice.seg.actualDisplay, progress)}
           </text>
         </g>
@@ -233,9 +265,9 @@ export function Ch02GrowthDrivers({
   durationInFrames: number
 }) {
   const frame = useCurrentFrame()
-  const { fps } = useVideoConfig()
   const ex = plan.extraction
   const accent = plan.accentColor || '#E9B44C'
+  const cleanCompany = bereinigeFirmenname(ex.companyName)
   const { beat } = activeEarningsBeatAt(beats, frame)
   const focus = (beat?.focusTarget ?? '').toLowerCase()
 
@@ -246,46 +278,63 @@ export function Ch02GrowthDrivers({
   const showSegments = sync.showSegmentsAt(frame, beat?.visualType)
 
   // =========================================================================
-  // STUFE A: LIVE KPI SPOTLIGHT + PROGRESSIVE KPI RAIL
+  // AKT 1: 1:1 SYNCHRONISIERTER KPI SPOTLIGHT + LIVE DRIVER RAIL
   // =========================================================================
   if (!showSegments) {
-    const kpis = ex.focusKpis.slice(0, 3)
+    const rawKpis = ex.focusKpis.slice(0, 4)
+    const orderedKpis = sync.orderedKpiIds
+      .map((id) => rawKpis.find((k) => k.id === id))
+      .filter((k): k is EarningsFocusKpi => Boolean(k))
+    const kpis = orderedKpis.length > 0 ? orderedKpis : rawKpis
+
     const activeRange = sync.activeKpiRangeAt(frame, focus)
     const activeIdx = Math.max(0, kpis.findIndex((k) => k.id === (activeRange?.id ?? kpis[0]?.id)))
     const activeKpi = kpis[activeIdx] ?? kpis[0]
+    const revealedCount = Math.max(1, kpis.filter((k) => frame >= (sync.kpiRevealFrames[k.id] ?? 0)).length)
+
     const kpiStart = activeKpi ? (sync.kpiRevealFrames[activeKpi.id] ?? 0) : 0
     const localF = Math.max(0, frame - kpiStart)
-    const stageEnter = spring({ frame, fps, config: { damping: 17, mass: 0.78 } })
-    const kpiSpring = spring({ frame: localF, fps, config: { damping: 16, mass: 0.72 } })
-    const grow = spring({ frame: Math.max(0, localF - 3), fps, config: { damping: 17, mass: 0.8 } })
+    const stageEnter = easeOutCubic(frame, 0, 9)
+    const kpiEnter = easeOutCubic(localF, 0, 9)
+    const grow = easeOutCubic(localF, 2, 10)
+    const noteReveal = easeOutCubic(localF, 6, 8)
     const kpiProg = activeRange?.progress ?? Math.min(1, localF / 85)
     const yoyUp = activeKpi?.yoyPct != null ? activeKpi.yoyPct >= 0 : true
     const kColor = activeKpi?.yoyPct == null ? accent : yoyUp ? LONG_GRUEN : LONG_ROT
-    const noteReveal = Math.max(0, Math.min(1, (localF - 16) / 10))
-    const camStyle = computeLivingCameraStyle(frame, Math.max(45, sync.segmentsStart), 1.016)
+    const conciseKpiNote = activeKpi
+      ? fitCleanBullet(
+          activeKpi.filingNote || activeKpi.whyItMovesStock,
+          `${activeKpi.name} printed ${activeKpi.actualDisplay}.`,
+          { maxLen: 88 },
+        )
+      : ''
 
     return (
-      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: stageEnter, ...camStyle }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-          <div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.2, color: accent }}>
-              AUTONOMOUS KPI RADAR · STOCK-MOVING ENGINE ({activeIdx + 1}/{kpis.length})
+      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+                CHAPTER 02 · OPERATIONAL DRIVERS ({revealedCount}/{kpis.length})
+              </div>
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6, lineHeight: 1.06 }}>
               What Actually Moved {ex.ticker}
             </div>
           </div>
           {beat?.highlightBadge && (
             <span
               style={{
-                padding: '7px 15px',
+                padding: '8px 16px',
                 borderRadius: 999,
                 background: mitAlpha(accent, 0.16),
                 border: `1px solid ${mitAlpha(accent, 0.48)}`,
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 13,
+                fontSize: 13.5,
                 color: accent,
+                flexShrink: 0,
               }}
             >
               {beat.highlightBadge}
@@ -294,11 +343,11 @@ export function Ch02GrowthDrivers({
         </div>
 
         {activeKpi && (
-          <div style={{ display: 'flex', gap: 26, flex: 1, margin: '18px 0 12px', alignItems: 'stretch' }}>
+          <div style={{ display: 'flex', gap: 26, flex: 1, margin: '16px 0 12px', alignItems: 'stretch' }}>
             {/* Links: Aktive KPI-Bühne */}
             <div
               style={{
-                flex: 1.85,
+                flex: 1.72,
                 background: EARNINGS_CARD,
                 border: `1.5px solid ${mitAlpha(kColor, 0.72)}`,
                 borderRadius: 22,
@@ -306,16 +355,17 @@ export function Ch02GrowthDrivers({
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
-                opacity: kpiSpring,
-                transform: `translateY(${(1 - kpiSpring) * 14}px) scale(${(1 + 0.012 * kpiProg).toFixed(4)})`,
+                boxShadow: '0 24px 64px rgba(0, 0, 0, 0.42)',
+                opacity: kpiEnter,
+                transform: `translateY(${((1 - kpiEnter) * 10).toFixed(2)}px)`,
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <LivePulseDot color={kColor} frame={frame} size={6} />
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: kColor, fontWeight: 700 }}>
-                      FOCUS KPI 0{activeIdx + 1} · ACTIVE DRIVER
+                    <StaticStatusDot color={kColor} size={6} />
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.6, color: kColor, fontWeight: 700 }}>
+                      DRIVER {activeIdx + 1}/{kpis.length} · ACTIVE SPOTLIGHT
                     </span>
                   </div>
                   <div style={{ fontFamily: LONG_SERIF, fontSize: 40, color: LONG_TEXT, marginTop: 6 }}>
@@ -324,11 +374,12 @@ export function Ch02GrowthDrivers({
                 </div>
 
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 46, color: LONG_TEXT, lineHeight: 1 }}>
-                    {formatAnimatedDisplay(activeKpi.actualDisplay, Math.min(1, localF / 20))}
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>ACTUAL PRINT</div>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 44, color: LONG_TEXT, lineHeight: 1.05 }}>
+                    {formatAnimatedDisplay(activeKpi.actualDisplay, Math.min(1, localF / 12))}
                   </div>
                   {activeKpi.yoyDisplay && (
-                    <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, color: kColor, marginTop: 6 }}>
+                    <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: kColor, marginTop: 4 }}>
                       {activeKpi.yoyDisplay}
                     </div>
                   )}
@@ -337,43 +388,41 @@ export function Ch02GrowthDrivers({
 
               <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '8px 0' }}>
                 {activeIdx % 2 === 0 ? (
-                  <KpiTrajectoryBarSvg kpi={activeKpi} grow={grow} localF={localF} color={kColor} />
+                  <KpiTrajectoryBarSvg kpi={activeKpi} grow={grow} localF={localF} color={kColor} currency={ex.currency} />
                 ) : (
-                  <KpiMomentumArcSvg kpi={activeKpi} grow={grow} localF={localF} color={kColor} />
+                  <KpiMomentumArcSvg kpi={activeKpi} grow={grow} localF={localF} color={kColor} currency={ex.currency} />
                 )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 18,
-                    paddingTop: 10,
+                    paddingTop: 12,
                     borderTop: `1px solid ${EARNINGS_BORDER}`,
                     opacity: noteReveal,
+                    fontFamily: LONG_SANS,
+                    fontSize: 19,
+                    color: 'rgba(243,241,236,0.9)',
+                    lineHeight: 1.35,
                   }}
                 >
-                  <span style={{ fontFamily: LONG_SANS, fontSize: 17, color: 'rgba(243,241,236,0.86)' }}>
-                    {activeKpi.filingNote || activeKpi.whyItMovesStock}
-                  </span>
+                  • {conciseKpiNote}
                 </div>
                 <BeatProgressTrack progress={kpiProg} color={kColor} height={4} />
               </div>
             </div>
 
-            {/* Rechts: Progressive KPI-Rail */}
-            <div style={{ flex: 0.95, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: LONG_MUTED }}>
-                OPERATIONAL DRIVERS
+            {/* Rechts: Schritt-für-Schritt Live Driver Rail (Zero Spoiler vor Sprachnennung!) */}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED, paddingLeft: 4 }}>
+                OPERATIONAL DRIVERS · {revealedCount} / {kpis.length}
               </div>
-              {kpis.map((k, idx) => {
+              {kpis.map((k) => {
                 const rf = sync.kpiRevealFrames[k.id] ?? 0
                 const revealed = frame >= rf
                 const isAct = k.id === activeKpi.id
                 const col = k.yoyPct == null ? accent : k.yoyPct >= 0 ? LONG_GRUEN : LONG_ROT
-                const ent = revealed ? spring({ frame: Math.max(0, frame - rf), fps, config: { damping: 16, mass: 0.72 } }) : 0
+                const ent = revealed ? easeOutCubic(frame - rf, 0, 9) : 0
 
                 if (!revealed) {
                   return (
@@ -388,10 +437,38 @@ export function Ch02GrowthDrivers({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
+                        gap: 10,
                       }}
                     >
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>DRIVER 0{idx + 1}</span>
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED, opacity: 0.6 }}>UPCOMING ···</span>
+                      <span
+                        style={{
+                          fontFamily: LONG_SANS,
+                          fontWeight: 600,
+                          fontSize: 17.5,
+                          color: 'rgba(243,241,236,0.72)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {k.name}
+                      </span>
+                      <span
+                        style={{
+                          padding: '4px 11px',
+                          borderRadius: 999,
+                          background: 'rgba(243,241,236,0.05)',
+                          border: `1px solid ${EARNINGS_BORDER}`,
+                          fontFamily: LONG_MONO,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          letterSpacing: 1.1,
+                          color: LONG_MUTED,
+                          flexShrink: 0,
+                        }}
+                      >
+                        PENDING
+                      </span>
                     </div>
                   )
                 }
@@ -408,21 +485,39 @@ export function Ch02GrowthDrivers({
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
-                      opacity: isAct ? ent : ent * 0.74,
-                      transform: `scale(${isAct ? 1.02 : 1})`,
+                      opacity: ent * (isAct ? 1 : 0.72),
+                      transform: `translateY(${((1 - ent) * 8).toFixed(2)}px) scale(1)`,
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {isAct && <LivePulseDot color={col} frame={frame} size={5} />}
-                        <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT }}>{k.name}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        {isAct && <StaticStatusDot color={col} size={5} />}
+                        <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18.5, color: LONG_TEXT }}>{k.name}</span>
                       </div>
+                      {k.yoyDisplay && (
+                        <span
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: 999,
+                            background: mitAlpha(col, 0.16),
+                            fontFamily: LONG_MONO,
+                            fontWeight: 800,
+                            fontSize: 12.5,
+                            color: col,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {k.yoyDisplay}
+                        </span>
+                      )}
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 8 }}>
                       <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_TEXT }}>
-                        {formatAnimatedDisplay(k.actualDisplay, Math.min(1, (frame - rf) / 16))}
+                        {formatAnimatedDisplay(k.actualDisplay, Math.min(1, (frame - rf) / 10))}
                       </span>
-                      {k.yoyDisplay && <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 13, color: col }}>{k.yoyDisplay}</span>}
+                      <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 12.5, color: isAct ? col : LONG_MUTED }}>
+                        {isAct ? 'SPEAKING' : 'LOGGED'}
+                      </span>
                     </div>
                     {isAct && <BeatProgressTrack progress={kpiProg} color={col} height={2.5} />}
                   </div>
@@ -441,22 +536,36 @@ export function Ch02GrowthDrivers({
   const inPullForwardStage = frame >= sync.pullForwardFrame || focus.includes('pull_forward')
 
   // =========================================================================
-  // STUFE C: DEMAND DURABILITY / PULL-FORWARD DETECTIVE STAGE
+  // AKT 3: DEMAND DURABILITY / PULL-FORWARD CHECK (KEINE TEXTWAND)
   // =========================================================================
   if (inPullForwardStage) {
     const pfLocalF = Math.max(0, frame - sync.pullForwardFrame)
-    const pfEnter = spring({ frame: pfLocalF, fps, config: { damping: 17, mass: 0.76 } })
-    const pfCam = computeLivingCameraStyle(pfLocalF, Math.max(45, durationInFrames - sync.pullForwardFrame), 1.016)
-    const sweep = interpolate(pfLocalF, [0, 38], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const pfEnter = easeOutCubic(pfLocalF, 0, 9)
+    const sweep = Math.max(0, Math.min(1, pfLocalF / Math.max(24, durationInFrames - sync.pullForwardFrame)))
+    const headlineVerdict = fitCleanBullet(
+      pf?.summary,
+      pf?.detected
+        ? 'Potential demand pull-forward flagged in order timing.'
+        : 'Organic demand confirmed without pull-forward distortion.',
+      { maxLen: 92 },
+    )
+    const subBullet = fitCleanBullet(
+      pf?.evidenceQuote,
+      'Channel inventory and segment mix track cleanly.',
+      { maxLen: 88 },
+    )
 
     return (
-      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: pfEnter, ...pfCam }}>
+      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: pfEnter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 18 }}>
           <div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.2, color: pfColor }}>
-              DEMAND DURABILITY &amp; PULL-FORWARD CHECK
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: pfColor, fontWeight: 700 }}>
+                DEMAND DURABILITY · PULL-FORWARD CHECK
+              </div>
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 50, color: LONG_TEXT, marginTop: 4 }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               Is This Growth Sustainable?
             </div>
           </div>
@@ -465,12 +574,12 @@ export function Ch02GrowthDrivers({
               <span
                 key={s.id}
                 style={{
-                  padding: '6px 12px',
+                  padding: '6px 13px',
                   borderRadius: 10,
                   background: EARNINGS_CARD,
                   border: `1px solid ${EARNINGS_BORDER}`,
                   fontFamily: LONG_MONO,
-                  fontSize: 12,
+                  fontSize: 13,
                   color: LONG_TEXT,
                 }}
               >
@@ -483,11 +592,11 @@ export function Ch02GrowthDrivers({
         <div
           style={{
             flex: 1,
-            margin: '20px 0 16px',
+            margin: '18px 0 14px',
             background: EARNINGS_CARD,
-            border: `1.5px solid ${mitAlpha(pfColor, 0.75)}`,
-            borderRadius: 24,
-            padding: '34px 40px',
+            border: `1.5px solid ${mitAlpha(pfColor, 0.72)}`,
+            borderRadius: 22,
+            padding: '32px 38px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
@@ -495,36 +604,63 @@ export function Ch02GrowthDrivers({
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <LivePulseDot color={pfColor} frame={frame} size={8} />
+              <StaticStatusDot color={pfColor} size={7} />
               <span
                 style={{
-                  padding: '7px 16px',
+                  padding: '7px 18px',
                   borderRadius: 999,
                   background: mitAlpha(pfColor, 0.16),
                   border: `1px solid ${mitAlpha(pfColor, 0.55)}`,
                   fontFamily: LONG_MONO,
                   fontWeight: 900,
-                  fontSize: 14,
-                  letterSpacing: 1.5,
+                  fontSize: 15,
+                  letterSpacing: 1.4,
                   color: pfColor,
                 }}
               >
                 {pf?.detected ? '▲ PULL-FORWARD / TIMING WATCH' : '✓ ORGANIC DEMAND CONFIRMED'}
               </span>
             </div>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>CHANNEL &amp; ORDER AUDIT</span>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>CHANNEL &amp; ORDER AUDIT</span>
           </div>
 
-          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 34, color: LONG_TEXT, lineHeight: 1.32 }}>
-            {pf?.summary || 'No material tariff pull-forward orders or calendar distortion flagged.'}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 28, alignItems: 'center', margin: '12px 0' }}>
+            {/* Visueller Signal-Meter statt nur Text */}
+            <div
+              style={{
+                padding: '24px 26px',
+                borderRadius: 18,
+                background: 'rgba(243,241,236,0.03)',
+                border: `1px solid ${EARNINGS_BORDER}`,
+              }}
+            >
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.4 }}>
+                DEMAND QUALITY SIGNAL
+              </div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: pfColor, marginTop: 8 }}>
+                {pf?.detected ? 'WATCH TIMING' : 'DURABLE'}
+              </div>
+              <div style={{ marginTop: 16 }}>
+                <BeatProgressTrack progress={pf?.detected ? 0.52 * pfEnter : 0.92 * pfEnter} color={pfColor} height={8} />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_TEXT, lineHeight: 1.32 }}>
+                {headlineVerdict}
+              </div>
+              <div style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_MUTED, lineHeight: 1.38 }}>
+                • {subBullet}
+              </div>
+            </div>
           </div>
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <span style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_MUTED }}>
-                {pf?.evidenceQuote ? `Filing Evidence: “${pf.evidenceQuote.slice(0, 120)}”` : 'Balanced segment demand vs. cyclical order timing'}
+                Bridge to Profitability, Cash Flow &amp; Balance Sheet Check
               </span>
-              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, color: accent }}>NEXT: CHAPTER 03 →</span>
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, color: accent }}>NEXT: CHAPTER 03 →</span>
             </div>
             <BeatProgressTrack progress={sweep} color={pfColor} height={4} />
           </div>
@@ -534,38 +670,60 @@ export function Ch02GrowthDrivers({
   }
 
   // =========================================================================
-  // STUFE B: SEGMENT DONUT + ANIMIERTE MIX-BALKEN
+  // AKT 2: SEGMENT DONUT + ANIMIERTE MIX-BALKEN MIT 1:1 STIMMEN-HIGHLIGHT
   // =========================================================================
   const localF = Math.max(0, frame - sync.segmentsStart)
-  const enter = spring({ frame: localF, fps, config: { damping: 17, mass: 0.78 } })
-  const donutProg = spring({ frame: Math.max(0, localF - 3), fps, config: { damping: 18, mass: 0.85 } })
-  const camSeg = computeLivingCameraStyle(localF, Math.max(45, sync.pullForwardFrame - sync.segmentsStart), 1.015)
+  const enter = easeOutCubic(localF, 0, 9)
+  const donutProg = easeOutCubic(localF, 2, 10)
   const maxSegShare = Math.max(...segments.map((s) => s.sharePct ?? 0), 1)
   const maxSegVal = Math.max(...segments.map((s) => Math.abs(s.actualValue ?? 0)), 1)
   const segSpan = Math.max(30, sync.pullForwardFrame - sync.segmentsStart)
   const segProgress = Math.min(1, localF / segSpan)
+  const activeSegIdx = sync.activeSegmentIndexAt(frame, focus)
+
+  const displayRows =
+    segments.length > 0
+      ? segments
+      : ex.focusKpis.map((k) => ({
+          id: k.id,
+          name: k.name,
+          actualValue: k.actualValue,
+          priorYearValue: k.priorYearValue,
+          unit: k.unit,
+          actualDisplay: k.actualDisplay,
+          sharePct: null,
+          yoyPct: k.yoyPct,
+          yoyDisplay: k.yoyDisplay,
+          note: k.whyItMovesStock,
+          sourceDoc: k.sourceDoc,
+          evidenceQuote: k.evidenceQuote,
+          groundingStatus: k.groundingStatus,
+        }))
 
   return (
-    <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: enter, ...camSeg }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.2, color: accent }}>
-            REVENUE ENGINE &amp; SEGMENT ARCHITECTURE
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+              REVENUE ENGINE &amp; SEGMENT MIX
+            </div>
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
             Where the Growth Came From
           </div>
         </div>
         {beat?.highlightBadge && (
           <span
             style={{
-              padding: '7px 15px',
+              padding: '8px 16px',
               borderRadius: 999,
               background: mitAlpha(accent, 0.16),
               border: `1px solid ${mitAlpha(accent, 0.48)}`,
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 13,
+              fontSize: 13.5,
               color: accent,
             }}
           >
@@ -574,14 +732,13 @@ export function Ch02GrowthDrivers({
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: 26, flex: 1, margin: '18px 0 12px', alignItems: 'stretch' }}>
-        {/* Links: Donut-Ring */}
+      <div style={{ display: 'flex', gap: 26, flex: 1, margin: '16px 0 12px', alignItems: 'stretch' }}>
         {segments.length > 0 && (
           <div
             style={{
               flex: 0.78,
               background: EARNINGS_CARD,
-              border: `1px solid ${EARNINGS_BORDER}`,
+              border: `1.5px solid ${EARNINGS_BORDER}`,
               borderRadius: 22,
               padding: '24px 26px',
               display: 'flex',
@@ -590,23 +747,22 @@ export function Ch02GrowthDrivers({
               justifyContent: 'space-between',
             }}
           >
-            <div style={{ width: '100%', fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.7, color: LONG_MUTED }}>
+            <div style={{ width: '100%', fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.6, color: LONG_MUTED }}>
               REVENUE MIX SHARE
             </div>
-            <SegmentMixDonutSvg segments={segments} accent={accent} progress={donutProg} focusId={focus} />
-            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+            <SegmentMixDonutSvg segments={segments} accent={accent} progress={donutProg} activeIdx={activeSegIdx} />
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
               <span>{segments.length} SEGMENTS</span>
-              <span style={{ color: accent }}>LIVE BREAKDOWN</span>
+              <span style={{ color: accent }}>{segments[activeSegIdx]?.name?.toUpperCase() || 'ACTIVE MIX'}</span>
             </div>
           </div>
         )}
 
-        {/* Rechts: Mix-Balken */}
         <div
           style={{
             flex: 1.5,
             background: EARNINGS_CARD,
-            border: `1px solid ${mitAlpha(accent, 0.45)}`,
+            border: `1.5px solid ${mitAlpha(accent, 0.5)}`,
             borderRadius: 22,
             padding: '24px 30px',
             display: 'flex',
@@ -614,65 +770,55 @@ export function Ch02GrowthDrivers({
             justifyContent: 'space-between',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: LONG_MUTED }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.6, color: LONG_MUTED }}>
             <span>SEGMENT &amp; GEOGRAPHY BREAKDOWN</span>
             <span>ACTUAL · MIX · YOY</span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, margin: '10px 0' }}>
-            {(segments.length > 0 ? segments : ex.focusKpis.map((k) => ({
-              id: k.id,
-              name: k.name,
-              actualValue: k.actualValue,
-              priorYearValue: k.priorYearValue,
-              unit: k.unit,
-              actualDisplay: k.actualDisplay,
-              sharePct: null,
-              yoyPct: k.yoyPct,
-              yoyDisplay: k.yoyDisplay,
-              note: k.whyItMovesStock,
-              sourceDoc: k.sourceDoc,
-              evidenceQuote: k.evidenceQuote,
-              groundingStatus: k.groundingStatus,
-            }))).map((seg, idx) => {
-              const barGrow = spring({ frame: Math.max(0, localF - idx * 5), fps, config: { damping: 16, mass: 0.72 } })
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, margin: '10px 0' }}>
+            {displayRows.map((seg, idx) => {
+              const barGrow = easeOutCubic(localF, idx * 2, 9)
               const ratio =
                 seg.sharePct != null
                   ? Math.max(10, (seg.sharePct / maxSegShare) * 100)
                   : Math.max(10, (Math.abs(seg.actualValue ?? 0) / maxSegVal) * 100)
               const yoyUp = seg.yoyPct != null ? seg.yoyPct >= 0 : true
               const yoyColor = seg.yoyPct == null ? EARNINGS_SILVER : yoyUp ? LONG_GRUEN : LONG_ROT
-              const isSegFocused = focus === seg.id.toLowerCase()
+              const isSegFocused = activeSegIdx === idx
 
               return (
                 <div
                   key={seg.id}
                   style={{
-                    padding: '9px 14px',
+                    padding: '10px 14px',
                     borderRadius: 12,
                     background: isSegFocused ? 'rgba(243,241,236,0.05)' : 'transparent',
-                    border: `1px solid ${isSegFocused ? mitAlpha(accent, 0.55) : 'transparent'}`,
+                    border: `1.5px solid ${isSegFocused ? mitAlpha(accent, 0.65) : 'transparent'}`,
+                    opacity: activeSegIdx >= 0 && !isSegFocused ? 0.45 : 1,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 7 }}>
-                    <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>{seg.name}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {isSegFocused && <StaticStatusDot color={accent} size={5} />}
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 21, color: LONG_TEXT }}>{seg.name}</span>
+                    </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
                       <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 24, color: LONG_TEXT }}>
                         {formatAnimatedDisplay(seg.actualDisplay, barGrow)}
                       </span>
                       {seg.sharePct != null && (
-                        <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: accent }}>{seg.sharePct.toFixed(1)}%</span>
+                        <span style={{ fontFamily: LONG_MONO, fontSize: 14.5, color: accent, fontWeight: 700 }}>{seg.sharePct.toFixed(1)}%</span>
                       )}
                       {seg.yoyDisplay && (
                         <span
                           style={{
-                            padding: '3px 9px',
+                            padding: '4px 10px',
                             borderRadius: 8,
                             background: mitAlpha(yoyColor, 0.14),
                             border: `1px solid ${mitAlpha(yoyColor, 0.42)}`,
                             fontFamily: LONG_MONO,
                             fontWeight: 800,
-                            fontSize: 12,
+                            fontSize: 13.5,
                             color: yoyColor,
                           }}
                         >
@@ -681,7 +827,7 @@ export function Ch02GrowthDrivers({
                       )}
                     </div>
                   </div>
-                  <div style={{ height: 9, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                  <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                     <div
                       style={{
                         width: `${Math.min(100, ratio * barGrow)}%`,
@@ -696,7 +842,7 @@ export function Ch02GrowthDrivers({
             })}
           </div>
 
-          <BeatProgressTrack progress={segProgress} color={accent} height={3} />
+          <BeatProgressTrack progress={segProgress} color={accent} height={4} />
         </div>
       </div>
     </AbsoluteFill>

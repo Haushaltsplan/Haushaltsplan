@@ -62,13 +62,21 @@ export function normalisiereGrosseMillionenImSkript(raw: string): string {
       return `${(Math.round((n / 1000) * 100) / 100).toFixed(2)} billion`
     },
   )
+  t = t.replace(
+    /(?<![A-Za-z$€£¥\d])((?:\d{1,3}(?:,\d{3})+|[1-9]\d{3,})(?:\.\d+)?)\s*M\b/g,
+    (full, num: string) => {
+      const n = Number(num.replace(/,/g, ''))
+      if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
+      return `${(Math.round((n / 1000) * 100) / 100).toFixed(2)}B`
+    },
+  )
   return t
 }
 
 const ARTIFACT_REPLACEMENTS: [RegExp, string][] = [
-  [/\bon\s+the\s+balance(?:,)?\s+on\s+the\s+sheet\b/gi, 'on the balance sheet'],
-  [/\bbalance(?:,)?\s+on\s+the\s+sheet\b/gi, 'balance sheet'],
-  [/\bfree\s+on\s+the\s+cash\s+flow\b/gi, 'free cash flow'],
+  [/\bon\s+(?:the|a)\s+balance(?:,)?\s+on\s+(?:the|a)\s+sheet\b/gi, 'on the balance sheet'],
+  [/\bbalance(?:,)?\s+on\s+(?:the|a)\s+sheet\b/gi, 'balance sheet'],
+  [/\bfree\s+on\s+(?:the|a)\s+cash\s+flow\b/gi, 'free cash flow'],
   [/\bearnings\s+on\s+per\s+share\b/gi, 'earnings per share'],
   [/\bconstant\s+in\s+currency\b/gi, 'constant currency'],
   [/\byear\s+on\s+over\s+year\b/gi, 'year over year'],
@@ -118,8 +126,10 @@ export function bereinigeEarningsStotterer(raw: string): string {
 
 export function formatiereEarningsFuerElevenLabs(raw: string): string {
   let t = bereinigeEarningsStotterer(
-    bereinigeDoppelteArtikel(
-      bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+    normalisiereGrosseMillionenImSkript(
+      bereinigeDoppelteArtikel(
+        bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+      ),
     ),
   )
 

@@ -1,20 +1,22 @@
 /**
  * Kapitel 3 (02:55 – 04:25): Margins, Cash Flow & Forensic Check
- * 3-Stufen Motion-Showcase ohne Standbilder:
- * - Stufe A (Voice-Synced Margin Ladder): Aktive Marge leuchtet per Stimme/Beat auf, Count-Up-% & bps-Pops.
- * - Stufe B (Cash Conversion Ring + Buybacks vs. SBC): Animierter FCF-Conversion-Ring, vertikale SVG-Balken
- *   & dynamischer Spotlight-Wechsel von Cash Conversion (links) -> Buybacks vs. SBC (rechts).
- * - Stufe C (Balance Sheet Fortress Stage): Cash-vs.-Debt Tug-of-War Bar + Rolling Net-Cash Counter → Chapter 04.
+ * Cleanes Dark-UI (#0A0A0C / EARNINGS_CARD) im exakten Stil von Kapitel 1:
+ * - Ruhige Ease-Out-Transitions (250–350ms), kein Wackeln, kein Dauer-Pulsieren.
+ * - Akt 1: 1:1 synchronisierte Margin-Leiter (inkl. Prior-Year-Marker & bps) + kompakter Accounting-Bridge-Streifen.
+ * - Akt 2: Cash Conversion Ring + Income/FCF/CapEx-Balken (links) vs. Buybacks vs. SBC (rechts) mit 1:1 Fokus-Wechsel.
+ * - Akt 3: Balance Sheet Fortress (Net Cash/Debt + Share Count YoY Callout) → Bridge zu Chapter 04.
  */
 import { useMemo } from 'react'
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import { formatMetricValue } from '../../../lib/youtube/earnings/earnings-math'
-import { computeEarningsCh03Sync } from '../../../lib/youtube/earnings/earnings-scene-sync'
+import { computeEarningsCh03Sync, fitCleanBullet } from '../../../lib/youtube/earnings/earnings-scene-sync'
 import type { EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-types'
+import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
+import { EarningsCompanyLogo } from '../components/EarningsCompanyLogo'
 import {
   BeatProgressTrack,
-  LivePulseDot,
-  computeLivingCameraStyle,
+  StaticStatusDot,
+  easeOutCubic,
   formatAnimatedDisplay,
 } from '../components/EarningsMotion'
 import {
@@ -52,7 +54,7 @@ function ConversionRingSvg({ pct, progress, color }: { pct: number; progress: nu
         strokeDasharray={`${dash.toFixed(1)} ${c.toFixed(1)}`}
         transform="rotate(-90 42 42)"
       />
-      <text x={42} y={47} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={900}>
+      <text x={42} y={47} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14.5} fontWeight={900}>
         {Math.round(pct * progress)}%
       </text>
     </svg>
@@ -69,9 +71,9 @@ export function Ch03MarginsCashForensic({
   durationInFrames: number
 }) {
   const frame = useCurrentFrame()
-  const { fps } = useVideoConfig()
   const ex = plan.extraction
   const accent = plan.accentColor || '#E9B44C'
+  const cleanCompany = bereinigeFirmenname(ex.companyName)
   const { beat } = activeEarningsBeatAt(beats, frame)
   const focus = (beat?.focusTarget ?? '').toLowerCase()
 
@@ -85,38 +87,47 @@ export function Ch03MarginsCashForensic({
   const visibleMargins = mc.margins.filter((m) => !(ex.excludeGrossMargin && m.id === 'gross_margin')).slice(0, 4)
 
   // =========================================================================
-  // STUFE A: VOICE-SYNCED MARGIN LADDER + ACCOUNTING BRIDGE
+  // AKT 1: VOICE-SYNCED MARGIN LADDER + KOMPAKTE ACCOUNTING BRIDGE
   // =========================================================================
   if (!showCashPhase) {
-    const enter = spring({ frame, fps, config: { damping: 17, mass: 0.78 } })
-    const focusNote = focus.includes('accounting') || focus.includes('note')
-    const activeMarginId = focusNote ? null : sync.activeMarginIdAt(frame, focus)
+    const enter = easeOutCubic(frame, 0, 9)
+    const focusNote = frame >= sync.accountingNoteFrame || focus.includes('accounting')
+    const activeMarginId = sync.activeMarginIdAt(frame, focus)
     const maxPct = Math.max(...visibleMargins.map((m) => Math.max(m.actualPct ?? 0, m.priorYearPct ?? 0)), 40)
-    const camStyle = computeLivingCameraStyle(frame, Math.max(45, sync.cashPhaseStart), 1.016)
     const phaseProg = Math.min(1, frame / Math.max(1, sync.cashPhaseStart))
+    const noteReveal = easeOutCubic(frame, sync.accountingNoteFrame, 8)
+    const conciseAccountingNote = fitCleanBullet(
+      mc.oneTimeOrAccountingNote || ex.forensicQuality?.earningsQuality.gaapVsNonGaapNote,
+      'No material non-recurring accounting distortions flagged.',
+      { maxLen: 95 },
+    )
 
     return (
-      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: enter, ...camStyle }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.2, color: accent }}>
-              PROFITABILITY &amp; ACCOUNTING QUALITY
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+                CHAPTER 03 · PROFITABILITY &amp; ACCOUNTING QUALITY
+              </div>
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               Margin Ladder &amp; Operating Leverage
             </div>
           </div>
           {beat?.highlightBadge && (
             <span
               style={{
-                padding: '7px 15px',
+                padding: '8px 16px',
                 borderRadius: 999,
                 background: mitAlpha(accent, 0.16),
                 border: `1px solid ${mitAlpha(accent, 0.48)}`,
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 13,
+                fontSize: 13.5,
                 color: accent,
+                flexShrink: 0,
               }}
             >
               {beat.highlightBadge}
@@ -128,32 +139,33 @@ export function Ch03MarginsCashForensic({
           style={{
             flex: 1,
             background: EARNINGS_CARD,
-            border: `1px solid ${!focusNote ? mitAlpha(accent, 0.45) : EARNINGS_BORDER}`,
+            border: `1.5px solid ${!focusNote ? mitAlpha(accent, 0.52) : EARNINGS_BORDER}`,
             borderRadius: 22,
             padding: '26px 34px',
-            marginTop: 18,
+            marginTop: 16,
             marginBottom: 14,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            opacity: focusNote ? 0.4 : 1,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: LONG_MUTED }}>
             <span>MARGIN PROFILE (ACTUAL VS. PRIOR YEAR MARKER)</span>
             <span>YOY DELTA IN BASIS POINTS</span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 22, marginTop: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginTop: 8 }}>
             {visibleMargins.map((m, idx) => {
-              const barGrow = spring({ frame: Math.max(0, frame - idx * 6), fps, config: { damping: 16, mass: 0.72 } })
+              const rowRf = sync.marginRevealFrames[m.id] ?? idx * 6
+              const rowLocalF = Math.max(0, frame - rowRf)
+              const barGrow = easeOutCubic(frame, idx * 2, 10)
               const bps = m.diffBps ?? 0
               const bpsColor = m.diffBps == null ? EARNINGS_SILVER : bps >= 0 ? LONG_GRUEN : LONG_ROT
               const actualW = Math.max(4, Math.min(100, ((m.actualPct ?? 0) / maxPct) * 92 * barGrow))
               const priorPos = m.priorYearPct != null ? Math.max(2, Math.min(96, (m.priorYearPct / maxPct) * 92)) : null
               const isRowFocused = activeMarginId === m.id
               const rowDim = Boolean(activeMarginId && !isRowFocused)
-              const bpsPop = Math.max(0, Math.min(1, (frame - idx * 6 - 10) / 8))
+              const bpsPop = easeOutCubic(rowLocalF, 0, 8)
 
               return (
                 <div
@@ -163,40 +175,40 @@ export function Ch03MarginsCashForensic({
                     borderRadius: 14,
                     border: `1.5px solid ${isRowFocused ? mitAlpha(bpsColor, 0.72) : 'transparent'}`,
                     background: isRowFocused ? 'rgba(243,241,236,0.04)' : 'transparent',
-                    opacity: rowDim ? 0.52 : 1,
-                    transform: `scale(${isRowFocused ? 1.015 : 1})`,
+                    opacity: rowDim ? 0.45 : 1,
+                    transform: 'scale(1)',
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 9 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      {isRowFocused && <LivePulseDot color={bpsColor} frame={frame} size={5} />}
+                      {isRowFocused && <StaticStatusDot color={bpsColor} size={5} />}
                       <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 23, color: LONG_TEXT }}>
                         {m.label}
                       </span>
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>
                         ({m.accountingBasis})
                       </span>
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                       {m.priorYearPct != null && (
-                        <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>
+                        <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>
                           Prior: {m.priorYearPct.toFixed(1)}%
                         </span>
                       )}
-                      <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_TEXT }}>
+                      <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 29, color: LONG_TEXT }}>
                         {m.actualPct != null ? formatAnimatedDisplay(`${m.actualPct.toFixed(1)}%`, barGrow) : '—'}
                       </span>
                       {m.diffBpsDisplay && (
                         <span
                           style={{
-                            padding: '5px 12px',
+                            padding: '5px 13px',
                             borderRadius: 8,
                             background: mitAlpha(bpsColor, 0.14),
                             border: `1px solid ${mitAlpha(bpsColor, 0.45)}`,
                             fontFamily: LONG_MONO,
                             fontWeight: 800,
-                            fontSize: 14,
+                            fontSize: 14.5,
                             color: bpsColor,
                             opacity: bpsPop,
                           }}
@@ -226,7 +238,7 @@ export function Ch03MarginsCashForensic({
                           width: 3,
                           borderRadius: 2,
                           background: '#F3F1EC',
-                          opacity: 0.75,
+                          opacity: 0.78,
                         }}
                       />
                     )}
@@ -235,41 +247,40 @@ export function Ch03MarginsCashForensic({
               )
             })}
           </div>
-          <BeatProgressTrack progress={phaseProg} color={accent} height={3} />
+          <BeatProgressTrack progress={phaseProg} color={accent} height={4} />
         </div>
 
         <div
           style={{
-            padding: '14px 22px',
+            padding: '15px 22px',
             borderRadius: 16,
             background: EARNINGS_CARD,
-            border: `1.5px solid ${focusNote ? mitAlpha(accent, 0.85) : EARNINGS_BORDER}`,
+            border: `1.5px solid ${focusNote ? mitAlpha(accent, 0.78) : EARNINGS_BORDER}`,
             display: 'flex',
             alignItems: 'center',
             gap: 16,
+            opacity: 0.5 + 0.5 * noteReveal,
           }}
         >
-          {focusNote && <LivePulseDot color={accent} frame={frame} size={6} />}
+          {focusNote && <StaticStatusDot color={accent} size={6} />}
           <span
             style={{
-              padding: '5px 12px',
+              padding: '5px 13px',
               borderRadius: 8,
               background: mitAlpha(accent, 0.14),
               border: `1px solid ${mitAlpha(accent, 0.45)}`,
               fontFamily: LONG_MONO,
-              fontWeight: 700,
-              fontSize: 12,
-              letterSpacing: 1.4,
+              fontWeight: 800,
+              fontSize: 13,
+              letterSpacing: 1.3,
               color: accent,
               flexShrink: 0,
             }}
           >
-            ACCOUNTING &amp; BRIDGE NOTE
+            ACCOUNTING BRIDGE
           </span>
-          <span style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT }}>
-            {mc.oneTimeOrAccountingNote ||
-              ex.forensicQuality?.earningsQuality.gaapVsNonGaapNote ||
-              'No material non-recurring adjustments or GAAP/Non-GAAP distortions flagged.'}
+          <span style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT, lineHeight: 1.32 }}>
+            {conciseAccountingNote}
           </span>
         </div>
       </AbsoluteFill>
@@ -285,38 +296,45 @@ export function Ch03MarginsCashForensic({
   const showBalanceStage = hasBalanceValues && (frame >= sync.balanceSheetFrame || focus.includes('balance'))
 
   // =========================================================================
-  // STUFE C: DEDIZIERTE BALANCE SHEET FORTRESS STAGE
+  // AKT 3: BALANCE SHEET FORTRESS & SHARE COUNT
   // =========================================================================
   if (showBalanceStage && bs) {
     const bsLocalF = Math.max(0, frame - sync.balanceSheetFrame)
-    const bsEnter = spring({ frame: bsLocalF, fps, config: { damping: 17, mass: 0.76 } })
-    const barGrow = spring({ frame: Math.max(0, bsLocalF - 3), fps, config: { damping: 17, mass: 0.8 } })
-    const bsCam = computeLivingCameraStyle(bsLocalF, Math.max(45, durationInFrames - sync.balanceSheetFrame), 1.016)
+    const bsEnter = easeOutCubic(bsLocalF, 0, 9)
+    const barGrow = easeOutCubic(bsLocalF, 2, 10)
     const cashV = bs.cashM ?? 0
     const debtV = bs.debtM ?? 0
     const maxBs = Math.max(cashV, debtV, 1)
-    const sweep = interpolate(bsLocalF, [0, 42], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const sweep = Math.min(1, bsLocalF / Math.max(24, durationInFrames - sync.balanceSheetFrame))
+    const conciseBsSummary = fitCleanBullet(
+      bs.summary,
+      'Liquidity and debt maturity profile assessed against quarterly cash generation.',
+      { maxLen: 94 },
+    )
 
     return (
-      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: bsEnter, ...bsCam }}>
+      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: bsEnter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 18 }}>
           <div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.2, color: netCashColor }}>
-              BALANCE SHEET FORTRESS · LIQUIDITY VS. LEVERAGE
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: netCashColor, fontWeight: 700 }}>
+                BALANCE SHEET FORTRESS · LIQUIDITY VS. LEVERAGE
+              </div>
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: 50, color: LONG_TEXT, marginTop: 4 }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               Does the Balance Sheet Back the Thesis?
             </div>
           </div>
           {cc?.fcfConversionPct != null && (
             <span
               style={{
-                padding: '7px 14px',
+                padding: '8px 16px',
                 borderRadius: 12,
                 background: EARNINGS_CARD,
                 border: `1px solid ${EARNINGS_BORDER}`,
                 fontFamily: LONG_MONO,
-                fontSize: 13,
+                fontSize: 14,
                 color: LONG_GRUEN,
                 fontWeight: 800,
               }}
@@ -329,10 +347,10 @@ export function Ch03MarginsCashForensic({
         <div
           style={{
             flex: 1,
-            margin: '18px 0 14px',
+            margin: '16px 0 12px',
             background: EARNINGS_CARD,
             border: `1.5px solid ${mitAlpha(netCashColor, 0.72)}`,
-            borderRadius: 24,
+            borderRadius: 22,
             padding: '32px 38px',
             display: 'flex',
             flexDirection: 'column',
@@ -342,8 +360,8 @@ export function Ch03MarginsCashForensic({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <LivePulseDot color={netCashColor} frame={frame} size={7} />
-                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: netCashColor, fontWeight: 800 }}>
+                <StaticStatusDot color={netCashColor} size={7} />
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.8, color: netCashColor, fontWeight: 800 }}>
                   {netCashM != null && netCashM >= 0 ? 'NET CASH POSITION' : 'NET DEBT POSITION'}
                 </span>
               </div>
@@ -357,27 +375,26 @@ export function Ch03MarginsCashForensic({
             {ca?.dilutedShareCountYoYPct != null && (
               <div
                 style={{
-                  padding: '12px 20px',
-                  borderRadius: 14,
+                  padding: '14px 22px',
+                  borderRadius: 16,
                   background: 'rgba(243,241,236,0.03)',
                   border: `1px solid ${EARNINGS_BORDER}`,
                   textAlign: 'right',
                 }}
               >
-                <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>DILUTED SHARES YOY</div>
-                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: ca.dilutedShareCountYoYPct <= 0 ? LONG_GRUEN : LONG_ROT }}>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 12.5, color: LONG_MUTED }}>DILUTED SHARES YOY</div>
+                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color: ca.dilutedShareCountYoYPct <= 0 ? LONG_GRUEN : LONG_ROT, marginTop: 4 }}>
                   {ca.dilutedShareCountYoYPct > 0 ? '+' : ''}
-                  {ca.dilutedShareCountYoYPct.toFixed(1)}%
+                  {ca.dilutedShareCountYoYPct.toFixed(1)}% / yr
                 </div>
               </div>
             )}
           </div>
 
-          {/* Cash vs Debt Tug-of-War Bars */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 22, margin: '10px 0' }}>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_GRUEN, fontWeight: 700 }}>CASH &amp; MARKETABLE SECURITIES</span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_GRUEN, fontWeight: 700 }}>CASH &amp; MARKETABLE SECURITIES</span>
                 <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_TEXT }}>
                   {bs.cashM != null ? formatAnimatedDisplay(formatMetricValue(bs.cashM, 'money_m', ex.currency), barGrow) : '—'}
                 </span>
@@ -389,7 +406,7 @@ export function Ch03MarginsCashForensic({
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_ROT, fontWeight: 700 }}>TOTAL DEBT</span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_ROT, fontWeight: 700 }}>TOTAL DEBT</span>
                 <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_TEXT }}>
                   {bs.debtM != null ? formatAnimatedDisplay(formatMetricValue(bs.debtM, 'money_m', ex.currency), barGrow) : '—'}
                 </span>
@@ -401,9 +418,9 @@ export function Ch03MarginsCashForensic({
           </div>
 
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <span style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT }}>{bs.summary}</span>
-              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, color: accent }}>NEXT: CHAPTER 04 →</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 16 }}>
+              <span style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT }}>• {conciseBsSummary}</span>
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, color: accent, flexShrink: 0 }}>NEXT: CHAPTER 04 →</span>
             </div>
             <BeatProgressTrack progress={sweep} color={netCashColor} height={4} />
           </div>
@@ -413,12 +430,11 @@ export function Ch03MarginsCashForensic({
   }
 
   // =========================================================================
-  // STUFE B: CASH CONVERSION RING + CAPITAL ALLOCATION (BUYBACKS VS. SBC)
+  // AKT 2: CASH CONVERSION RING + CAPITAL ALLOCATION (BUYBACKS VS. SBC)
   // =========================================================================
   const localF = Math.max(0, frame - sync.cashPhaseStart)
-  const anim = spring({ frame: localF, fps, config: { damping: 17, mass: 0.78 } })
-  const barGrow = spring({ frame: Math.max(0, localF - 3), fps, config: { damping: 17, mass: 0.8 } })
-  const camCash = computeLivingCameraStyle(localF, Math.max(45, sync.balanceSheetFrame - sync.cashPhaseStart), 1.015)
+  const anim = easeOutCubic(localF, 0, 9)
+  const barGrow = easeOutCubic(localF, 2, 10)
 
   const incM = cc?.incomeActualM ?? null
   const fcfM = cc?.fcfActualM ?? mc.fcfActualM ?? null
@@ -430,17 +446,36 @@ export function Ch03MarginsCashForensic({
   const maxCapBar = Math.max(Math.abs(buybacksM), Math.abs(sbcM), 1)
   const shareYoY = ca?.dilutedShareCountYoYPct
   const shareColor = shareYoY == null ? EARNINGS_SILVER : shareYoY <= 0 ? LONG_GRUEN : LONG_ROT
-  const focusCapAlloc = focus.includes('capital') || frame >= sync.capitalAllocationFrame
+  const focusCapAlloc = frame >= sync.capitalAllocationFrame || focus.includes('capital')
   const sbcRatioPct = ca?.sbcToBuybacksPct ?? (buybacksM > 0 ? Math.min(100, (sbcM / buybacksM) * 100) : null)
 
+  const conciseWcNote = fitCleanBullet(
+    cc?.workingCapitalNote,
+    'Operating cash conversion tracked cleanly against capital intensity.',
+    { maxLen: 78 },
+  )
+  const conciseCapNote = fitCleanBullet(
+    ca?.summary,
+    'Share count and stock-based compensation tracked against repurchases.',
+    { maxLen: 78 },
+  )
+  const conciseBsFooter = fitCleanBullet(
+    bs?.summary,
+    'Liquidity and balance sheet leverage assessed from quarterly filing.',
+    { maxLen: 92 },
+  )
+
   return (
-    <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: anim, ...camCash }}>
+    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: anim }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.2, color: accent }}>
-            FORENSIC CASH, CAPEX &amp; CAPITAL ALLOCATION
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+              FORENSIC CASH, CAPEX &amp; CAPITAL ALLOCATION
+            </div>
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
             Cash Machine vs. Share Dilution
           </div>
         </div>
@@ -458,7 +493,7 @@ export function Ch03MarginsCashForensic({
           >
             <ConversionRingSvg pct={cc.fcfConversionPct} progress={barGrow} color={LONG_GRUEN} />
             <div>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.4, color: LONG_MUTED }}>FCF CONVERSION</div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.4, color: LONG_MUTED }}>FCF CONVERSION</div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_GRUEN }}>
                 {cc.fcfConversionPct.toFixed(1)}%
               </div>
@@ -467,30 +502,30 @@ export function Ch03MarginsCashForensic({
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: 28, flex: 1, marginTop: 18, marginBottom: 14 }}>
+      <div style={{ display: 'flex', gap: 26, flex: 1, marginTop: 16, marginBottom: 14 }}>
         {/* Linke Karte */}
         <div
           style={{
             flex: 1,
             background: EARNINGS_CARD,
-            border: `1.5px solid ${!focusCapAlloc ? mitAlpha(LONG_GRUEN, 0.7) : EARNINGS_BORDER}`,
+            border: `1.5px solid ${!focusCapAlloc ? mitAlpha(LONG_GRUEN, 0.72) : EARNINGS_BORDER}`,
             borderRadius: 20,
             padding: '24px 28px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            opacity: focusCapAlloc && !focus.includes('cash') ? 0.42 : 1,
-            transform: `scale(${!focusCapAlloc ? 1.015 : 1})`,
+            opacity: focusCapAlloc ? 0.42 : 1,
+            transform: 'scale(1)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {!focusCapAlloc && <LivePulseDot color={LONG_GRUEN} frame={frame} size={5} />}
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.7, color: !focusCapAlloc ? LONG_GRUEN : LONG_MUTED }}>
-              EARNINGS QUALITY · INCOME VS. FCF &amp; CAPEX
+            {!focusCapAlloc && <StaticStatusDot color={LONG_GRUEN} size={5} />}
+            <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: !focusCapAlloc ? LONG_GRUEN : LONG_MUTED, fontWeight: 700 }}>
+              CASH CONVERSION · INCOME VS. FCF &amp; CAPEX
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 26, height: 225, padding: '14px 8px 0' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 26, height: 222, padding: '14px 8px 0' }}>
             {[
               { label: cc?.incomeMetricLabel ?? 'Net Income', val: incM, col: EARNINGS_SILVER },
               { label: 'Free Cash Flow', val: fcfM, col: LONG_GRUEN },
@@ -512,15 +547,15 @@ export function Ch03MarginsCashForensic({
                     border: `1px solid ${mitAlpha(bar.col, 0.68)}`,
                   }}
                 />
-                <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_TEXT, marginTop: 10, textAlign: 'center' }}>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_TEXT, marginTop: 10, textAlign: 'center', fontWeight: 700 }}>
                   {bar.label.toUpperCase()}
                 </div>
               </div>
             ))}
           </div>
 
-          <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 12, fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED }}>
-            {cc?.workingCapitalNote || 'Operating cash conversion tracked cleanly against capital intensity.'}
+          <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 12, fontFamily: LONG_SANS, fontSize: 18.5, color: LONG_MUTED, lineHeight: 1.35 }}>
+            • {conciseWcNote}
           </div>
         </div>
 
@@ -535,14 +570,14 @@ export function Ch03MarginsCashForensic({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            opacity: !focusCapAlloc ? 0.56 : 1,
-            transform: `scale(${focusCapAlloc ? 1.015 : 1})`,
+            opacity: !focusCapAlloc ? 0.54 : 1,
+            transform: 'scale(1)',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {focusCapAlloc && <LivePulseDot color={accent} frame={frame} size={5} />}
-              <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.7, color: focusCapAlloc ? accent : LONG_MUTED }}>
+              {focusCapAlloc && <StaticStatusDot color={accent} size={5} />}
+              <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: focusCapAlloc ? accent : LONG_MUTED, fontWeight: 700 }}>
                 BUYBACKS VS. SBC DILUTION
               </span>
             </div>
@@ -555,7 +590,7 @@ export function Ch03MarginsCashForensic({
                   border: `1px solid ${mitAlpha(shareColor, 0.55)}`,
                   fontFamily: LONG_MONO,
                   fontWeight: 800,
-                  fontSize: 13,
+                  fontSize: 13.5,
                   color: shareColor,
                 }}
               >
@@ -565,7 +600,7 @@ export function Ch03MarginsCashForensic({
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 36, height: 210, padding: '14px 24px 0' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 36, height: 205, padding: '14px 24px 0' }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end' }}>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_GRUEN, marginBottom: 8 }}>
                 {ca?.buybacksM != null ? formatAnimatedDisplay(formatMetricValue(ca.buybacksM, 'money_m', ex.currency), barGrow) : '—'}
@@ -579,7 +614,7 @@ export function Ch03MarginsCashForensic({
                   border: `1px solid ${mitAlpha(LONG_GRUEN, 0.68)}`,
                 }}
               />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_TEXT, marginTop: 10 }}>BUYBACKS</div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_TEXT, marginTop: 10, fontWeight: 700 }}>BUYBACKS</div>
             </div>
 
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end' }}>
@@ -595,33 +630,33 @@ export function Ch03MarginsCashForensic({
                   border: `1px solid ${mitAlpha(LONG_ROT, 0.68)}`,
                 }}
               />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_TEXT, marginTop: 10 }}>STOCK-BASED COMP</div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_TEXT, marginTop: 10, fontWeight: 700 }}>STOCK-BASED COMP</div>
             </div>
           </div>
 
           {sbcRatioPct != null && (
             <div style={{ marginTop: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED, marginBottom: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 12.5, color: LONG_MUTED, marginBottom: 4 }}>
                 <span>SBC OFFSET OF BUYBACKS</span>
-                <span style={{ color: sbcRatioPct > 70 ? LONG_ROT : LONG_GRUEN }}>{sbcRatioPct.toFixed(0)}%</span>
+                <span style={{ color: sbcRatioPct > 70 ? LONG_ROT : LONG_GRUEN, fontWeight: 800 }}>{sbcRatioPct.toFixed(0)}%</span>
               </div>
-              <BeatProgressTrack progress={Math.min(1, (sbcRatioPct / 100) * barGrow)} color={sbcRatioPct > 70 ? LONG_ROT : LONG_GRUEN} height={4} />
+              <BeatProgressTrack progress={Math.min(1, (sbcRatioPct / 100) * barGrow)} color={sbcRatioPct > 70 ? LONG_ROT : LONG_GRUEN} height={5} />
             </div>
           )}
 
-          <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 10, fontFamily: LONG_SANS, fontSize: 15, color: LONG_MUTED }}>
-            {ca?.summary || 'Share count and stock-based compensation tracked against repurchases.'}
+          <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 10, fontFamily: LONG_SANS, fontSize: 18.5, color: LONG_MUTED, lineHeight: 1.35 }}>
+            • {conciseCapNote}
           </div>
         </div>
       </div>
 
-      {/* Fallback Balance Sheet Bar (falls kein Cash/Debt im JSON) */}
+      {/* Balance Sheet Summary Bar */}
       <div
         style={{
-          padding: '13px 22px',
+          padding: '14px 22px',
           borderRadius: 16,
           background: EARNINGS_CARD,
-          border: `1px solid ${EARNINGS_BORDER}`,
+          border: `1.5px solid ${EARNINGS_BORDER}`,
           display: 'flex',
           alignItems: 'center',
           gap: 14,
@@ -635,15 +670,15 @@ export function Ch03MarginsCashForensic({
             border: `1px solid ${mitAlpha(netCashColor, 0.45)}`,
             fontFamily: LONG_MONO,
             fontWeight: 800,
-            fontSize: 12,
+            fontSize: 13,
             color: netCashColor,
             flexShrink: 0,
           }}
         >
           BALANCE SHEET
         </span>
-        <span style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_TEXT }}>
-          {bs?.summary || 'Liquidity and balance sheet leverage assessed from quarterly filing.'}
+        <span style={{ fontFamily: LONG_SANS, fontSize: 18.5, color: LONG_TEXT }}>
+          {conciseBsFooter}
         </span>
       </div>
     </AbsoluteFill>

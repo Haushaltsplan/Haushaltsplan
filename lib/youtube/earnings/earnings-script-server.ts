@@ -216,10 +216,10 @@ ${JSON.stringify(eq ?? { status: 'CLEAN', summary: 'No distortions flagged.' })}
 INSTRUCTIONS:
 - Start IMMEDIATELY at 00:00 (no intro title card exists) with a gripping 10–12 second Breaking-Earnings hook following the Opening Perspective above — contrast the initial ${ex.stockReactionSession} stock move directly against the single biggest headline paradox or catalyst in the print.
 - Walk through EVERY headline metric (${ex.headlineMetrics.map((m) => m.label).join(', ')}) cleanly ONE-BY-ONE in dedicated sentences (never cram multiple headline metrics into one sentence) so each spoken metric switches the left chart and reveals the right scoreboard step-by-step in exact 1:1 sync! Cite Consensus vs. Actual, surprise, YoY growth, and a crisp "So What?" clause.
-- Then run the 3-part Earnings Quality Check ("Looking Beneath the Headline Numbers") in THIS EXACT 1 -> 2 -> 3 STRICT ORDER LOCK (NEVER swap the order of these three checks! Each topic must live in its own crisp sentence so the active card illuminates 1:1 on the exact spoken sentence timestamp):
-  1. FIRST: GAAP vs. Non-GAAP Bridge (Card 1 left — GAAP vs. Non-GAAP EPS and top adjustment drivers like SBC / restructuring / pre-tax adjustments).
-  2. SECOND: Reported vs. Constant Currency (Card 2 center — Reported YoY % vs. Constant Currency YoY %).
-  3. THIRD: Headline vs. Core EPS / One-Off Check (Card 3 right — Headline EPS YoY % vs. Core EPS ex-one-off YoY %).
+- Then run the 3-part Earnings Quality Check ("Looking Beneath the Headline Numbers") in THIS EXACT 1 -> 2 -> 3 STRICT SENTENCE ORDER LOCK (NEVER swap, merge, or cross-reference these three checks — the 3 visual cards illuminate 1:1 in this exact order on the exact spoken sentence):
+  1. SENTENCE 1 ONLY — GAAP vs. Non-GAAP Bridge (Card 1 left): Discuss ONLY GAAP vs. Non-GAAP EPS and the top adjustment drivers (e.g., SBC, restructuring, pre-tax adjustments). Do NOT mention FX / constant currency or core ex-one-off EPS in Sentence 1.
+  2. SENTENCE 2 ONLY — Reported vs. Constant Currency (Card 2 center): Discuss ONLY Reported YoY % vs. Constant Currency YoY % and FX distortion/neutrality. Do NOT mention GAAP vs. Non-GAAP or one-off core EPS in Sentence 2.
+  3. SENTENCE 3 ONLY — Headline vs. Core EPS / One-Off Check (Card 3 right): Discuss ONLY the contrast between Headline GAAP EPS YoY % and Core EPS ex-one-off YoY %. Do NOT mention FX or SBC in Sentence 3.
 - Express ALL amounts >= 1,000 million directly in billions with 2 decimal places (e.g. "$1.91 billion", "$1.14 billion" — NEVER "$1,907 million" or "$1,140 million"). Keep bullet statements crisp and complete (zero filler or unfinished phrases).
 - Weave 1 crisp Investor Playbook insight tied to a verified figure here, and NEVER spoil Chapter 5's guidance punchline or Chapter 2's detailed KPI walkthrough.
 - Close on ONE crisp, single-sentence Master Question ending with "?" pulling the viewer straight into Chapter 2 without boilerplate transitions.
@@ -592,6 +592,11 @@ export async function schreibeEarningsKapitelUm(opts: {
   ex.companyName = bereinigeFirmenname(ex.companyName)
   const { prompt, allowedVisuals } = buildEarningsChapterPrompt(spec, ex, opts.owned ?? null)
 
+  const ch01RewriteLock =
+    spec.id === 'ch01_verdict'
+      ? 'CRITICAL CH01 REWRITE LOCK: Keep the 3-part Earnings Quality Check in EXACT sentence order 1. GAAP vs. Non-GAAP Bridge ONLY -> 2. Reported vs. Constant Currency ONLY -> 3. Headline vs. Core EPS / One-Off ONLY, and express every amount >= 1,000 million in billions with 2 decimal places (e.g. "$1.91 billion").'
+      : ''
+
   const blocks = [
     prompt,
     opts.customAngle?.trim()
@@ -599,6 +604,7 @@ export async function schreibeEarningsKapitelUm(opts: {
       : '',
     `CURRENT CHAPTER SCRIPT TO REVISE:\n${opts.chapter.scriptText}`,
     `REVISION INSTRUCTION (may be in German or English — output 100% ENGLISH scriptText):\n${opts.instruction.trim()}`,
+    ch01RewriteLock,
     `Rewrite this single chapter cleanly applying the revision instruction while keeping strict fact grounding, target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), punchy alternating sentence rhythm (mix short 4–10 word lines with clear explanations), plain-English investor clarity, zero dry transitions ("First/Second/Third", "Moving to", "Turning to"), and exact chronological VisualBeats.`,
   ]
     .filter(Boolean)
