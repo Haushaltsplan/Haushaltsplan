@@ -245,6 +245,65 @@ const EXTRACTION_SCHEMA = {
             summary: { type: 'string' },
             constantCurrencyNote: { type: 'string', nullable: true },
             gaapVsNonGaapNote: { type: 'string', nullable: true },
+            visuals: {
+              type: 'object',
+              nullable: true,
+              properties: {
+                gaapBridge: {
+                  type: 'object',
+                  nullable: true,
+                  properties: {
+                    gaapLabel: { type: 'string' },
+                    gaapDisplay: { type: 'string' },
+                    gaapValue: { type: 'number', nullable: true },
+                    nonGaapLabel: { type: 'string' },
+                    nonGaapDisplay: { type: 'string' },
+                    nonGaapValue: { type: 'number', nullable: true },
+                    drivers: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          label: { type: 'string' },
+                          amountDisplay: { type: 'string' },
+                        },
+                        required: ['label', 'amountDisplay'],
+                      },
+                    },
+                    bullet: { type: 'string' },
+                  },
+                  required: ['gaapLabel', 'gaapDisplay', 'nonGaapLabel', 'nonGaapDisplay', 'drivers', 'bullet'],
+                },
+                fxComparison: {
+                  type: 'object',
+                  nullable: true,
+                  properties: {
+                    reportedPct: { type: 'number', nullable: true },
+                    reportedDisplay: { type: 'string' },
+                    constantCurrencyPct: { type: 'number', nullable: true },
+                    constantCurrencyDisplay: { type: 'string' },
+                    statusBadge: { type: 'string' },
+                    bullet: { type: 'string' },
+                  },
+                  required: ['reportedDisplay', 'constantCurrencyDisplay', 'statusBadge', 'bullet'],
+                },
+                oneOffComparison: {
+                  type: 'object',
+                  nullable: true,
+                  properties: {
+                    headlineLabel: { type: 'string' },
+                    headlineDisplay: { type: 'string' },
+                    headlineValue: { type: 'number', nullable: true },
+                    coreLabel: { type: 'string' },
+                    coreDisplay: { type: 'string' },
+                    coreValue: { type: 'number', nullable: true },
+                    statusBadge: { type: 'string' },
+                    bullet: { type: 'string' },
+                  },
+                  required: ['headlineLabel', 'headlineDisplay', 'coreLabel', 'coreDisplay', 'statusBadge', 'bullet'],
+                },
+              },
+            },
             sourceDoc: { type: 'string', enum: ['screenshot', 'pdf', 'excel', 'pptx', 'transcript', 'user_text'] },
             evidenceQuote: { type: 'string' },
           },
@@ -474,6 +533,36 @@ type RawGeminiExtraction = {
       summary: string
       constantCurrencyNote?: string | null
       gaapVsNonGaapNote?: string | null
+      visuals?: {
+        gaapBridge?: {
+          gaapLabel: string
+          gaapDisplay: string
+          gaapValue?: number | null
+          nonGaapLabel: string
+          nonGaapDisplay: string
+          nonGaapValue?: number | null
+          drivers: { label: string; amountDisplay: string }[]
+          bullet: string
+        } | null
+        fxComparison?: {
+          reportedPct?: number | null
+          reportedDisplay: string
+          constantCurrencyPct?: number | null
+          constantCurrencyDisplay: string
+          statusBadge: string
+          bullet: string
+        } | null
+        oneOffComparison?: {
+          headlineLabel: string
+          headlineDisplay: string
+          headlineValue?: number | null
+          coreLabel: string
+          coreDisplay: string
+          coreValue?: number | null
+          statusBadge: string
+          bullet: string
+        } | null
+      } | null
       sourceDoc: SourceDocumentKind
       evidenceQuote: string
     }
@@ -559,7 +648,7 @@ NON-NEGOTIABLE ANTI-HALLUCINATION & ACCOUNTING RULES:
 5. SEGMENT / GEOGRAPHY BREAKDOWN (2 to 5 segments):
    - Extract the key revenue segments (or geographic/product lines) with actualValue, priorYearValue, unit, and concise 1-line note from the release/deck/Excel.
 6. ALL FORENSIC & ACCOUNTING EDGE CASES (4 MANDATORY CHECKS + BALANCE SHEET):
-   - (A) earningsQuality: Check FX tailwind/headwind (Reported vs. Constant Currency growth), unusual tax rate swings, Other Income / mark-to-market equity investment gains/losses, legal/restructuring charges, 53-week calendar quirks, and GAAP vs. Non-GAAP bridge (SBC, amortization, restructuring). Set status "CLEAN", "MIXED", or "DISTORTED" with a concise flagLabel when relevant.
+   - (A) earningsQuality: Check FX tailwind/headwind (Reported vs. Constant Currency growth), unusual tax rate swings, Other Income / mark-to-market equity investment gains/losses, legal/restructuring charges, 53-week calendar quirks, and GAAP vs. Non-GAAP bridge (SBC, amortization, restructuring). Set status "CLEAN", "MIXED", or "DISTORTED" with a concise flagLabel when relevant. Also populate visuals when the numbers appear in sources: gaapBridge (GAAP vs. Non-GAAP EPS + top 2 drivers like SBC / Restructuring + 1 short <=10 word bullet), fxComparison (reported % vs. constant currency % + statusBadge e.g. "ZERO FX DISTORTION" + 1 short bullet), and oneOffComparison (headline YoY % vs. core/ex-one-off % + statusBadge + 1 short bullet).
    - (B) cashConversion: Net Income or Operating Income (M) vs. FCF (M) & CapEx (M), plus working capital / deferred revenue / inventory / customer prepayments note.
    - (C) pullForward: Check release/call for customer order pull-forwards, tariff front-running, channel stuffing, or M&A vs. organic distortion.
    - (D) capitalAllocation: Quarterly Share Buybacks ($M), Stock-Based Compensation ($M), and Diluted Share Count (this quarter vs. prior-year quarter in millions).
@@ -957,6 +1046,44 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
             summary: raw.forensicQuality.earningsQuality?.summary?.trim() || 'Operationally clean quarter with no material distortions.',
             constantCurrencyNote: raw.forensicQuality.earningsQuality?.constantCurrencyNote?.trim() || null,
             gaapVsNonGaapNote: raw.forensicQuality.earningsQuality?.gaapVsNonGaapNote?.trim() || null,
+            visuals: raw.forensicQuality.earningsQuality?.visuals
+              ? {
+                  gaapBridge: raw.forensicQuality.earningsQuality.visuals.gaapBridge
+                    ? {
+                        gaapLabel: raw.forensicQuality.earningsQuality.visuals.gaapBridge.gaapLabel,
+                        gaapDisplay: raw.forensicQuality.earningsQuality.visuals.gaapBridge.gaapDisplay,
+                        gaapValue: raw.forensicQuality.earningsQuality.visuals.gaapBridge.gaapValue ?? null,
+                        nonGaapLabel: raw.forensicQuality.earningsQuality.visuals.gaapBridge.nonGaapLabel,
+                        nonGaapDisplay: raw.forensicQuality.earningsQuality.visuals.gaapBridge.nonGaapDisplay,
+                        nonGaapValue: raw.forensicQuality.earningsQuality.visuals.gaapBridge.nonGaapValue ?? null,
+                        drivers: (raw.forensicQuality.earningsQuality.visuals.gaapBridge.drivers ?? []).slice(0, 3),
+                        bullet: raw.forensicQuality.earningsQuality.visuals.gaapBridge.bullet,
+                      }
+                    : null,
+                  fxComparison: raw.forensicQuality.earningsQuality.visuals.fxComparison
+                    ? {
+                        reportedPct: raw.forensicQuality.earningsQuality.visuals.fxComparison.reportedPct ?? null,
+                        reportedDisplay: raw.forensicQuality.earningsQuality.visuals.fxComparison.reportedDisplay,
+                        constantCurrencyPct: raw.forensicQuality.earningsQuality.visuals.fxComparison.constantCurrencyPct ?? null,
+                        constantCurrencyDisplay: raw.forensicQuality.earningsQuality.visuals.fxComparison.constantCurrencyDisplay,
+                        statusBadge: raw.forensicQuality.earningsQuality.visuals.fxComparison.statusBadge,
+                        bullet: raw.forensicQuality.earningsQuality.visuals.fxComparison.bullet,
+                      }
+                    : null,
+                  oneOffComparison: raw.forensicQuality.earningsQuality.visuals.oneOffComparison
+                    ? {
+                        headlineLabel: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.headlineLabel,
+                        headlineDisplay: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.headlineDisplay,
+                        headlineValue: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.headlineValue ?? null,
+                        coreLabel: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.coreLabel,
+                        coreDisplay: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.coreDisplay,
+                        coreValue: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.coreValue ?? null,
+                        statusBadge: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.statusBadge,
+                        bullet: raw.forensicQuality.earningsQuality.visuals.oneOffComparison.bullet,
+                      }
+                    : null,
+                }
+              : null,
             sourceDoc: raw.forensicQuality.earningsQuality?.sourceDoc || 'pdf',
             evidenceQuote: (raw.forensicQuality.earningsQuality?.evidenceQuote ?? '').trim(),
             groundingStatus: 'unverified',

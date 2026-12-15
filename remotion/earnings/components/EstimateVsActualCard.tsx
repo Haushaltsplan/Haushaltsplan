@@ -3,8 +3,9 @@
  * Zwei-Spalten-Vergleichskarte mit animiertem Consensus-vs-Actual-Balken,
  * Schätzwert (CONSENSUS), Ist-Wert (ACTUAL), Abweichung und Status-Badge (BEAT / MISS / IN-LINE).
  */
-import { spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { useCurrentFrame } from 'remotion'
 import type { EarningsMetricRow } from '../../../lib/youtube/earnings/earnings-types'
+import { easeOutCubic } from './EarningsMotion'
 import {
   EARNINGS_BORDER,
   EARNINGS_CARD,
@@ -39,25 +40,14 @@ export function EstimateVsActualCard({
   compact?: boolean
 }) {
   const frame = useCurrentFrame()
-  const { fps } = useVideoConfig()
 
   const safeReveal = Math.max(0, revealFrame)
   const isRevealed = frame >= safeReveal
   const localFrame = isRevealed ? frame - safeReveal : 0
   const enter = isRevealed
-    ? spring({
-        frame: Math.max(0, localFrame - (safeReveal === 0 ? index * 4 : 0)),
-        fps,
-        config: { damping: 16, mass: 0.72 },
-      })
+    ? easeOutCubic(localFrame, safeReveal === 0 ? index * 2 : 0, 9)
     : 0
-  const barGrow = isRevealed
-    ? spring({
-        frame: Math.max(0, localFrame - 4),
-        fps,
-        config: { damping: 18, mass: 0.8 },
-      })
-    : 0
+  const barGrow = isRevealed ? easeOutCubic(localFrame, 2, 10) : 0
 
   const statusColor =
     metric.status === 'BEAT' ? LONG_GRUEN : metric.status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
@@ -82,7 +72,7 @@ export function EstimateVsActualCard({
         flexDirection: 'column',
         justifyContent: 'space-between',
         opacity: enter * (isDimmed ? 0.34 : 1),
-        transform: `translateY(${(1 - enter) * 20}px) scale(${isFocused ? 1.022 : 1})`,
+        transform: `translateY(${((1 - enter) * 10).toFixed(2)}px) scale(1)`,
         boxShadow: isFocused ? `0 24px 64px ${mitAlpha(statusColor, 0.22)}` : '0 14px 40px rgba(0,0,0,0.42)',
         position: 'relative',
         overflow: 'hidden',

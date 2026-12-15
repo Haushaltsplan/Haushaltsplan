@@ -195,6 +195,37 @@ export type GuidanceDirection = 'RAISED' | 'REAFFIRMED' | 'LOWERED' | 'INITIATED
 export type GuidanceVerdict = 'BEAT & RAISE' | 'BEAT & MAINTAIN' | 'BEAT & LOWER' | 'MISS'
 export type EarningsQualityStatus = 'CLEAN' | 'DISTORTED' | 'MIXED'
 
+export type EarningsQualityVisuals = {
+  gaapBridge?: {
+    gaapLabel: string
+    gaapDisplay: string
+    gaapValue: number | null
+    nonGaapLabel: string
+    nonGaapDisplay: string
+    nonGaapValue: number | null
+    drivers: { label: string; amountDisplay: string }[]
+    bullet: string
+  } | null
+  fxComparison?: {
+    reportedPct: number | null
+    reportedDisplay: string
+    constantCurrencyPct: number | null
+    constantCurrencyDisplay: string
+    statusBadge: string
+    bullet: string
+  } | null
+  oneOffComparison?: {
+    headlineLabel: string
+    headlineDisplay: string
+    headlineValue: number | null
+    coreLabel: string
+    coreDisplay: string
+    coreValue: number | null
+    statusBadge: string
+    bullet: string
+  } | null
+}
+
 export type EarningsForensicQuality = {
   earningsQuality: {
     status: EarningsQualityStatus
@@ -202,6 +233,7 @@ export type EarningsForensicQuality = {
     summary: string
     constantCurrencyNote: string | null
     gaapVsNonGaapNote: string | null
+    visuals?: EarningsQualityVisuals | null
     sourceDoc: SourceDocumentKind
     evidenceQuote: string
     groundingStatus: GroundingStatus

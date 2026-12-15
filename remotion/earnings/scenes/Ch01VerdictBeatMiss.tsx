@@ -1,23 +1,25 @@
 /**
  * Kapitel 1 (00:00 – 01:15): The Verdict: Beat, Miss & Market Reaction
- * 4-Akt Motion-Showcase ohne jede Standbild-Phase, exakt stimm-synchronisiert:
- * - AKT 1 (Live Tape Reaction): Hero-SVG mit Regular Close, Impact-Ripple-Ring am Release, Count-Up & Live-Ticking.
- * - AKT 2 (Multi-Visual Spotlight + Live Scoreboard Rail): Jede Metrik bekommt ein eigenes Chart-Design
- *   (3-Säulen-SVG → Horizontal-Bullet-Gauge → 240°-Radial-Arc) + Rolling Counter + Live-Scoreboard-Stack.
- * - AKT 3 (Forensic Quality X-Ray): Dedizierte Diagnose-Bühne für Accounting Bridge, FX / Constant Currency & Cash Quality.
- * - AKT 4 (Full Scoreboard & Master Question Finale): Staggered Scoreboard-Überblick + Takeaway-Sweep → Kapitel 2.
+ * Breaking-News-Template ohne Intro-Card, mit ruhigen 250–350ms Ease-Out-Transitions,
+ * strengem 1:1 Audio-Visual-Sync, Anti-Spoiler-Scoreboard und visuellen Quality-Charts:
+ * - AKT 1 (~0–12s): Breaking-Earnings-Screen sofort ab Frame 0 (links Kurschart, rechts zentraler Kontrast).
+ * - AKT 2: 1:1 synchronisierter Kennzahlen-Spotlight links + Step-by-Step Live-Scoreboard rechts (keine Spoiler).
+ * - AKT 3: Visueller Earnings Quality Check (3 Daten-Karten mit synchronem Fokus: GAAP Bridge, FX, Core vs. Headline).
+ * - AKT 4 (~letzte 10s): Sauberer 4er-Scorecard-Recap + einzeilige Leitfrage zu Kapitel 2.
  */
 import { useMemo } from 'react'
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { computeEarningsCh01Sync } from '../../../lib/youtube/earnings/earnings-scene-sync'
-import type { EarningsMetricRow, EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-types'
-import { DuelBrandLogo } from '../../duel/components/DuelBrandLogo'
+import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import {
-  BeatProgressTrack,
-  LivePulseDot,
-  computeLivingCameraStyle,
-  formatAnimatedDisplay,
-} from '../components/EarningsMotion'
+  computeEarningsCh01Sync,
+  deriveCh01HookContrast,
+  deriveCh01QualityCards,
+  extractCh01GuidingQuestion,
+  type Ch01QualityCardsData,
+} from '../../../lib/youtube/earnings/earnings-scene-sync'
+import type { EarningsMetricRow, EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-types'
+import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
+import { DuelBrandLogo } from '../../duel/components/DuelBrandLogo'
+import { BeatProgressTrack, StaticStatusDot, easeOutCubic, formatAnimatedDisplay } from '../components/EarningsMotion'
 import { EstimateVsActualCard } from '../components/EstimateVsActualCard'
 import {
   EARNINGS_BORDER,
@@ -39,87 +41,29 @@ function metricStatusColor(status: EarningsMetricRow['status']): string {
   return status === 'BEAT' ? LONG_GRUEN : status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
 }
 
-function AfterHoursSparkline({
-  pct,
-  color,
-  progress,
-  frame,
-}: {
-  pct: number | null
-  color: string
-  progress: number
-  frame: number
-}) {
-  const dir = pct == null ? 0 : pct > 0.2 ? 1 : pct < -0.2 ? -1 : 0
-  const tipOsc = Math.sin(frame * 0.28) * 1.4
-  const points: [number, number][] =
-    dir > 0
-      ? [
-          [4, 28],
-          [26, 27],
-          [44, 27],
-          [56, 22],
-          [68, 12],
-          [84, 9],
-          [104, 6 + tipOsc],
-        ]
-      : dir < 0
-        ? [
-            [4, 8],
-            [26, 9],
-            [44, 10],
-            [56, 17],
-            [68, 24],
-            [84, 27],
-            [104, 30 + tipOsc],
-          ]
-        : [
-            [4, 18],
-            [28, 18],
-            [48, 16],
-            [64, 20],
-            [84, 17],
-            [104, 18 + tipOsc],
-          ]
-  const pathD = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1].toFixed(1)}`).join(' ')
-  const dashLen = 140
-  const offset = dashLen * (1 - Math.max(0, Math.min(1, progress)))
-  const endPt = points[points.length - 1]!
-
-  return (
-    <svg width={110} height={34} viewBox="0 0 110 34" style={{ display: 'block' }}>
-      <line x1={4} y1={18} x2={106} y2={18} stroke="rgba(243,241,236,0.14)" strokeDasharray="3 3" strokeWidth={1} />
-      <path
-        d={pathD}
-        fill="none"
-        stroke={color}
-        strokeWidth={2.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeDasharray={dashLen}
-        strokeDashoffset={offset}
-      />
-      {progress > 0.8 && <circle cx={endPt[0]} cy={endPt[1]} r={3.6} fill={color} />}
-    </svg>
-  )
+function toneColor(tone: 'green' | 'red' | 'amber' | 'neutral', accent: string): string {
+  if (tone === 'green') return LONG_GRUEN
+  if (tone === 'red') return LONG_ROT
+  if (tone === 'amber') return accent
+  return EARNINGS_SILVER
 }
 
+/**
+ * Ruhiger, institutioneller After-Hours-Reaktionschart (ohne Oszillation oder Dauer-Pulsieren).
+ */
 function HeroReactionChart({
   pct,
   color,
   session,
   progress,
-  frame,
 }: {
   pct: number | null
   color: string
   session: string
   progress: number
-  frame: number
 }) {
   const dir = pct == null ? 0 : pct > 0.2 ? 1 : pct < -0.2 ? -1 : 0
   const baseY = 188
-  const liveOsc = progress > 0.78 ? Math.sin(frame * 0.32) * 3.8 : 0
   const pts: [number, number][] =
     dir > 0
       ? [
@@ -131,9 +75,9 @@ function HeroReactionChart({
           [320, 128],
           [395, 102],
           [480, 114],
-          [575, 76],
+          [575, 78],
           [660, 68],
-          [735, 58 + liveOsc],
+          [735, 58],
         ]
       : dir < 0
         ? [
@@ -147,7 +91,7 @@ function HeroReactionChart({
             [480, 252],
             [575, 286],
             [660, 294],
-            [735, 304 + liveOsc],
+            [735, 304],
           ]
         : [
             [40, 188],
@@ -157,49 +101,50 @@ function HeroReactionChart({
             [360, 176],
             [470, 196],
             [595, 182],
-            [735, 186 + liveOsc],
+            [735, 186],
           ]
 
   const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1].toFixed(1)}`).join(' ')
   const areaD = `${lineD} L 735 335 L 40 335 Z`
   const totalLen = 960
-  const dashOffset = totalLen * (1 - Math.max(0, Math.min(1, progress)))
+  const clampedProg = Math.max(0, Math.min(1, progress))
+  const dashOffset = totalLen * (1 - clampedProg)
   const endPt = pts[pts.length - 1]!
-  const impactProg = Math.max(0, Math.min(1, (progress - 0.25) / 0.35))
-  const rippleR = 8 + impactProg * 42
-  const rippleOp = impactProg > 0 && impactProg < 1 ? (1 - impactProg) * 0.68 : 0
-  const pulse = 0.5 + 0.5 * Math.sin(frame * 0.24)
   const rawPctLabel = pct != null ? `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%` : 'PRINT'
-  const animPctLabel = pct != null ? formatAnimatedDisplay(rawPctLabel, Math.min(1, progress * 1.12)) : 'PRINT'
+  const animPctLabel = pct != null ? formatAnimatedDisplay(rawPctLabel, Math.min(1, clampedProg * 1.15)) : 'PRINT'
 
   return (
     <div
       style={{
         background: EARNINGS_CARD,
         border: `1.5px solid ${mitAlpha(color, 0.55)}`,
-        borderRadius: 24,
-        padding: '28px 32px',
-        boxShadow: `0 28px 72px ${mitAlpha(color, 0.14)}`,
+        borderRadius: 22,
+        padding: '26px 30px',
+        boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
         position: 'relative',
         overflow: 'hidden',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <LivePulseDot color={color} frame={frame} size={6} />
+          <StaticStatusDot color={color} size={6} />
           <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED }}>
-            INITIAL TAPE REACTION · {session.toUpperCase()}
+            {session.toUpperCase()} PRICE REACTION
           </span>
         </div>
         <div
           style={{
-            padding: '6px 14px',
+            padding: '6px 15px',
             borderRadius: 999,
             background: mitAlpha(color, 0.16),
             border: `1px solid ${mitAlpha(color, 0.5)}`,
             fontFamily: LONG_MONO,
             fontWeight: 800,
-            fontSize: 18,
+            fontSize: 20,
             color,
           }}
         >
@@ -207,10 +152,10 @@ function HeroReactionChart({
         </div>
       </div>
 
-      <svg width="100%" height={345} viewBox="0 0 775 345" style={{ display: 'block' }}>
+      <svg width="100%" height={360} viewBox="0 0 775 345" style={{ display: 'block' }}>
         <defs>
           <linearGradient id="heroReactGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity={0.36} />
+            <stop offset="0%" stopColor={color} stopOpacity={0.32} />
             <stop offset="100%" stopColor={color} stopOpacity={0.0} />
           </linearGradient>
         </defs>
@@ -228,7 +173,6 @@ function HeroReactionChart({
           />
         ))}
 
-        {/* Regular Close vs Earnings Print Divider */}
         <line x1={275} y1={24} x2={275} y2={326} stroke="rgba(243,241,236,0.34)" strokeDasharray="4 4" strokeWidth={1.5} />
         <text x={44} y={baseY - 12} fill="rgba(243,241,236,0.55)" fontFamily={LONG_MONO} fontSize={12}>
           REGULAR CLOSE
@@ -237,11 +181,7 @@ function HeroReactionChart({
           EARNINGS RELEASE
         </text>
 
-        {rippleOp > 0 && (
-          <circle cx={275} cy={pts[4]![1]} r={rippleR} fill="none" stroke={color} strokeWidth={2.4} opacity={rippleOp} />
-        )}
-
-        <path d={areaD} fill="url(#heroReactGrad)" opacity={Math.max(0, Math.min(1, (progress - 0.14) / 0.82))} />
+        <path d={areaD} fill="url(#heroReactGrad)" opacity={Math.max(0, Math.min(1, (clampedProg - 0.12) / 0.85))} />
         <path
           d={lineD}
           fill="none"
@@ -253,10 +193,10 @@ function HeroReactionChart({
           strokeDashoffset={dashOffset}
         />
 
-        {progress > 0.78 && (
+        {clampedProg >= 0.88 && (
           <g>
-            <circle cx={endPt[0]} cy={endPt[1]} r={11 + pulse * 6} fill={mitAlpha(color, 0.24)} />
-            <circle cx={endPt[0]} cy={endPt[1]} r={5.8} fill={color} stroke="#0A0A0C" strokeWidth={2} />
+            <circle cx={endPt[0]} cy={endPt[1]} r={11} fill={mitAlpha(color, 0.24)} />
+            <circle cx={endPt[0]} cy={endPt[1]} r={5.5} fill={color} stroke="#0A0A0C" strokeWidth={2} />
           </g>
         )}
       </svg>
@@ -264,8 +204,62 @@ function HeroReactionChart({
   )
 }
 
+function MiniReactionSparkline({ pct, color, progress }: { pct: number | null; color: string; progress: number }) {
+  const dir = pct == null ? 0 : pct > 0.2 ? 1 : pct < -0.2 ? -1 : 0
+  const points: [number, number][] =
+    dir > 0
+      ? [
+          [4, 26],
+          [26, 25],
+          [44, 25],
+          [56, 20],
+          [68, 11],
+          [84, 8],
+          [104, 6],
+        ]
+      : dir < 0
+        ? [
+            [4, 8],
+            [26, 9],
+            [44, 10],
+            [56, 17],
+            [68, 24],
+            [84, 27],
+            [104, 29],
+          ]
+        : [
+            [4, 18],
+            [28, 18],
+            [48, 16],
+            [64, 20],
+            [84, 17],
+            [104, 18],
+          ]
+  const pathD = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1].toFixed(1)}`).join(' ')
+  const dashLen = 140
+  const offset = dashLen * (1 - Math.max(0, Math.min(1, progress)))
+  const endPt = points[points.length - 1]!
+
+  return (
+    <svg width={104} height={32} viewBox="0 0 110 34" style={{ display: 'block' }}>
+      <line x1={4} y1={18} x2={106} y2={18} stroke="rgba(243,241,236,0.14)" strokeDasharray="3 3" strokeWidth={1} />
+      <path
+        d={pathD}
+        fill="none"
+        stroke={color}
+        strokeWidth={2.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray={dashLen}
+        strokeDashoffset={offset}
+      />
+      {progress >= 0.85 && <circle cx={endPt[0]} cy={endPt[1]} r={3.5} fill={color} />}
+    </svg>
+  )
+}
+
 /**
- * Spotlight-Visualisierung 0: Vertikaler 3-Säulen-Vergleich (Prior Year -> Consensus -> Actual + Target-Linie).
+ * Spotlight-Visualisierung 0: Vorzeichenbewusster 2- oder 3-Säulen-Vergleich (ruhiger Ease-Out).
  */
 function VerticalComparisonChartSvg({
   metric,
@@ -281,11 +275,9 @@ function VerticalComparisonChartSvg({
   const vals = [metric.priorYearValue, metric.consensusValue, metric.actualValue].filter(
     (v): v is number => v != null && Number.isFinite(v),
   )
+  const hasNegative = vals.some((v) => v < 0)
   const maxVal = Math.max(...vals.map((v) => Math.abs(v)), 0.0001)
-  const baseY = 230
-  const maxH = 175
-  const hOf = (v: number | null | undefined) =>
-    v != null && Number.isFinite(v) ? Math.max(18, (Math.abs(v) / maxVal) * maxH) : 0
+  const badgePop = easeOutCubic(localF, 5, 8)
 
   const cols: Array<{ key: string; label: string; value: number | null; fill: string; x: number }> = []
   if (metric.priorYearValue != null) {
@@ -297,9 +289,85 @@ function VerticalComparisonChartSvg({
     cols.push({ key: 'act', label: 'ACTUAL', value: metric.actualValue, fill: color, x: 365 })
   }
 
+  if (hasNegative) {
+    const zeroY = 148
+    const halfH = 92
+    const hOf = (v: number | null | undefined) =>
+      v != null && Number.isFinite(v) ? Math.max(14, (Math.abs(v) / maxVal) * halfH) : 0
+    const consY =
+      metric.consensusValue != null
+        ? metric.consensusValue >= 0
+          ? zeroY - hOf(metric.consensusValue)
+          : zeroY + hOf(metric.consensusValue)
+        : zeroY
+
+    return (
+      <svg width="100%" height={272} viewBox="0 0 600 272" style={{ display: 'block' }}>
+        {[-1, -0.5, 0.5, 1].map((r) => (
+          <line
+            key={r}
+            x1={32}
+            y1={zeroY - halfH * r}
+            x2={568}
+            y2={zeroY - halfH * r}
+            stroke="rgba(243,241,236,0.06)"
+            strokeWidth={1}
+          />
+        ))}
+        <line x1={32} y1={zeroY} x2={568} y2={zeroY} stroke="rgba(243,241,236,0.32)" strokeWidth={1.6} />
+
+        {cols.map((c) => {
+          const val = c.value ?? 0
+          const h = hOf(val) * grow
+          const isNeg = val < 0
+          const y = isNeg ? zeroY : zeroY - h
+          return (
+            <g key={c.key}>
+              <rect x={c.x} y={y} width={96} height={Math.max(0, h)} rx={8} fill={c.fill} />
+              <text
+                x={c.x + 48}
+                y={isNeg ? zeroY - 12 : zeroY + 22}
+                textAnchor="middle"
+                fill={c.key === 'act' ? color : 'rgba(243,241,236,0.68)'}
+                fontFamily={LONG_MONO}
+                fontSize={12}
+                fontWeight={c.key === 'act' ? 800 : 600}
+              >
+                {c.label}
+              </text>
+            </g>
+          )
+        })}
+
+        {metric.consensusValue != null && (
+          <g opacity={grow}>
+            <line x1={48} y1={consY} x2={552} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.6} opacity={0.55} />
+            <rect
+              x={442}
+              y={16}
+              width={126}
+              height={26}
+              rx={13}
+              fill={mitAlpha(color, 0.2)}
+              stroke={color}
+              strokeWidth={1.3}
+              opacity={badgePop}
+            />
+            <text x={505} y={33} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={12} fontWeight={800} opacity={badgePop}>
+              {metric.deltaDisplay}
+            </text>
+          </g>
+        )}
+      </svg>
+    )
+  }
+
+  const baseY = 230
+  const maxH = 175
+  const hOf = (v: number | null | undefined) =>
+    v != null && Number.isFinite(v) ? Math.max(18, (Math.abs(v) / maxVal) * maxH) : 0
   const consH = hOf(metric.consensusValue)
   const consY = baseY - consH
-  const badgePop = Math.max(0, Math.min(1, (localF - 14) / 10))
 
   return (
     <svg width="100%" height={272} viewBox="0 0 600 272" style={{ display: 'block' }}>
@@ -316,9 +384,8 @@ function VerticalComparisonChartSvg({
       ))}
       <line x1={32} y1={baseY} x2={568} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.5} />
 
-      {cols.map((c, idx) => {
-        const stag = Math.max(0, Math.min(1, grow * 1.15 - idx * 0.1))
-        const h = hOf(c.value) * stag
+      {cols.map((c) => {
+        const h = hOf(c.value) * grow
         const y = baseY - h
         return (
           <g key={c.key}>
@@ -339,9 +406,19 @@ function VerticalComparisonChartSvg({
       })}
 
       {metric.consensusValue != null && (
-        <g opacity={Math.min(1, grow * 1.4)}>
+        <g opacity={grow}>
           <line x1={48} y1={consY} x2={552} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.8} opacity={0.55} />
-          <rect x={442} y={Math.max(10, consY - 32)} width={126} height={26} rx={13} fill={mitAlpha(color, 0.2)} stroke={color} strokeWidth={1.4} opacity={badgePop} />
+          <rect
+            x={442}
+            y={Math.max(10, consY - 32)}
+            width={126}
+            height={26}
+            rx={13}
+            fill={mitAlpha(color, 0.2)}
+            stroke={color}
+            strokeWidth={1.4}
+            opacity={badgePop}
+          />
           <text
             x={505}
             y={Math.max(27, consY - 15)}
@@ -361,7 +438,7 @@ function VerticalComparisonChartSvg({
 }
 
 /**
- * Spotlight-Visualisierung 1: Präzisions-Horizontal-Bullet-Gauge mit Target-Marker & Prior-Anker.
+ * Spotlight-Visualisierung 1: Präzisions-Horizontal-Bullet-Gauge (Ease-Out).
  */
 function BulletGaugeChartSvg({
   metric,
@@ -387,20 +464,17 @@ function BulletGaugeChartSvg({
   const xCon = xOf(metric.consensusValue)
   const xPri = xOf(metric.priorYearValue)
   const actFillW = Math.max(16, (xAct - x0) * grow)
-  const pop = Math.max(0, Math.min(1, (localF - 14) / 10))
+  const pop = easeOutCubic(localF, 5, 8)
 
   return (
     <svg width="100%" height={240} viewBox="0 0 600 240" style={{ display: 'block' }}>
-      {/* Skalen-Tics */}
       {[0, 0.25, 0.5, 0.75, 1].map((r) => {
         const tx = x0 + trackW * r
         return <line key={r} x1={tx} y1={72} x2={tx} y2={166} stroke="rgba(243,241,236,0.08)" strokeWidth={1} />
       })}
 
-      {/* Hintergrund-Schiene */}
       <rect x={x0} y={96} width={trackW} height={42} rx={12} fill="rgba(243,241,236,0.06)" />
 
-      {/* Prior-Year Ghost Track */}
       {xPri != null && (
         <g>
           <rect x={x0} y={108} width={Math.max(8, (xPri - x0) * grow)} height={18} rx={6} fill="rgba(243,241,236,0.18)" />
@@ -411,11 +485,9 @@ function BulletGaugeChartSvg({
         </g>
       )}
 
-      {/* Actual Fill Bar */}
       <rect x={x0} y={104} width={actFillW} height={26} rx={8} fill={color} />
       <circle cx={x0 + actFillW} cy={117} r={6} fill="#F3F1EC" stroke={color} strokeWidth={3} opacity={grow} />
 
-      {/* Consensus Target Crossbar */}
       {xCon != null && (
         <g>
           <line x1={xCon} y1={64} x2={xCon} y2={164} stroke="#F3F1EC" strokeWidth={3} />
@@ -425,10 +497,9 @@ function BulletGaugeChartSvg({
         </g>
       )}
 
-      {/* Surprise Callout unten */}
       <g opacity={pop}>
-        <rect x={x0} y={192} width={220} height={32} rx={16} fill={mitAlpha(color, 0.16)} stroke={color} strokeWidth={1.3} />
-        <text x={x0 + 110} y={213} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
+        <rect x={x0} y={192} width={236} height={32} rx={16} fill={mitAlpha(color, 0.16)} stroke={color} strokeWidth={1.3} />
+        <text x={x0 + 118} y={213} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
           {metric.status} · {metric.deltaDisplay}
         </text>
       </g>
@@ -437,7 +508,7 @@ function BulletGaugeChartSvg({
 }
 
 /**
- * Spotlight-Visualisierung 2: Animierter 240°-Radial-Performance-Arc + Delta-Pill.
+ * Spotlight-Visualisierung 2: 240°-Radial-Performance-Arc (Ease-Out).
  */
 function RadialArcGaugeSvg({
   metric,
@@ -473,14 +544,13 @@ function RadialArcGaugeSvg({
   const actDeg = startDeg + spanDeg * ratio * grow
   const actTip = polar(actDeg)
   const consTick = polar(consDeg)
-  const pop = Math.max(0, Math.min(1, (localF - 14) / 10))
+  const pop = easeOutCubic(localF, 4, 8)
 
   return (
     <svg width="100%" height={248} viewBox="0 0 600 248" style={{ display: 'block' }}>
       <path d={arcPath(startDeg + spanDeg)} fill="none" stroke="rgba(243,241,236,0.1)" strokeWidth={18} strokeLinecap="round" />
       <path d={arcPath(Math.max(startDeg + 4, actDeg))} fill="none" stroke={color} strokeWidth={18} strokeLinecap="round" />
 
-      {/* Consensus-Marker auf dem Bogen */}
       <circle cx={consTick.x} cy={consTick.y} r={7} fill="#0A0A0C" stroke="#F3F1EC" strokeWidth={2.5} />
       <circle cx={actTip.x} cy={actTip.y} r={8} fill="#F3F1EC" stroke={color} strokeWidth={3} opacity={grow} />
 
@@ -488,10 +558,9 @@ function RadialArcGaugeSvg({
         {metric.status}
       </text>
       <text x={cx} y={cy + 30} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={32} fontWeight={900}>
-        {formatAnimatedDisplay(metric.actualDisplay, grow)}
+        {formatAnimatedDisplay(metric.actualDisplay, Math.min(1, localF / 10))}
       </text>
 
-      {/* Rechte Detail-Box im SVG */}
       <g opacity={pop}>
         <rect x={346} y={42} width={226} height={156} rx={16} fill="rgba(243,241,236,0.03)" stroke="rgba(243,241,236,0.1)" />
         <text x={368} y={72} fill="rgba(243,241,236,0.55)" fontFamily={LONG_MONO} fontSize={11}>
@@ -512,6 +581,202 @@ function RadialArcGaugeSvg({
   )
 }
 
+/**
+ * Akt 3 Visual 1: GAAP vs. Non-GAAP Bridge Stufen-/Säulenvergleich.
+ */
+function GaapBridgeSvg({
+  data,
+  grow,
+  accent,
+}: {
+  data: Ch01QualityCardsData['gaapBridge']
+  grow: number
+  accent: string
+}) {
+  const gVal = data.gaapValue
+  const nVal = data.nonGaapValue
+  const vals = [gVal, nVal].filter((v): v is number => v != null && Number.isFinite(v))
+  const maxV = vals.length ? Math.max(...vals.map((v) => Math.abs(v)), 0.01) : 1
+  const baseY = 172
+  const maxH = 112
+  const h1 = gVal != null ? Math.max(22, (Math.abs(gVal) / maxV) * maxH) * grow : 76 * grow
+  const h2 = nVal != null ? Math.max(22, (Math.abs(nVal) / maxV) * maxH) * grow : 76 * grow
+  const diff = gVal != null && nVal != null ? Math.abs(nVal - gVal) : 0
+  const hasGap = diff > 0.02
+
+  return (
+    <svg width="100%" height={206} viewBox="0 0 420 206" style={{ display: 'block' }}>
+      <line x1={26} y1={baseY} x2={394} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.4} />
+
+      {/* GAAP Säule */}
+      <rect x={64} y={baseY - h1} width={96} height={Math.max(0, h1)} rx={9} fill="rgba(243,241,236,0.38)" />
+      <text x={112} y={baseY - h1 - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900}>
+        {data.gaapDisplay}
+      </text>
+      <text x={112} y={baseY + 22} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={11} fontWeight={700}>
+        {data.gaapLabel.toUpperCase()}
+      </text>
+
+      {/* Bridge-Connector bei Abweichung */}
+      {hasGap && (
+        <g opacity={grow}>
+          <line x1={160} y1={baseY - h1} x2={260} y2={baseY - h2} stroke={accent} strokeDasharray="4 4" strokeWidth={1.8} />
+          <rect x={174} y={baseY - Math.max(h1, h2) - 4} width={72} height={22} rx={11} fill={mitAlpha(accent, 0.2)} stroke={accent} strokeWidth={1} />
+          <text x={210} y={baseY - Math.max(h1, h2) + 11} textAnchor="middle" fill={accent} fontFamily={LONG_MONO} fontSize={11} fontWeight={800}>
+            {nVal! >= gVal! ? '+' : '-'}${diff.toFixed(2)}
+          </text>
+        </g>
+      )}
+
+      {/* Non-GAAP / Reported Säule */}
+      <rect x={260} y={baseY - h2} width={96} height={Math.max(0, h2)} rx={9} fill={hasGap ? accent : LONG_GRUEN} />
+      <text x={308} y={baseY - h2 - 12} textAnchor="middle" fill={hasGap ? accent : LONG_GRUEN} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900}>
+        {data.nonGaapDisplay}
+      </text>
+      <text x={308} y={baseY + 22} textAnchor="middle" fill={hasGap ? accent : LONG_GRUEN} fontFamily={LONG_MONO} fontSize={11} fontWeight={800}>
+        {data.nonGaapLabel.toUpperCase()}
+      </text>
+    </svg>
+  )
+}
+
+/**
+ * Akt 3 Visual 2: Reported vs. Constant Currency Doppelbalken-Vergleich.
+ */
+function FxComparisonSvg({
+  data,
+  grow,
+  statusColor,
+  accent,
+}: {
+  data: Ch01QualityCardsData['fxComparison']
+  grow: number
+  statusColor: string
+  accent: string
+}) {
+  const rep = data.reportedPct ?? 10
+  const cc = data.constantCurrencyPct ?? rep
+  const maxAbs = Math.max(Math.abs(rep), Math.abs(cc), 1)
+  const baseY = 172
+  const maxH = 112
+  const hRep = Math.max(20, (Math.abs(rep) / maxAbs) * maxH) * grow
+  const hCc = Math.max(20, (Math.abs(cc) / maxAbs) * maxH) * grow
+
+  return (
+    <svg width="100%" height={206} viewBox="0 0 420 206" style={{ display: 'block' }}>
+      <line x1={26} y1={baseY} x2={394} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.4} />
+
+      <rect x={76} y={baseY - hRep} width={96} height={Math.max(0, hRep)} rx={9} fill={accent} />
+      <text x={124} y={baseY - hRep - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={23} fontWeight={900}>
+        {data.reportedDisplay}
+      </text>
+      <text x={124} y={baseY + 22} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={11} fontWeight={700}>
+        REPORTED
+      </text>
+
+      <rect x={248} y={baseY - hCc} width={96} height={Math.max(0, hCc)} rx={9} fill={statusColor} />
+      <text x={296} y={baseY - hCc - 12} textAnchor="middle" fill={statusColor} fontFamily={LONG_DISPLAY} fontSize={23} fontWeight={900}>
+        {data.constantCurrencyDisplay}
+      </text>
+      <text x={296} y={baseY + 22} textAnchor="middle" fill={statusColor} fontFamily={LONG_MONO} fontSize={11} fontWeight={800}>
+        CONSTANT FX
+      </text>
+    </svg>
+  )
+}
+
+/**
+ * Akt 3 Visual 3: Headline vs. Core EPS Kontrast-Balken (mit Nulllinie bei Vorzeichenwechsel).
+ */
+function OneOffContrastSvg({
+  data,
+  grow,
+  accent,
+}: {
+  data: Ch01QualityCardsData['oneOffComparison']
+  grow: number
+  accent: string
+}) {
+  const hVal = data.headlineValue
+  const cVal = data.coreValue
+  const hasSigns = hVal != null && cVal != null && ((hVal < 0 && cVal > 0) || (hVal > 0 && cVal < 0))
+  const maxAbs = Math.max(Math.abs(hVal ?? 10), Math.abs(cVal ?? 10), 1)
+
+  if (hasSigns && hVal != null && cVal != null) {
+    const zeroY = 112
+    const halfH = 62
+    const h1 = Math.max(16, (Math.abs(hVal) / maxAbs) * halfH) * grow
+    const h2 = Math.max(16, (Math.abs(cVal) / maxAbs) * halfH) * grow
+    const y1 = hVal < 0 ? zeroY : zeroY - h1
+    const y2 = cVal < 0 ? zeroY : zeroY - h2
+
+    return (
+      <svg width="100%" height={206} viewBox="0 0 420 206" style={{ display: 'block' }}>
+        <line x1={26} y1={zeroY} x2={394} y2={zeroY} stroke="rgba(243,241,236,0.34)" strokeWidth={1.6} />
+
+        <rect x={68} y={y1} width={104} height={Math.max(0, h1)} rx={8} fill={hVal < 0 ? LONG_ROT : LONG_GRUEN} />
+        <text
+          x={120}
+          y={hVal < 0 ? zeroY + h1 + 22 : zeroY - h1 - 10}
+          textAnchor="middle"
+          fill={hVal < 0 ? LONG_ROT : LONG_GRUEN}
+          fontFamily={LONG_DISPLAY}
+          fontSize={22}
+          fontWeight={900}
+        >
+          {data.headlineDisplay}
+        </text>
+        <text x={120} y={hVal < 0 ? zeroY - 10 : zeroY + 20} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={10.5} fontWeight={700}>
+          {data.headlineLabel.toUpperCase()}
+        </text>
+
+        <rect x={248} y={y2} width={104} height={Math.max(0, h2)} rx={8} fill={cVal >= 0 ? LONG_GRUEN : LONG_ROT} />
+        <text
+          x={300}
+          y={cVal < 0 ? zeroY + h2 + 22 : zeroY - h2 - 10}
+          textAnchor="middle"
+          fill={cVal >= 0 ? LONG_GRUEN : LONG_ROT}
+          fontFamily={LONG_DISPLAY}
+          fontSize={22}
+          fontWeight={900}
+        >
+          {data.coreDisplay}
+        </text>
+        <text x={300} y={cVal < 0 ? zeroY - 10 : zeroY + 20} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_MONO} fontSize={10.5} fontWeight={800}>
+          {data.coreLabel.toUpperCase()}
+        </text>
+      </svg>
+    )
+  }
+
+  const baseY = 172
+  const maxH = 112
+  const h1 = Math.max(22, (Math.abs(hVal ?? 12) / maxAbs) * maxH) * grow
+  const h2 = Math.max(22, (Math.abs(cVal ?? 14) / maxAbs) * maxH) * grow
+
+  return (
+    <svg width="100%" height={206} viewBox="0 0 420 206" style={{ display: 'block' }}>
+      <line x1={26} y1={baseY} x2={394} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.4} />
+
+      <rect x={68} y={baseY - h1} width={104} height={Math.max(0, h1)} rx={9} fill={accent} />
+      <text x={120} y={baseY - h1 - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900}>
+        {data.headlineDisplay}
+      </text>
+      <text x={120} y={baseY + 22} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={10.5} fontWeight={700}>
+        {data.headlineLabel.toUpperCase()}
+      </text>
+
+      <rect x={248} y={baseY - h2} width={104} height={Math.max(0, h2)} rx={9} fill={LONG_GRUEN} />
+      <text x={300} y={baseY - h2 - 12} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900}>
+        {data.coreDisplay}
+      </text>
+      <text x={300} y={baseY + 22} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_MONO} fontSize={10.5} fontWeight={800}>
+        {data.coreLabel.toUpperCase()}
+      </text>
+    </svg>
+  )
+}
+
 export function Ch01VerdictBeatMiss({
   plan,
   beats,
@@ -522,9 +787,9 @@ export function Ch01VerdictBeatMiss({
   durationInFrames: number
 }) {
   const frame = useCurrentFrame()
-  const { fps } = useVideoConfig()
   const ex = plan.extraction
   const accent = plan.accentColor || '#E9B44C'
+  const cleanCompany = bereinigeFirmenname(ex.companyName)
   const { beat } = activeEarningsBeatAt(beats, frame)
   const focus = (beat?.focusTarget ?? '').toLowerCase()
 
@@ -532,6 +797,9 @@ export function Ch01VerdictBeatMiss({
     () => computeEarningsCh01Sync({ plan, beats, durationInFrames }),
     [plan, beats, durationInFrames],
   )
+  const hookContrast = useMemo(() => deriveCh01HookContrast(ex), [ex])
+  const qualityCards = useMemo(() => deriveCh01QualityCards(plan), [plan])
+  const guidingQuestion = useMemo(() => extractCh01GuidingQuestion(plan), [plan])
 
   const reaction = ex.stockReactionPct
   const reactionColor =
@@ -539,122 +807,219 @@ export function Ch01VerdictBeatMiss({
   const reactionText = reaction != null ? `${reaction > 0 ? '+' : ''}${reaction.toFixed(1)}%` : 'REACTION'
 
   const metrics = ex.headlineMetrics.slice(0, 4)
-  const headlineText = plan.verdictHeadline || `${ex.companyName} ${ex.quarterLabel} Results`
+  const orderedMetrics = useMemo(() => {
+    const byId = new Map(metrics.map((m) => [m.id, m]))
+    const list = sync.orderedMetricIds.map((id) => byId.get(id)).filter((m): m is EarningsMetricRow => Boolean(m))
+    return list.length > 0 ? list : metrics
+  }, [metrics, sync.orderedMetricIds])
+
+  const headlineText = plan.verdictHeadline || `${cleanCompany} ${ex.quarterLabel} Results`
 
   // =========================================================================
-  // AKT 1: LIVE TAPE REACTION STAGE (frame < sync.scoreboardStartFrame)
+  // AKT 1: BREAKING-EARNINGS SCREEN SOFORT AB FRAME 0 (ohne Intro-Card / Textwand)
   // =========================================================================
   if (frame < sync.scoreboardStartFrame) {
-    const heroEnter = spring({ frame, fps, config: { damping: 17, mass: 0.78 } })
-    const chartProgress = interpolate(frame, [2, Math.max(24, Math.min(42, sync.scoreboardStartFrame - 4))], [0, 1], {
-      extrapolateLeft: 'clamp',
-      extrapolateRight: 'clamp',
-    })
-    const camStyle = computeLivingCameraStyle(frame, Math.max(45, sync.scoreboardStartFrame), 1.022)
-    const activeChipIdx = metrics.length > 0 ? Math.floor(frame / 18) % metrics.length : -1
-    const headlineSize = headlineText.length > 42 ? 50 : 60
-    const animReactionBig =
-      reaction != null ? formatAnimatedDisplay(reactionText, Math.min(1, chartProgress * 1.12)) : 'REACTION'
+    const enter = easeOutCubic(frame, 0, 9)
+    const chartProgress = easeOutCubic(frame, 1, 20)
+    const rightReveal = easeOutCubic(frame, 3, 9)
+    const metricColor = toneColor(hookContrast.metricTone, accent)
+    const reactBadgeColor = toneColor(hookContrast.reactionTone, accent)
+    const headlineSize = headlineText.length > 46 ? 44 : 52
 
     return (
-      <AbsoluteFill style={{ padding: '86px 96px 56px', justifyContent: 'space-between', opacity: heroEnter, ...camStyle }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 48, flex: 1 }}>
-          <div style={{ flex: 0.92, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <DuelBrandLogo ticker={ex.ticker} companyName={ex.companyName} color={accent} size={36} idSuffix="ch01-hero" />
+      <AbsoluteFill
+        style={{
+          padding: '74px 96px 46px',
+          justifyContent: 'space-between',
+          opacity: enter,
+        }}
+      >
+        {/* Breaking-Earnings Header */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <DuelBrandLogo ticker={ex.ticker} companyName={cleanCompany} color={accent} size={32} idSuffix="ch01-hook" />
               <span
                 style={{
+                  padding: '4px 12px',
+                  borderRadius: 999,
+                  background: mitAlpha(accent, 0.14),
+                  border: `1px solid ${mitAlpha(accent, 0.45)}`,
                   fontFamily: LONG_MONO,
-                  fontSize: 14,
-                  letterSpacing: 2.2,
+                  fontSize: 12,
+                  letterSpacing: 1.8,
                   color: accent,
-                  fontWeight: 700,
+                  fontWeight: 800,
                 }}
               >
-                {ex.quarterLabel.toUpperCase()} · {ex.stockReactionSession.toUpperCase()} OPENING MOVE
+                BREAKING EARNINGS · {ex.quarterLabel.toUpperCase()}
               </span>
             </div>
-
-            <div style={{ fontFamily: LONG_SERIF, fontSize: headlineSize, color: LONG_TEXT, marginTop: 18, lineHeight: 1.06 }}>
-              {headlineText}
-            </div>
-
             <div
               style={{
-                marginTop: 24,
-                display: 'inline-flex',
-                alignItems: 'baseline',
-                gap: 16,
-                padding: '14px 22px',
-                borderRadius: 16,
-                background: mitAlpha(reactionColor, 0.12),
-                border: `1px solid ${mitAlpha(reactionColor, 0.45)}`,
-                alignSelf: 'flex-start',
+                fontFamily: LONG_SERIF,
+                fontSize: headlineSize,
+                color: LONG_TEXT,
+                marginTop: 10,
+                lineHeight: 1.06,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
-              <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 48, color: reactionColor, lineHeight: 1 }}>
-                {animReactionBig}
-              </span>
-              <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.6, color: LONG_MUTED }}>
-                INITIAL {ex.stockReactionSession.toUpperCase()} TAPE
-              </span>
-            </div>
-
-            <div style={{ fontFamily: LONG_SANS, fontSize: 21, color: 'rgba(243,241,236,0.82)', marginTop: 22, lineHeight: 1.42 }}>
-              {ex.stockReactionNote || ex.stockReactionSummary}
+              {headlineText}
             </div>
           </div>
+        </div>
 
-          <div style={{ flex: 1.08 }}>
+        {/* 2-Spalten-Breaking-Stage: Links Kurschart (~54%), Rechts Erster Zentraler Kontrast (~46%) */}
+        <div style={{ display: 'flex', gap: 32, flex: 1, margin: '18px 0 14px', alignItems: 'stretch' }}>
+          <div style={{ flex: 1.16, minWidth: 0 }}>
             <HeroReactionChart
               pct={reaction}
               color={reactionColor}
               session={ex.stockReactionSession}
               progress={chartProgress}
-              frame={frame}
             />
+          </div>
+
+          <div
+            style={{
+              flex: 0.96,
+              minWidth: 0,
+              background: EARNINGS_CARD,
+              border: `1.5px solid ${mitAlpha(accent, 0.52)}`,
+              borderRadius: 22,
+              padding: '28px 32px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              opacity: rightReveal,
+              transform: `translateY(${((1 - rightReveal) * 10).toFixed(2)}px)`,
+              boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <StaticStatusDot color={accent} size={6} />
+              <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: accent, fontWeight: 800 }}>
+                {hookContrast.eyebrow}
+              </span>
+            </div>
+
+            {/* Kontrast-Tile 1: Zentrale Kennzahl */}
+            <div
+              style={{
+                padding: '20px 24px',
+                borderRadius: 16,
+                background: mitAlpha(metricColor, 0.1),
+                border: `1.5px solid ${mitAlpha(metricColor, 0.48)}`,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED, fontWeight: 700 }}>
+                  {hookContrast.metricLabel}
+                </span>
+                <span
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    background: mitAlpha(metricColor, 0.18),
+                    color: metricColor,
+                    fontFamily: LONG_MONO,
+                    fontWeight: 800,
+                    fontSize: 11,
+                  }}
+                >
+                  {hookContrast.metricBadge}
+                </span>
+              </div>
+              <div
+                style={{
+                  fontFamily: LONG_DISPLAY,
+                  fontWeight: 900,
+                  fontSize: 54,
+                  color: metricColor,
+                  marginTop: 8,
+                  lineHeight: 1,
+                }}
+              >
+                {formatAnimatedDisplay(hookContrast.metricDisplay, chartProgress)}
+              </div>
+            </div>
+
+            {/* Ruhiger VS-Trenner */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div style={{ flex: 1, height: 1, background: EARNINGS_BORDER }} />
+              <span
+                style={{
+                  padding: '4px 12px',
+                  borderRadius: 999,
+                  border: `1px solid ${EARNINGS_BORDER}`,
+                  fontFamily: LONG_MONO,
+                  fontSize: 12,
+                  fontWeight: 800,
+                  color: LONG_MUTED,
+                  letterSpacing: 1.6,
+                }}
+              >
+                VS
+              </span>
+              <div style={{ flex: 1, height: 1, background: EARNINGS_BORDER }} />
+            </div>
+
+            {/* Kontrast-Tile 2: Kursreaktion */}
+            <div
+              style={{
+                padding: '20px 24px',
+                borderRadius: 16,
+                background: mitAlpha(reactBadgeColor, 0.12),
+                border: `1.5px solid ${mitAlpha(reactBadgeColor, 0.55)}`,
+              }}
+            >
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED, fontWeight: 700 }}>
+                {hookContrast.reactionLabel}
+              </div>
+              <div
+                style={{
+                  fontFamily: LONG_DISPLAY,
+                  fontWeight: 900,
+                  fontSize: 56,
+                  color: reactBadgeColor,
+                  marginTop: 8,
+                  lineHeight: 1,
+                }}
+              >
+                {formatAnimatedDisplay(hookContrast.reactionDisplay, chartProgress)}
+              </div>
+            </div>
           </div>
         </div>
 
+        {/* Clean Footer ohne Spoiler-Cycling */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '14px 22px',
+            padding: '12px 22px',
             borderRadius: 14,
             background: EARNINGS_CARD,
             border: `1px solid ${EARNINGS_BORDER}`,
           }}
         >
-          <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accent }}>
-            SCORECARD COMING UP
+          <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accent, fontWeight: 700 }}>
+            LIVE BREAKDOWN · {metrics.length} HEADLINE METRICS
           </span>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            {metrics.map((m, idx) => (
-              <span
-                key={m.id}
-                style={{
-                  padding: '5px 12px',
-                  borderRadius: 999,
-                  border: `1px solid ${idx === activeChipIdx ? mitAlpha(accent, 0.65) : EARNINGS_BORDER}`,
-                  background: idx === activeChipIdx ? mitAlpha(accent, 0.12) : 'transparent',
-                  fontFamily: LONG_MONO,
-                  fontSize: 12,
-                  color: idx === activeChipIdx ? accent : LONG_MUTED,
-                }}
-              >
-                {m.label.toUpperCase()}
-              </span>
-            ))}
-          </div>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.2, color: LONG_MUTED }}>
+            CONSENSUS VS. ACTUAL · REVEALING ON VOICEOVER
+          </span>
         </div>
       </AbsoluteFill>
     )
   }
 
   // =========================================================================
-  // AKT 2: MULTI-VISUAL SPOTLIGHT + LIVE SCOREBOARD RAIL
+  // Phasen-Bestimmung für Akt 2–4
   // =========================================================================
   const eq = ex.forensicQuality?.earningsQuality
   const isQualityStage =
@@ -665,70 +1030,84 @@ export function Ch01VerdictBeatMiss({
   const isVerdictStage =
     frame >= sync.verdictSummaryFrame || focus.includes('verdict') || focus.includes('summary')
 
+  // =========================================================================
+  // AKT 2: STRENGER 1:1 METRIC-SPOTLIGHT + ZERO-SPOILER LIVE SCOREBOARD
+  // =========================================================================
   if (!isQualityStage && !isVerdictStage) {
     const activeRange = sync.activeMetricRangeAt(frame, focus)
     const activeIdx = Math.max(
       0,
-      metrics.findIndex((m) => m.id === (activeRange?.id ?? metrics[0]?.id)),
+      orderedMetrics.findIndex((m) => m.id === (activeRange?.id ?? orderedMetrics[0]?.id)),
     )
-    const activeMetric = metrics[activeIdx] ?? metrics[0]
+    const activeMetric = orderedMetrics[activeIdx] ?? orderedMetrics[0]
     const stageLocalF = Math.max(0, frame - sync.scoreboardStartFrame)
-    const stageEnter = spring({ frame: stageLocalF, fps, config: { damping: 18, mass: 0.75 } })
+    const stageEnter = easeOutCubic(stageLocalF, 0, 9)
     const metricStart = activeMetric ? (sync.metricRevealFrames[activeMetric.id] ?? sync.scoreboardStartFrame) : sync.scoreboardStartFrame
     const metricLocalF = Math.max(0, frame - metricStart)
-    const metricSpring = spring({ frame: metricLocalF, fps, config: { damping: 16, mass: 0.72 } })
-    const chartGrow = spring({ frame: Math.max(0, metricLocalF - 3), fps, config: { damping: 17, mass: 0.8 } })
+    const metricEnter = easeOutCubic(metricLocalF, 0, 9)
+    const chartGrow = easeOutCubic(metricLocalF, 1, 10)
     const metricProgress = activeRange?.progress ?? Math.min(1, metricLocalF / 90)
-    const spotScale = 1 + 0.012 * metricProgress
     const mColor = activeMetric ? metricStatusColor(activeMetric.status) : accent
     const chartVariant = activeIdx % 3
-    const yoyReveal = Math.max(0, Math.min(1, (metricLocalF - 18) / 10))
-    const miniSparkProg = interpolate(stageLocalF, [2, 24], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const yoyReveal = easeOutCubic(metricLocalF, 6, 8)
+    const miniSparkProg = easeOutCubic(stageLocalF, 0, 12)
+    const revealedCount = orderedMetrics.filter((m) => frame >= (sync.metricRevealFrames[m.id] ?? 0)).length
 
     return (
-      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: stageEnter }}>
-        {/* Kopfzeile */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 28 }}>
+      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
+        {/* Kompakte Kopfzeile */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <DuelBrandLogo ticker={ex.ticker} companyName={ex.companyName} color={accent} size={30} idSuffix="ch01-spot" />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.2, color: accent }}>
-                {ex.quarterLabel.toUpperCase()} · LIVE METRIC SPOTLIGHT ({activeIdx + 1}/{metrics.length})
+              <DuelBrandLogo ticker={ex.ticker} companyName={cleanCompany} color={accent} size={28} idSuffix="ch01-spot" />
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+                {ex.quarterLabel.toUpperCase()} · HEADLINE SCORECARD ({activeIdx + 1}/{orderedMetrics.length})
               </div>
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: headlineText.length > 44 ? 44 : 52, color: LONG_TEXT, marginTop: 6, lineHeight: 1.06 }}>
+            <div
+              style={{
+                fontFamily: LONG_SERIF,
+                fontSize: headlineText.length > 46 ? 40 : 46,
+                color: LONG_TEXT,
+                marginTop: 6,
+                lineHeight: 1.06,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
               {headlineText}
             </div>
           </div>
 
           <div
             style={{
-              padding: '10px 18px',
-              borderRadius: 16,
+              padding: '9px 16px',
+              borderRadius: 14,
               background: mitAlpha(reactionColor, 0.14),
               border: `1px solid ${mitAlpha(reactionColor, 0.45)}`,
               display: 'flex',
               alignItems: 'center',
-              gap: 14,
+              gap: 12,
               flexShrink: 0,
             }}
           >
-            <AfterHoursSparkline pct={reaction} color={reactionColor} progress={miniSparkProg} frame={frame} />
+            <MiniReactionSparkline pct={reaction} color={reactionColor} progress={miniSparkProg} />
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 10, letterSpacing: 1.4, color: LONG_MUTED }}>
                 {ex.stockReactionSession.toUpperCase()}
               </div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: reactionColor }}>{reactionText}</div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color: reactionColor }}>{reactionText}</div>
             </div>
           </div>
         </div>
 
-        {/* Hauptbühne: Links Multi-Visual Spotlight (~65%), Rechts Progressive Scoreboard Rail (~35%) */}
+        {/* Hauptbühne: Links 1:1 Fokus-Chart (~62%), Rechts Schritt-für-Schritt Live Scoreboard (~38%) */}
         {activeMetric && (
-          <div style={{ display: 'flex', gap: 26, flex: 1, margin: '18px 0 14px', alignItems: 'stretch' }}>
+          <div style={{ display: 'flex', gap: 26, flex: 1, margin: '16px 0 12px', alignItems: 'stretch' }}>
             <div
               style={{
-                flex: 1.85,
+                flex: 1.72,
                 background: EARNINGS_CARD,
                 border: `1.5px solid ${mitAlpha(mColor, 0.72)}`,
                 borderRadius: 22,
@@ -736,29 +1115,27 @@ export function Ch01VerdictBeatMiss({
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
-                boxShadow: `0 26px 70px ${mitAlpha(mColor, 0.16)}`,
-                opacity: metricSpring,
-                transform: `translateY(${(1 - metricSpring) * 16}px) scale(${spotScale.toFixed(4)})`,
+                boxShadow: '0 24px 64px rgba(0, 0, 0, 0.42)',
+                opacity: metricEnter,
+                transform: `translateY(${((1 - metricEnter) * 10).toFixed(2)}px)`,
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <LivePulseDot color={mColor} frame={frame} size={6} />
+                    <StaticStatusDot color={mColor} size={6} />
                     <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: mColor, fontWeight: 700 }}>
-                      SPEAKING NOW · {activeMetric.accountingBasis.toUpperCase()}
+                      METRIC {activeIdx + 1}/{orderedMetrics.length} · {activeMetric.accountingBasis.toUpperCase()}
                     </span>
                   </div>
-                  <div style={{ fontFamily: LONG_SERIF, fontSize: 42, color: LONG_TEXT, marginTop: 6 }}>
-                    {activeMetric.label}
-                  </div>
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 40, color: LONG_TEXT, marginTop: 6 }}>{activeMetric.label}</div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>ACTUAL PRINT</div>
                     <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 44, color: LONG_TEXT, lineHeight: 1 }}>
-                      {formatAnimatedDisplay(activeMetric.actualDisplay, Math.min(1, metricLocalF / 20))}
+                      {formatAnimatedDisplay(activeMetric.actualDisplay, Math.min(1, metricLocalF / 10))}
                     </div>
                   </div>
                   <div
@@ -778,7 +1155,6 @@ export function Ch01VerdictBeatMiss({
                 </div>
               </div>
 
-              {/* Dynamischer Chart-Typ-Wechsel je Metrik */}
               <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '8px 0' }}>
                 {chartVariant === 0 ? (
                   <VerticalComparisonChartSvg metric={activeMetric} grow={chartGrow} localF={metricLocalF} color={mColor} />
@@ -817,17 +1193,17 @@ export function Ch01VerdictBeatMiss({
               </div>
             </div>
 
-            {/* Rechte Scoreboard-Schiene */}
-            <div style={{ flex: 0.95, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Rechte Scoreboard-Schiene (Zero Spoilers vor Sprachnennung!) */}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: LONG_MUTED, paddingLeft: 4 }}>
-                LIVE SCOREBOARD ({metrics.filter((m) => frame >= (sync.metricRevealFrames[m.id] ?? 0)).length}/{metrics.length} REVEALED)
+                LIVE SCOREBOARD · {revealedCount} / {orderedMetrics.length}
               </div>
-              {metrics.map((m) => {
+              {orderedMetrics.map((m, slotIdx) => {
                 const rf = sync.metricRevealFrames[m.id] ?? sync.scoreboardStartFrame
                 const revealed = frame >= rf
                 const isActive = m.id === activeMetric.id
                 const col = metricStatusColor(m.status)
-                const enterM = revealed ? spring({ frame: Math.max(0, frame - rf), fps, config: { damping: 16, mass: 0.72 } }) : 0
+                const enterM = revealed ? easeOutCubic(frame - rf, 0, 9) : 0
 
                 if (!revealed) {
                   return (
@@ -844,8 +1220,10 @@ export function Ch01VerdictBeatMiss({
                         justifyContent: 'space-between',
                       }}
                     >
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>{m.label.toUpperCase()}</span>
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED, opacity: 0.6 }}>UPCOMING ···</span>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>
+                        0{slotIdx + 1} · AWAITING METRIC
+                      </span>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED, opacity: 0.6 }}>LOCKED</span>
                     </div>
                   )
                 }
@@ -862,14 +1240,26 @@ export function Ch01VerdictBeatMiss({
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
-                      opacity: isActive ? enterM : enterM * 0.74,
-                      transform: `scale(${isActive ? 1.02 : 1})`,
+                      opacity: isActive ? enterM : enterM * 0.72,
+                      transform: `translateY(${((1 - enterM) * 8).toFixed(2)}px)`,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {isActive && <LivePulseDot color={col} frame={frame} size={5} />}
-                        <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT }}>{m.label}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        {isActive && <StaticStatusDot color={col} size={5} />}
+                        <span
+                          style={{
+                            fontFamily: LONG_SANS,
+                            fontWeight: 700,
+                            fontSize: 17,
+                            color: LONG_TEXT,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {m.label}
+                        </span>
                       </div>
                       <span
                         style={{
@@ -880,16 +1270,17 @@ export function Ch01VerdictBeatMiss({
                           fontFamily: LONG_MONO,
                           fontWeight: 800,
                           fontSize: 11,
+                          flexShrink: 0,
                         }}
                       >
                         {m.status}
                       </span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 6 }}>
                       <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_TEXT }}>
-                        {formatAnimatedDisplay(m.actualDisplay, Math.min(1, (frame - rf) / 16))}
+                        {formatAnimatedDisplay(m.actualDisplay, Math.min(1, (frame - rf) / 10))}
                       </span>
-                      <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 14, color: col }}>{m.deltaDisplay}</span>
+                      <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 13, color: col }}>{m.deltaDisplay}</span>
                     </div>
                     {isActive && <BeatProgressTrack progress={metricProgress} color={col} height={2.5} />}
                   </div>
@@ -903,228 +1294,338 @@ export function Ch01VerdictBeatMiss({
   }
 
   // =========================================================================
-  // AKT 3: FORENSIC QUALITY X-RAY STAGE (qualityFlagFrame -> verdictSummaryFrame)
+  // AKT 3: VISUELLER EARNINGS QUALITY CHECK (3 Daten-Karten synchron zur Stimme)
   // =========================================================================
   if (isQualityStage) {
     const qLocalF = Math.max(0, frame - sync.qualityFlagFrame)
-    const qEnter = spring({ frame: qLocalF, fps, config: { damping: 17, mass: 0.76 } })
-    const qCam = computeLivingCameraStyle(qLocalF, Math.max(45, sync.verdictSummaryFrame - sync.qualityFlagFrame), 1.016)
+    const qEnter = easeOutCubic(qLocalF, 0, 9)
     const qColor = eq?.status === 'DISTORTED' ? LONG_ROT : eq?.status === 'MIXED' ? accent : LONG_GRUEN
-    const scanSweep = interpolate(qLocalF, [0, 36], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    const activeCardIdx = sync.activeQualityCardAt(frame)
 
-    const c1 = spring({ frame: qLocalF, fps, config: { damping: 16, mass: 0.72 } })
-    const c2 = spring({ frame: Math.max(0, qLocalF - 10), fps, config: { damping: 16, mass: 0.72 } })
-    const c3 = spring({ frame: Math.max(0, qLocalF - 20), fps, config: { damping: 16, mass: 0.72 } })
+    const cardOpacity = (idx: 0 | 1 | 2): number => {
+      const cardStart = sync.qualityCardFrames[idx]
+      const baseEnter = easeOutCubic(qLocalF, idx * 2, 9)
+      if (idx === activeCardIdx) {
+        const focusUp = easeOutCubic(Math.max(0, frame - cardStart), 0, 8)
+        return baseEnter * (0.5 + 0.5 * focusUp)
+      }
+      return baseEnter * 0.48
+    }
 
-    const fxNums = (eq?.constantCurrencyNote ?? '').match(/[-+]?\d+(?:[.,]\d+)?\s*%/g) ?? []
+    const fxStatusColor = toneColor(qualityCards.fxComparison.badgeTone, accent)
+    const oneOffStatusColor = toneColor(qualityCards.oneOffComparison.badgeTone, accent)
 
     return (
-      <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: qEnter, ...qCam }}>
-        {/* Kompakte Scoreboard-Zusammenfassung oben */}
+      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: qEnter }}>
+        {/* Header + kompakte Headline-Leiste */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <DuelBrandLogo ticker={ex.ticker} companyName={ex.companyName} color={accent} size={28} idSuffix="ch01-qual" />
+            <DuelBrandLogo ticker={ex.ticker} companyName={cleanCompany} color={accent} size={28} idSuffix="ch01-qual" />
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: qColor, fontWeight: 800 }}>
-              FORENSIC EARNINGS QUALITY X-RAY
+              EARNINGS QUALITY CHECK
+            </span>
+            <span
+              style={{
+                padding: '4px 12px',
+                borderRadius: 999,
+                background: mitAlpha(qColor, 0.16),
+                border: `1px solid ${mitAlpha(qColor, 0.5)}`,
+                fontFamily: LONG_MONO,
+                fontSize: 11,
+                fontWeight: 800,
+                color: qColor,
+              }}
+            >
+              {eq?.status ?? 'CLEAN'}
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {metrics.map((m) => {
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {orderedMetrics.map((m) => {
               const col = metricStatusColor(m.status)
               return (
                 <span
                   key={m.id}
                   style={{
-                    padding: '6px 12px',
-                    borderRadius: 10,
+                    padding: '5px 11px',
+                    borderRadius: 8,
                     background: EARNINGS_CARD,
-                    border: `1px solid ${mitAlpha(col, 0.42)}`,
+                    border: `1px solid ${mitAlpha(col, 0.4)}`,
                     fontFamily: LONG_MONO,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: LONG_TEXT,
                   }}
                 >
-                  {m.label}: <strong style={{ color: col }}>{m.actualDisplay} ({m.status})</strong>
+                  {m.label}: <strong style={{ color: col }}>{m.actualDisplay}</strong>
                 </span>
               )
             })}
           </div>
         </div>
 
-        {/* Haupt-Diagnosekarte */}
-        <div
-          style={{
-            flex: 1,
-            margin: '18px 0 14px',
-            background: EARNINGS_CARD,
-            border: `1.5px solid ${mitAlpha(qColor, 0.72)}`,
-            borderRadius: 24,
-            padding: '32px 36px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <LivePulseDot color={qColor} frame={frame} size={7} />
-                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: qColor, fontWeight: 800 }}>
-                  {eq?.status === 'CLEAN'
-                    ? '✓ CLEAN GAAP & OPERATING PRINT'
-                    : `QUALITY ALERT${eq?.flagLabel ? ` · ${eq.flagLabel.toUpperCase()}` : ''}`}
-                </span>
-              </div>
-              <div style={{ fontFamily: LONG_SERIF, fontSize: 46, color: LONG_TEXT, marginTop: 8 }}>
-                Looking Beneath the Headline Numbers
-              </div>
-            </div>
-            <div
-              style={{
-                padding: '10px 18px',
-                borderRadius: 999,
-                background: mitAlpha(qColor, 0.16),
-                border: `1.5px solid ${mitAlpha(qColor, 0.55)}`,
-                fontFamily: LONG_MONO,
-                fontWeight: 900,
-                fontSize: 15,
-                color: qColor,
-              }}
-            >
-              STATUS: {eq?.status ?? 'CLEAN'}
-            </div>
+        {/* Sektionstitel */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 40, color: LONG_TEXT, lineHeight: 1.1 }}>
+            Looking Beneath the Headline Numbers
           </div>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.4 }}>
+            CHECK 0{activeCardIdx + 1} / 03
+          </span>
+        </div>
 
-          <BeatProgressTrack progress={scanSweep} color={qColor} height={3} />
-
-          {/* 3 Diagnose-Karten */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 22, marginTop: 12 }}>
-            <div
-              style={{
-                background: 'rgba(243,241,236,0.03)',
-                border: `1px solid ${EARNINGS_BORDER}`,
-                borderRadius: 16,
-                padding: '22px 24px',
-                opacity: c1,
-                transform: `translateY(${(1 - c1) * 16}px)`,
-              }}
-            >
-              <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accent }}>01 · ACCOUNTING BRIDGE</div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 22, color: LONG_TEXT, marginTop: 10 }}>
-                {ex.accountingBasisDefault} Baseline
-              </div>
-              <div style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_MUTED, marginTop: 10, lineHeight: 1.45 }}>
-                {eq?.gaapVsNonGaapNote || 'Reported headline metrics align cleanly without material restructuring distortions.'}
-              </div>
-            </div>
-
-            <div
-              style={{
-                background: 'rgba(243,241,236,0.03)',
-                border: `1px solid ${EARNINGS_BORDER}`,
-                borderRadius: 16,
-                padding: '22px 24px',
-                opacity: c2,
-                transform: `translateY(${(1 - c2) * 16}px)`,
-              }}
-            >
-              <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accent }}>02 · FX / CONSTANT CURRENCY</div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 22, color: LONG_TEXT, marginTop: 10 }}>
-                Currency Impact Check
-              </div>
-              <div style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_MUTED, marginTop: 10, lineHeight: 1.45 }}>
-                {eq?.constantCurrencyNote || 'Currency swings had minimal impact relative to underlying constant-currency volume.'}
-              </div>
-              {fxNums.length >= 2 && (
-                <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {fxNums.slice(0, 2).map((nStr, i) => {
-                    const num = Math.abs(parseFloat(nStr.replace(',', '.'))) || 10
-                    return (
-                      <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ width: 64, fontFamily: LONG_MONO, fontSize: 12, color: LONG_TEXT }}>{nStr}</span>
-                        <div style={{ flex: 1, height: 8, borderRadius: 4, background: 'rgba(243,241,236,0.08)', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.min(100, Math.max(18, num * 2.2)) * c2}%`, height: '100%', background: i === 0 ? accent : qColor }} />
-                        </div>
-                      </div>
-                    )
-                  })}
+        {/* 3 kompakte visuelle Daten-Karten */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 22, flex: 1, margin: '14px 0 8px' }}>
+          {/* Karte 1: GAAP vs Non-GAAP Bridge */}
+          {(() => {
+            const isActive = activeCardIdx === 0
+            const borderCol = isActive ? mitAlpha(accent, 0.85) : EARNINGS_BORDER
+            const grow = easeOutCubic(qLocalF, 2, 10)
+            return (
+              <div
+                style={{
+                  background: EARNINGS_CARD,
+                  border: `1.5px solid ${borderCol}`,
+                  borderRadius: 20,
+                  padding: '22px 24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  opacity: cardOpacity(0),
+                  boxShadow: isActive ? `0 20px 54px ${mitAlpha(accent, 0.14)}` : 'none',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.6, color: isActive ? accent : LONG_MUTED, fontWeight: 800 }}>
+                    01 · {qualityCards.gaapBridge.title}
+                  </span>
+                  {isActive && <StaticStatusDot color={accent} size={5} />}
                 </div>
-              )}
-            </div>
 
-            <div
-              style={{
-                background: mitAlpha(qColor, 0.08),
-                border: `1px solid ${mitAlpha(qColor, 0.45)}`,
-                borderRadius: 16,
-                padding: '22px 24px',
-                opacity: c3,
-                transform: `translateY(${(1 - c3) * 16}px)`,
-              }}
-            >
-              <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: qColor }}>03 · FORENSIC VERDICT</div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 22, color: LONG_TEXT, marginTop: 10 }}>
-                Does Quality Hold Up?
+                <div style={{ margin: '6px 0' }}>
+                  <GaapBridgeSvg data={qualityCards.gaapBridge} grow={grow} accent={accent} />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {qualityCards.gaapBridge.drivers.length > 0 && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {qualityCards.gaapBridge.drivers.map((drv) => (
+                        <span
+                          key={drv.label}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: 8,
+                            background: 'rgba(243,241,236,0.05)',
+                            border: `1px solid ${EARNINGS_BORDER}`,
+                            fontFamily: LONG_MONO,
+                            fontSize: 12,
+                            color: LONG_TEXT,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {drv.label}: <strong style={{ color: accent }}>{drv.amountDisplay}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED, lineHeight: 1.38 }}>
+                    • {qualityCards.gaapBridge.bullet}
+                  </div>
+                </div>
               </div>
-              <div style={{ fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT, marginTop: 10, lineHeight: 1.45 }}>
-                {eq?.summary || 'Operating print confirms core fundamental momentum.'}
+            )
+          })()}
+
+          {/* Karte 2: Reported vs Constant Currency */}
+          {(() => {
+            const isActive = activeCardIdx === 1
+            const borderCol = isActive ? mitAlpha(fxStatusColor, 0.85) : EARNINGS_BORDER
+            const cardF = Math.max(0, frame - sync.qualityCardFrames[1])
+            const grow = isActive ? easeOutCubic(cardF, 0, 10) : easeOutCubic(qLocalF, 4, 10)
+            return (
+              <div
+                style={{
+                  background: EARNINGS_CARD,
+                  border: `1.5px solid ${borderCol}`,
+                  borderRadius: 20,
+                  padding: '22px 24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  opacity: cardOpacity(1),
+                  boxShadow: isActive ? `0 20px 54px ${mitAlpha(fxStatusColor, 0.14)}` : 'none',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.6, color: isActive ? fxStatusColor : LONG_MUTED, fontWeight: 800 }}>
+                    02 · {qualityCards.fxComparison.title}
+                  </span>
+                  {isActive && <StaticStatusDot color={fxStatusColor} size={5} />}
+                </div>
+
+                <div style={{ margin: '6px 0' }}>
+                  <FxComparisonSvg
+                    data={qualityCards.fxComparison}
+                    grow={grow}
+                    statusColor={fxStatusColor}
+                    accent={accent}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        padding: '5px 12px',
+                        borderRadius: 999,
+                        background: mitAlpha(fxStatusColor, 0.16),
+                        border: `1px solid ${mitAlpha(fxStatusColor, 0.5)}`,
+                        fontFamily: LONG_MONO,
+                        fontSize: 12,
+                        fontWeight: 800,
+                        color: fxStatusColor,
+                      }}
+                    >
+                      {qualityCards.fxComparison.statusBadge}
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED, lineHeight: 1.38 }}>
+                    • {qualityCards.fxComparison.bullet}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            )
+          })()}
+
+          {/* Karte 3: Headline vs Core EPS (One-Off Check) */}
+          {(() => {
+            const isActive = activeCardIdx === 2
+            const borderCol = isActive ? mitAlpha(oneOffStatusColor, 0.85) : EARNINGS_BORDER
+            const cardF = Math.max(0, frame - sync.qualityCardFrames[2])
+            const grow = isActive ? easeOutCubic(cardF, 0, 10) : easeOutCubic(qLocalF, 6, 10)
+            return (
+              <div
+                style={{
+                  background: EARNINGS_CARD,
+                  border: `1.5px solid ${borderCol}`,
+                  borderRadius: 20,
+                  padding: '22px 24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  opacity: cardOpacity(2),
+                  boxShadow: isActive ? `0 20px 54px ${mitAlpha(oneOffStatusColor, 0.14)}` : 'none',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.6, color: isActive ? oneOffStatusColor : LONG_MUTED, fontWeight: 800 }}>
+                    03 · {qualityCards.oneOffComparison.title}
+                  </span>
+                  {isActive && <StaticStatusDot color={oneOffStatusColor} size={5} />}
+                </div>
+
+                <div style={{ margin: '6px 0' }}>
+                  <OneOffContrastSvg data={qualityCards.oneOffComparison} grow={grow} accent={accent} />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        padding: '5px 12px',
+                        borderRadius: 999,
+                        background: mitAlpha(oneOffStatusColor, 0.16),
+                        border: `1px solid ${mitAlpha(oneOffStatusColor, 0.5)}`,
+                        fontFamily: LONG_MONO,
+                        fontSize: 12,
+                        fontWeight: 800,
+                        color: oneOffStatusColor,
+                      }}
+                    >
+                      {qualityCards.oneOffComparison.statusBadge}
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED, lineHeight: 1.38 }}>
+                    • {qualityCards.oneOffComparison.bullet}
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
         </div>
       </AbsoluteFill>
     )
   }
 
   // =========================================================================
-  // AKT 4: FULL SCOREBOARD FINALE & MASTER QUESTION (frame >= verdictSummaryFrame)
+  // AKT 4: SAUBERER 4ER-SCORECARD-RECAP & EINZEILIGE LEITFRAGE (~letzte 10s)
   // =========================================================================
   const vLocalF = Math.max(0, frame - sync.verdictSummaryFrame)
-  const vEnter = spring({ frame: vLocalF, fps, config: { damping: 17, mass: 0.78 } })
-  const vCam = computeLivingCameraStyle(vLocalF, Math.max(45, durationInFrames - sync.verdictSummaryFrame), 1.015)
-  const takeawayProgress = interpolate(vLocalF, [4, 38], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-  const miniSparkProg = interpolate(vLocalF, [2, 22], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const vEnter = easeOutCubic(vLocalF, 0, 9)
+  const miniSparkProg = easeOutCubic(vLocalF, 1, 10)
+  const questionFontSize = guidingQuestion.length > 105 ? 17 : guidingQuestion.length > 82 ? 19 : 21
 
   return (
-    <AbsoluteFill style={{ padding: '78px 96px 52px', justifyContent: 'space-between', opacity: vEnter, ...vCam }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 28 }}>
+    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: vEnter }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <DuelBrandLogo ticker={ex.ticker} companyName={ex.companyName} color={accent} size={30} idSuffix="ch01-final" />
-            <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.2, color: accent }}>
-              {ex.quarterLabel.toUpperCase()} · FULL SCORECARD &amp; NEXT QUESTION
+            <DuelBrandLogo ticker={ex.ticker} companyName={cleanCompany} color={accent} size={28} idSuffix="ch01-final" />
+            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+              {ex.quarterLabel.toUpperCase()} · FULL SCORECARD
             </div>
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: headlineText.length > 44 ? 44 : 52, color: LONG_TEXT, marginTop: 6, lineHeight: 1.06 }}>
+          <div
+            style={{
+              fontFamily: LONG_SERIF,
+              fontSize: headlineText.length > 46 ? 40 : 46,
+              color: LONG_TEXT,
+              marginTop: 6,
+              lineHeight: 1.06,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
             {headlineText}
           </div>
         </div>
 
         <div
           style={{
-            padding: '10px 18px',
-            borderRadius: 16,
+            padding: '9px 16px',
+            borderRadius: 14,
             background: mitAlpha(reactionColor, 0.14),
             border: `1px solid ${mitAlpha(reactionColor, 0.5)}`,
             display: 'flex',
             alignItems: 'center',
-            gap: 14,
+            gap: 12,
             flexShrink: 0,
           }}
         >
-          <AfterHoursSparkline pct={reaction} color={reactionColor} progress={miniSparkProg} frame={frame} />
+          <MiniReactionSparkline pct={reaction} color={reactionColor} progress={miniSparkProg} />
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 10, letterSpacing: 1.4, color: LONG_MUTED }}>
               {ex.stockReactionSession.toUpperCase()}
             </div>
-            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: reactionColor }}>{reactionText}</div>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color: reactionColor }}>{reactionText}</div>
           </div>
         </div>
       </div>
 
-      {/* Alle 2-4 Scoreboard-Karten im sauberen Gesamtüberblick */}
-      <div style={{ display: 'flex', gap: metrics.length >= 4 ? 18 : 26, alignItems: 'stretch', margin: '10px 0' }}>
-        {metrics.map((m, idx) => (
+      {/* Alle Kennzahlen nebeneinander in gleich breiten Spalten */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${Math.max(1, orderedMetrics.length)}, minmax(0, 1fr))`,
+          gap: orderedMetrics.length >= 4 ? 18 : 24,
+          alignItems: 'stretch',
+          margin: '14px 0',
+          flex: 1,
+        }}
+      >
+        {orderedMetrics.map((m, idx) => (
           <EstimateVsActualCard
             key={m.id}
             metric={m}
@@ -1133,64 +1634,73 @@ export function Ch01VerdictBeatMiss({
             isFocused={false}
             isDimmed={false}
             accentColor={accent}
-            compact={metrics.length >= 4}
+            compact={orderedMetrics.length >= 4}
           />
         ))}
       </div>
 
-      {/* Animiertes Market Takeaway & Bridge Footer */}
+      {/* Einzeilige, gut lesbare Leitfrage als Übergang zu Kapitel 2 (kein Absatz-Text) */}
       <div
         style={{
-          padding: '16px 24px 12px',
+          padding: '16px 24px',
           borderRadius: 16,
           background: EARNINGS_CARD,
-          border: `1.5px solid ${mitAlpha(accent, 0.78)}`,
+          border: `1.5px solid ${mitAlpha(accent, 0.72)}`,
           display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 18,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-            <LivePulseDot color={accent} frame={frame} size={6} />
-            <span
-              style={{
-                padding: '5px 12px',
-                borderRadius: 8,
-                background: mitAlpha(accent, 0.16),
-                border: `1px solid ${mitAlpha(accent, 0.45)}`,
-                fontFamily: LONG_MONO,
-                fontWeight: 700,
-                fontSize: 12,
-                letterSpacing: 1.4,
-                color: accent,
-                flexShrink: 0,
-              }}
-            >
-              MARKET TAKEAWAY
-            </span>
-            <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 19, color: LONG_TEXT }}>
-              {ex.stockReactionSummary}
-            </span>
-          </div>
-
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
+          <StaticStatusDot color={accent} size={6} />
           <span
             style={{
-              padding: '6px 14px',
-              borderRadius: 999,
-              background: mitAlpha(accent, 0.16),
-              border: `1px solid ${mitAlpha(accent, 0.45)}`,
+              padding: '4px 10px',
+              borderRadius: 8,
+              background: mitAlpha(accent, 0.15),
+              border: `1px solid ${mitAlpha(accent, 0.4)}`,
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 13,
+              fontSize: 11,
+              letterSpacing: 1.4,
               color: accent,
-              whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
-            {beat?.highlightBadge ? `${beat.highlightBadge} · ` : ''}NEXT: CHAPTER 02 →
+            KEY QUESTION
+          </span>
+          <span
+            style={{
+              fontFamily: LONG_SANS,
+              fontWeight: 700,
+              fontSize: questionFontSize,
+              color: LONG_TEXT,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {guidingQuestion}
           </span>
         </div>
-        <BeatProgressTrack progress={takeawayProgress} color={accent} height={3} />
+
+        <span
+          style={{
+            padding: '6px 14px',
+            borderRadius: 999,
+            background: mitAlpha(accent, 0.16),
+            border: `1px solid ${mitAlpha(accent, 0.45)}`,
+            fontFamily: LONG_MONO,
+            fontWeight: 800,
+            fontSize: 12,
+            color: accent,
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+        >
+          NEXT: CHAPTER 02 →
+        </span>
       </div>
     </AbsoluteFill>
   )

@@ -70,22 +70,25 @@ function normWord(w: string): string {
 export function computeCleanEarningsAudioEndMs(ch: EarningsChapterPlan): number | null {
   if (!ch.scriptText.trim() || ch.wordTimings.length < 8) return null
   const scriptTokens = ch.scriptText.split(/\s+/).map(normWord).filter(Boolean)
-  if (scriptTokens.length < 6) return null
-  const lastTwo = scriptTokens.slice(-2)
+  const ttsTokens = formatiereEarningsFuerElevenLabs(ch.scriptText).split(/\s+/).map(normWord).filter(Boolean)
+  if (scriptTokens.length < 6 && ttsTokens.length < 6) return null
+  const scriptLastTwo = scriptTokens.length >= 2 ? scriptTokens.slice(-2) : []
+  const ttsLastTwo = ttsTokens.length >= 2 ? ttsTokens.slice(-2) : []
+  const matchesEndPair = (prev: string, cur: string) =>
+    (scriptLastTwo.length === 2 && prev === scriptLastTwo[0] && cur === scriptLastTwo[1]) ||
+    (ttsLastTwo.length === 2 && prev === ttsLastTwo[0] && cur === ttsLastTwo[1])
+
   const wLen = ch.wordTimings.length
   const searchFloor = Math.max(1, wLen - 14)
 
-  if (
-    normWord(ch.wordTimings[wLen - 1]!.text) === lastTwo[1] &&
-    normWord(ch.wordTimings[wLen - 2]!.text) === lastTwo[0]
-  ) {
+  if (matchesEndPair(normWord(ch.wordTimings[wLen - 2]!.text), normWord(ch.wordTimings[wLen - 1]!.text))) {
     return null
   }
 
   for (let i = wLen - 2; i >= searchFloor; i--) {
     const cur = normWord(ch.wordTimings[i]!.text)
     const prev = normWord(ch.wordTimings[i - 1]!.text)
-    if (cur === lastTwo[1] && prev === lastTwo[0]) {
+    if (matchesEndPair(prev, cur)) {
       const trailingCount = wLen - 1 - i
       if (trailingCount >= 1 && trailingCount <= 12) {
         return Math.round(ch.wordTimings[i]!.endMs + 140)
@@ -171,10 +174,29 @@ export function detectEarningsAudioStutterCutsMs(
       }
     }
 
-    if (!matchedCut && /[-–—]$/.test(wi.text.trim()) && ni.length >= 3 && i + 1 < words.length) {
+    if (!matchedCut && /[-–—]$/.test(wi.text.trim()) && ni.length >= 2 && i + 1 < words.length) {
       const next = words[i + 1]!
       const nNext = normWord(next.text)
       if (nNext.length > ni.length && nNext.startsWith(ni)) {
+        const startMs = Math.max(0, wi.startMs - 15)
+        const endMs = Math.max(startMs + 50, next.startMs - 15)
+        const durMs = endMs - startMs
+        if (durMs >= 60 && durMs <= 5000) {
+          matchedCut = { startMs, endMs }
+          nextIdx = i + 2
+        }
+      }
+    }
+
+    if (!matchedCut && ni.length >= 2 && i + 1 < words.length) {
+      const next = words[i + 1]!
+      const nNext = normWord(next.text)
+      if (
+        nNext === ni &&
+        !NON_STUTTER_UNIT_RE.test(ni) &&
+        !normScript.includes(`${ni} ${ni}`) &&
+        !normTtsScript.includes(`${ni} ${ni}`)
+      ) {
         const startMs = Math.max(0, wi.startMs - 15)
         const endMs = Math.max(startMs + 50, next.startMs - 15)
         const durMs = endMs - startMs
@@ -659,7 +681,7 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
 
   for (const ch of plan.chapters) {
     const bumperFrom = cursor
-    const bumperDurationInFrames = EARNINGS_CHAPTER_BUMPER_FRAMES
+    const bumperDurationInFrames = ch.id === 'ch01_verdict' ? 0 : EARNINGS_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
     const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
     const audioTrimAfterFrames =

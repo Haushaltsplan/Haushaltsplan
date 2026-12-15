@@ -13,7 +13,7 @@ import {
   resolveEarningsBrandColor,
 } from '@/lib/youtube/earnings/earnings-math'
 import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
-import { formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
+import { bereinigeEarningsStotterer, formatiereEarningsFuerElevenLabs } from '@/lib/youtube/earnings/earnings-tts'
 import {
   EARNINGS_KAPITEL_SPECS,
   EARNINGS_STANDARD_TEMPO,
@@ -211,13 +211,12 @@ FORENSIC EARNINGS QUALITY CHECK (FX Constant Currency, Tax/One-offs, GAAP vs Non
 ${JSON.stringify(eq ?? { status: 'CLEAN', summary: 'No distortions flagged.' })}
 
 INSTRUCTIONS:
-- Start IMMEDIATELY at 00:00 with a gripping 10-second hook following the Opening Perspective above — create instant tension or paradox around the initial ${ex.stockReactionSession} stock move as what the market priced in during the opening minutes after the release (never "Welcome back", never a flat news bulletin).
-- Alternate punchy short sentences (4–10 words) with crisp analytical explanations. Walk through each headline metric (Revenue, EPS, FCF/Operating Income) in the narrative order that best explains the stock move, citing exact Consensus vs. Actual numbers, delta, YoY growth, and BEAT/MISS/IN-LINE status.
-- Explicitly note whether the headline print was operationally clean or helped/hurt by FX (constant currency vs. reported — explained in plain English), unusual tax/other income, or GAAP-vs-Non-GAAP gaps.
-- Pair every number with a crisp "So What?" clause AND weave 1 crisp, natural Investor Playbook insight (e.g. why headline beats fail if expectations or cash quality don't match) tied directly to a verified number here.
-- Do NOT spoil Chapter 5's guidance punchline or unpack all of Chapter 2's operational bookings/KPI breakdown yet.
-- Plant ONE overarching Master Question / curiosity-driven Contrast Bridge at the end pulling the viewer straight into Chapter 2 (Growth Engine: Segments & Stock-Moving KPIs) without adding new numbers or boilerplate transitions.
-- Also return verdictHeadline (4–8 punchy words summarizing the quarter, e.g. "Bookings Shock Ignites 6.4% Rally").
+- Start IMMEDIATELY at 00:00 (no intro title card exists) with a gripping 10–12 second Breaking-Earnings hook following the Opening Perspective above — contrast the initial ${ex.stockReactionSession} stock move directly against the single biggest headline paradox or catalyst in the print.
+- Walk through EVERY headline metric (${ex.headlineMetrics.map((m) => m.label).join(', ')}) cleanly ONE-BY-ONE in dedicated sentences (never cram multiple headline metrics into one sentence) so each spoken metric switches the left chart and reveals the right scoreboard step-by-step in exact 1:1 sync! Cite Consensus vs. Actual, surprise, YoY growth, and a crisp "So What?" clause.
+- Then run a crisp 3-part Earnings Quality Check covering: (1) GAAP vs. Non-GAAP bridge and key adjustment drivers, (2) Reported vs. Constant Currency FX impact, and (3) any Headline vs. Core / one-off item or cash distortion. Express all dollar/euro figures >= 1,000 million directly in billions (e.g. "$1.91 billion", "$1.14 billion").
+- Weave 1 crisp Investor Playbook insight tied to a verified figure here, and NEVER spoil Chapter 5's guidance punchline or Chapter 2's detailed KPI walkthrough.
+- Close on ONE crisp, single-sentence Master Question ending with "?" pulling the viewer straight into Chapter 2 without boilerplate transitions.
+- Also return verdictHeadline (4–7 punchy words summarizing the print, e.g. "Bookings Shock Ignites 6.4% Rally").
 - Visual beats (5 to 7 beats, chronological): visualType "estimate_vs_actual", ordering focusTarget across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')})${showFlag ? ', "quality_flag"' : ''}, and "verdict_summary" (set dimOthers: true when spotlighting a single metric card). ${perspektive.visualFokusHinweis}`,
         schema: {
           type: 'object',
@@ -542,7 +541,9 @@ export async function generiereEarningsEinzelKapitel(opts: {
       ? bereinigeAktienklassenImText(resp.verdictHeadline.trim())
       : undefined
 
-  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
+  const scriptText = bereinigeEarningsStotterer(
+    bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
+  )
     .replace(/\s+/g, ' ')
     .trim()
   const ttsText = formatiereEarningsFuerElevenLabs(scriptText)
@@ -612,7 +613,9 @@ export async function schreibeEarningsKapitelUm(opts: {
     },
   })
 
-  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
+  const scriptText = bereinigeEarningsStotterer(
+    bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
+  )
     .replace(/\s+/g, ' ')
     .trim()
   const ttsText = formatiereEarningsFuerElevenLabs(scriptText)

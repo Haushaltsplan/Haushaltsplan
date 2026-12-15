@@ -27,15 +27,22 @@ import {
 } from '@/lib/youtube/earnings/earnings-math'
 import { resolveEarningsChapterMusicSrc } from '@/lib/youtube/earnings/earnings-music'
 import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
-import { formatAnimatedDisplay } from '../remotion/earnings/components/EarningsMotion'
+import { easeOutCubic, formatAnimatedDisplay } from '../remotion/earnings/components/EarningsMotion'
 import {
   computeEarningsCh01Sync,
   computeEarningsCh02Sync,
   computeEarningsCh03Sync,
   computeEarningsCh04Sync,
   computeEarningsCh05Sync,
+  deriveCh01HookContrast,
+  deriveCh01QualityCards,
+  extractCh01GuidingQuestion,
 } from '@/lib/youtube/earnings/earnings-scene-sync'
-import { formatiereEarningsFuerElevenLabs, pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
+import {
+  bereinigeEarningsStotterer,
+  formatiereEarningsFuerElevenLabs,
+  pruefeEarningsTtsSanity,
+} from '@/lib/youtube/earnings/earnings-tts'
 import {
   EARNINGS_KAPITEL_SPECS,
   EARNINGS_STANDARD_TEMPO,
@@ -194,17 +201,37 @@ test('TTS Sanitizer für Earnings formatiert Finanzkürzel (CET1, NII, ROIC, FFO
   assert.ok(tts.includes('R O I C'), tts)
   assert.ok(tts.includes('22 point 5 percent year-over-year'), tts)
   assert.ok(tts.includes('4 point 1 percent quarter-over-quarter'), tts)
-  assert.ok(tts.includes('non GAAP'), tts)
+  assert.ok(tts.includes('non-gap'), tts)
   assert.ok(tts.includes('3.45 dollars'), tts)
   assert.ok(tts.includes('96.5 billion dollars'), tts)
   assert.equal(pruefeEarningsTtsSanity(tts).length, 0, JSON.stringify(pruefeEarningsTtsSanity(tts)))
 
-  const badTts = 'In Q4 revenue grew 12% YoY and 3% QoQ with +50 bps.'
+  const billionConvTts = formatiereEarningsFuerElevenLabs(
+    'GAAP EPS was $1.58 while SBC hit $1,140 million, CapEx reached $1,907 million, add-backs jumped $1,140M and restructuring cost $688 million.',
+  )
+  assert.ok(!/\bGAAP\b/.test(billionConvTts), billionConvTts)
+  assert.ok(billionConvTts.includes('gap earnings per share was 1.58 dollars'), billionConvTts)
+  assert.ok(billionConvTts.includes('1.14 billion dollars'), billionConvTts)
+  assert.ok(billionConvTts.includes('1.91 billion dollars'), billionConvTts)
+  assert.ok(billionConvTts.includes('688 million dollars'), billionConvTts)
+  assert.equal(pruefeEarningsTtsSanity(billionConvTts).length, 0, JSON.stringify(pruefeEarningsTtsSanity(billionConvTts)))
+
+  const unstuttered = bereinigeEarningsStotterer(
+    'The the company delivered oper-operating income and revenue. revenue with re-rating potential for co-ceo.',
+  )
+  assert.equal(
+    unstuttered,
+    'The company delivered operating income and revenue with re-rating potential for co-ceo.',
+  )
+
+  const badTts = 'In Q4 revenue grew 12% YoY, margin margin hit GAAP $1,907 million and +50 bps.'
   const issues = pruefeEarningsTtsSanity(badTts)
   assert.ok(issues.some((x) => x.token === 'Q4'))
   assert.ok(issues.some((x) => x.token === 'YoY'))
-  assert.ok(issues.some((x) => x.token === 'QoQ'))
   assert.ok(issues.some((x) => x.token === 'bps'))
+  assert.ok(issues.some((x) => x.token === 'GAAP'))
+  assert.ok(issues.some((x) => /1,907 million/i.test(x.token)))
+  assert.ok(issues.some((x) => /margin margin/i.test(x.token)))
 })
 
 test('Forensische Checks, 3-Ebenen-Guidance & Markenfarben/Musik-Fallback', () => {
@@ -289,8 +316,9 @@ test('Timeline (1,5s Bumper + 1,1× Tempo + Stotter-Cut), Scene-Sync & YouTube-K
   const tl10 = computeEarningsTimeline({ ...DEFAULT_EARNINGS_PLAN, wiedergabeTempo: 1 })
   assert.equal(tl11.chapters.length, 5)
   assert.equal(tl11.chapters[0]!.bumperFrom, 0)
-  assert.equal(tl11.chapters[0]!.bumperDurationInFrames, EARNINGS_CHAPTER_BUMPER_FRAMES)
-  assert.equal(tl11.chapters[0]!.from, EARNINGS_CHAPTER_BUMPER_FRAMES)
+  assert.equal(tl11.chapters[0]!.bumperDurationInFrames, 0)
+  assert.equal(tl11.chapters[0]!.from, 0)
+  assert.equal(tl11.chapters[1]!.bumperDurationInFrames, EARNINGS_CHAPTER_BUMPER_FRAMES)
   assert.ok(tl11.durationInFrames < tl10.durationInFrames, '1,1× Tempo muss kürzer als 1,0× sein')
   assert.equal(tl11.disclaimerOutro.durationInFrames, EARNINGS_DISCLAIMER_OUTRO_FRAMES)
 
@@ -321,6 +349,10 @@ test('Timeline (1,5s Bumper + 1,1× Tempo + Stotter-Cut), Scene-Sync & YouTube-K
   assert.equal(formatAnimatedDisplay('€9.26B', 1), '€9.26B')
   assert.equal(formatAnimatedDisplay('€9.26B', 0), '€0.00B')
   assert.equal(formatAnimatedDisplay('+6.4%', 0.5), '+5.6%')
+  assert.equal(easeOutCubic(0, 0, 9), 0)
+  assert.ok(easeOutCubic(4, 0, 9) > 0 && easeOutCubic(4, 0, 9) < 1)
+  assert.equal(easeOutCubic(9, 0, 9), 1)
+  assert.equal(easeOutCubic(20, 0, 9), 1)
   const ch2Sync = computeEarningsCh02Sync({
     plan: DEFAULT_EARNINGS_PLAN,
     beats: tl11.chapters[1]!.beats,
@@ -481,6 +513,186 @@ test('Bereich 3 Vorquartale: Parser, Anti-Contamination Firewall & prior.* Fakte
   ch3WithPrior.scriptText += ' Operating margin climbed from 32.4 percent in Q3 2025.'
   const check = pruefeEarningsKapitel(ch3WithPrior, grounded.facts)
   assert.ok(!check.warnings.some((w) => w.includes('32.4')))
+})
+
+test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-Metrik-Szenario)', () => {
+  const synthPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  synthPlan.wiedergabeTempo = 1
+  synthPlan.verdictHeadline = 'Cloud Backlog Sparks 10% Rally Despite Cash Burn'
+  synthPlan.extraction.ticker = 'ORCL'
+  synthPlan.extraction.companyName = 'Oracle'
+  synthPlan.extraction.quarterLabel = 'Q3 2026'
+  synthPlan.extraction.currency = 'USD'
+  synthPlan.extraction.stockReactionPct = 10.0
+  synthPlan.extraction.stockReactionSession = 'After-Hours'
+  synthPlan.extraction.headlineMetrics = [
+    {
+      id: 'revenue',
+      label: 'Total Revenue',
+      unit: 'money_b',
+      accountingBasis: 'Non-GAAP',
+      consensusValue: 16.92,
+      actualValue: 17.19,
+      priorYearValue: 12.45,
+      surprisePct: 1.6,
+      surpriseAbs: 0.27,
+      surpriseBps: null,
+      yoyPct: 38.0,
+      status: 'BEAT',
+      consensusDisplay: '$16.92B',
+      actualDisplay: '$17.19B',
+      deltaDisplay: '+1.6%',
+      yoyDisplay: '+38.0% YoY',
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Total revenue $17.19 billion',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'operating_income',
+      label: 'Non-GAAP Operating Income',
+      unit: 'money_b',
+      accountingBasis: 'Non-GAAP',
+      consensusValue: 7.35,
+      actualValue: 7.58,
+      priorYearValue: 5.9,
+      surprisePct: 3.1,
+      surpriseAbs: 0.23,
+      surpriseBps: null,
+      yoyPct: 28.5,
+      status: 'BEAT',
+      consensusDisplay: '$7.35B',
+      actualDisplay: '$7.58B',
+      deltaDisplay: '+3.1%',
+      yoyDisplay: '+28.5% YoY',
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Non-GAAP operating income $7.58 billion',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'eps',
+      label: 'Non-GAAP Diluted EPS',
+      unit: 'eps',
+      accountingBasis: 'Non-GAAP',
+      consensusValue: 1.94,
+      actualValue: 2.04,
+      priorYearValue: 1.53,
+      surprisePct: 5.2,
+      surpriseAbs: 0.1,
+      surpriseBps: null,
+      yoyPct: 33.0,
+      status: 'BEAT',
+      consensusDisplay: '$1.94',
+      actualDisplay: '$2.04',
+      deltaDisplay: '+$0.10 (+5.2%)',
+      yoyDisplay: '+33.0% YoY',
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Non-GAAP diluted EPS $2.04',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'fcf',
+      label: 'Free Cash Flow',
+      unit: 'money_b',
+      accountingBasis: 'GAAP',
+      consensusValue: -18.0,
+      actualValue: -24.42,
+      priorYearValue: 2.5,
+      surprisePct: -35.7,
+      surpriseAbs: -6.42,
+      surpriseBps: null,
+      yoyPct: null,
+      status: 'MISS',
+      consensusDisplay: '-$18.00B',
+      actualDisplay: '-$24.42B',
+      deltaDisplay: '-$6.42B',
+      yoyDisplay: null,
+      sourceDoc: 'pdf',
+      evidenceQuote: 'Free cash flow was -$24.42 billion',
+      groundingStatus: 'verified',
+    },
+  ]
+  synthPlan.extraction.forensicQuality!.earningsQuality = {
+    status: 'MIXED',
+    flagLabel: 'GAAP BRIDGE & ONE-OFF CHECK',
+    summary: 'Headline YoY -9.7% vs +33.0% Core EPS ex-Ampere.',
+    constantCurrencyNote: 'Revenue rose +38% reported vs +38% constant currency.',
+    gaapVsNonGaapNote: 'GAAP EPS $1.58 vs Non-GAAP $2.04 with $1,140M SBC and $688M restructuring.',
+    sourceDoc: 'pdf',
+    evidenceQuote: 'GAAP EPS $1.58 vs Non-GAAP $2.04',
+    groundingStatus: 'verified',
+  }
+
+  const sentences: { text: string; startSec: number; endSec: number }[] = [
+    { text: 'Oracle surged 10 percent after hours despite -$24.42B free cash flow.', startSec: 0, endSec: 11 },
+    { text: 'Free cash flow hit -$24.42B against -$18.00B consensus as AI capex accelerated.', startSec: 11, endSec: 22 },
+    { text: 'Total revenue reached $17.19B, beating the $16.92B estimate cleanly.', startSec: 22, endSec: 33 },
+    { text: 'Non-GAAP operating income climbed to $7.58B versus $7.35B expected.', startSec: 33, endSec: 44 },
+    { text: 'Non-GAAP diluted EPS landed at $2.04 ahead of $1.94 estimates.', startSec: 44, endSec: 53 },
+    { text: 'GAAP EPS of $1.58 vs Non-GAAP $2.04 reflects $1.14B SBC and $688M restructuring.', startSec: 53, endSec: 57.5 },
+    { text: 'Foreign exchange showed +38% reported vs +38% constant currency growth.', startSec: 57.5, endSec: 61 },
+    { text: 'Headline EPS fell -9.7% while Core EPS ex-Ampere jumped +33.0%.', startSec: 61, endSec: 65 },
+    { text: 'Is Oracle buying unstoppable cloud backlog or burning cash too fast?', startSec: 65, endSec: 72 },
+  ]
+  const wordTimings = sentences.flatMap((s) => {
+    const words = s.text.split(/\s+/)
+    const stepMs = ((s.endSec - s.startSec) * 1000) / words.length
+    return words.map((w, idx) => ({
+      text: w,
+      startMs: Math.round(s.startSec * 1000 + idx * stepMs),
+      endMs: Math.round(s.startSec * 1000 + (idx + 0.9) * stepMs),
+    }))
+  })
+  const ch1 = synthPlan.chapters[0]!
+  ch1.scriptText = sentences.map((s) => s.text).join(' ')
+  ch1.wordTimings = wordTimings
+  ch1.durationMs = 72_000
+  ch1.beats = [
+    { id: 's1', anchorPhrase: 'Oracle surged 10 percent', visualType: 'estimate_vs_actual', focusTarget: 'reaction_hero' },
+    { id: 's2', anchorPhrase: 'Free cash flow hit', visualType: 'estimate_vs_actual', focusTarget: 'fcf' },
+    { id: 's3', anchorPhrase: 'Total revenue reached', visualType: 'estimate_vs_actual', focusTarget: 'revenue' },
+    { id: 's4', anchorPhrase: 'Non-GAAP operating income', visualType: 'estimate_vs_actual', focusTarget: 'operating_income' },
+    { id: 's5', anchorPhrase: 'Non-GAAP diluted EPS', visualType: 'estimate_vs_actual', focusTarget: 'eps' },
+    { id: 's6', anchorPhrase: 'GAAP EPS of $1.58', visualType: 'estimate_vs_actual', focusTarget: 'quality_flag' },
+    { id: 's7', anchorPhrase: 'Is Oracle buying unstoppable', visualType: 'estimate_vs_actual', focusTarget: 'verdict_summary' },
+  ]
+
+  const tl = computeEarningsTimeline(synthPlan)
+  const sync = computeEarningsCh01Sync({
+    plan: synthPlan,
+    beats: tl.chapters[0]!.beats,
+    durationInFrames: tl.chapters[0]!.durationInFrames,
+  })
+
+  assert.deepEqual(sync.orderedMetricIds, ['fcf', 'revenue', 'operating_income', 'eps'])
+  assert.equal(sync.activeMetricIdAt(30, 'fcf'), null) // Hook-Phase ohne vorzeitiges Scoreboard
+  assert.equal(sync.activeMetricIdAt(12 * 30, ''), 'fcf')
+  assert.equal(sync.activeMetricIdAt(25 * 30, ''), 'revenue')
+  assert.equal(sync.activeMetricIdAt(36 * 30, ''), 'operating_income')
+  assert.equal(sync.activeMetricIdAt(46 * 30, ''), 'eps')
+  assert.equal(sync.activeQualityCardAt(Math.round(54 * 30)), 0)
+  assert.equal(sync.activeQualityCardAt(Math.round(58.5 * 30)), 1)
+  assert.equal(sync.activeQualityCardAt(Math.round(62 * 30)), 2)
+
+  const contrast = deriveCh01HookContrast(synthPlan.extraction)
+  assert.equal(contrast.eyebrow, 'THE PARADOX · MARKET VS. PRINT')
+  assert.equal(contrast.metricLabel, 'FREE CASH FLOW')
+  assert.equal(contrast.metricDisplay, '-$24.42B')
+  assert.equal(contrast.reactionDisplay, '+10.0%')
+
+  const qCards = deriveCh01QualityCards(synthPlan)
+  assert.equal(qCards.gaapBridge.gaapDisplay, '$1.58')
+  assert.equal(qCards.gaapBridge.nonGaapDisplay, '$2.04')
+  assert.ok(qCards.gaapBridge.drivers.some((d) => d.label === 'SBC' && d.amountDisplay === '$1.14B'))
+  assert.ok(qCards.gaapBridge.drivers.some((d) => d.label === 'Restructuring' && d.amountDisplay === '$688M'))
+  assert.equal(qCards.fxComparison.statusBadge, 'ZERO FX DISTORTION')
+  assert.equal(qCards.fxComparison.reportedDisplay, '+38%')
+  assert.equal(qCards.fxComparison.constantCurrencyDisplay, '+38%')
+  assert.equal(qCards.oneOffComparison.headlineDisplay, '-9.7%')
+  assert.ok(['+33%', '+33.0%'].includes(qCards.oneOffComparison.coreDisplay))
+  assert.ok(qCards.oneOffComparison.coreLabel.includes('ex-Ampere'))
+
+  const q = extractCh01GuidingQuestion(synthPlan)
+  assert.equal(q, 'Is Oracle buying unstoppable cloud backlog or burning cash too fast?')
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

@@ -1243,7 +1243,8 @@ export function berechneEarningsYoutubeChapters(
     const ts = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
     const rawDur = ch.durationMs ?? Math.round((Math.max(10, ch.wordCount) / 2.53) * 1000)
     const playedDur = Math.max(3000, Math.round(rawDur / tempo))
-    cursorMs += BUMPER_DURATION_MS + playedDur
+    const bumperMs = ch.id === 'ch01_verdict' ? 0 : BUMPER_DURATION_MS
+    cursorMs += bumperMs + playedDur
     return { timestamp: ts, title: ch.titel }
   })
 }

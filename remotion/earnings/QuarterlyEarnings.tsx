@@ -63,7 +63,7 @@ function EarningsTopStatusBar({
   const frame = useCurrentFrame()
   const accent = plan.accentColor || '#E9B44C'
   const inBumper = chapters.some(
-    (c) => frame >= c.bumperFrom && frame < c.bumperFrom + c.bumperDurationInFrames,
+    (c) => c.bumperDurationInFrames > 0 && frame >= c.bumperFrom && frame < c.bumperFrom + c.bumperDurationInFrames,
   )
   if (inBumper) return null
 
@@ -152,26 +152,19 @@ function EarningsTopStatusBar({
 }
 
 function LivingAmbientBackdrop({ accent }: { accent: string }) {
-  const frame = useCurrentFrame()
-  const gx = 32 + Math.sin(frame * 0.012) * 8
-  const gy = 24 + Math.cos(frame * 0.009) * 6
-  const gx2 = 74 + Math.cos(frame * 0.01) * 7
-  const gy2 = 76 + Math.sin(frame * 0.011) * 6
-
   return (
     <>
       <AbsoluteFill
         style={{
-          background: `radial-gradient(ellipse 68% 55% at ${gx.toFixed(1)}% ${gy.toFixed(1)}%, ${mitAlpha(accent, 0.075)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 45% at ${gx2.toFixed(1)}% ${gy2.toFixed(1)}%, ${mitAlpha(accent, 0.04)} 0%, rgba(10,10,12,0) 68%)`,
+          background: `radial-gradient(ellipse 68% 55% at 32% 24%, ${mitAlpha(accent, 0.07)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 45% at 74% 76%, ${mitAlpha(accent, 0.038)} 0%, rgba(10,10,12,0) 68%)`,
         }}
       />
       <AbsoluteFill
         style={{
-          opacity: 0.035,
+          opacity: 0.03,
           backgroundImage:
             'linear-gradient(to right, rgba(243,241,236,0.5) 1px, transparent 1px), linear-gradient(to bottom, rgba(243,241,236,0.5) 1px, transparent 1px)',
           backgroundSize: '72px 72px',
-          transform: `translate3d(${((frame * 0.12) % 72).toFixed(2)}px, ${((frame * 0.08) % 72).toFixed(2)}px, 0)`,
         }}
       />
       <AbsoluteFill
@@ -215,23 +208,29 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
 
       {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
+        const bumperSeq =
+          ch.bumperDurationInFrames > 0
+            ? [
+                <Sequence
+                  key={`${ch.id}-bumper`}
+                  from={ch.bumperFrom}
+                  durationInFrames={ch.bumperDurationInFrames}
+                >
+                  <EarningsChapterBumper
+                    nummer={ch.nummer}
+                    titel={ch.titel}
+                    ticker={plan.ticker}
+                    companyName={plan.companyName}
+                    quarterLabel={plan.quarterLabel}
+                    accentColor={accent}
+                    gesamt={EARNINGS_KAPITEL_SPECS.length}
+                    dauer={ch.bumperDurationInFrames}
+                  />
+                </Sequence>,
+              ]
+            : []
         return [
-          <Sequence
-            key={`${ch.id}-bumper`}
-            from={ch.bumperFrom}
-            durationInFrames={ch.bumperDurationInFrames}
-          >
-            <EarningsChapterBumper
-              nummer={ch.nummer}
-              titel={ch.titel}
-              ticker={plan.ticker}
-              companyName={plan.companyName}
-              quarterLabel={plan.quarterLabel}
-              accentColor={accent}
-              gesamt={EARNINGS_KAPITEL_SPECS.length}
-              dauer={ch.bumperDurationInFrames}
-            />
-          </Sequence>,
+          ...bumperSeq,
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <EarningsChapterScene plan={plan} chapter={ch} />
             {audioUrl &&

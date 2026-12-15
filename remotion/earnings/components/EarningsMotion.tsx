@@ -48,6 +48,57 @@ export function computeLivingCameraStyle(
   }
 }
 
+/**
+ * Deterministische Cubic-Ease-Out-Transition (standardmäßig 9 Frames = 300 ms bei 30 fps)
+ * ohne Überschwinger oder dauerhaftes Wackeln.
+ */
+export function easeOutCubic(frame: number, startFrame = 0, durationFrames = 9): number {
+  const safeDur = Math.max(1, durationFrames)
+  if (frame <= startFrame) return 0
+  if (frame >= startFrame + safeDur) return 1
+  const t = (frame - startFrame) / safeDur
+  return 1 - Math.pow(1 - t, 3)
+}
+
+/**
+ * Ruhiger, institutioneller Status-Punkt mit dezentem Halo-Ring (ohne Pulsieren).
+ */
+export function StaticStatusDot({ color, size = 7 }: { color: string; size?: number }) {
+  const outer = Math.round(size * 2)
+  return (
+    <span
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: outer,
+        height: outer,
+        flexShrink: 0,
+      }}
+    >
+      <span
+        style={{
+          position: 'absolute',
+          width: outer,
+          height: outer,
+          borderRadius: '50%',
+          background: color,
+          opacity: 0.2,
+        }}
+      />
+      <span
+        style={{
+          width: size,
+          height: size,
+          borderRadius: '50%',
+          background: color,
+        }}
+      />
+    </span>
+  )
+}
+
 export function LivePulseDot({ color, frame, size = 8 }: { color: string; frame: number; size?: number }) {
   const pulse = 0.5 + 0.5 * Math.sin(frame * 0.22)
   return (

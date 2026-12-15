@@ -9,16 +9,67 @@ export type EarningsTtsIssue = {
   reason: string
 }
 
-const SCALE_WORDS: Record<string, string> = {
+const SCALE_WORDS: Record<string, 'thousand' | 'million' | 'billion' | 'trillion'> = {
   k: 'thousand',
   m: 'million',
   b: 'billion',
   t: 'trillion',
 }
 
+function formatScaleNumberAndUnit(
+  rawNum: string,
+  scale: 'thousand' | 'million' | 'billion' | 'trillion',
+): { numStr: string; scaleWord: string } {
+  if (scale !== 'million') {
+    return { numStr: rawNum, scaleWord: scale }
+  }
+  const parsed = Number(rawNum.replace(/,/g, ''))
+  if (Number.isFinite(parsed) && Math.abs(parsed) >= 1000) {
+    const billions = Math.round((parsed / 1000) * 100) / 100
+    return { numStr: String(billions), scaleWord: 'billion' }
+  }
+  return { numStr: rawNum, scaleWord: 'million' }
+}
+
+/**
+ * Entfernt Wortstotterer, doppelte Wörter/Phrasen, Bindestrich-Silbenstotterer und Punkt-Neustarts.
+ */
+export function bereinigeEarningsStotterer(raw: string): string {
+  if (!raw) return raw
+  let t = raw
+  // 1. Bindestrich-Silbenstotterer wie "oper-operating", "deliv-delivered" (aber keine echten re-/co-/de-Wörter wie "re-read")
+  t = t.replace(/\b([a-zA-Z]{2,})[-–—]\s*([a-zA-Z]{3,})\b/g, (full, prefix: string, word: string) => {
+    const pLow = prefix.toLowerCase()
+    const wLow = word.toLowerCase()
+    if (pLow.length === 2 && /^(?:re|co|de)$/.test(pLow)) return full
+    if (wLow.length > pLow.length && wLow.startsWith(pLow)) {
+      const startsUpper = prefix[0] === prefix[0]?.toUpperCase() && prefix[0] !== prefix[0]?.toLowerCase()
+      return startsUpper ? `${word[0]!.toUpperCase()}${word.slice(1)}` : word
+    }
+    return full
+  })
+  // 2. Satzzeichen-unterbrochene Wort-Neustarts ("revenue. revenue", "margin, margin")
+  t = t.replace(/\b([a-zA-Z]{3,})([.,])\s+(\1)\b/gi, (_, first: string, _punct: string, second: string) => {
+    const startsUpper = first[0] === first[0]?.toUpperCase() && first[0] !== first[0]?.toLowerCase()
+    return startsUpper ? `${second[0]!.toUpperCase()}${second.slice(1)}` : second
+  })
+  // 3. Doppelte 2-Wort-Phrasen ("in the in the", "free cash free cash")
+  t = t.replace(/\b([a-zA-Z]{2,}\s+[a-zA-Z]{2,})\s+\1\b/gi, '$1')
+  // 4. Konsekutive doppelte Wörter ("the the", "margin margin", Ausnahme: "had had")
+  for (let pass = 0; pass < 2; pass++) {
+    t = t.replace(/\b([a-zA-Z]{2,})\s+\1\b/gi, (full, first: string) => {
+      if (first.toLowerCase() === 'had') return full
+      return first
+    })
+  }
+  return t.replace(/\s{2,}/g, ' ').trim()
+}
+
 export function formatiereEarningsFuerElevenLabs(raw: string): string {
-  let t = bereinigeDoppelteArtikel(
-    bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+  let t = bereinigeEarningsStotterer(
+    bereinigeDoppelteArtikel(
+      bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+    ),
   )
 
   t = t
@@ -75,7 +126,8 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
     .replace(/\bFX\b/g, 'F X')
     .replace(/\bEUV\b/g, 'E U V')
     .replace(/\bHBM\b/g, 'H B M')
-    .replace(/\bNon-GAAP\b/gi, 'non GAAP')
+    .replace(/\bNon-GAAP\b/gi, 'non-gap')
+    .replace(/\bGAAP\b/gi, 'gap')
     .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to EBITDA')
     .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
     .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
@@ -108,22 +160,26 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
   ]
   for (const { rePrefix, word } of CCY_PATTERNS) {
     t = t.replace(
-      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
+      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
       (_, sign, num, suf) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-        const scaleWord = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
-        return `${prefix}${num} ${scaleWord} ${word}`
+        const scaleKey = SCALE_WORDS[String(suf).toLowerCase()]
+        if (!scaleKey) return `${prefix}${num} ${word}`
+        const { numStr, scaleWord } = formatScaleNumberAndUnit(String(num), scaleKey)
+        return `${prefix}${numStr} ${scaleWord} ${word}`
       },
     )
     t = t.replace(
-      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
+      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
       (_, sign, num, scale) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-        return `${prefix}${num} ${String(scale).toLowerCase()} ${word}`
+        const scaleKey = String(scale).toLowerCase() as 'thousand' | 'million' | 'billion' | 'trillion'
+        const { numStr, scaleWord } = formatScaleNumberAndUnit(String(num), scaleKey)
+        return `${prefix}${numStr} ${scaleWord} ${word}`
       },
     )
     t = t.replace(
-      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
+      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
       (_, sign, num) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
         return `${prefix}${num} ${word}`
@@ -131,10 +187,19 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
     )
   }
 
-  t = t.replace(/(?<![A-Za-z])([+-])?(\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
+  t = t.replace(/(?<![A-Za-z])([+-])?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s+(thousand|million|billion|trillion)\b/gi, (_, sign, num, scale) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    const word = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
-    return `${prefix}${num} ${word}`
+    const scaleKey = String(scale).toLowerCase() as 'thousand' | 'million' | 'billion' | 'trillion'
+    const { numStr, scaleWord } = formatScaleNumberAndUnit(String(num), scaleKey)
+    return `${prefix}${numStr} ${scaleWord}`
+  })
+
+  t = t.replace(/(?<![A-Za-z])([+-])?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
+    const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+    const scaleKey = SCALE_WORDS[String(suf).toLowerCase()]
+    if (!scaleKey) return `${prefix}${num}`
+    const { numStr, scaleWord } = formatScaleNumberAndUnit(String(num), scaleKey)
+    return `${prefix}${numStr} ${scaleWord}`
   })
 
   t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
@@ -153,13 +218,15 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
 
   t = t.replace(/(^|[\s,(])-(\d+(?:\.\d+)?)\b/g, '$1minus $2')
 
-  return bereinigeDoppelteArtikel(
-    t
-      .replace(/\s+,/g, ',')
-      .replace(/,\s*,+/g, ',')
-      .replace(/\s+\./g, '.')
-      .replace(/\s{2,}/g, ' ')
-      .trim(),
+  return bereinigeEarningsStotterer(
+    bereinigeDoppelteArtikel(
+      t
+        .replace(/\s+,/g, ',')
+        .replace(/,\s*,+/g, ',')
+        .replace(/\s+\./g, '.')
+        .replace(/\s{2,}/g, ' ')
+        .trim(),
+    ),
   )
 }
 
@@ -169,13 +236,16 @@ export function pruefeEarningsTtsSanity(ttsText: string): EarningsTtsIssue[] {
     { re: /[$€£¥]\d/g, reason: 'Unformatiertes Währungszeichen gefunden' },
     { re: /\d\s*%/g, reason: 'Unformatiertes %-Zeichen gefunden' },
     { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
+    { re: /\b(?:\d{1,3}(?:,\d{3})+|[1-9]\d{3,})(?:\.\d+)?\s+million\b/gi, reason: 'Unkonvertierter Millionenbetrag >= 1.000 gefunden' },
     { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
     { re: /\bbps\b/gi, reason: 'Unformatiertes "bps" gefunden' },
+    { re: /\bGAAP\b/g, reason: 'Unformatiertes "GAAP" gefunden' },
     { re: /\bQ[1-4]\b/gi, reason: 'Unformatiertes Quartalskürzel (Q1-Q4) gefunden' },
     { re: /\bYoY\b/gi, reason: 'Unformatiertes "YoY" gefunden' },
     { re: /\bQoQ\b/gi, reason: 'Unformatiertes "QoQ" gefunden' },
     { re: /(^|\s)[+-]\d/g, reason: 'Vorzeichen (+/-) direkt vor Zahl gefunden' },
     { re: /\b(?:a|an)\s+another\b|\b(the|a|an)\s+\1\b/gi, reason: 'Doppelter Artikel gefunden' },
+    { re: /\b(?!had\s+had\b)([a-z]{3,})\s+\1\b/gi, reason: 'Doppeltes Wort gefunden' },
   ]
   for (const { re, reason } of checks) {
     for (const m of ttsText.matchAll(re)) {
