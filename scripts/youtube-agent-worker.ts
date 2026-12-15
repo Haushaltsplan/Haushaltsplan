@@ -66,7 +66,6 @@ import { formatCountdown } from '@/lib/youtube/agent/zeitplan'
 import { pruefeCompositionVorabVisuell, pruefeVideoVisuell } from '@/lib/youtube/agent/vision-qa-server'
 import { loadDuelComparisonData } from '@/lib/youtube/duel/duel-loader-server'
 import { aktualisiereDuelBeschreibung, detectExcludeGrossMarginFromNotes } from '@/lib/youtube/duel/duel-math'
-import { ladeOderErzeugeDuelMusik } from '@/lib/youtube/duel/duel-music-server'
 import { computeDuelRemotionYoutubeChapters } from '@/lib/youtube/duel/duel-packaging'
 import { generiereDuelVideoPlan, schreibeDuelKapitelPerChatUm } from '@/lib/youtube/duel/duel-script-server'
 import type { DuelKapitelId, DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
@@ -83,8 +82,6 @@ import {
 } from '@/lib/youtube/longform-v2/youtube-cli-upload'
 import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
-import { aktuellerMusikModus, erzeugeNaechstesBett, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
-import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
 import {
   ergaenzeKapitelAusExport,
   erstelleProjekt,
@@ -308,22 +305,6 @@ async function bereiteStimmenFuerLongform(id: string, zustand: LongformProjektZu
     if ((i + 1) % 8 === 0 || i === offen.length - 1) {
       await speichereProjekt(id, z)
     }
-  }
-  return z
-}
-
-async function bereiteMusikFuerLongform(id: string, zustand: LongformProjektZustand): Promise<LongformProjektZustand> {
-  const modus = aktuellerMusikModus()
-  let z = { ...zustand, musik: { ...zustand.musik, aktiv: true } }
-  let runde = 0
-  while (offeneMusikAbschnitte(z, modus).length > 0 && runde < 14) {
-    runde += 1
-    const res = await erzeugeNaechstesBett(id, z, { modus })
-    if (!res) break
-    z = res.zustand
-    await speichereProjekt(id, z)
-    if (res.offen === 0) break
-    if (!res.erzeugtFuer && modus !== 'bibliothek') break
   }
   return z
 }
@@ -571,15 +552,11 @@ async function verarbeiteAktienanalyse(
 
   await schrittUpdate(aid, 'Erzeuge ElevenLabs-Stimme für alle Sätze…', 56)
   z = await bereiteStimmenFuerLongform(projektId, z)
+  z = { ...z, musik: { aktiv: false, pegel: 0 } }
   await speichereProjekt(projektId, z)
 
-  await schrittUpdate(aid, 'Erzeuge ElevenLabs-Kapitelmusik (Bibliothek)…', 64)
-  z = await bereiteMusikFuerLongform(projektId, z)
-  await speichereProjekt(projektId, z)
-
-  const katalog = await ladeMusikKatalog()
   const mitSigniertenUrls = await mitUrls(z)
-  let props = baueAnalyseProps(mitSigniertenUrls, katalog)
+  let props = baueAnalyseProps(mitSigniertenUrls, [])
   if (!props) throw new Error('AktienAnalyseStudio-Props konnten nicht gebaut werden.')
 
   const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
@@ -618,7 +595,7 @@ async function verarbeiteAktienanalyse(
         z = await bereiteStimmenFuerLongform(projektId, z)
         await speichereProjekt(projektId, z)
         const frischUrls = await mitUrls(z)
-        props = baueAnalyseProps(frischUrls, katalog)!
+        props = baueAnalyseProps(frischUrls, [])!
         zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
         vorabVisionQa = await pruefeCompositionVorabVisuell({
           composition: 'AktienAnalyseStudio',
@@ -872,29 +849,14 @@ async function verarbeiteAktienduell(
     )
     vertonteKapitel.push(res.chapter)
   }
-  plan = { ...plan, chapters: vertonteKapitel, updatedAt: new Date().toISOString() }
-
-  await schrittUpdate(aid, 'Lade/erzeuge Duel-Musikbibliothek ($0 Reuse)…', 63)
-  try {
-    let musik = await ladeOderErzeugeDuelMusik({
-      tickerA: plan.tickerA,
-      tickerB: plan.tickerB,
-      existing: plan.musicTracks,
-      generateMissing: true,
-    })
-    let guard = 0
-    while (musik.missingCount > 0 && guard < 6) {
-      guard += 1
-      musik = await ladeOderErzeugeDuelMusik({
-        tickerA: plan.tickerA,
-        tickerB: plan.tickerB,
-        existing: musik.musicTracks,
-        generateMissing: true,
-      })
-    }
-    plan = { ...plan, musicTracks: musik.musicTracks }
-  } catch (e) {
-    log(`Hinweis Duel-Musik übersprungen (Fallback aktiv): ${e instanceof Error ? e.message : String(e)}`)
+  plan = {
+    ...plan,
+    chapters: vertonteKapitel,
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
+    musicTracks: undefined,
+    updatedAt: new Date().toISOString(),
   }
 
   plan.youtubeChapters = computeDuelRemotionYoutubeChapters(plan)
@@ -1208,7 +1170,15 @@ async function verarbeiteQuarterlyEarnings(
     )
     vertonteKapitel.push(res.chapter)
   }
-  plan = { ...plan, chapters: vertonteKapitel, updatedAt: new Date().toISOString() }
+  plan = {
+    ...plan,
+    chapters: vertonteKapitel,
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
+    musicTracks: undefined,
+    updatedAt: new Date().toISOString(),
+  }
   plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
   plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
   analystBericht.packaging = {

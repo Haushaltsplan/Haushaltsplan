@@ -9,9 +9,9 @@ import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
 import type { VideoPlan } from '../../lib/youtube/longform-v2/types'
-import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
-import { Hintergrund, oeffentlichSrc } from './long-bausteine'
-import { LONG_MONO, LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME, LONG_MUTED, LONG_SANS, LONG_TEXT, mitAlpha } from './long-look'
+import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
+import { Hintergrund } from './long-bausteine'
+import { LONG_MONO, LONG_MUTED, LONG_SANS, LONG_TEXT, mitAlpha } from './long-look'
 import { Ch01RealityCheck } from './v2/scenes/Ch01RealityCheck'
 import { Ch02BusinessModel } from './v2/scenes/Ch02BusinessModel'
 import { Ch03EconomicMoat } from './v2/scenes/Ch03EconomicMoat'
@@ -116,23 +116,6 @@ function TopStatusBar({
 
 export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
   const timeline = useMemo(() => computeHighEndTimeline(plan), [plan])
-  const speechIntervals = useMemo<[number, number][]>(
-    () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
-    [timeline.chapters],
-  )
-  const musikTeile = useMemo(() => {
-    if (!plan.backgroundMusicSrc) return []
-    return planeMusikSegmente({
-      abschnitte: timeline.chapters.map((c) => ({
-        from: c.from,
-        bis: c.from + c.durationInFrames,
-        src: plan.backgroundMusicSrc!,
-      })),
-      totalFrames: timeline.durationInFrames,
-      maxDauerFrames: 5400,
-      crossfadeFrames: 15,
-    })
-  }, [plan.backgroundMusicSrc, timeline.chapters, timeline.durationInFrames])
 
   return (
     <AbsoluteFill style={{ background: '#0C0C0E' }}>
@@ -148,28 +131,6 @@ export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
           </Sequence>
         )
       })}
-
-      {/* Ruhiges Ambient-Bett mit 15-Frame Auto-Ducking (0.045 -> 0.09) & Track-Variation über 15 Min */}
-      {musikTeile.map((m, k) => (
-        <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
-          <Audio
-            src={oeffentlichSrc(m.src)}
-            loop
-            volume={(f) =>
-              berechneMusikDuckingVolumen({
-                frame: f + m.von,
-                sprechen: speechIntervals,
-                von: m.von,
-                bis: m.bis,
-                basis: 1,
-                unterStimme: LONG_MUSIK_UNTER_STIMME,
-                frei: LONG_MUSIK_FREI,
-                fadeFrames: 15,
-              })
-            }
-          />
-        </Sequence>
-      ))}
 
       {/* Minimalistischer Header + Fortschrittsbalken */}
       <TopStatusBar plan={plan} chapters={timeline.chapters} totalFrames={timeline.durationInFrames} />

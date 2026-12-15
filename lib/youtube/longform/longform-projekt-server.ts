@@ -118,7 +118,7 @@ export async function erstelleProjekt(
     stimme: { global: { ...LONGFORM_STIMME_STANDARD }, saetze: {} },
     bilder: {},
     varianten: waehleVarianten(verlauf),
-    musik: { aktiv: true, pegel: 50 },
+    musik: { aktiv: false, pegel: 0 },
     denkstufe: 'medium',
     investiert: depot,
     wiedergabeTempo: LONGFORM_STANDARD_TEMPO,

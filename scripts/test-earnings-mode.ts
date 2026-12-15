@@ -25,7 +25,6 @@ import {
   resolveEarningsBrandColor,
   verifyEvidenceQuote,
 } from '@/lib/youtube/earnings/earnings-math'
-import { resolveEarningsChapterMusicSrc } from '@/lib/youtube/earnings/earnings-music'
 import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
 import { easeOutCubic, formatAnimatedDisplay } from '../remotion/earnings/components/EarningsMotion'
 import {
@@ -223,6 +222,11 @@ test('TTS Sanitizer für Earnings formatiert Finanzkürzel (CET1, NII, ROIC, FFO
     normalisiereGrosseMillionenImSkript('CapEx hit $1,907 million while SBC reached $1,140 million and buybacks were $1,500M.'),
     'CapEx hit $1.91 billion while SBC reached $1.14 billion and buybacks were $1.50B.',
   )
+  const extraTts = formatiereEarningsFuerElevenLabs(
+    'Cash burn reached $1,907.5 million with $1,907-million add-backs, leaving flexibility on the balance, on the sheet.',
+  )
+  assert.ok(extraTts.includes('1.91 billion dollars'), extraTts)
+  assert.ok(extraTts.includes('balance sheet'), extraTts)
 
   const unstuttered = bereinigeEarningsStotterer(
     'The the company delivered oper-operating income on the balance on the sheet and revenue. revenue with re-rating potential for co-ceo.',
@@ -264,7 +268,9 @@ test('Forensische Checks, 3-Ebenen-Guidance & Markenfarben/Musik-Fallback', () =
   assert.equal(getGuidanceBannerPresentation('BEAT & LOWER', 'LOWERED').badge, 'GUIDANCE CUT')
 
   assert.ok(resolveEarningsBrandColor('NVDA').startsWith('#'))
-  assert.ok(resolveEarningsChapterMusicSrc(DEFAULT_EARNINGS_PLAN, 'ch01_verdict'))
+  assert.equal(DEFAULT_EARNINGS_PLAN.musicEnabled, false)
+  assert.equal(DEFAULT_EARNINGS_PLAN.musicVolume, 0)
+  assert.equal(DEFAULT_EARNINGS_PLAN.backgroundMusicSrc, null)
 })
 
 test('5-Kapitel Demo-Earnings-Plan besteht Validator und liegt im 6–8-Minuten-Budget (1,1× Export-Tempo)', () => {
@@ -290,6 +296,8 @@ test('5-Kapitel Demo-Earnings-Plan besteht Validator und liegt im 6–8-Minuten-
   const leer = baueLeerenEarningsPlan({ projectId: 'test-nvda', extraction: DEFAULT_EARNINGS_PLAN.extraction })
   assert.equal(leer.chapters.length, 5)
   assert.equal(leer.wiedergabeTempo, 1.1)
+  assert.equal(leer.musicEnabled, false)
+  assert.equal(leer.backgroundMusicSrc, null)
 })
 
 test('Earnings-Validator blockt verbotene Phrasen, Deutsch, Gross-Margin-Verstoß & Anti-Monotonie', () => {
@@ -727,6 +735,46 @@ test('Ch01 Breaking-News Hook, 1:1 Audio-Sync, 3 Quality-Charts & Leitfrage (4-M
 
   const q = extractCh01GuidingQuestion(synthPlan)
   assert.equal(q, 'Is Oracle buying unstoppable cloud backlog or burning cash too fast?')
+
+  // Regression: Älteres gespeichertes Projekt OHNE core_eps_yoy_pct / visuals und mit un-normalisiertem negativen FCF
+  const legacyPlan = structuredClone(synthPlan)
+  legacyPlan.extraction.headlineMetrics = legacyPlan.extraction.headlineMetrics.map((m) => {
+    if (m.id === 'fcf') {
+      return { ...m, actualValue: -24.42, consensusValue: -18000, unit: 'money_m' as const, status: 'MISS' as const }
+    }
+    if (m.id === 'eps') {
+      return { ...m, yoyPct: -9.7 }
+    }
+    return m
+  })
+  assert.equal(resolveMetricBeatMissStatus(legacyPlan.extraction.headlineMetrics.find((m) => m.id === 'fcf')!), 'MISS')
+  assert.equal(
+    resolveMetricBeatMissStatus({
+      ...legacyPlan.extraction.headlineMetrics.find((m) => m.id === 'fcf')!,
+      status: 'BEAT',
+    }),
+    'MISS',
+  )
+  legacyPlan.extraction.forensicQuality!.earningsQuality = {
+    status: 'MIXED',
+    flagLabel: 'ONE-OFF IMPACT',
+    summary: 'GAAP EPS fell 9.7 percent year over year, yet excluding the prior-year Ampere gain, diluted EPS jumped 33.0 percent.',
+    constantCurrencyNote: '+38% reported vs +38% constant currency',
+    gaapVsNonGaapNote: '$1.58 GAAP vs $2.04 Non-GAAP primarily driven by $1,907 million in pre-tax adjustments including SBC and restructuring.',
+    sourceDoc: 'pdf',
+    evidenceQuote: 'GAAP EPS fell 9.7 percent',
+    groundingStatus: 'verified',
+  }
+  legacyPlan.chapters[0]!.scriptText =
+    'GAAP EPS fell 9.7 percent year over year, yet excluding the prior-year Ampere gain, diluted EPS jumped 33.0 percent.'
+  const legacyCards = deriveCh01QualityCards(legacyPlan)
+  assert.equal(legacyCards.oneOffComparison.headlineDisplay, '-9.7%')
+  assert.equal(legacyCards.oneOffComparison.coreDisplay, '+33.0%')
+  assert.equal(legacyCards.oneOffComparison.coreValue, 33.0)
+  assert.equal(legacyCards.oneOffComparison.coreLabel, 'CORE EPS (EX-ONE-OFF)')
+  assert.ok(legacyCards.gaapBridge.bullet.length <= 75, legacyCards.gaapBridge.bullet)
+  assert.ok(!legacyCards.gaapBridge.bullet.endsWith('…') && !legacyCards.gaapBridge.bullet.endsWith('...'))
+  assert.ok(legacyCards.gaapBridge.bullet.includes('$1.91B') || legacyCards.gaapBridge.bullet.includes('$1.58'))
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

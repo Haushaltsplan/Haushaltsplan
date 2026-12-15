@@ -375,9 +375,9 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
   wiedergabeTempo: EARNINGS_STANDARD_TEMPO,
   activeChapterId: 'ch01_verdict',
   approvedChapters: [],
-  musicEnabled: true,
-  musicVolume: 50,
-  backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
+  musicEnabled: false,
+  musicVolume: 0,
+  backgroundMusicSrc: null,
   extraction: DEMO_EXTRACTION,
   chapters: [
     {

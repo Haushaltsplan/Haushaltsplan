@@ -1,22 +1,19 @@
 /**
  * High-End 6–8 Minuten Quarterly-Earnings-Composition (5 Kapitel + Bumper + 1,1× Export-Tempo).
  * - Einheitliche Dark-UI (#0A0A0C) mit dünnen 1px-Rahmen, echten Markenfarben & Markenlogos,
- *   Vektor-Charts, Stotter-Cut-Bereinigung und auto-geduckter Kapitel-Musikbibliothek.
+ *   Vektor-Charts, Stotter-Cut-Bereinigung und 100 % Clean Voice (ohne Hintergrundmusik).
  */
 import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
 import { badgeTextColor } from '../../lib/youtube/duel/duel-colors'
-import { resolveEarningsChapterMusicSrc } from '../../lib/youtube/earnings/earnings-music'
 import {
   EARNINGS_KAPITEL_SPECS,
   resolveEarningsTempo,
   type EarningsVideoPlan,
 } from '../../lib/youtube/earnings/earnings-types'
-import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
+import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
 import { EarningsCompanyLogo } from './components/EarningsCompanyLogo'
-import { oeffentlichSrc } from '../longform/long-bausteine'
-import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
 import { EarningsChapterBumper } from './components/EarningsChapterBumper'
 import { EarningsDisclaimerOutro } from './components/EarningsDisclaimerOutro'
@@ -181,26 +178,6 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
   const accent = plan.accentColor || '#E9B44C'
   const tempo = resolveEarningsTempo(plan.wiedergabeTempo)
 
-  const speechIntervals = useMemo<[number, number][]>(
-    () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
-    [timeline.chapters],
-  )
-
-  const musikTeile = useMemo(() => {
-    if (plan.musicEnabled === false) return []
-    const abschnitte = timeline.chapters.flatMap((c) => {
-      const src = resolveEarningsChapterMusicSrc(plan, c.id)
-      return src ? [{ from: c.bumperFrom, bis: c.from + c.durationInFrames, src }] : []
-    })
-    return planeMusikSegmente({
-      abschnitte,
-      totalFrames: timeline.durationInFrames,
-      maxDauerFrames: 5400,
-      crossfadeFrames: 15,
-    })
-  }, [plan, timeline.chapters, timeline.durationInFrames])
-  const musicBasis = Math.max(0, Math.min(2, (plan.musicVolume ?? 50) / 50))
-
   return (
     <AbsoluteFill style={{ background: EARNINGS_BG }}>
       {/* Lebendiger Dark-UI Ambient-Glow & feines Drift-Grid */}
@@ -281,30 +258,6 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
           </Sequence>,
         ]
       })}
-
-      {/* Auto-geducktes Ambient-Bett */}
-      {musikTeile.map((m, k) => (
-        <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
-          <Audio
-            src={oeffentlichSrc(m.src)}
-            loop
-            playbackRate={tempo}
-            preservePitch={tempo !== 1}
-            volume={(f) =>
-              berechneMusikDuckingVolumen({
-                frame: f + m.von,
-                sprechen: speechIntervals,
-                von: m.von,
-                bis: m.bis,
-                basis: musicBasis,
-                unterStimme: LONG_MUSIK_UNTER_STIMME,
-                frei: LONG_MUSIK_FREI,
-                fadeFrames: 15,
-              })
-            }
-          />
-        </Sequence>
-      ))}
 
       {timeline.disclaimerOutro.durationInFrames > 0 && (
         <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>

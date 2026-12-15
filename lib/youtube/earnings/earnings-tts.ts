@@ -39,7 +39,7 @@ export function normalisiereGrosseMillionenImSkript(raw: string): string {
   if (!raw) return raw
   let t = raw
   t = t.replace(
-    /([$€£¥])\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*million\b/gi,
+    /([$€£¥])\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)[-\s]*million\b/gi,
     (full, sym: string, num: string) => {
       const n = Number(num.replace(/,/g, ''))
       if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
@@ -47,7 +47,7 @@ export function normalisiereGrosseMillionenImSkript(raw: string): string {
     },
   )
   t = t.replace(
-    /([$€£¥])\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*M\b/g,
+    /([$€£¥])\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*M\b/g,
     (full, sym: string, num: string) => {
       const n = Number(num.replace(/,/g, ''))
       if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
@@ -55,7 +55,7 @@ export function normalisiereGrosseMillionenImSkript(raw: string): string {
     },
   )
   t = t.replace(
-    /(?<![A-Za-z$€£¥])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*million\b/gi,
+    /(?<![A-Za-z$€£¥])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)[-\s]*million\b/gi,
     (full, num: string) => {
       const n = Number(num.replace(/,/g, ''))
       if (!Number.isFinite(n) || Math.abs(n) < 1000) return full
@@ -66,8 +66,8 @@ export function normalisiereGrosseMillionenImSkript(raw: string): string {
 }
 
 const ARTIFACT_REPLACEMENTS: [RegExp, string][] = [
-  [/\bon\s+the\s+balance\s+on\s+the\s+sheet\b/gi, 'on the balance sheet'],
-  [/\bbalance\s+on\s+the\s+sheet\b/gi, 'balance sheet'],
+  [/\bon\s+the\s+balance(?:,)?\s+on\s+the\s+sheet\b/gi, 'on the balance sheet'],
+  [/\bbalance(?:,)?\s+on\s+the\s+sheet\b/gi, 'balance sheet'],
   [/\bfree\s+on\s+the\s+cash\s+flow\b/gi, 'free cash flow'],
   [/\bearnings\s+on\s+per\s+share\b/gi, 'earnings per share'],
   [/\bconstant\s+in\s+currency\b/gi, 'constant currency'],
@@ -211,7 +211,7 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
   ]
   for (const { rePrefix, word } of CCY_PATTERNS) {
     t = t.replace(
-      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
+      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
       (_, sign, num, suf) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
         const scaleKey = SCALE_WORDS[String(suf).toLowerCase()]
@@ -221,7 +221,7 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
       },
     )
     t = t.replace(
-      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
+      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)[-\\s]+(thousand|million|billion|trillion)\\b`, 'gi'),
       (_, sign, num, scale) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
         const scaleKey = String(scale).toLowerCase() as 'thousand' | 'million' | 'billion' | 'trillion'
@@ -230,7 +230,7 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
       },
     )
     t = t.replace(
-      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
+      new RegExp(`(?:([+-])\\s*)?${rePrefix}\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\b`, 'gi'),
       (_, sign, num) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
         return `${prefix}${num} ${word}`
@@ -238,14 +238,14 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
     )
   }
 
-  t = t.replace(/(?<![A-Za-z])([+-])?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s+(thousand|million|billion|trillion)\b/gi, (_, sign, num, scale) => {
+  t = t.replace(/(?<![A-Za-z])([+-])?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)[-\s]+(thousand|million|billion|trillion)\b/gi, (_, sign, num, scale) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
     const scaleKey = String(scale).toLowerCase() as 'thousand' | 'million' | 'billion' | 'trillion'
     const { numStr, scaleWord } = formatScaleNumberAndUnit(String(num), scaleKey)
     return `${prefix}${numStr} ${scaleWord}`
   })
 
-  t = t.replace(/(?<![A-Za-z])([+-])?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
+  t = t.replace(/(?<![A-Za-z])([+-])?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
     const scaleKey = SCALE_WORDS[String(suf).toLowerCase()]
     if (!scaleKey) return `${prefix}${num}`

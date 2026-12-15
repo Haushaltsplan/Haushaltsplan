@@ -8,7 +8,6 @@ import { jsonMitOwner } from '@/lib/request-owner'
 import { starteAktienAnalyseRender } from '@/lib/youtube/moat-short-render-server'
 import { istRemotionLambdaBereit, starteLambdaRenderJob } from '@/lib/youtube/remotion-lambda-server'
 import { ladeProjekt, mitUrls } from '@/lib/youtube/longform/longform-db-server'
-import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
 import { baueAnalyseProps, bildCredits } from '@/lib/youtube/longform/longform-props'
 
 export const runtime = 'nodejs'
@@ -16,7 +15,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 export async function GET(req: Request) {
-  const out = await jsonMitOwner(req, async () => ({ ok: true as const, katalog: await ladeMusikKatalog() }))
+  const out = await jsonMitOwner(req, async () => ({ ok: true as const, katalog: [] }))
   if (out instanceof NextResponse) return out
   return NextResponse.json(out)
 }
@@ -41,7 +40,7 @@ export async function POST(req: Request) {
     const p = typeof body.id === 'string' ? await ladeProjekt(body.id) : null
     if (!p) return { ok: false as const, fehler: 'Projekt nicht gefunden.' }
     const zustand = await mitUrls(p.zustand)
-    const props = baueAnalyseProps(zustand, await ladeMusikKatalog(), { sfx: false })
+    const props = baueAnalyseProps(zustand, [], { sfx: false })
     if (!props) return { ok: false as const, fehler: 'Noch kein Skript.' }
     const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
     if (ohneStimme) return { ok: false as const, fehler: `${ohneStimme} Sätze haben noch keine Stimme.` }

@@ -6,7 +6,6 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
-import { ladeOderErzeugeDuelMusik } from '@/lib/youtube/duel/duel-music-server'
 import { formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
 import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import { ladeGecachteDuelStimmen, safeDuelProjectDir } from '@/lib/youtube/duel/duel-voice-server'
@@ -61,18 +60,12 @@ export async function POST(req: Request) {
     }
 
     try {
-      if (renderPlan.musicEnabled !== false) {
-        try {
-          const musikRes = await ladeOderErzeugeDuelMusik({
-            tickerA: renderPlan.tickerA,
-            tickerB: renderPlan.tickerB,
-            existing: renderPlan.musicTracks,
-            generateMissing: false,
-          })
-          renderPlan = { ...renderPlan, musicTracks: musikRes.musicTracks }
-        } catch {
-          /* Bei fehlender Supabase-Bibliothek greift automatisch der lokale Ambient-Fallback pro Kapitel */
-        }
+      renderPlan = {
+        ...renderPlan,
+        musicEnabled: false,
+        musicVolume: 0,
+        backgroundMusicSrc: null,
+        musicTracks: undefined,
       }
       const projectDir = safeDuelProjectDir(body.projectId || renderPlan.projectId)
       const { dateiname } = await starteStockDuelRender(renderPlan, projectDir)

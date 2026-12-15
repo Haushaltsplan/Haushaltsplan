@@ -9,18 +9,12 @@
  *  2. Token-basiertes Word-Level-Matching für Segmente & Geografien ohne Substring-False-Positives
  *     und mit strikt monotonem Vorwärts-Highlighting (`currentIndex >= previousIndex`).
  *  3. Exakter Frame-Sync für den Übergang Produktsegmente -> Geografie anhand echter Wort-Timestamps.
- *  4. TTS-Doppelartikel-Bereinigung sowie 15-Frame Audio-Ducking & 15-Minuten Track-Variation.
+ *  4. TTS-Doppelartikel-Bereinigung (ohne Hintergrundmusik / Audio-Ducking).
  */
 
 import { dollarImText, geldKurz, usd } from './longform-format'
 
 export type WortZeit = { text: string; from: number; bis: number }
-
-export const AMBIENT_TRACKS_STANDARD = ['youtube-music/brain-trust.mp3', 'youtube-music/know-myself.mp3'] as const
-
-export function komplementaerAmbientTrack(src: string): string {
-  return src.toLowerCase().includes('know-myself') ? AMBIENT_TRACKS_STANDARD[0] : AMBIENT_TRACKS_STANDARD[1]
-}
 
 /**
  * Entfernt doppelte englische Artikel und direkt aufeinanderfolgende Funktionswort-Dopplungen
@@ -929,150 +923,6 @@ function minNullable(a: number | null, b: number | null): number | null {
   if (a == null) return b
   if (b == null) return a
   return Math.min(a, b)
-}
-
-/**
- * Berechnet sanftes 15-Frame Auto-Ducking für Hintergrundmusik:
- * - Unter Sprache (und Mikro-Pausen < `fadeFrames` zwischen Sätzen): konstantes `unterStimme` (z. B. 0.045)
- * - In echten Kapitelübergängen / Pausen >= `fadeFrames`: weicher 15-Frame-Anstieg auf `frei` (z. B. 0.09)
- *   und weiches 15-Frame-Abblenden vor dem nächsten Sprachbeginn.
- */
-export function berechneMusikDuckingVolumen(opts: {
-  frame: number
-  sprechen: [number, number][]
-  von: number
-  bis: number
-  basis?: number
-  unterStimme?: number
-  frei?: number
-  fadeFrames?: number
-}): number {
-  const { frame, sprechen, von, bis, basis = 1, unterStimme = 0.045, frei = 0.09, fadeFrames = 15 } = opts
-  const fade = Math.max(1, fadeFrames)
-
-  // Benachbarte Sprachintervalle mit kleiner Lücke (< fade) verschmelzen, um nervöses Pumpen zu verhindern
-  const sorted = [...sprechen].sort((a, b) => a[0] - b[0])
-  const merged: [number, number][] = []
-  for (const [start, end] of sorted) {
-    if (end <= start) continue
-    const last = merged[merged.length - 1]
-    if (last && start - last[1] < fade) {
-      last[1] = Math.max(last[1], end)
-    } else {
-      merged.push([start, end])
-    }
-  }
-
-  let lift = 0
-  let inSpeech = false
-  let prevEnd: number | null = null
-  let nextStart: number | null = null
-
-  for (const [a, b] of merged) {
-    if (frame >= a && frame <= b) {
-      inSpeech = true
-      break
-    }
-    if (b < frame) {
-      prevEnd = b
-    } else if (a > frame && nextStart == null) {
-      nextStart = a
-      break
-    }
-  }
-
-  if (!inSpeech) {
-    const rampUp = prevEnd == null ? 1 : (frame - prevEnd) / fade
-    const rampDown = nextStart == null ? 1 : (nextStart - frame) / fade
-    lift = Math.max(0, Math.min(1, rampUp, rampDown))
-  }
-
-  const edge = Math.max(0, Math.min(1, (frame - von) / fade, (bis - frame) / fade))
-  const target = unterStimme + (frei - unterStimme) * lift
-  return Math.max(0, target * Math.max(0, basis) * edge)
-}
-
-/**
- * Plant die Hintergrundmusik über die gesamte Videolänge:
- * - Fasst aufeinanderfolgende Abschnitte mit demselben Track zusammen.
- * - Falls ein einzelner Track länger als `maxDauerFrames` (~3 Min = 5400 Frames) läuft,
- *   wird an Kapitelgrenzen automatisch zwischen zwei dezenten Ambient-Tracks mit 15-Frame-Crossfade abgewechselt.
- */
-export function planeMusikSegmente(opts: {
-  abschnitte: { from: number; bis: number; src: string; startSek?: number }[]
-  totalFrames: number
-  maxDauerFrames?: number
-  crossfadeFrames?: number
-}): { src: string; von: number; bis: number; start: number }[] {
-  const { abschnitte, totalFrames, maxDauerFrames = 5400, crossfadeFrames = 15 } = opts
-  if (!abschnitte.length || totalFrames <= 0) return []
-
-  const merged: { src: string; von: number; bis: number; start: number; boundaries: number[] }[] = []
-  for (const a of abschnitte) {
-    if (!a.src) continue
-    const last = merged[merged.length - 1]
-    if (last && last.src === a.src && last.bis >= a.from - crossfadeFrames - 30) {
-      last.bis = Math.max(last.bis, a.bis)
-      last.boundaries.push(a.from)
-    } else {
-      merged.push({
-        src: a.src,
-        von: Math.max(0, a.from - 10),
-        bis: a.bis,
-        start: a.startSek ?? 0,
-        boundaries: [],
-      })
-    }
-  }
-  if (!merged.length) return []
-  merged[merged.length - 1]!.bis = Math.max(merged[merged.length - 1]!.bis, totalFrames)
-
-  const out: { src: string; von: number; bis: number; start: number }[] = []
-  for (const seg of merged) {
-    const dur = seg.bis - seg.von
-    if (dur <= maxDauerFrames) {
-      out.push({ src: seg.src, von: seg.von, bis: seg.bis, start: seg.start })
-      continue
-    }
-
-    // In Sub-Segmente entlang passender Kapitelgrenzen (oder maxDauerFrames-Raster) teilen
-    const splits: number[] = []
-    let curStart = seg.von
-    for (const b of seg.boundaries) {
-      if (b <= curStart + Math.round(maxDauerFrames * 0.55) || b >= seg.bis - 300) continue
-      if (b - curStart >= maxDauerFrames || seg.boundaries.every((nb) => nb <= b || nb - curStart > maxDauerFrames * 1.45)) {
-        if (b - curStart >= Math.round(maxDauerFrames * 0.7)) {
-          splits.push(b)
-          curStart = b
-        }
-      }
-    }
-    // Falls keine Kapitelgrenze griff (z. B. ein Block > 3 Min), regelmäßig nach maxDauerFrames splitten
-    if (!splits.length) {
-      for (let f = seg.von + maxDauerFrames; f < seg.bis - 300; f += maxDauerFrames) {
-        splits.push(f)
-      }
-    } else {
-      // Lücken nach dem letzten Split > maxDauerFrames * 1.4 ebenfalls auffangen
-      while (seg.bis - curStart > maxDauerFrames * 1.35) {
-        const candidate = seg.boundaries.find((b) => b >= curStart + Math.round(maxDauerFrames * 0.65) && b < seg.bis - 300)
-        const nextSplit = candidate ?? curStart + maxDauerFrames
-        if (nextSplit >= seg.bis - 300) break
-        splits.push(nextSplit)
-        curStart = nextSplit
-      }
-    }
-
-    const pts = [seg.von, ...splits, seg.bis]
-    for (let k = 0; k < pts.length - 1; k++) {
-      const sVon = k === 0 ? pts[k]! : Math.max(0, pts[k]! - crossfadeFrames)
-      const sBis = pts[k + 1]!
-      const src = k % 2 === 0 || /^blob:/i.test(seg.src) ? seg.src : komplementaerAmbientTrack(seg.src)
-      out.push({ src, von: sVon, bis: sBis, start: k === 0 ? seg.start : 0 })
-    }
-  }
-
-  return out
 }
 
 /**

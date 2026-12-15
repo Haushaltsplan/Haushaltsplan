@@ -1,5 +1,6 @@
-/** MP4 im Browser — funktioniert auf der Live-Seite (Chrome/Edge), ohne lokalen Remotion-CLI. */
-import { logoPlaySrc, musikPlaySrc } from '@/lib/youtube/moat-short-media-src'
+/** MP4 im Browser — funktioniert auf der Live-Seite (Chrome/Edge), ohne lokalen Remotion-CLI. 100 % Clean Voice (-15 LUFS). */
+import { logoPlaySrc } from '@/lib/youtube/moat-short-media-src'
+import { normalizeMultiClipVoiceBuffers } from '@/lib/youtube/voice-loudness'
 import { AktienAnalyse } from '@/remotion/longform/AktienAnalyseLegacy'
 import { LongZusammenschnitt, zusammenschnittDauer, type ZusammenschnittProps } from '@/remotion/longform/LongZusammenschnitt'
 import { berechneLongTimeline } from '@/remotion/longform/long-timeline'
@@ -15,8 +16,8 @@ function absolut(src: string | null): string | null {
   if (!src) return null
   if (/^(https?:|blob:|data:)/i.test(src)) return src
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  if (src.startsWith('/')) return origin ? `${origin}${src}` : src
-  return musikPlaySrc(src) ?? src
+  const pfad = src.startsWith('/') ? src : `/${src.replace(/^\/+/, '')}`
+  return origin ? `${origin}${pfad}` : pfad
 }
 
 function istMp3(buf: ArrayBuffer): boolean {
@@ -95,8 +96,8 @@ function pcmWav(audio: AudioBuffer): ArrayBuffer {
   return buffer
 }
 
-/** MP3 aus der Cloud in WAV umwandeln. Schlägt das fehl, bricht der Export sofort ab. */
-async function alsWavUrl(src: string | null, ctx: AudioContext): Promise<{ url: string; dauerMs: number } | null> {
+/** MP3 aus der Cloud dekodieren (für gemeinsame Clean-Voice LUFS-Normalisierung über alle Sätze). */
+async function decodeAudioFuerWeb(src: string | null, ctx: AudioContext): Promise<AudioBuffer | null> {
   if (!src) return null
   const url = /^(blob:|data:)/i.test(src) ? src : absolut(src)
   if (!url) return null
@@ -107,36 +108,17 @@ async function alsWavUrl(src: string | null, ctx: AudioContext): Promise<{ url: 
     if (buf.byteLength < 64) throw new Error('Datei zu klein / leer')
     const audio = await ctx.decodeAudioData(buf.slice(0))
     if (audio.duration < 0.05) throw new Error('Stimme ist leer')
-    kanteAufNull(audio)
-    const dauerMs = Math.round((audio.length / audio.sampleRate) * 1000)
-    return { url: URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' })), dauerMs }
+    return audio
   } catch (e) {
     const grund = e instanceof Error ? e.message : 'unbekannt'
     throw new Error(`Stimme laden fehlgeschlagen (${url.slice(0, 80)}…): ${grund}`)
   }
 }
 
-/** Musik-MP3 sicher in 16-bit PCM WAV dekodieren (mit lokalem Ambient-Fallback), damit Mediabunny im Chapter-Render nie stumm bleibt. */
-async function alsMusikWavUrl(src: string | null, ctx: AudioContext): Promise<string | null> {
-  const kandidaten = [src, '/youtube-music/know-myself.mp3', '/youtube-music/brain-trust.mp3'].filter(
-    (c, idx, arr): c is string => Boolean(c) && arr.indexOf(c) === idx,
-  )
-  for (const k of kandidaten) {
-    const url = /^(blob:|data:)/i.test(k) ? k : absolut(k)
-    if (!url) continue
-    try {
-      const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
-      if (!res.ok) continue
-      const buf = await res.arrayBuffer()
-      if (buf.byteLength < 64) continue
-      const audio = await ctx.decodeAudioData(buf.slice(0))
-      if (audio.duration < 0.25) continue
-      return URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
-    } catch {
-      // Nächsten Fallback-Track probieren
-    }
-  }
-  return src ? ((await alsBlobUrl(src)) ?? src) : null
+function audioBufferZuWavUrl(audio: AudioBuffer): { url: string; dauerMs: number } {
+  kanteAufNull(audio)
+  const dauerMs = Math.round((audio.length / audio.sampleRate) * 1000)
+  return { url: URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' })), dauerMs }
 }
 
 /**
@@ -199,54 +181,59 @@ export function normalisiereAnalysePropsFuerWeb(props: AktienAnalyseProps): Akti
       },
     })),
     musik: {
-      ...props.musik,
-      tracks: props.musik.tracks.map((t) => ({
-        ...t,
-        src: absolut(t.src) ?? t.src,
-      })),
+      aktiv: false,
+      pegel: 0,
+      tracks: [],
     },
   }
 }
 
-/** Props mit blob:-URLs für zuverlässigen Browser-Export. Stimme wird vorher zu WAV. */
+/** Props mit blob:-URLs für zuverlässigen Browser-Export. Stimme wird vorher gemeinsam auf -15 LUFS normalisiert & zu WAV gewandelt. */
 export async function propsMitBlobMedien(props: AktienAnalyseProps): Promise<AktienAnalyseProps> {
   const basis = normalisiereAnalysePropsFuerWeb(props)
   const ctx = new AudioContext()
   try {
-    const saetze = await Promise.all(
+    const geladen = await Promise.all(
       basis.saetze.map(async (s) => {
-        const wav = await alsWavUrl(s.audioUrl, ctx)
-        return {
-          ...s,
-          audioUrl: wav?.url ?? null,
-          dauerMs: wav?.dauerMs ?? s.dauerMs,
-          bildUrl: await alsBlobUrl(s.bildUrl),
-          visual: {
-            ...s.visual,
-            konkurrentLogos: await Promise.all(
-              (s.visual.konkurrentLogos ?? []).map(async (l) => ({ ...l, url: (await alsBlobUrl(l.url)) ?? l.url })),
-            ),
-          },
-        }
+        const audio = await decodeAudioFuerWeb(s.audioUrl, ctx)
+        const bildUrl = await alsBlobUrl(s.bildUrl)
+        const konkurrentLogos = await Promise.all(
+          (s.visual.konkurrentLogos ?? []).map(async (l) => ({ ...l, url: (await alsBlobUrl(l.url)) ?? l.url })),
+        )
+        return { s, audio, bildUrl, konkurrentLogos }
       }),
     )
-    if (basis.musik.aktiv && basis.musik.tracks.length === 0) {
-      throw new Error('Musik ist an, aber auf dem Server liegt keine Musikdatei. Schalter aus, oder die Dateien nach public/youtube-music/long legen.')
+
+    const clips = geladen
+      .filter((x): x is typeof x & { audio: AudioBuffer } => x.audio != null)
+      .map((x) => ({
+        channels: Array.from({ length: x.audio.numberOfChannels }, (_, c) => x.audio.getChannelData(c)),
+        sampleRate: x.audio.sampleRate,
+      }))
+    if (clips.length > 0) {
+      normalizeMultiClipVoiceBuffers(clips)
     }
-    const tracks = basis.musik.aktiv
-      ? await Promise.all(
-          basis.musik.tracks.map(async (t) => ({
-            ...t,
-            src: (await alsMusikWavUrl(t.src, ctx)) ?? t.src,
-          })),
-        )
-      : []
+
+    const saetze = geladen.map(({ s, audio, bildUrl, konkurrentLogos }) => {
+      const wav = audio ? audioBufferZuWavUrl(audio) : null
+      return {
+        ...s,
+        audioUrl: wav?.url ?? null,
+        dauerMs: wav?.dauerMs ?? s.dauerMs,
+        bildUrl,
+        visual: {
+          ...s.visual,
+          konkurrentLogos,
+        },
+      }
+    })
+
     return {
       ...basis,
       logoUrl: (await alsBlobUrl(basis.logoUrl)) ?? basis.logoUrl,
       kanalLogoUrl: (await alsBlobUrl(basis.kanalLogoUrl ?? null)) ?? basis.kanalLogoUrl ?? null,
       saetze,
-      musik: { ...basis.musik, tracks },
+      musik: { aktiv: false, pegel: 0, tracks: [] },
     }
   } finally {
     await ctx.close().catch(() => undefined)
@@ -298,9 +285,6 @@ export async function rendereAktienAnalyseImBrowser(
     for (const s of webProps.saetze) {
       if (s.audioUrl?.startsWith('blob:')) URL.revokeObjectURL(s.audioUrl)
       if (s.bildUrl?.startsWith('blob:')) URL.revokeObjectURL(s.bildUrl)
-    }
-    for (const t of webProps.musik.tracks) {
-      if (t.src.startsWith('blob:')) URL.revokeObjectURL(t.src)
     }
   }
 }

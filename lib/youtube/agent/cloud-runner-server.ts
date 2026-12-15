@@ -51,7 +51,6 @@ import { pruefeCompositionVorabVisuellAufLambda } from '@/lib/youtube/agent/visi
 import { istAuftragFaellig } from '@/lib/youtube/agent/zeitplan'
 import { loadDuelComparisonData } from '@/lib/youtube/duel/duel-loader-server'
 import { aktualisiereDuelBeschreibung, detectExcludeGrossMarginFromNotes } from '@/lib/youtube/duel/duel-math'
-import { ladeOderErzeugeDuelMusik } from '@/lib/youtube/duel/duel-music-server'
 import { computeDuelRemotionYoutubeChapters } from '@/lib/youtube/duel/duel-packaging'
 import { generiereDuelVideoPlan, schreibeDuelKapitelPerChatUm } from '@/lib/youtube/duel/duel-script-server'
 import type { DuelKapitelId, DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
@@ -74,8 +73,6 @@ import {
   speichereProjekt,
 } from '@/lib/youtube/longform/longform-db-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
-import { aktuellerMusikModus, erzeugeNaechstesBett, offeneMusikAbschnitte } from '@/lib/youtube/longform/longform-musik-bett'
-import { ladeMusikKatalog } from '@/lib/youtube/longform/longform-musik-server'
 import { ergaenzeKapitelAusExport, erstelleProjekt, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
@@ -188,15 +185,6 @@ function formatKombinierterFokus(thema: string, hinweise: string, briefing: stri
     .join('\n\n')
 }
 
-function musikQuelleOk(rel: string | null | undefined): string | null {
-  if (!rel) return null
-  if (/^https?:\/\//i.test(rel)) return rel
-  const norm = rel.replace(/\\/g, '/').replace(/^\/+/, '')
-  if (norm.includes('..') || !norm.startsWith('youtube-music/')) return null
-  const abs = path.join(process.cwd(), 'public', ...norm.split('/'))
-  return existsSync(abs) ? norm : null
-}
-
 async function mitRetry<T>(
   fn: () => Promise<T>,
   opts: { versuche?: number; basisMs?: number; label: string } = { label: 'Aktion' },
@@ -227,10 +215,7 @@ async function schritt(auftragId: string, text: string, fortschritt: number, ext
 }
 
 async function baueSignedDuelProps(plan: DuelVideoPlan): Promise<DuelVideoPlan> {
-  const pfade = [
-    ...plan.chapters.map((c) => c.audioStoragePath).filter((p): p is string => Boolean(p)),
-    ...Object.values(plan.musicTracks ?? {}).map((m) => m?.pfad).filter((p): p is string => Boolean(p)),
-  ]
+  const pfade = plan.chapters.map((c) => c.audioStoragePath).filter((p): p is string => Boolean(p))
   const urls = pfade.length ? await signiereUrls(pfade) : {}
 
   const chapters = plan.chapters.map((ch) => {
@@ -241,20 +226,12 @@ async function baueSignedDuelProps(plan: DuelVideoPlan): Promise<DuelVideoPlan> 
     }
   })
 
-  const musicTracks = plan.musicTracks
-    ? Object.fromEntries(
-        Object.entries(plan.musicTracks).map(([k, entry]) => {
-          if (!entry) return [k, entry]
-          const signed = entry.pfad ? urls[entry.pfad] ?? entry.url : entry.url
-          return [k, { ...entry, url: signed ?? musikQuelleOk(entry.url) ?? undefined }]
-        }),
-      )
-    : undefined
-
   return {
     ...plan,
-    backgroundMusicSrc: musikQuelleOk(plan.backgroundMusicSrc),
-    ...(musicTracks ? { musicTracks } : {}),
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
+    musicTracks: undefined,
     chapters,
   }
 }
@@ -273,7 +250,10 @@ async function baueSignedEarningsProps(plan: EarningsVideoPlan): Promise<Earning
 
   return {
     ...plan,
-    backgroundMusicSrc: musikQuelleOk(plan.backgroundMusicSrc),
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
+    musicTracks: undefined,
     chapters,
   }
 }
@@ -676,23 +656,7 @@ async function phaseVertonungUndMusik(
       }
     }
 
-    await schritt(auftrag.id, 'Weise ElevenLabs-Kapitelmusik (Bibliothek $0) zu…', 64)
-    const modus = aktuellerMusikModus()
-    z = { ...z, musik: { ...z.musik, aktiv: true } }
-    let runde = 0
-    while (offeneMusikAbschnitte(z, modus).length > 0 && runde < 14) {
-      if (Date.now() > deadlineMs) {
-        await speichereProjekt(projektId, z)
-        return { cp, fertig: false }
-      }
-      runde += 1
-      const res = await erzeugeNaechstesBett(projektId, z, { modus })
-      if (!res) break
-      z = res.zustand
-      await speichereProjekt(projektId, z)
-      if (res.offen === 0) break
-      if (!res.erzeugtFuer && modus !== 'bibliothek') break
-    }
+    z = { ...z, musik: { aktiv: false, pegel: 0 } }
     await speichereProjekt(projektId, z)
     return { cp: { ...cp, phase: 'vision_qa_und_render_start' }, fertig: true }
   }
@@ -717,29 +681,14 @@ async function phaseVertonungUndMusik(
       )
       updated[i] = res.chapter
     }
-    plan = { ...plan, chapters: updated, updatedAt: new Date().toISOString() }
-
-    await schritt(auftrag.id, 'Lade/erzeuge Duel-Musikbibliothek ($0 Reuse)…', 63)
-    try {
-      let musik = await ladeOderErzeugeDuelMusik({
-        tickerA: plan.tickerA,
-        tickerB: plan.tickerB,
-        existing: plan.musicTracks,
-        generateMissing: true,
-      })
-      let guard = 0
-      while (musik.missingCount > 0 && guard < 6 && Date.now() < deadlineMs) {
-        guard += 1
-        musik = await ladeOderErzeugeDuelMusik({
-          tickerA: plan.tickerA,
-          tickerB: plan.tickerB,
-          existing: musik.musicTracks,
-          generateMissing: true,
-        })
-      }
-      plan = { ...plan, musicTracks: musik.musicTracks }
-    } catch (e) {
-      console.warn('[cloud-agent] Duel-Musik übersprungen (Fallback):', e)
+    plan = {
+      ...plan,
+      chapters: updated,
+      musicEnabled: false,
+      musicVolume: 0,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
+      updatedAt: new Date().toISOString(),
     }
 
     plan.youtubeChapters = computeDuelRemotionYoutubeChapters(plan)
@@ -786,7 +735,15 @@ async function phaseVertonungUndMusik(
     )
     updated[i] = res.chapter
   }
-  plan = { ...plan, chapters: updated, updatedAt: new Date().toISOString() }
+  plan = {
+    ...plan,
+    chapters: updated,
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
+    musicTracks: undefined,
+    updatedAt: new Date().toISOString(),
+  }
   plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
   plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
   const analystBericht = cp.analystBericht
@@ -826,9 +783,8 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     const projekt = await ladeProjekt(projektId)
     if (!projekt) throw new Error(`Projekt ${projektId} fehlt.`)
     let z = projekt.zustand
-    const katalog = await ladeMusikKatalog()
     let signed = await mitUrls(z)
-    let props = baueAnalyseProps(signed, katalog)
+    let props = baueAnalyseProps(signed, [])
     if (!props) throw new Error('AktienAnalyseStudio-Props konnten nicht gebaut werden.')
 
     const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
@@ -881,7 +837,7 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
         }
         await speichereProjekt(projektId, z)
         signed = await mitUrls(z)
-        props = baueAnalyseProps(signed, katalog)!
+        props = baueAnalyseProps(signed, [])!
         zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
         visionQa = await pruefeCompositionVorabVisuellAufLambda({
           composition: 'AktienAnalyseStudio',
@@ -921,7 +877,7 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     const titel = baueLongformYoutubeTitel(signed)
     const youtubeMeta: CloudYoutubeMeta = {
       title: titel,
-      description: baueLongformYoutubeBeschreibung(signed, katalog),
+      description: baueLongformYoutubeBeschreibung(signed, []),
       tags: baueLongformYoutubeTags(signed),
     }
     const analystBericht = cp.analystBericht

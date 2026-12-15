@@ -33,7 +33,6 @@ import {
   type DuelFact,
   type DuelGroundingStatus,
   type DuelKapitelId,
-  type DuelMusicTrackEntry,
   type DuelVideoPlan,
 } from '@/lib/youtube/duel/duel-types'
 import {
@@ -254,11 +253,6 @@ export function DuelStudio() {
   const [chatInput, setChatInput] = useState<Record<string, string>>({})
   const [showTtsPreview, setShowTtsPreview] = useState(false)
 
-  // Musik-Status (geteilte ElevenLabs-Bibliothek)
-  const [musikLaeuft, setMusikLaeuft] = useState(false)
-  const [musikFehler, setMusikFehler] = useState<string | null>(null)
-  const autoMusicLoadedRef = useRef<string | null>(null)
-
   // Cloud-Stimmen-Wiederherstellung nach Reload / Redeploy
   const [voiceRestoreRunning, setVoiceRestoreRunning] = useState(false)
   const autoVoiceRestoredRef = useRef<string | null>(null)
@@ -349,18 +343,13 @@ export function DuelStudio() {
   )
 
   const persistPlan = useCallback((target: DuelVideoPlan) => {
-    const strippedMusicTracks = target.musicTracks
-      ? (Object.fromEntries(
-          Object.entries(target.musicTracks).flatMap(([k, v]) =>
-            v ? [[k, { trackId: v.trackId, stimmung: v.stimmung, pfad: v.pfad }]] : [],
-          ),
-        ) as Partial<Record<DuelKapitelId, DuelMusicTrackEntry>>)
-      : undefined
-
     const cleanTarget: DuelVideoPlan = {
       ...target,
       updatedAt: new Date().toISOString(),
-      musicTracks: strippedMusicTracks,
+      musicEnabled: false,
+      musicVolume: 0,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
       chapters: target.chapters.map((ch) => ({
         ...ch,
         audioPath: ch.audioPath?.startsWith('blob:') ? null : ch.audioPath,
@@ -383,64 +372,6 @@ export function DuelStudio() {
     setSavedProjects(next)
     setDirty(false)
   }, [])
-
-  const sichereDuelMusik = useCallback(
-    async (targetPlan: DuelVideoPlan, generateMissing: boolean): Promise<DuelVideoPlan | null> => {
-      setMusikLaeuft(true)
-      setMusikFehler(null)
-      let working: DuelVideoPlan = targetPlan
-      try {
-        const schrittLimit = generateMissing ? 8 : 1
-        for (let runde = 0; runde < schrittLimit; runde++) {
-          const res = await fetch('/api/youtube/duel/musik', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              tickerA: working.tickerA,
-              tickerB: working.tickerB,
-              existing: working.musicTracks,
-              generateMissing,
-            }),
-          })
-          const j = (await res.json()) as {
-            ok?: boolean
-            fehler?: string
-            musicTracks?: Partial<Record<DuelKapitelId, DuelMusicTrackEntry>>
-            missingCount?: number
-            generatedTrackId?: string | null
-          }
-          if (!res.ok || !j.ok || !j.musicTracks) {
-            throw new Error(j.fehler || 'Musik-Bibliothek konnte nicht geladen werden.')
-          }
-          working = { ...working, musicTracks: j.musicTracks }
-          setPlan((prev) =>
-            prev && prev.projectId === working.projectId
-              ? { ...prev, musicTracks: j.musicTracks }
-              : prev,
-          )
-          persistPlan(working)
-          if (!generateMissing || !j.missingCount || !j.generatedTrackId) {
-            break
-          }
-        }
-        return working
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : 'Musik fehlgeschlagen.'
-        setMusikFehler(msg)
-        throw e
-      } finally {
-        setMusikLaeuft(false)
-      }
-    },
-    [persistPlan],
-  )
-
-  useEffect(() => {
-    if (!plan || plan.musicEnabled === false) return
-    if (autoMusicLoadedRef.current === plan.projectId) return
-    autoMusicLoadedRef.current = plan.projectId
-    void sichereDuelMusik(plan, false).catch(() => undefined)
-  }, [plan, sichereDuelMusik])
 
   const stelleGecachteStimmenWiederHer = useCallback(
     async (targetPlan: DuelVideoPlan): Promise<Record<string, string>> => {
@@ -604,7 +535,6 @@ export function DuelStudio() {
         comparison: j.comparison,
         customAngle: directives.userNotes,
       })
-      autoMusicLoadedRef.current = null
       autoVoiceRestoredRef.current = null
       setPlan(emptyPlan)
       setChapterBlobUrls({})
@@ -625,12 +555,12 @@ export function DuelStudio() {
     const demo = structuredClone(DEFAULT_DUEL_PLAN)
     demo.activeChapterId = 'ch01_reality_check'
     demo.approvedChapters = []
-    demo.musicEnabled = true
-    demo.musicVolume = 50
+    demo.musicEnabled = false
+    demo.musicVolume = 0
+    demo.backgroundMusicSrc = null
     demo.wiedergabeTempo = resolveDuelTempo(demo.wiedergabeTempo)
     setTickerA(demo.tickerA)
     setTickerB(demo.tickerB)
-    autoMusicLoadedRef.current = null
     autoVoiceRestoredRef.current = null
     setPlan(demo)
     setChapterBlobUrls({})
@@ -663,7 +593,6 @@ export function DuelStudio() {
     setTickerB(loaded.tickerB)
     setUserNotes(loaded.comparison.directives?.userNotes ?? loaded.customAngle ?? '')
     setExcludeGrossMarginOverride(loaded.comparison.directives?.excludeGrossMargin ?? null)
-    autoMusicLoadedRef.current = null
     autoVoiceRestoredRef.current = null
     setPlan(loaded)
     setChapterBlobUrls({})
@@ -984,15 +913,11 @@ export function DuelStudio() {
     if (!ch) return
     setRenderStatus({ running: true, prozent: 2, phase: `Rendere Kapitel ${ch.nummer} (${ch.titel})…` })
     try {
-      let renderPlan = plan
+      const renderPlan = plan
       let activeUrls = chapterBlobUrls
       if (!activeUrls[chapterId]) {
         const restored = await stelleGecachteStimmenWiederHer(renderPlan)
         if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
-      }
-      if (renderPlan.musicEnabled !== false && !renderPlan.musicTracks?.[chapterId]?.url) {
-        const refreshed = await sichereDuelMusik(renderPlan, false).catch(() => null)
-        if (refreshed) renderPlan = refreshed
       }
       const blob = await rendereDuelEinzelKapitelImBrowser(
         renderPlan,
@@ -1025,18 +950,11 @@ export function DuelStudio() {
     if (!plan) return
     setRenderStatus({ running: true, prozent: 2, phase: 'Starte Gesamt-Render…' })
     try {
-      let renderPlan = plan
+      const renderPlan = plan
       let activeUrls = chapterBlobUrls
       if (renderPlan.chapters.some((c) => !activeUrls[c.id])) {
         const restored = await stelleGecachteStimmenWiederHer(renderPlan)
         if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
-      }
-      const hatAlleUrls =
-        renderPlan.musicEnabled === false ||
-        DUEL_KAPITEL_IDS.every((id) => Boolean(renderPlan.musicTracks?.[id]?.url))
-      if (!hatAlleUrls) {
-        const refreshed = await sichereDuelMusik(renderPlan, false).catch(() => null)
-        if (refreshed) renderPlan = refreshed
       }
 
       const res = await fetch('/api/youtube/duel/render', {
@@ -2325,64 +2243,10 @@ export function DuelStudio() {
                 </label>
               </div>
 
-              {/* Musik */}
-              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
-                <input
-                  type="checkbox"
-                  checked={plan.musicEnabled !== false}
-                  onChange={(e) => {
-                    const aktiv = e.target.checked
-                    setMusikFehler(null)
-                    updatePlanState((p) => ({ ...p, musicEnabled: aktiv }))
-                    if (aktiv) {
-                      void sichereDuelMusik({ ...plan, musicEnabled: true }, false).catch(() => undefined)
-                    }
-                  }}
-                />
-                Musik an
-              </label>
-              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
-                Pegel
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={plan.musicVolume ?? 50}
-                  onChange={(e) => updatePlanState((p) => ({ ...p, musicVolume: Number(e.target.value) }))}
-                />
-              </label>
-              {plan.musicEnabled !== false && (() => {
-                const assignedCount = DUEL_KAPITEL_IDS.filter((id) => Boolean(plan.musicTracks?.[id]?.url)).length
-                return (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-[var(--app-text-muted)]">
-                      {musikLaeuft
-                        ? `ElevenLabs-Bibliothek wird zugewiesen… (${assignedCount}/7)`
-                        : `Musik: ${assignedCount}/7 Eleven-Bibliothek (Spar-Modus)${
-                            assignedCount < 7 ? ' (Rest: Ambient-Fallback)' : ''
-                          }`}
-                    </span>
-                    <button
-                      type="button"
-                      className={LF_KNOPF}
-                      disabled={renderStatus.running || Boolean(busyLabel) || musikLaeuft}
-                      onClick={() => {
-                        void sichereDuelMusik(plan, true)
-                          .then(() => {
-                            toast.success('ElevenLabs-Musikbetten sind aktuell.')
-                          })
-                          .catch((e) => {
-                            const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
-                            toast.error(msg)
-                          })
-                      }}
-                    >
-                      {musikLaeuft ? 'Musik wird erzeugt…' : 'ElevenLabs-Musik erzeugen'}
-                    </button>
-                    {musikFehler ? <span className="text-xs text-red-400">{musikFehler}</span> : null}
-                  </div>
-                )
-              })()}
+              {/* 100 % Clean Voice */}
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                100 % Clean Voice · -15 LUFS
+              </span>
 
               {/* Vorschau-Modus Toggle */}
               <div className="ml-auto flex items-center gap-1.5">

@@ -33,6 +33,8 @@ import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
 import { pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { ladeLongformVideoAufYoutubeHoch, pruefeDepotPositionCli } from '@/lib/youtube/longform-v2/youtube-cli-upload'
+import { findeFfmpegBinaries } from '@/lib/youtube/moat-short-render-server'
+import { normalisiereMp4StimmeAufLufs } from '@/lib/youtube/voice-loudness-server'
 
 const ROOT = process.cwd()
 
@@ -347,23 +349,14 @@ async function main() {
       loeseFirmenLogoAuf(opts.ticker, fundamentals.website, projectDir),
     ])
 
-    // Dezentes Ambient-Bett: bevorzugtes Long-Form-Bett oder gebündelter Ambient-Track (Brain Trust / Know Myself Rotation)
-    const defaultMusic = 'youtube-music/long/long-nachdenklich-1.mp3'
-    const fallbackAmbient = 'youtube-music/brain-trust.mp3'
-    const bgMusic = existsSync(path.join(ROOT, 'public', ...defaultMusic.split('/')))
-      ? defaultMusic
-      : existsSync(path.join(ROOT, 'public', ...fallbackAmbient.split('/')))
-        ? fallbackAmbient
-        : null
-
-    // 2. 7-Kapitel-Skript-Schleife (Gemini Billing Key)
+    // 2. 7-Kapitel-Skript-Schleife (Gemini Billing Key) — 100 % Clean Voice ohne Hintergrundmusik
     process.stdout.write(`\n[2/5] Generiere 7-Kapitel-Skript (Ziel 2.100–2.300 Wörter) für ${fundamentals.companyName}...\n`)
     plan = await generiereVideoPlan({
       data: fundamentals,
       fundamentalsPath: path.relative(ROOT, fundamentalsPath).replace(/\\/g, '/'),
       logoUrl,
       owned,
-      backgroundMusicSrc: bgMusic,
+      backgroundMusicSrc: null,
     })
 
     await fs.writeFile(planPath, JSON.stringify(plan, null, 2), 'utf8')
@@ -394,8 +387,15 @@ async function main() {
   )
   process.stdout.write(`  -> YouTube-Kapitel-Beschreibung gespeichert: ${descPath}\n`)
 
-  // 4. Remotion CLI Render
+  // 4. Remotion CLI Render + Clean-Voice LUFS Normalisierung (-15.0 LUFS)
+  plan = { ...plan, backgroundMusicSrc: null }
   await rendereMitRemotionCli(plan, projectDir, outMp4)
+  const lufsRes = await normalisiereMp4StimmeAufLufs(outMp4, { ffmpegBin: findeFfmpegBinaries().ffmpeg })
+  if (lufsRes.applied) {
+    process.stdout.write(
+      `  -> Clean-Voice LUFS-Normalisierung: ${lufsRes.measuredLufs?.toFixed(1) ?? '?'} LUFS -> -15.0 LUFS (${lufsRes.gainDb >= 0 ? '+' : ''}${lufsRes.gainDb.toFixed(2)} dB)\n`,
+    )
+  }
 
   // 5. Privater YouTube-Upload (YouTube Data API v3)
   if (opts.skipUpload) {

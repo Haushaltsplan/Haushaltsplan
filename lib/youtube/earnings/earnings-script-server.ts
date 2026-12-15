@@ -216,8 +216,8 @@ ${JSON.stringify(eq ?? { status: 'CLEAN', summary: 'No distortions flagged.' })}
 INSTRUCTIONS:
 - Start IMMEDIATELY at 00:00 (no intro title card exists) with a gripping 10–12 second Breaking-Earnings hook following the Opening Perspective above — contrast the initial ${ex.stockReactionSession} stock move directly against the single biggest headline paradox or catalyst in the print.
 - Walk through EVERY headline metric (${ex.headlineMetrics.map((m) => m.label).join(', ')}) cleanly ONE-BY-ONE in dedicated sentences (never cram multiple headline metrics into one sentence) so each spoken metric switches the left chart and reveals the right scoreboard step-by-step in exact 1:1 sync! Cite Consensus vs. Actual, surprise, YoY growth, and a crisp "So What?" clause.
-- Then run the 3-part Earnings Quality Check ("Looking Beneath the Headline Numbers") in THIS EXACT 1 -> 2 -> 3 ORDER matching the 3 visual cards left-to-right (each topic in its own clean sentence so the active card highlights 1:1 on the exact sentence timestamp):
-  1. FIRST: GAAP vs. Non-GAAP Bridge (Card 1 left — GAAP vs. Non-GAAP EPS and top adjustment drivers like SBC / restructuring).
+- Then run the 3-part Earnings Quality Check ("Looking Beneath the Headline Numbers") in THIS EXACT 1 -> 2 -> 3 STRICT ORDER LOCK (NEVER swap the order of these three checks! Each topic must live in its own crisp sentence so the active card illuminates 1:1 on the exact spoken sentence timestamp):
+  1. FIRST: GAAP vs. Non-GAAP Bridge (Card 1 left — GAAP vs. Non-GAAP EPS and top adjustment drivers like SBC / restructuring / pre-tax adjustments).
   2. SECOND: Reported vs. Constant Currency (Card 2 center — Reported YoY % vs. Constant Currency YoY %).
   3. THIRD: Headline vs. Core EPS / One-Off Check (Card 3 right — Headline EPS YoY % vs. Core EPS ex-one-off YoY %).
 - Express ALL amounts >= 1,000 million directly in billions with 2 decimal places (e.g. "$1.91 billion", "$1.14 billion" — NEVER "$1,907 million" or "$1,140 million"). Keep bullet statements crisp and complete (zero filler or unfinished phrases).
@@ -701,9 +701,9 @@ export async function generiereEarningsVideoPlan(opts: {
     activeChapterId: 'ch01_verdict',
     approvedChapters: [],
     customAngle: opts.customAngle?.trim() || ex.directives?.userNotes || undefined,
-    musicEnabled: true,
-    musicVolume: 50,
-    backgroundMusicSrc: opts.backgroundMusicSrc ?? 'youtube-music/brain-trust.mp3',
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
     extraction: ex,
     chapters,
     youtubeChapters: [],

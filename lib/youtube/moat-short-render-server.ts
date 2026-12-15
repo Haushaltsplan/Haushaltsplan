@@ -11,6 +11,7 @@ import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { hatLokaleUrlsInProps, istRemotionLambdaBereit, rendereAufRemotionLambda } from '@/lib/youtube/remotion-lambda-server'
 import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
+import { normalisiereMp4StimmeAufLufs } from '@/lib/youtube/voice-loudness-server'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
 
 export const MOAT_SHORT_OUT_ORDNER = path.join(process.cwd(), 'out', 'youtube')
@@ -95,20 +96,6 @@ export function findeFfmpegBinaries(): { ffmpeg: string; ffprobe: string } {
 
 function remotionCli(): string {
   return path.join(process.cwd(), 'node_modules', '@remotion', 'cli', 'remotion-cli.js')
-}
-
-function musikPfadOk(rel: string | null | undefined): string | null {
-  if (!rel) return null
-  const norm = rel.replace(/\\/g, '/').replace(/^\/+/, '')
-  if (norm.includes('..') || !norm.startsWith('youtube-music/')) return null
-  const abs = path.join(process.cwd(), 'public', ...norm.split('/'))
-  return existsSync(abs) ? norm : null
-}
-
-function musikQuelleOk(rel: string | null | undefined): string | null {
-  if (!rel) return null
-  if (/^https?:\/\//i.test(rel)) return rel
-  return musikPfadOk(rel)
 }
 
 const liveJobs = new Map<string, JobDatei>()
@@ -210,10 +197,14 @@ export async function starteAktienAnalyseRender(
   props: AktienAnalyseProps,
   opts?: RenderProgressOpts,
 ): Promise<{ dateiname: string }> {
+  const cleanProps: AktienAnalyseProps = {
+    ...props,
+    musik: { aktiv: false, pegel: 0, tracks: [] },
+  }
   return starteRender({
     composition: 'AktienAnalyseStudio',
-    props,
-    ticker: props.ticker,
+    props: cleanProps,
+    ticker: cleanProps.ticker,
     longform: true,
     suffix: 'LF',
     onProgress: opts?.onProgress,
@@ -324,8 +315,6 @@ async function starteKapitelPlanRender<
     ticker?: string
     tickerA?: string
     tickerB?: string
-    backgroundMusicSrc?: string | null
-    musicTracks?: Partial<Record<string, { trackId: string; stimmung: string; pfad: string; url?: string }>>
     chapters: { audioPath?: string | null }[]
   },
 >(opts: {
@@ -336,22 +325,15 @@ async function starteKapitelPlanRender<
   suffix: 'QE' | 'DL'
   onProgress?: (p: RenderFortschritt) => void
 }): Promise<{ dateiname: string }> {
-  const normalisierteMusicTracks = opts.plan.musicTracks
-    ? Object.fromEntries(
-        Object.entries(opts.plan.musicTracks).map(([k, entry]) => [
-          k,
-          entry ? { ...entry, url: musikQuelleOk(entry.url) ?? undefined } : entry,
-        ]),
-      )
-    : undefined
-
   const nutzeLambda = istRemotionLambdaBereit({ longform: true })
   if (nutzeLambda) {
     const uploaded = await ladeKapitelAudioFuerLambdaHoch(opts.plan, opts.projectDir)
     const renderPlan = {
       ...opts.plan,
-      backgroundMusicSrc: musikQuelleOk(opts.plan.backgroundMusicSrc),
-      ...(normalisierteMusicTracks ? { musicTracks: normalisierteMusicTracks } : {}),
+      musicEnabled: false,
+      musicVolume: 0,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
       chapters: uploaded.chapters,
     }
     try {
@@ -373,8 +355,10 @@ async function starteKapitelPlanRender<
   const srv = await starteEarningsAudioServer(opts.projectDir)
   const renderPlan = {
     ...opts.plan,
-    backgroundMusicSrc: musikQuelleOk(opts.plan.backgroundMusicSrc),
-    ...(normalisierteMusicTracks ? { musicTracks: normalisierteMusicTracks } : {}),
+    musicEnabled: false,
+    musicVolume: 0,
+    backgroundMusicSrc: null,
+    musicTracks: undefined,
     chapters: opts.plan.chapters.map((ch) => ({
       ...ch,
       audioPath:
@@ -494,6 +478,9 @@ async function starteRender(opts: {
           )
           .catch(() => undefined)
         if (existsSync(ziel)) {
+          if (opts.longform) {
+            await normalisiereMp4StimmeAufLufs(ziel, { ffmpegBin: findeFfmpegBinaries().ffmpeg })
+          }
           await schreibeJob({ status: 'fertig', dateiname, gestartet })
         } else {
           await schreibeJob({
@@ -590,6 +577,9 @@ async function starteRender(opts: {
       await fs.rm(propsDatei, { force: true }).catch(() => undefined)
       try {
         if (code === 0 && existsSync(ziel)) {
+          if (opts.longform) {
+            await normalisiereMp4StimmeAufLufs(ziel, { ffmpegBin: findeFfmpegBinaries().ffmpeg })
+          }
           await schreibeJob({ status: 'fertig', dateiname, gestartet })
           return
         }

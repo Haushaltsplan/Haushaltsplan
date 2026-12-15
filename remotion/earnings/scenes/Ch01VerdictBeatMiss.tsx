@@ -756,24 +756,26 @@ function OneOffContrastSvg({
   const maxH = 112
   const h1 = Math.max(22, (Math.abs(hVal ?? 12) / maxAbs) * maxH) * grow
   const h2 = Math.max(22, (Math.abs(cVal ?? 14) / maxAbs) * maxH) * grow
+  const hBarColor = hVal != null && hVal < 0 ? LONG_ROT : accent
+  const cBarColor = cVal != null && cVal < 0 ? LONG_ROT : LONG_GRUEN
 
   return (
     <svg width="100%" height={214} viewBox="0 0 440 216" style={{ display: 'block' }}>
       <line x1={22} y1={baseY} x2={418} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.4} />
 
-      <rect x={64} y={baseY - h1} width={104} height={Math.max(0, h1)} rx={9} fill={accent} />
-      <text x={116} y={baseY - h1 - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
+      <rect x={64} y={baseY - h1} width={104} height={Math.max(0, h1)} rx={9} fill={hBarColor} />
+      <text x={116} y={baseY - h1 - 12} textAnchor="middle" fill={hVal != null && hVal < 0 ? LONG_ROT : LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.headlineDisplay}
       </text>
       <text x={116} y={baseY + 26} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
         {data.headlineLabel.toUpperCase()}
       </text>
 
-      <rect x={272} y={baseY - h2} width={104} height={Math.max(0, h2)} rx={9} fill={LONG_GRUEN} />
-      <text x={324} y={baseY - h2 - 12} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
+      <rect x={272} y={baseY - h2} width={104} height={Math.max(0, h2)} rx={9} fill={cBarColor} />
+      <text x={324} y={baseY - h2 - 12} textAnchor="middle" fill={cBarColor} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.coreDisplay}
       </text>
-      <text x={324} y={baseY + 26} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
+      <text x={324} y={baseY + 26} textAnchor="middle" fill={cBarColor} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
         {data.coreLabel.toUpperCase()}
       </text>
     </svg>
@@ -1038,10 +1040,16 @@ export function Ch01VerdictBeatMiss({
   // =========================================================================
   if (!isQualityStage && !isVerdictStage) {
     const activeRange = sync.activeMetricRangeAt(frame, focus)
-    const activeIdx = Math.max(
+    const rawActiveIdx = Math.max(
       0,
       orderedMetrics.findIndex((m) => m.id === (activeRange?.id ?? orderedMetrics[0]?.id)),
     )
+    const revealedCount = orderedMetrics.filter((m) => frame >= (sync.metricRevealFrames[m.id] ?? 0)).length
+    const displayStep = Math.max(
+      1,
+      Math.min(orderedMetrics.length, revealedCount > 0 ? revealedCount : rawActiveIdx + 1),
+    )
+    const activeIdx = Math.min(Math.max(0, orderedMetrics.length - 1), displayStep - 1)
     const activeMetric = orderedMetrics[activeIdx] ?? orderedMetrics[0]
     const stageLocalF = Math.max(0, frame - sync.scoreboardStartFrame)
     const stageEnter = easeOutCubic(stageLocalF, 0, 9)
@@ -1055,7 +1063,6 @@ export function Ch01VerdictBeatMiss({
     const chartVariant = activeIdx % 3
     const yoyReveal = easeOutCubic(metricLocalF, 6, 8)
     const miniSparkProg = easeOutCubic(stageLocalF, 0, 12)
-    const revealedCount = orderedMetrics.filter((m) => frame >= (sync.metricRevealFrames[m.id] ?? 0)).length
 
     return (
       <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
@@ -1065,7 +1072,7 @@ export function Ch01VerdictBeatMiss({
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-                {ex.quarterLabel.toUpperCase()} · HEADLINE SCORECARD ({activeIdx + 1}/{orderedMetrics.length})
+                {ex.quarterLabel.toUpperCase()} · HEADLINE SCORECARD ({displayStep}/{orderedMetrics.length})
               </div>
             </div>
             <div
@@ -1129,7 +1136,7 @@ export function Ch01VerdictBeatMiss({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <StaticStatusDot color={mColor} size={6} />
                     <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: mColor, fontWeight: 700 }}>
-                      METRIC {activeIdx + 1}/{orderedMetrics.length} · {activeMetric.accountingBasis.toUpperCase()}
+                      METRIC {displayStep}/{orderedMetrics.length} · {activeMetric.accountingBasis.toUpperCase()}
                     </span>
                   </div>
                   <div style={{ fontFamily: LONG_SERIF, fontSize: 40, color: LONG_TEXT, marginTop: 6 }}>{activeMetric.label}</div>
@@ -1200,7 +1207,7 @@ export function Ch01VerdictBeatMiss({
             {/* Rechte Scoreboard-Schiene (Zero Spoilers vor Sprachnennung!) */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED, paddingLeft: 4 }}>
-                LIVE SCOREBOARD · {revealedCount} / {orderedMetrics.length}
+                LIVE SCOREBOARD · {displayStep} / {orderedMetrics.length}
               </div>
               {orderedMetrics.map((m) => {
                 const rf = sync.metricRevealFrames[m.id] ?? sync.scoreboardStartFrame

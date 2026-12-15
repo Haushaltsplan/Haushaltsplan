@@ -23,25 +23,39 @@ import {
  * (verhindert Abweichungen zwischen Live-Spotlight und Recap-Scorecard).
  */
 export function resolveMetricBeatMissStatus(metric: EarningsMetricRow): BeatMissStatus {
+  if (metric.status === 'MISS') {
+    return 'MISS'
+  }
+  if (metric.deltaDisplay && /^-\s*[$€£¥]?\s*\d/.test(metric.deltaDisplay.trim())) {
+    return 'MISS'
+  }
   if (
     metric.actualValue != null &&
     metric.consensusValue != null &&
     Number.isFinite(metric.actualValue) &&
     Number.isFinite(metric.consensusValue)
   ) {
-    const absDiff = metric.actualValue - metric.consensusValue
+    let act = metric.actualValue
+    let con = metric.consensusValue
+    if ((metric.unit === 'money_m' || metric.unit === 'money_b' || !metric.normalizedUnit) && act !== 0 && con !== 0) {
+      const absA = Math.abs(act)
+      const absC = Math.abs(con)
+      const ratio = Math.max(absA, absC) / Math.min(absA, absC)
+      if (ratio >= 400 && ratio <= 2500) {
+        if (absA < absC) act *= 1000
+        else con *= 1000
+      }
+    }
+    const absDiff = act - con
     if (metric.unit === 'pct') {
       const diffBps = Math.round(absDiff * 100)
       return diffBps > 15 ? 'BEAT' : diffBps < -15 ? 'MISS' : 'IN-LINE'
     }
-    if (metric.consensusValue !== 0) {
-      const pct = Math.round((absDiff / Math.abs(metric.consensusValue)) * 1000) / 10
+    if (con !== 0) {
+      const pct = Math.round((absDiff / Math.abs(con)) * 1000) / 10
       return pct > 0.5 ? 'BEAT' : pct < -0.5 ? 'MISS' : 'IN-LINE'
     }
     return absDiff > 0 ? 'BEAT' : absDiff < 0 ? 'MISS' : 'IN-LINE'
-  }
-  if (metric.deltaDisplay && /^-\s*[$€£¥]?\s*\d/.test(metric.deltaDisplay.trim())) {
-    return 'MISS'
   }
   return metric.status
 }
@@ -443,17 +457,47 @@ export function computeEarningsCh01Sync(opts: {
   const qSent1 = sentences.find((s) => s.startFrame >= qualityFlagFrame && s.startFrame < verdictSummaryFrame && QUALITY_CARD1_RE.test(s.text))
   const qSent2 = sentences.find((s) => s.startFrame >= qualityFlagFrame && s.startFrame < verdictSummaryFrame && QUALITY_CARD2_RE.test(s.text))
 
+  const wordHitInQualitySent = (sent: TimedEarningsScriptSentence | undefined, phrases: string[]): number | null => {
+    if (!sent || adjustedWordTimings.length === 0 || sent.wordIdx == null) return null
+    const sIdx = sentences.indexOf(sent)
+    const nextSent = sIdx >= 0 ? sentences[sIdx + 1] : undefined
+    const maxW = nextSent?.wordIdx != null ? Math.max(sent.wordIdx, nextSent.wordIdx - 1) : adjustedWordTimings.length - 1
+    let best: number | null = null
+    for (const p of phrases) {
+      const hit = findEarningsPhraseMatchInWordTimings({
+        wordTimings: adjustedWordTimings,
+        phrase: p,
+        tempo,
+        minWordIdx: sent.wordIdx,
+        maxWordIdx: maxW,
+        minFrame: qualityFlagFrame,
+        maxFrame: verdictSummaryFrame - 12,
+      })
+      if (hit && (best == null || hit.frame < best)) best = hit.frame
+    }
+    return best
+  }
+
+  let q1SentFrame = qSent1?.startFrame ?? null
+  if (qSent1 && qSent0 && qSent1.index === qSent0.index) {
+    q1SentFrame = wordHitInQualitySent(qSent1, ['constant currency', 'foreign exchange', 'FX']) ?? q1SentFrame
+  }
+  let q2SentFrame = qSent2?.startFrame ?? null
+  if (qSent2 && ((qSent1 && qSent2.index === qSent1.index) || (qSent0 && qSent2.index === qSent0.index))) {
+    q2SentFrame = wordHitInQualitySent(qSent2, ['core EPS', 'headline EPS', 'one-off', 'one-time', 'excluding']) ?? q2SentFrame
+  }
+
   const rawQ0 = Math.max(
     qualityFlagFrame,
     earliestFrame([validQualityBeatFrame(qualBeat0), qSent0?.startFrame]) ?? qualityFlagFrame,
   )
   const rawQ1 = Math.max(
     qualityFlagFrame,
-    earliestFrame([validQualityBeatFrame(qualBeat1), qSent1?.startFrame]) ?? Math.round(qualityFlagFrame + qSpan * 0.34),
+    earliestFrame([validQualityBeatFrame(qualBeat1), q1SentFrame]) ?? Math.round(qualityFlagFrame + qSpan * 0.34),
   )
   const rawQ2 = Math.max(
     qualityFlagFrame,
-    earliestFrame([validQualityBeatFrame(qualBeat2), qSent2?.startFrame]) ?? Math.round(qualityFlagFrame + qSpan * 0.68),
+    earliestFrame([validQualityBeatFrame(qualBeat2), q2SentFrame]) ?? Math.round(qualityFlagFrame + qSpan * 0.68),
   )
 
   const orderedQCards = (
@@ -703,15 +747,16 @@ function parseAdjustmentDriverText(
   label: string,
   defaultCcy: string,
 ): { label: string; amountDisplay: string } | null {
+  const numPattern = '[$€£]?\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:billion|million|[BM])?'
   const m1 = text.match(
     new RegExp(
-      `([$€£]?\\s*\\d+(?:[.,]\\d+)?\\s*(?:billion|million|[BM])?)\\s+(?:in\\s+|of\\s+)?${keywordRe.source}`,
+      `(${numPattern})\\s+(?:in\\s+|of\\s+)?${keywordRe.source}`,
       'i',
     ),
   )
   const m2 = text.match(
     new RegExp(
-      `${keywordRe.source}[^0-9$€£\\n]{0,18}([$€£]?\\s*\\d+(?:[.,]\\d+)?\\s*(?:billion|million|[BM]))`,
+      `${keywordRe.source}[^0-9$€£\\n.;!?]{0,18}(${numPattern})`,
       'i',
     ),
   )
@@ -798,22 +843,50 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
     const amortDrv = parseAdjustmentDriverText(gaapSrc, /amortization/i, 'Amortization', ccySym)
       ?? parseAdjustmentDriverText(combinedText, /amortization/i, 'Amortization', ccySym)
     if (amortDrv && drivers.length < 3) drivers.push(amortDrv)
+    const preTaxDrv = parseAdjustmentDriverText(
+      gaapSrc,
+      /(?:pre[-\s]?tax\s+(?:adjustments?|charges?|add[-\s]?backs?)|total\s+(?:adjustments?|add[-\s]?backs?))/i,
+      'Pre-Tax Adj',
+      ccySym,
+    ) ?? parseAdjustmentDriverText(
+      combinedText,
+      /(?:pre[-\s]?tax\s+(?:adjustments?|charges?|add[-\s]?backs?)|total\s+(?:adjustments?|add[-\s]?backs?))/i,
+      'Pre-Tax Adj',
+      ccySym,
+    )
 
     const hasSpread = gaapVal != null && nonGaapVal != null && Math.abs(nonGaapVal - gaapVal) > 0.01
+    const gDisp = gaapRaw ?? epsMetric?.actualDisplay ?? 'GAAP'
+    const nDisp = nonGaapRaw ?? gDisp
+    let bridgeFallback = 'Clean GAAP print with zero restructuring add-backs.'
+    if (hasSpread) {
+      if (preTaxDrv) {
+        const cand = `${gDisp} GAAP vs. ${nDisp} Non-GAAP (+${preTaxDrv.amountDisplay} pre-tax adjustments).`
+        if (cand.length <= 75) bridgeFallback = cand
+      }
+      if (bridgeFallback === 'Clean GAAP print with zero restructuring add-backs.' && drivers.length > 0) {
+        const drvCand = `${gDisp} GAAP vs. ${nDisp} Non-GAAP (${drivers.map((d) => `${d.amountDisplay} ${d.label}`).join(', ')}).`
+        const spreadCand = `Spread driven by ${drivers.map((d) => `${d.amountDisplay} ${d.label}`).join(' & ')}.`
+        if (drvCand.length <= 75) bridgeFallback = drvCand
+        else if (spreadCand.length <= 75) bridgeFallback = spreadCand
+        else bridgeFallback = `${gDisp} GAAP vs. ${nDisp} Non-GAAP (${drivers[0]!.amountDisplay} ${drivers[0]!.label}).`
+      } else if (bridgeFallback === 'Clean GAAP print with zero restructuring add-backs.') {
+        bridgeFallback = `${gDisp} GAAP vs. ${nDisp} Non-GAAP EPS.`
+      }
+    }
+
     gaapBridge = {
       title: 'GAAP VS. NON-GAAP BRIDGE',
       gaapLabel: 'GAAP EPS',
-      gaapDisplay: gaapRaw ?? epsMetric?.actualDisplay ?? 'GAAP',
+      gaapDisplay: gDisp,
       gaapValue: gaapVal,
       nonGaapLabel: hasSpread ? 'Non-GAAP EPS' : 'Reported Basis',
-      nonGaapDisplay: nonGaapRaw ?? gaapRaw ?? epsMetric?.actualDisplay ?? 'GAAP',
+      nonGaapDisplay: nDisp,
       nonGaapValue: nonGaapVal ?? gaapVal,
       drivers: drivers.slice(0, 2),
       bullet: fitCleanBullet(
         eq?.gaapVsNonGaapNote,
-        hasSpread && drivers.length > 0
-          ? `Spread driven by ${drivers.map((d) => `${d.amountDisplay} ${d.label}`).join(' & ')}.`
-          : 'Clean GAAP print with zero restructuring add-backs.',
+        bridgeFallback,
         { excludeRe: /\b(?:constant[-\s]?currency|foreign\s+exchange|\bfx\b)\b/i },
       ),
     }
@@ -898,40 +971,79 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
 
   // 3. Headline vs Core / One-Off Check (strikt auf core_eps_yoy_pct gebunden, niemals auf FCF/493%)
   const FX_EXCLUDE_RE = /\b(?:constant[-\s]?currency|foreign\s+exchange|\bfx\b|fx\s+added)\b/i
-  const epsMetricForCard3 = ex.headlineMetrics.find((m) => m.unit === 'eps' || m.id.toLowerCase().includes('eps'))
+  const EPS_RELEVANT_RE = /\b(?:eps|earnings\s+per\s+share|core\s+earnings|one[-\s]?off|one[-\s]?time|ex[-\s][a-z]|excluding|stripping|without|non[-\s]?gaap|gaap)\b/i
+  const NEG_VERB_RE = /\b(?:fell|dropped|declined|down|slipped|shrank|contracted|decreased|dipped|minus|negative)\b/i
+  const epsMetricsList = ex.headlineMetrics.filter((m) => m.unit === 'eps' || m.id.toLowerCase().includes('eps'))
+  const epsMetricForCard3 = epsMetricsList.find((m) => m.accountingBasis === 'GAAP') ?? epsMetricsList[0]
+  const nonGaapEpsWithPosYoy = epsMetricsList.find((m) => m.accountingBasis === 'Non-GAAP' && m.yoyPct != null && m.yoyPct > 0)
+
   const summaryFirst = [eq?.summary, eq?.gaapVsNonGaapNote].filter(Boolean).join(' ').trim()
   const extractOneOffPair = (src: string) => {
-    const headM =
-      src.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+headline\b/i) ??
-      src.match(/(?:headline(?:\s+eps)?|headline\s+yoy)[^0-9+-.;!?]{0,24}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
-    const coreM =
-      src.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+(?:in\s+)?core(?:\s+eps)?\b/i) ??
-      src.match(/(?:core(?:\s+eps)?|underlying(?:\s+eps)?|adjusted(?:\s+eps)?)[^0-9+-.;!?]{0,36}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i) ??
-      src.match(/(?:ex|excluding)[-\s][A-Za-z0-9-]+[^0-9+-.;!?]{0,24}([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
-    const exQualMatch = src.match(/\b(ex[-\s][A-Za-z][A-Za-z0-9-]{1,18})\b/i)
-    return { headM, coreM, exQualifier: exQualMatch ? ` ${exQualMatch[1]}` : '' }
+    const sents = src
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && EPS_RELEVANT_RE.test(s))
+
+    let hVal: number | null = null
+    let cVal: number | null = null
+    let exQualifier = ''
+
+    const applySignedNum = (rawNum: string, contextBefore: string): number | null => {
+      const n = Number(rawNum)
+      if (!Number.isFinite(n)) return null
+      if (!rawNum.startsWith('+') && !rawNum.startsWith('-') && n > 0 && NEG_VERB_RE.test(contextBefore)) {
+        return -n
+      }
+      return n
+    }
+
+    for (const s of sents) {
+      const exMatch = s.match(/\b(ex[-\s][A-Za-z][A-Za-z0-9-]{1,18})\b/i)
+      if (!exQualifier && exMatch) exQualifier = ` ${exMatch[1]}`
+
+      const clauses = s.split(/\s*(?:;|,\s*(?:while|whereas|yet|but))\s*/i).filter(Boolean)
+      for (const cl of clauses) {
+        if (hVal == null) {
+          const hm1 = cl.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+(?:in\s+)?(?:headline|gaap(?:\s+diluted)?\s+eps|reported(?:\s+diluted)?\s+eps)\b/i)
+          const hm2 = cl.match(/(?:headline(?:\s+eps|\s+yoy)?|gaap(?:\s+diluted)?(?:\s+eps|\s+earnings\s+per\s+share)|reported(?:\s+diluted)?\s+eps)([^.;!?]{0,42}?)([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
+          if (hm1) hVal = applySignedNum(hm1[1]!, cl.slice(0, hm1.index ?? 0))
+          else if (hm2) hVal = applySignedNum(hm2[2]!, hm2[1]!)
+        }
+        if (cVal == null) {
+          const cm1 = cl.match(/([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)\s+(?:in\s+)?(?:core(?:\s+eps|\s+earnings)?|underlying(?:\s+eps)?|ex[-\s][A-Za-z0-9-]+)\b/i)
+          const cm2 = cl.match(/(?:core(?:\s+eps|\s+earnings)?|underlying(?:\s+eps|\s+earnings)?|adjusted(?:\s+eps|\s+earnings)?|non[-\s]?gaap(?:\s+diluted)?(?:\s+eps|\s+earnings\s+per\s+share)?|(?:ex|excluding|without|stripping(?:\s+out)?)[-\s][A-Za-z0-9-]{2,24})([^.;!?]{0,54}?)([-+]?\d+(?:\.\d+)?)\s*(?:%|percent)/i)
+          if (cm1) cVal = applySignedNum(cm1[1]!, cl.slice(0, cm1.index ?? 0))
+          else if (cm2) cVal = applySignedNum(cm2[2]!, cm2[1]!)
+        }
+      }
+    }
+    return { hVal, cVal, exQualifier }
   }
-  const fromSum = summaryFirst ? extractOneOffPair(summaryFirst) : { headM: null, coreM: null, exQualifier: '' }
-  const fromScript = !fromSum.headM || !fromSum.coreM ? extractOneOffPair(ch1Script) : { headM: null, coreM: null, exQualifier: '' }
-  const headM = fromSum.headM ?? fromScript.headM
-  const coreM = fromSum.coreM ?? fromScript.coreM
+
+  const fromSum = summaryFirst ? extractOneOffPair(summaryFirst) : { hVal: null, cVal: null, exQualifier: '' }
+  const fromScript = fromSum.hVal == null || fromSum.cVal == null ? extractOneOffPair(ch1Script) : { hVal: null, cVal: null, exQualifier: '' }
+  const parsedHeadline = fromSum.hVal ?? fromScript.hVal
+  const parsedCore = fromSum.cVal ?? fromScript.cVal
   const exQualifier = (eq?.one_off_label ? ` ${eq.one_off_label}` : '') || fromSum.exQualifier || fromScript.exQualifier
 
   let oneOffComparison: Ch01QualityCardsData['oneOffComparison']
   const explicitCorePct = eq?.core_eps_yoy_pct ?? visuals?.oneOffComparison?.coreValue ?? null
   const explicitHeadlinePct = eq?.headline_eps_yoy_pct ?? visuals?.oneOffComparison?.headlineValue ?? null
 
-  if (visuals?.oneOffComparison || explicitCorePct != null || (headM && coreM)) {
-    const hVal =
-      explicitHeadlinePct ??
-      (headM ? Number(headM[1]) : null) ??
-      epsMetricForCard3?.yoyPct ??
-      null
-    const cVal =
-      explicitCorePct ??
-      (coreM ? Number(coreM[1]) : null) ??
-      epsMetricForCard3?.yoyPct ??
-      hVal
+  const resolvedHeadlineVal =
+    explicitHeadlinePct ??
+    parsedHeadline ??
+    epsMetricForCard3?.yoyPct ??
+    null
+  const resolvedCoreVal =
+    explicitCorePct ??
+    parsedCore ??
+    (resolvedHeadlineVal != null && resolvedHeadlineVal < 0 ? nonGaapEpsWithPosYoy?.yoyPct : null) ??
+    null
+
+  if (visuals?.oneOffComparison || explicitCorePct != null || parsedCore != null || resolvedCoreVal != null) {
+    const hVal = resolvedHeadlineVal
+    const cVal = resolvedCoreVal ?? epsMetricForCard3?.yoyPct ?? hVal
 
     const hasDivergence = hVal != null && cVal != null && Math.abs(cVal - hVal) > 1.5
     const fallbackBullet =

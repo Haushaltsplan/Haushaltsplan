@@ -31,7 +31,6 @@ import {
   type EarningsExtraction,
   type EarningsFact,
   type EarningsKapitelId,
-  type EarningsMusicTrackEntry,
   type EarningsVideoPlan,
   type GroundingStatus,
   type PriorQuarterPromiseStatus,
@@ -263,10 +262,7 @@ export function EarningsStudio() {
   const [chatInput, setChatInput] = useState<Record<string, string>>({})
   const [showTtsPreview, setShowTtsPreview] = useState(false)
 
-  // Musik & Cloud-Stimmen-Restore
-  const [musikLaeuft, setMusikLaeuft] = useState(false)
-  const [musikFehler, setMusikFehler] = useState<string | null>(null)
-  const autoMusicLoadedRef = useRef<string | null>(null)
+  // Cloud-Stimmen-Restore
   const [voiceRestoreRunning, setVoiceRestoreRunning] = useState(false)
   const autoVoiceRestoredRef = useRef<string | null>(null)
 
@@ -350,18 +346,13 @@ export function EarningsStudio() {
   )
 
   const persistPlan = useCallback((target: EarningsVideoPlan) => {
-    const strippedMusicTracks = target.musicTracks
-      ? (Object.fromEntries(
-          Object.entries(target.musicTracks).flatMap(([k, v]) =>
-            v ? [[k, { trackId: v.trackId, stimmung: v.stimmung, pfad: v.pfad }]] : [],
-          ),
-        ) as Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>>)
-      : undefined
-
     const cleanTarget: EarningsVideoPlan = {
       ...target,
       updatedAt: new Date().toISOString(),
-      musicTracks: strippedMusicTracks,
+      musicEnabled: false,
+      musicVolume: 0,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
       chapters: target.chapters.map((ch) => ({
         ...ch,
         audioPath: ch.audioPath?.startsWith('blob:') ? null : ch.audioPath,
@@ -383,60 +374,6 @@ export function EarningsStudio() {
     setSavedProjects(next)
     setDirty(false)
   }, [])
-
-  const sichereEarningsMusik = useCallback(
-    async (targetPlan: EarningsVideoPlan, generateMissing: boolean): Promise<EarningsVideoPlan | null> => {
-      setMusikLaeuft(true)
-      setMusikFehler(null)
-      let working: EarningsVideoPlan = targetPlan
-      try {
-        const schrittLimit = generateMissing ? 6 : 1
-        for (let runde = 0; runde < schrittLimit; runde++) {
-          const res = await fetch('/api/youtube/earnings/musik', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ticker: working.ticker,
-              quarterLabel: working.quarterLabel,
-              existing: working.musicTracks,
-              generateMissing,
-            }),
-          })
-          const j = (await res.json()) as {
-            ok?: boolean
-            fehler?: string
-            musicTracks?: Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>>
-            missingCount?: number
-            generatedTrackId?: string | null
-          }
-          if (!res.ok || !j.ok || !j.musicTracks) {
-            throw new Error(j.fehler || 'Musik-Bibliothek konnte nicht geladen werden.')
-          }
-          working = { ...working, musicTracks: j.musicTracks }
-          setPlan((prev) =>
-            prev && prev.projectId === working.projectId ? { ...prev, musicTracks: j.musicTracks } : prev,
-          )
-          persistPlan(working)
-          if (!generateMissing || !j.missingCount || !j.generatedTrackId) break
-        }
-        return working
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : 'Musik fehlgeschlagen.'
-        setMusikFehler(msg)
-        throw e
-      } finally {
-        setMusikLaeuft(false)
-      }
-    },
-    [persistPlan],
-  )
-
-  useEffect(() => {
-    if (!plan || plan.musicEnabled === false) return
-    if (autoMusicLoadedRef.current === plan.projectId) return
-    autoMusicLoadedRef.current = plan.projectId
-    void sichereEarningsMusik(plan, false).catch(() => undefined)
-  }, [plan, sichereEarningsMusik])
 
   const stelleGecachteStimmenWiederHer = useCallback(
     async (targetPlan: EarningsVideoPlan): Promise<Record<string, string>> => {
@@ -590,7 +527,6 @@ export function EarningsStudio() {
         owned: ownedParam(),
         customAngle: customNotes.trim() || undefined,
       })
-      autoMusicLoadedRef.current = null
       autoVoiceRestoredRef.current = null
       setPlan(newPlan)
       setChapterBlobUrls({})
@@ -611,10 +547,10 @@ export function EarningsStudio() {
     const demo = structuredClone(DEFAULT_EARNINGS_PLAN)
     demo.activeChapterId = 'ch01_verdict'
     demo.approvedChapters = []
-    demo.musicEnabled = true
-    demo.musicVolume = 50
+    demo.musicEnabled = false
+    demo.musicVolume = 0
+    demo.backgroundMusicSrc = null
     demo.wiedergabeTempo = resolveEarningsTempo(demo.wiedergabeTempo)
-    autoMusicLoadedRef.current = null
     autoVoiceRestoredRef.current = null
     setPlan(demo)
     setChapterBlobUrls({})
@@ -644,7 +580,6 @@ export function EarningsStudio() {
     loaded.wiedergabeTempo = resolveEarningsTempo(loaded.wiedergabeTempo)
     loaded.youtubeChapters = computeRemotionYoutubeChapters(loaded)
     loaded.youtubeMeta.description = aktualisiereEarningsBeschreibung(loaded)
-    autoMusicLoadedRef.current = null
     autoVoiceRestoredRef.current = null
     setPlan(loaded)
     setChapterBlobUrls({})
@@ -914,15 +849,11 @@ export function EarningsStudio() {
     if (!ch) return
     setRenderStatus({ running: true, prozent: 2, phase: `Rendere Kapitel ${ch.nummer} (${ch.titel})…` })
     try {
-      let renderPlan = plan
+      const renderPlan = plan
       let activeUrls = chapterBlobUrls
       if (!activeUrls[chapterId]) {
         const restored = await stelleGecachteStimmenWiederHer(renderPlan)
         if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
-      }
-      if (renderPlan.musicEnabled !== false && !renderPlan.musicTracks?.[chapterId]?.url) {
-        const refreshed = await sichereEarningsMusik(renderPlan, false).catch(() => null)
-        if (refreshed) renderPlan = refreshed
       }
       const blob = await rendereEarningsEinzelKapitelImBrowser(
         renderPlan,
@@ -949,17 +880,11 @@ export function EarningsStudio() {
     if (!plan) return
     setRenderStatus({ running: true, prozent: 2, phase: 'Starte Gesamt-Render…' })
     try {
-      let renderPlan = plan
+      const renderPlan = plan
       let activeUrls = chapterBlobUrls
       if (renderPlan.chapters.some((c) => !activeUrls[c.id])) {
         const restored = await stelleGecachteStimmenWiederHer(renderPlan)
         if (Object.keys(restored).length > 0) activeUrls = { ...activeUrls, ...restored }
-      }
-      const hatAlleUrls =
-        renderPlan.musicEnabled === false || EARNINGS_KAPITEL_IDS.every((id) => Boolean(renderPlan.musicTracks?.[id]?.url))
-      if (!hatAlleUrls) {
-        const refreshed = await sichereEarningsMusik(renderPlan, false).catch(() => null)
-        if (refreshed) renderPlan = refreshed
       }
 
       const res = await fetch('/api/youtube/earnings/render', {
@@ -2648,19 +2573,23 @@ export function EarningsStudio() {
                   className={`${LF_FELD} text-sm leading-relaxed`}
                 />
 
-                {showTtsPreview && (
-                  <div className="space-y-1.5 rounded-xl border border-[var(--app-border)] bg-black/25 p-3 text-xs">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>ElevenLabs TTS-Text</span>
-                      <span className={pruefeEarningsTtsSanity(activeChapter.ttsText).length === 0 ? 'text-emerald-400' : 'text-amber-300'}>
-                        {pruefeEarningsTtsSanity(activeChapter.ttsText).length === 0
-                          ? '✓ Alle Zahlen/Abkürzungen sauber'
-                          : `${pruefeEarningsTtsSanity(activeChapter.ttsText).length} TTS-Hinweise`}
-                      </span>
+                {showTtsPreview && (() => {
+                  const cleanLiveTts = formatiereEarningsFuerElevenLabs(activeChapter.scriptText)
+                  const ttsIssues = pruefeEarningsTtsSanity(cleanLiveTts)
+                  return (
+                    <div className="space-y-1.5 rounded-xl border border-[var(--app-border)] bg-black/25 p-3 text-xs">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>ElevenLabs TTS-Text</span>
+                        <span className={ttsIssues.length === 0 ? 'text-emerald-400' : 'text-amber-300'}>
+                          {ttsIssues.length === 0
+                            ? '✓ Alle Zahlen/Abkürzungen sauber'
+                            : `${ttsIssues.length} TTS-Hinweise`}
+                        </span>
+                      </div>
+                      <p className="leading-relaxed text-[var(--app-text-muted)]">{cleanLiveTts}</p>
                     </div>
-                    <p className="leading-relaxed text-[var(--app-text-muted)]">{activeChapter.ttsText}</p>
-                  </div>
-                )}
+                  )
+                })()}
 
                 {activeChapterCheck && (activeChapterCheck.errors.length > 0 || activeChapterCheck.warnings.length > 0) && (
                   <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
@@ -2902,54 +2831,9 @@ export function EarningsStudio() {
                 <span className="font-mono" style={{ color: plan.accentColor }}>{plan.ticker}</span>
               </label>
 
-              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
-                <input
-                  type="checkbox"
-                  checked={plan.musicEnabled !== false}
-                  onChange={(e) => {
-                    const aktiv = e.target.checked
-                    setMusikFehler(null)
-                    updatePlanState((p) => ({ ...p, musicEnabled: aktiv }))
-                    if (aktiv) void sichereEarningsMusik({ ...plan, musicEnabled: true }, false).catch(() => undefined)
-                  }}
-                />
-                Musik an
-              </label>
-              <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
-                Pegel
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={plan.musicVolume ?? 50}
-                  onChange={(e) => updatePlanState((p) => ({ ...p, musicVolume: Number(e.target.value) }))}
-                />
-              </label>
-              {plan.musicEnabled !== false && (() => {
-                const assignedCount = EARNINGS_KAPITEL_IDS.filter((id) => Boolean(plan.musicTracks?.[id]?.url)).length
-                return (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-[var(--app-text-muted)]">
-                      {musikLaeuft
-                        ? `Musik-Bibliothek… (${assignedCount}/5)`
-                        : `Musik: ${assignedCount}/5 Eleven-Bibliothek${assignedCount < 5 ? ' (Rest: Fallback)' : ''}`}
-                    </span>
-                    <button
-                      type="button"
-                      className={LF_KNOPF}
-                      disabled={renderStatus.running || Boolean(busyLabel) || musikLaeuft}
-                      onClick={() => {
-                        void sichereEarningsMusik(plan, true)
-                          .then(() => toast.success('ElevenLabs-Musikbetten sind aktuell.'))
-                          .catch((e) => toast.error(e instanceof Error ? e.message : 'Musik fehlgeschlagen.'))
-                      }}
-                    >
-                      {musikLaeuft ? 'Musik wird erzeugt…' : 'ElevenLabs-Musik erzeugen'}
-                    </button>
-                    {musikFehler ? <span className="text-xs text-red-400">{musikFehler}</span> : null}
-                  </div>
-                )
-              })()}
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                100 % Clean Voice · -15 LUFS
+              </span>
 
               <div className="ml-auto flex items-center gap-1.5">
                 <button

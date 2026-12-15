@@ -1,10 +1,9 @@
-/** Long-Form-Aktienanalyse 16:9: Szenenblöcke, satzweise Stimme, Musik mit Ducking, Abo-Einblendung. */
+/** Long-Form-Aktienanalyse 16:9: Szenenblöcke, satzweise Clean-Voice-Stimme, Abo-Einblendung. */
 import { Audio } from '@remotion/media'
 import { useEffect, useMemo } from 'react'
 import { AbsoluteFill, Easing, Sequence, interpolate, prefetch, useCurrentFrame } from 'remotion'
-import { Hintergrund, Korn, easeOut, oeffentlichSrc, type SzeneProps } from './long-bausteine'
-import { berechneMusikDuckingVolumen, bereinigeFirmenname, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
-import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from './long-look'
+import { Hintergrund, Korn, easeOut, type SzeneProps } from './long-bausteine'
+import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
 import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongFamilie, type LongTimeline } from './long-timeline'
 import type { AktienAnalyseProps } from './long-types'
 import { SilentSubscribeBanner } from './v2/SilentSubscribeBanner'
@@ -69,29 +68,11 @@ function satzFenster(t: LongTimeline, i: number) {
 }
 
 function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
-  const pegelNorm = p.musik.pegel > 0 ? (p.musik.pegel <= 2 ? p.musik.pegel * 100 : p.musik.pegel) : 50
-  const basis = Math.max(0, pegelNorm) / 50
   const tempo = p.wiedergabeTempo === 1.1 ? 1.1 : 1
-  const musikTeile = useMemo(() => {
-    if (!p.musik.aktiv) return []
-    const fallbackSrc = p.musik.tracks[0]?.src ?? '/youtube-music/know-myself.mp3'
-    const abschnitteMitTrack = t.abschnitte.flatMap((a) => {
-      const track = p.musik.tracks.find((x) => x.abschnittId === a.id) ?? p.musik.tracks[0]
-      const src = track?.src || fallbackSrc
-      return src ? [{ from: a.from, bis: a.bis, src, startSek: track?.startSek ?? 0 }] : []
-    })
-    return planeMusikSegmente({
-      abschnitte: abschnitteMitTrack,
-      totalFrames: t.durationInFrames,
-      maxDauerFrames: 5400,
-      crossfadeFrames: 15,
-    })
-  }, [p.musik, t])
 
   return (
     <>
       {p.saetze.map((s, i) => {
-        const z = t.saetze[i]!
         if (!s.audioUrl) return null
         const fenster = satzFenster(t, i)
         return (
@@ -106,29 +87,6 @@ function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
           </Sequence>
         )
       })}
-      {musikTeile.map((m, k) => (
-        <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
-          <Audio
-            src={oeffentlichSrc(m.src)}
-            loop
-            playbackRate={tempo}
-            preservePitch={tempo !== 1}
-            trimBefore={m.start > 0 ? Math.round(m.start * 30) : undefined}
-            volume={(f) =>
-              berechneMusikDuckingVolumen({
-                frame: f + m.von,
-                sprechen: t.sprechen,
-                von: m.von,
-                bis: m.bis,
-                basis,
-                unterStimme: LONG_MUSIK_UNTER_STIMME,
-                frei: LONG_MUSIK_FREI,
-                fadeFrames: 15,
-              })
-            }
-          />
-        </Sequence>
-      ))}
     </>
   )
 }

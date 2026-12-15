@@ -82,7 +82,6 @@ import {
   resolveDuelChapterBeats,
   splitSentencesWithFrames,
 } from '@/remotion/duel/duel-timeline'
-import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '@/remotion/longform/long-look'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -304,7 +303,10 @@ test('baueLeerenDuelPlan & singleChapterPreview-Timeline für den 5-Schritte-Wor
   assert.equal(empty.activeChapterId, 'ch01_reality_check')
   assert.deepEqual(empty.approvedChapters, [])
   assert.equal(empty.chapters[0]!.scriptText, '')
-  assert.equal(empty.musicEnabled, true)
+  assert.equal(empty.musicEnabled, false)
+  assert.equal(empty.backgroundMusicSrc, null)
+  assert.equal(DEFAULT_DUEL_PLAN.musicEnabled, false)
+  assert.equal(DEFAULT_DUEL_PLAN.backgroundMusicSrc, null)
 
   const singleTl = computeDuelTimeline({
     ...empty,
@@ -508,7 +510,7 @@ test('TTS .0-Normalisierung & glatte Chart-Achsen ($10k–$70k, Jahresleiste 201
   assert.ok(Math.abs(xUneven(2) - 600) < 2, `Erwartet Mitte ~600, erhalten: ${xUneven(2)}`)
 })
 
-test('Stock-Duel Musikbibliothek (7 Kapitel ohne Wiederholung, Fallback & reduzierte Pegel 0.045 / 0.09)', () => {
+test('Stock-Duel Clean-Voice Standard (keine Hintergrundmusik in Default-Plänen & Composition)', () => {
   const seed = duelMusicSeed('MSFT', 'GOOGL')
   assert.ok(seed > 0)
 
@@ -520,66 +522,15 @@ test('Stock-Duel Musikbibliothek (7 Kapitel ohne Wiederholung, Fallback & reduzi
     assert.ok(tr, `Track für ${id} fehlt`)
     const erlaubte = DUEL_KAPITEL_STIMMUNG[id]
     assert.ok(erlaubte.includes(tr.stimmung), `Stimmung ${tr.stimmung} passt nicht zu ${id}`)
-    if (i > 0) {
-      const prev = libPlan[DUEL_KAPITEL_IDS[i - 1]!]
-      assert.notEqual(tr.id, prev.id, `Direkte Wiederholung bei ${id}: ${tr.id}`)
-    }
   }
 
   const fbPlan = waehleDuelFallbackMusik(seed)
   assert.equal(Object.keys(fbPlan).length, 7)
-  for (let i = 0; i < DUEL_KAPITEL_IDS.length; i++) {
-    const id = DUEL_KAPITEL_IDS[i]!
-    assert.ok(fbPlan[id].startsWith('youtube-music/') && fbPlan[id].endsWith('.mp3'), fbPlan[id])
-    if (i > 0) {
-      assert.notEqual(fbPlan[id], fbPlan[DUEL_KAPITEL_IDS[i - 1]!], `Fallback-Wiederholung bei ${id}`)
-    }
-  }
 
-  assert.equal(
-    resolveDuelChapterMusicSrc(
-      {
-        tickerA: 'MSFT',
-        tickerB: 'GOOGL',
-        backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
-        musicTracks: {
-          ch01_reality_check: {
-            trackId: 'lib-spannung-1',
-            stimmung: 'spannung',
-            pfad: 'owner/musik-bibliothek/lib-spannung-1.mp3',
-            url: 'https://cdn.example/lib-spannung-1.mp3',
-          },
-        },
-      },
-      'ch01_reality_check',
-    ),
-    'https://cdn.example/lib-spannung-1.mp3',
-  )
-  assert.equal(
-    resolveDuelChapterMusicSrc(
-      {
-        tickerA: 'MSFT',
-        tickerB: 'GOOGL',
-        backgroundMusicSrc: 'youtube-music/brain-trust.mp3',
-      },
-      'ch02_business_model',
-    ),
-    fbPlan.ch02_business_model,
-  )
-  assert.equal(
-    resolveDuelChapterMusicSrc(
-      {
-        tickerA: 'MSFT',
-        tickerB: 'GOOGL',
-        backgroundMusicSrc: 'blob:http://localhost/custom-music',
-      },
-      'ch02_business_model',
-    ),
-    'blob:http://localhost/custom-music',
-  )
-
-  assert.equal(LONG_MUSIK_UNTER_STIMME, 0.045)
-  assert.equal(LONG_MUSIK_FREI, 0.09)
+  assert.equal(DEFAULT_DUEL_PLAN.musicEnabled, false)
+  assert.equal(DEFAULT_DUEL_PLAN.musicVolume, 0)
+  assert.equal(DEFAULT_DUEL_PLAN.backgroundMusicSrc, null)
+  assert.equal(resolveDuelChapterMusicSrc({ tickerA: 'MSFT', tickerB: 'GOOGL', backgroundMusicSrc: null }, 'ch01_reality_check').startsWith('youtube-music/'), true)
 })
 
 test('Kapitel 2: Q1/2026 & "of. the" TTS-Fix, Audio-Überhang-Trim, verifizierte YoY, Trade-Offs & 4-Phasen-Sync', () => {

@@ -2,7 +2,7 @@
 import type { AktienAnalyseProps, LongSatzProps } from '@/remotion/longform/long-types'
 import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform/longform-kanal'
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
-import { LONGFORM_MUSIK_FALLBACK, waehleMusik, type LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
+import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
 import { bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import { baueDeterministischeGuardrails, berechneRenditeSpanne5J } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
@@ -65,7 +65,7 @@ function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs:
   }))
 }
 
-export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMusikTrack[], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
+export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMusikTrack[] = [], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
   const fb = z.faktenblatt
   const skript = z.skript
   if (!skript) return null
@@ -136,28 +136,11 @@ export function baueAnalyseProps(z: LongformProjektZustand, katalog: LongformMus
     reihen: fb.reihen ?? [],
     fakten,
     saetze,
-    musik: (() => {
-      const rohPegel = z.musik.pegel
-      const pegelNorm = rohPegel > 0 ? (rohPegel <= 2 ? Math.round(rohPegel * 100) : rohPegel) : 50
-      const fallbackPool = katalog.length ? katalog : LONGFORM_MUSIK_FALLBACK
-      const fallbackListe = waehleMusik(
-        fallbackPool,
-        skript.abschnitte.map((a) => a.id),
-        z.varianten.kameraSeed,
-      )
-      const fallbackMap = new Map(fallbackListe.map((t) => [t.abschnittId, t.src]))
-      return {
-        aktiv: z.musik.aktiv,
-        pegel: pegelNorm,
-        tracks: z.musik.aktiv
-          ? skript.abschnitte.flatMap((a) => {
-              const stueck = z.musikStuecke?.[a.id]
-              const src = stueck?.url || fallbackMap.get(a.id) || `/${LONGFORM_MUSIK_FALLBACK[0]!.datei}`
-              return [{ abschnittId: a.id, src }]
-            })
-          : [],
-      }
-    })(),
+    musik: {
+      aktiv: false,
+      pegel: 0,
+      tracks: [],
+    },
     sfx: opts?.sfx === true,
     abschnittTitel: LONGFORM_ABSCHNITT_TITEL,
     kanalName: LONGFORM_KANAL_NAME,

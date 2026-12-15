@@ -1,16 +1,12 @@
 /**
  * High-End 13–15 Minuten „Head-to-Head Stock Duels“-Composition (`Ticker A` vs. `Ticker B`).
  * - Einheitliche Dark-UI (#0A0A0C) mit Cyan/Blau (#38BDF8) für Ticker A und Amber/Gold (#F59E0B) für Ticker B
- * - Auto-geduckte Hintergrundmusik, Duel-Top-Statuszeile, SilentSubscribeBanner & 3s-Disclaimer-Outro
+ * - 100 % Clean Voice (ohne Hintergrundmusik), Duel-Top-Statuszeile, SilentSubscribeBanner & 3s-Disclaimer-Outro
  */
 import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
-import { resolveDuelChapterMusicSrc } from '../../lib/youtube/duel/duel-music'
 import { DUEL_KAPITEL_SPECS, resolveDuelTempo, type DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
-import { berechneMusikDuckingVolumen, planeMusikSegmente } from '../../lib/youtube/longform/longform-sync'
-import { oeffentlichSrc } from '../longform/long-bausteine'
-import { LONG_MUSIK_FREI, LONG_MUSIK_UNTER_STIMME } from '../longform/long-look'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
 import { DuelChapterBumper } from './components/DuelChapterBumper'
 import { DuelDisclaimerOutro } from './components/DuelDisclaimerOutro'
@@ -148,26 +144,6 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
   const { colorA, colorB } = duelColorsOf(plan)
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
 
-  const speechIntervals = useMemo<[number, number][]>(
-    () => timeline.chapters.map((c) => [c.from, c.from + c.durationInFrames]),
-    [timeline.chapters],
-  )
-
-  const musikTeile = useMemo(() => {
-    if (plan.musicEnabled === false) return []
-    const abschnitte = timeline.chapters.flatMap((c) => {
-      const src = resolveDuelChapterMusicSrc(plan, c.id)
-      return src ? [{ from: c.bumperFrom, bis: c.from + c.durationInFrames, src }] : []
-    })
-    return planeMusikSegmente({
-      abschnitte,
-      totalFrames: timeline.durationInFrames,
-      maxDauerFrames: 5400,
-      crossfadeFrames: 15,
-    })
-  }, [plan, timeline.chapters, timeline.durationInFrames])
-  const musicBasis = Math.max(0, Math.min(2, (plan.musicVolume ?? 50) / 50))
-
   return (
     <AbsoluteFill style={{ background: DUEL_BG }}>
       {/* Zweifarbiger dezenter Dark-UI Glow (Firmenfarbe A links / Firmenfarbe B rechts) */}
@@ -246,30 +222,6 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
           </Sequence>,
         ]
       })}
-
-      {/* Auto-geducktes Ambient-Bett */}
-      {musikTeile.map((m, k) => (
-        <Sequence key={`${m.src}-${k}`} from={m.von} durationInFrames={Math.max(1, m.bis - m.von)} layout="none">
-          <Audio
-            src={oeffentlichSrc(m.src)}
-            loop
-            playbackRate={tempo}
-            preservePitch={tempo !== 1}
-            volume={(f) =>
-              berechneMusikDuckingVolumen({
-                frame: f + m.von,
-                sprechen: speechIntervals,
-                von: m.von,
-                bis: m.bis,
-                basis: musicBasis,
-                unterStimme: LONG_MUSIK_UNTER_STIMME,
-                frei: LONG_MUSIK_FREI,
-                fadeFrames: 15,
-              })
-            }
-          />
-        </Sequence>
-      ))}
 
       {timeline.disclaimerOutro.durationInFrames > 0 && (
         <Sequence from={timeline.disclaimerOutro.from} durationInFrames={timeline.disclaimerOutro.durationInFrames}>

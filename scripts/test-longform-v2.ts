@@ -84,7 +84,6 @@ import {
   aktiverMonotonerSegmentIndex,
   aktiverSegmentIndexAusWoertern,
   berechneJahresAchse,
-  berechneMusikDuckingVolumen,
   berechnePfeilerBulletTimings,
   bereinigeAktienklassenImText,
   bereinigeBewertungsReihen,
@@ -103,9 +102,14 @@ import {
   korrigiereFazitSzenen,
   moatStatusTitelAusScore,
   moatUrteilAusScore,
-  planeMusikSegmente,
   waehleSchuldenNetCashOverride,
 } from '@/lib/youtube/longform/longform-sync'
+import {
+  measureIntegratedLufs,
+  normalizeMultiClipVoiceBuffers,
+  normalizeVoiceChannelsToLufs,
+  parsePcm16WavToChannels,
+} from '@/lib/youtube/voice-loudness'
 import { ein, satzLaeufe, zaehleText } from '@/remotion/longform/long-bausteine'
 import { feder } from '@/remotion/longform/long-motion'
 import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
@@ -588,49 +592,80 @@ test('Doppelte Artikel ("a another", "the the") werden im Skript und TTS-Sanitiz
   assert.equal(pruefeTtsSanity(tts).length, 0)
 })
 
-test('Hintergrundmusik Auto-Ducking (0.045 -> 0.09 über 15 Frames) und 15-Minuten Track-Variation', () => {
-  const sprechen: [number, number][] = [
-    [20, 100],
-    [106, 150], // nur 6 Frames Lücke -> kein Pumpen!
-    [195, 400], // 45 Frames Lücke [150..195] -> sanfter Anstieg auf 0.09 und Abblenden
-  ]
-  const eps = 1e-4
+test('Clean-Voice LUFS-Normalisierung (-14 bis -16 LUFS, Peak-Ceiling -1.5 dBFS, Multi-Clip & WAV-Parser)', () => {
+  const sampleRate = 48000
+  const durationSec = 2.0
+  const n = sampleRate * durationSec
 
-  // Im gesprochenen Block konstant 0.045
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 60, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
-  // Kleine 6-Frame-Lücke zwischen Sätzen bleibt bei 0.045 (kein Pumpen)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 103, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
+  const makeVoiceTone = (amp: number) => {
+    const buf = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const t = i / sampleRate
+      // Sprachähnliches Mix-Signal (220 Hz + 880 Hz)
+      buf[i] = amp * (0.7 * Math.sin(2 * Math.PI * 220 * t) + 0.3 * Math.sin(2 * Math.PI * 880 * t))
+    }
+    return buf
+  }
 
-  // Echte 45-Frame Übergangspause [150..195]: steigt über 15 Frames auf 0.09 und fällt 15 Frames vorher wieder auf 0.045
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 150, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
-  const mid = berechneMusikDuckingVolumen({ frame: 157.5, sprechen, von: 0, bis: 1000 })
-  assert.ok(Math.abs(mid - 0.0675) < 0.005, `Erwartet ~0.0675 zur Halbzeit, erhalten: ${mid}`)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 165, sprechen, von: 0, bis: 1000 }) - 0.09) < eps)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 180, sprechen, von: 0, bis: 1000 }) - 0.09) < eps)
-  assert.ok(Math.abs(berechneMusikDuckingVolumen({ frame: 195, sprechen, von: 0, bis: 1000 }) - 0.045) < eps)
+  // 1) Zu leises Signal (~ -23 LUFS) wird sauber in den -14..-16 LUFS Korridor angehoben
+  const quiet = makeVoiceTone(0.14)
+  const beforeQuiet = measureIntegratedLufs([quiet], sampleRate)
+  assert.ok(beforeQuiet.lufs != null && beforeQuiet.lufs < -20, `Erwartet < -20 LUFS, erhalten: ${beforeQuiet.lufs}`)
+  const resQuiet = normalizeVoiceChannelsToLufs([quiet], sampleRate)
+  assert.equal(resQuiet.applied, true)
+  const afterQuiet = measureIntegratedLufs([quiet], sampleRate)
+  assert.ok(
+    afterQuiet.lufs != null && afterQuiet.lufs >= -15.6 && afterQuiet.lufs <= -14.4,
+    `Erwartet -15.0 +/- 0.6 LUFS, erhalten: ${afterQuiet.lufs}`,
+  )
+  assert.ok(afterQuiet.peakDb <= -1.4, `Peak-Ceiling verletzt: ${afterQuiet.peakDb} dBFS`)
 
-  // 15-Minuten Video (27.000 Frames, 7 Kapitel) wechselt automatisch zwischen zwei Ambient-Tracks
-  const chapters = Array.from({ length: 7 }, (_, k) => ({
-    from: k * 3850,
-    bis: (k + 1) * 3850,
-    src: 'youtube-music/brain-trust.mp3',
-  }))
-  const plan = planeMusikSegmente({ abschnitte: chapters, totalFrames: 26_950, maxDauerFrames: 5400, crossfadeFrames: 15 })
-  assert.ok(plan.length >= 3, `Erwartete Track-Wechsel bei 15 Min, erhalten: ${plan.length}`)
-  assert.equal(plan[0]!.src, 'youtube-music/brain-trust.mp3')
-  assert.equal(plan[1]!.src, 'youtube-music/know-myself.mp3')
-  assert.equal(plan[2]!.src, 'youtube-music/brain-trust.mp3')
-  // 15-Frame Crossfade-Überlapp an jeder Übergangsstelle
-  assert.equal(plan[1]!.von, plan[0]!.bis - 15)
+  // 2) Zu lautes Signal (~ -7 LUFS) wird sauber auf -15 LUFS abgesenkt
+  const loud = makeVoiceTone(0.65)
+  const beforeLoud = measureIntegratedLufs([loud], sampleRate)
+  assert.ok(beforeLoud.lufs != null && beforeLoud.lufs > -10, `Erwartet > -10 LUFS, erhalten: ${beforeLoud.lufs}`)
+  const resLoud = normalizeVoiceChannelsToLufs([loud], sampleRate)
+  assert.equal(resLoud.applied, true)
+  const afterLoud = measureIntegratedLufs([loud], sampleRate)
+  assert.ok(
+    afterLoud.lufs != null && afterLoud.lufs >= -15.6 && afterLoud.lufs <= -14.4,
+    `Erwartet -15.0 +/- 0.6 LUFS, erhalten: ${afterLoud.lufs}`,
+  )
+  assert.ok(afterLoud.peakDb <= -1.4, `Peak-Ceiling verletzt: ${afterLoud.peakDb} dBFS`)
 
-  // blob:-URLs (Web-Renderer) bleiben bei langen Videos erhalten und werden nicht durch un-dekodierte MP3-Pfade ersetzt
-  const blobChapters = Array.from({ length: 7 }, (_, k) => ({
-    from: k * 3850,
-    bis: (k + 1) * 3850,
-    src: 'blob:http://localhost/audio-wav',
-  }))
-  const blobPlan = planeMusikSegmente({ abschnitte: blobChapters, totalFrames: 26_950, maxDauerFrames: 5400, crossfadeFrames: 15 })
-  assert.ok(blobPlan.every((seg) => seg.src === 'blob:http://localhost/audio-wav'))
+  // 3) Multi-Clip Normalisierung hält einheitlichen Gain über mehrere Sätze
+  const clipA = makeVoiceTone(0.1)
+  const clipB = makeVoiceTone(0.1)
+  const multi = normalizeMultiClipVoiceBuffers([
+    { channels: [clipA], sampleRate },
+    { channels: [clipB], sampleRate },
+  ])
+  assert.equal(multi.applied, true)
+  const multiLufs = measureIntegratedLufs([clipA], sampleRate).lufs
+  assert.ok(multiLufs != null && multiLufs >= -15.6 && multiLufs <= -14.4, `Multi-Clip LUFS: ${multiLufs}`)
+
+  // 4) PCM16-WAV Parser liest Standard-WAV korrekt
+  const wavFrames = 4800
+  const wav = Buffer.alloc(44 + wavFrames * 2)
+  wav.write('RIFF', 0, 'ascii')
+  wav.writeUInt32LE(36 + wavFrames * 2, 4)
+  wav.write('WAVEfmt ', 8, 'ascii')
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(48000, 24)
+  wav.writeUInt32LE(96000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36, 'ascii')
+  wav.writeUInt32LE(wavFrames * 2, 40)
+  wav.writeInt16LE(16384, 44)
+  const parsed = parsePcm16WavToChannels(wav)
+  assert.ok(parsed != null)
+  assert.equal(parsed.sampleRate, 48000)
+  assert.equal(parsed.channels.length, 1)
+  assert.equal(parsed.channels[0]!.length, wavFrames)
+  assert.ok(Math.abs(parsed.channels[0]![0]! - 0.5) < 0.001)
 })
 
 test('Bugfix Kap.2: Google Cloud wird nie durch "platforms" übersprungen, kein 0.0%-Reset, sofortiger Geo-Wechsel', () => {
@@ -844,10 +879,9 @@ test('Bugfix Musik: baueAnalyseProps liefert Ambient-Fallback und normalisiert 0
   }
   const props = baueAnalyseProps(zustand, LONGFORM_MUSIK_FALLBACK)
   assert.ok(props != null)
-  assert.equal(props.musik.aktiv, true)
-  assert.equal(props.musik.pegel, 50)
-  assert.equal(props.musik.tracks.length, 2)
-  assert.ok(props.musik.tracks[0]!.src.includes('youtube-music/'))
+  assert.equal(props.musik.aktiv, false)
+  assert.equal(props.musik.pegel, 0)
+  assert.equal(props.musik.tracks.length, 0)
 })
 
 test('Bugfix Kap.1: Drawdown-Minimum, kein -40.8%-Hänger, Outperformance +$36,023 & Open-Loop XX.X% ?', () => {
@@ -1610,7 +1644,7 @@ test('Bugfix Kap.7 Finale: Kein Rücksprung auf Bull/Bear, -9% Forward-Fazit kon
     'Dividend growth is 7. earnings growth scores 9.',
   )
 
-  // 5) Einzelkapitel-Rendern von Kapitel 7 liefert immer einen Musik-Track mit non-zero Pegel
+  // 5) Einzelkapitel-Rendern von Kapitel 7 erzwingt Clean Voice ohne Hintergrundmusik
   const fazitProjekt: LongformProjektZustand = {
     version: 1,
     ticker: 'GOOG',
@@ -1640,9 +1674,9 @@ test('Bugfix Kap.7 Finale: Kein Rücksprung auf Bull/Bear, -9% Forward-Fazit kon
     wiedergabeTempo: 1,
   }
   const fazitProps = baueAnalyseProps(fazitProjekt, [])
-  assert.equal(fazitProps?.musik.aktiv, true)
-  assert.equal(fazitProps?.musik.pegel, 50)
-  assert.ok((fazitProps?.musik.tracks.length ?? 0) >= 1)
+  assert.equal(fazitProps?.musik.aktiv, false)
+  assert.equal(fazitProps?.musik.pegel, 0)
+  assert.equal(fazitProps?.musik.tracks.length ?? 0, 0)
 })
 
 test('Bugfix ElevenLabs-Musik: Fingerprint auf dauerMs, gezielte Kapitelwahl & Race-Merge', () => {

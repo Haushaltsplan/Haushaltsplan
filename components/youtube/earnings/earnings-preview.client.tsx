@@ -39,22 +39,13 @@ export default function EarningsPreview({
 
     const fallbackChapters = selectedChapters.length ? selectedChapters : plan.chapters.slice(0, 1)
 
-    const musicTracks = plan.musicTracks
-      ? Object.fromEntries(
-          Object.entries(plan.musicTracks).map(([k, entry]) => [
-            k,
-            entry
-              ? { ...entry, url: normalizeBrowserMediaSrc(entry.url) ?? undefined }
-              : entry,
-          ]),
-        )
-      : undefined
-
     return {
       ...plan,
       singleChapterPreview: mode === 'chapter' && chosenId !== 'ch05_guidance_thesis',
-      backgroundMusicSrc: normalizeBrowserMediaSrc(plan.backgroundMusicSrc),
-      musicTracks,
+      musicEnabled: false,
+      musicVolume: 0,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
       kanalLogoUrl: normalizeBrowserMediaSrc(plan.kanalLogoUrl),
       chapters: fallbackChapters.map((ch) => ({
         ...ch,

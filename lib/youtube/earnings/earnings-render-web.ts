@@ -1,18 +1,17 @@
 /**
  * Client-seitiger MP4-Fallback via `@remotion/web-renderer` (Chrome/Edge) für `QuarterlyEarnings`,
  * falls kein lokaler Remotion-CLI-Server verfügbar ist (z. B. Vercel).
- * Unterstützt 1,1× Tempo, Kapitel-Musikbibliothek und Einzelkapitel-MP4-Export.
+ * Unterstützt 1,1× Tempo, 100 % Clean Voice (-15 LUFS) und Einzelkapitel-MP4-Export.
  */
-import { resolveEarningsChapterMusicSrc } from '@/lib/youtube/earnings/earnings-music'
 import {
   EARNINGS_FPS,
   EARNINGS_HEIGHT,
   EARNINGS_WIDTH,
   type EarningsKapitelId,
-  type EarningsMusicTrackEntry,
   type EarningsVideoPlan,
 } from '@/lib/youtube/earnings/earnings-types'
 import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
+import { normalizeVoiceChannelsToLufs } from '@/lib/youtube/voice-loudness'
 import { QuarterlyEarnings } from '@/remotion/earnings/QuarterlyEarnings'
 import { DEFAULT_EARNINGS_PLAN } from '@/remotion/earnings/demo-earnings-plan'
 import { computeEarningsTimeline } from '@/remotion/earnings/earnings-timeline'
@@ -57,6 +56,30 @@ function pcmWav(audio: AudioBuffer): ArrayBuffer {
   return buffer
 }
 
+function kanteAufNull(audio: AudioBuffer): void {
+  const n = audio.length
+  if (n < 1) return
+  const ein = Math.min(Math.floor(n / 2), Math.max(1, Math.round(0.008 * audio.sampleRate)))
+  const aus = Math.min(n - ein, Math.max(1, Math.round(0.012 * audio.sampleRate)))
+  for (let c = 0; c < audio.numberOfChannels; c++) {
+    const data = audio.getChannelData(c)
+    for (let i = 0; i < ein; i++) {
+      const t = i / Math.max(1, ein - 1)
+      data[i] = (data[i] ?? 0) * 0.5 * (1 - Math.cos(Math.PI * t))
+    }
+    if (aus <= 1) {
+      data[n - 1] = 0
+    } else {
+      for (let j = 0; j < aus; j++) {
+        const idx = n - aus + j
+        data[idx] = (data[idx] ?? 0) * (1 - 0.5 * (1 - Math.cos(Math.PI * (j / (aus - 1)))))
+      }
+    }
+    data[0] = 0
+    data[n - 1] = 0
+  }
+}
+
 async function alsWavUrl(src: string | null, ctx: AudioContext, label?: string): Promise<string | null> {
   const url = absolut(src)
   if (!url) return null
@@ -64,37 +87,10 @@ async function alsWavUrl(src: string | null, ctx: AudioContext, label?: string):
   if (!res.ok) throw new Error(`${label ? `${label}: ` : ''}Audio HTTP ${res.status}`)
   const buf = await res.arrayBuffer()
   const audio = await ctx.decodeAudioData(buf.slice(0))
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c))
+  normalizeVoiceChannelsToLufs(channels, audio.sampleRate)
+  kanteAufNull(audio)
   return URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
-}
-
-async function alsMusikWavUrl(
-  src: string | null,
-  ctx: AudioContext,
-  cache: Map<string, string>,
-): Promise<string | null> {
-  const kandidaten = [src, '/youtube-music/brain-trust.mp3', '/youtube-music/know-myself.mp3'].filter(
-    (k, idx, arr): k is string => Boolean(k) && arr.indexOf(k) === idx,
-  )
-  for (const k of kandidaten) {
-    const url = /^(blob:|data:)/i.test(k) ? k : absolut(k)
-    if (!url) continue
-    const hit = cache.get(url)
-    if (hit) return hit
-    try {
-      const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
-      if (!res.ok) continue
-      const buf = await res.arrayBuffer()
-      if (buf.byteLength < 64) continue
-      const audio = await ctx.decodeAudioData(buf.slice(0))
-      if (audio.duration < 0.25) continue
-      const wavUrl = URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
-      cache.set(url, wavUrl)
-      return wavUrl
-    } catch {
-      // Nächsten Fallback probieren
-    }
-  }
-  return null
 }
 
 export async function rendereQuarterlyEarningsImBrowser(
@@ -118,7 +114,6 @@ export async function rendereQuarterlyEarningsImBrowser(
 
   const ctx = new AudioContext()
   const createdUrls: string[] = []
-  const musicCache = new Map<string, string>()
   try {
     const chapters = await Promise.all(
       plan.chapters.map(async (ch) => {
@@ -136,32 +131,12 @@ export async function rendereQuarterlyEarningsImBrowser(
       }),
     )
 
-    let bgMusic: string | null = null
-    let webMusicTracks: Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>> | undefined = undefined
-    if (plan.musicEnabled !== false) {
-      bgMusic = await alsMusikWavUrl(plan.backgroundMusicSrc ?? null, ctx, musicCache)
-      const resolvedTracks: Partial<Record<EarningsKapitelId, EarningsMusicTrackEntry>> = {}
-      for (const ch of plan.chapters) {
-        const src = resolveEarningsChapterMusicSrc(plan, ch.id)
-        const wavUrl = await alsMusikWavUrl(src, ctx, musicCache)
-        if (wavUrl) {
-          const prev = plan.musicTracks?.[ch.id]
-          resolvedTracks[ch.id] = {
-            trackId: prev?.trackId ?? 'fallback',
-            stimmung: prev?.stimmung ?? 'warm',
-            pfad: prev?.pfad ?? '',
-            url: wavUrl,
-          }
-        }
-      }
-      webMusicTracks = resolvedTracks
-      for (const u of musicCache.values()) createdUrls.push(u)
-    }
-
     const webPlan: EarningsVideoPlan = {
       ...plan,
-      backgroundMusicSrc: bgMusic,
-      musicTracks: webMusicTracks,
+      musicEnabled: false,
+      musicVolume: 0,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
       kanalLogoUrl: absolut(plan.kanalLogoUrl),
       chapters,
     }

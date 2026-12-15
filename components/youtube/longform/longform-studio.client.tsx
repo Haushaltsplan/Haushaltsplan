@@ -141,14 +141,11 @@ export function LongformStudio() {
   const [rohText, setRohText] = useState('')
   const [laeuft, setLaeuft] = useState<string | null>(null)
   const [pixabay, setPixabay] = useState(false)
-  const [katalog, setKatalog] = useState<LongformMusikTrack[]>([])
+  const katalog = useMemo<LongformMusikTrack[]>(() => [], [])
   const [abschnittChat, setAbschnittChat] = useState<Record<string, string>>({})
   const [renderProzent, setRenderProzent] = useState<number | null>(null)
   const [renderId, setRenderId] = useState<LongformAbschnittId | null>(null)
   const [dirty, setDirty] = useState(false)
-  const [musikLaeuft, setMusikLaeuft] = useState(false)
-  const [musikFehler, setMusikFehler] = useState<string | null>(null)
-  const [musikLauf, setMusikLauf] = useState(0)
   const [filmBlob, setFilmBlob] = useState<{ projektId: string; blob: Blob; dateiname: string } | null>(null)
   const uploadZiel = useRef<LongformAbschnittId | null>(null)
   const dateiEingabe = useRef<HTMLInputElement>(null)
@@ -212,128 +209,7 @@ export function LongformStudio() {
         if (typeof j.pixabay === 'boolean') setPixabay(j.pixabay)
       })
       .catch(() => undefined)
-    void lfApi<{ katalog: LongformMusikTrack[] }>('/api/youtube/longform/render', { method: 'GET' })
-      .then((r) => setKatalog(r.katalog ?? []))
-      .catch(() => undefined)
   }, [ladeListe])
-
-  const musikSignatur = useMemo(() => {
-    if (!z?.skript) return ''
-    return z.skript.abschnitte
-      .map((a) => {
-        const zeilen = a.saetze.map((s) => {
-          const st = z.stimme.saetze[s.id]
-          const take = st?.takes.find((t) => t.id === st.aktiv) ?? st?.takes[st.takes.length - 1]
-          return `${s.id}:${take?.dauerMs ?? 0}:${s.text.trim()}`
-        })
-        return `${a.id}\n${zeilen.join('\n')}`
-      })
-      .join('\n\n')
-  }, [z?.skript, z?.stimme.saetze])
-
-  const sichereElevenMusik = useCallback(
-    async (projektId: string, abschnittId?: LongformAbschnittId): Promise<LongformProjektZustand | null> => {
-      setMusikLaeuft(true)
-      setMusikFehler(null)
-      let aktuellZustand: LongformProjektZustand | null = null
-      try {
-        if (abschnittId) {
-          const r = await lfApi<ZustandAntwort & { offen: number; erzeugtFuer?: LongformAbschnittId | null }>(
-            '/api/youtube/longform/musik',
-            { json: { id: projektId, abschnittId, forceAktiv: true } },
-          )
-          aktuellZustand = r.zustand
-          setProjekt((aktuell) => {
-            if (!aktuell || aktuell.id !== projektId) return aktuell
-            return {
-              ...aktuell,
-              zustand: {
-                ...aktuell.zustand,
-                musik: { ...aktuell.zustand.musik, aktiv: true },
-                musikStuecke: r.zustand.musikStuecke,
-              },
-            }
-          })
-          return aktuellZustand
-        }
-        let offen = 1
-        let runden = 0
-        while (offen > 0 && runden < 14) {
-          runden += 1
-          const vorherOffen = offen
-          const r = await lfApi<ZustandAntwort & { offen: number; erzeugtFuer?: LongformAbschnittId | null }>(
-            '/api/youtube/longform/musik',
-            { json: { id: projektId, forceAktiv: true } },
-          )
-          aktuellZustand = r.zustand
-          setProjekt((aktuell) => {
-            if (!aktuell || aktuell.id !== projektId) return aktuell
-            return {
-              ...aktuell,
-              zustand: {
-                ...aktuell.zustand,
-                musik: { ...aktuell.zustand.musik, aktiv: true },
-                musikStuecke: r.zustand.musikStuecke,
-              },
-            }
-          })
-          offen = r.offen
-          if (!r.erzeugtFuer && offen >= vorherOffen) break
-        }
-        return aktuellZustand
-      } finally {
-        setMusikLaeuft(false)
-      }
-    },
-    [],
-  )
-
-  useEffect(() => {
-    const id = projekt?.id
-    if (!id || !musikSignatur || !z?.musik.aktiv) return
-    let stop = false
-    setMusikLaeuft(true)
-    setMusikFehler(null)
-    void (async () => {
-      try {
-        let offen = 1
-        let runden = 0
-        while (offen > 0 && !stop && runden < 14) {
-          runden += 1
-          const vorherOffen = offen
-          const r = await lfApi<ZustandAntwort & { offen: number; erzeugtFuer?: LongformAbschnittId | null }>(
-            '/api/youtube/longform/musik',
-            { json: { id, forceAktiv: true } },
-          )
-          if (stop) return
-          offen = r.offen
-          setProjekt((aktuell) => {
-            if (!aktuell || aktuell.id !== id) return aktuell
-            return {
-              ...aktuell,
-              zustand: {
-                ...aktuell.zustand,
-                musik: { ...aktuell.zustand.musik, aktiv: true },
-                musikStuecke: r.zustand.musikStuecke,
-              },
-            }
-          })
-          if (!r.erzeugtFuer && offen >= vorherOffen) break
-        }
-      } catch (e) {
-        if (!stop) {
-          const msg = e instanceof Error ? e.message : 'Musik fehlgeschlagen'
-          setMusikFehler(msg)
-          toast.error(msg)
-        }
-      } finally {
-        if (!stop) setMusikLaeuft(false)
-      }
-    })()
-    return () => {
-      stop = true
-    }
-  }, [projekt?.id, musikSignatur, z?.musik.aktiv, musikLauf])
 
   async function aktion<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     setLaeuft(name)
@@ -521,23 +397,7 @@ export function LongformStudio() {
         throw new Error('Vor dem Fazit die Disclosure wählen. Sie wird in diese Datei gesprochen.')
       }
       const frisch = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(projekt.id)}`)
-      let arbeitsZustand = frisch.projekt.zustand
-      if (arbeitsZustand.musik.aktiv) {
-        try {
-          const mitMusik = await sichereElevenMusik(projekt.id, abschnittId)
-          if (mitMusik) {
-            arbeitsZustand = {
-              ...arbeitsZustand,
-              musik: { ...arbeitsZustand.musik, aktiv: true },
-              musikStuecke: mitMusik.musikStuecke,
-            }
-          }
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
-          setMusikFehler(msg)
-          toast.error(`${msg} — Export nutzt Ambient-Fallback.`)
-        }
-      }
+      const arbeitsZustand = frisch.projekt.zustand
       setProjekt({ ...frisch.projekt, zustand: arbeitsZustand })
       const skript = arbeitsZustand.skript
       const abschnitt = skript?.abschnitte.find((a) => a.id === abschnittId)
@@ -612,26 +472,10 @@ export function LongformStudio() {
       await speichereLokal()
       if (!projekt) throw new Error('Kein Projekt.')
       const frisch = await lfApi<{ projekt: LongformProjekt }>(`/api/youtube/longform?id=${encodeURIComponent(projekt.id)}`)
-      let stand = frisch.projekt.zustand
+      const stand = frisch.projekt.zustand
       if (!stand.skript) throw new Error('Noch kein Skript.')
       if (!kapitelStimmenFertig(stand)) throw new Error('Erst alle Sätze in allen Kapiteln sprechen.')
       if (stand.investiert == null) throw new Error('Vor dem ganzen Video die Disclosure wählen.')
-      if (stand.musik.aktiv) {
-        try {
-          const mitMusik = await sichereElevenMusik(projekt.id)
-          if (mitMusik) {
-            stand = {
-              ...stand,
-              musik: { ...stand.musik, aktiv: true },
-              musikStuecke: mitMusik.musikStuecke,
-            }
-          }
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
-          setMusikFehler(msg)
-          toast.error(`${msg} — Export nutzt Ambient-Fallback.`)
-        }
-      }
       const props = baueAnalyseProps(stand, katalog)
       if (!props) throw new Error('Film lässt sich nicht bauen.')
       const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
@@ -1256,65 +1100,9 @@ export function LongformStudio() {
                 <option value="nein">Ich bin nicht investiert</option>
               </select>
             </label>
-            <label className="flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
-              <input
-                type="checkbox"
-                checked={z.musik.aktiv}
-                onChange={(e) => {
-                  const aktiv = e.target.checked
-                  setMusikFehler(null)
-                  setProjekt({ ...projekt, zustand: { ...z, musik: { ...z.musik, aktiv } } })
-                  setDirty(true)
-                  if (aktiv) setMusikLauf((n) => n + 1)
-                }}
-              />
-              Musik an
-            </label>
-            <label className="flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
-              Pegel
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={z.musik.pegel > 0 && z.musik.pegel <= 2 ? Math.round(z.musik.pegel * 100) : Math.round(z.musik.pegel)}
-                onChange={(e) => {
-                  setProjekt({ ...projekt, zustand: { ...z, musik: { ...z.musik, pegel: Number(e.target.value) } } })
-                  setDirty(true)
-                }}
-              />
-            </label>
-            {z.musik.aktiv && z.skript?.abschnitte.length ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-[var(--app-text-muted)]">
-                  {musikLaeuft
-                    ? `ElevenLabs-Bibliothek wird zugewiesen… (${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length})`
-                    : `Musik: ${Object.keys(z.musikStuecke ?? {}).length}/${z.skript.abschnitte.length} Eleven-Bibliothek (Spar-Modus)${
-                        Object.keys(z.musikStuecke ?? {}).length < z.skript.abschnitte.length ? ' (Rest: Ambient-Fallback)' : ''
-                      }`}
-                </span>
-                <button
-                  type="button"
-                  className={LF_KNOPF}
-                  disabled={laeuft != null || musikLaeuft || !z.skript.abschnitte.some((a) => a.saetze.length > 0)}
-                  onClick={() => {
-                    void (async () => {
-                      try {
-                        await speichereLokal()
-                        await sichereElevenMusik(projekt.id)
-                        toast.success('ElevenLabs-Musikbetten sind aktuell.')
-                      } catch (e) {
-                        const msg = e instanceof Error ? e.message : 'ElevenLabs-Musik fehlgeschlagen.'
-                        setMusikFehler(msg)
-                        toast.error(msg)
-                      }
-                    })()
-                  }}
-                >
-                  {musikLaeuft ? 'Musik wird erzeugt…' : 'ElevenLabs-Musik erzeugen'}
-                </button>
-                {musikFehler ? <span className="text-xs text-red-400">{musikFehler}</span> : null}
-              </div>
-            ) : null}
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+              100 % Clean Voice · -15 LUFS
+            </span>
             <button
               type="button"
               className={LF_KNOPF_PRIMAER}
@@ -1329,7 +1117,7 @@ export function LongformStudio() {
               Ganzes Video laden nimmt Skript, Stimme und Bilder aus der Cloud und schreibt eine Datei. Fehlt eine Stimme, bricht es sofort ab, statt einen stummen Film zu speichern. Die Kapitel musst du vorher nicht herunterladen oder wieder hochladen. Der Film ist ein Stück, der Abspann-Halt liegt nur am Schluss.
             </p>
             <p className="text-sm text-[var(--app-text-muted)]">
-              Musik und Disclosure stecken in der Kapiteldatei. Stell sie ein, bevor du das Kapitel lädst. Das Fazit erst laden, wenn die Disclosure gewählt ist.
+              Die Disclosure steckt direkt im Fazit-Kapitel. Stell sie ein, bevor du das Fazit lädst.
             </p>
             <input
               ref={dateiEingabe}
