@@ -459,8 +459,8 @@ export async function stelleHaengendeAuftraegeWiederHer(staleMinuten = 25): Prom
 
 /**
  * Reaktiviert ältere `fehler`-Aufträge mit rein transientem Fehler (z. B. JSON-/API-/Netzwerk-Abbruch
- * vor einem Deploy), solange noch Auto-Retry-Budget (< maxAutoRetries) übrig ist.
- * Harte fachliche/QA-/Auth-Fehler werden niemals automatisch neu gestartet.
+ * vor einem Deploy) sowie `qa_fehler`-Abbrüche vom Script-Critic nach dem Critic-Upgrade.
+ * Harte fachliche/Daten-Audit-/Auth-Fehler werden niemals automatisch neu gestartet.
  */
 export async function stelleTransienteFehlerAuftraegeWiederHer(minAlterMinuten = 2, maxAutoRetries = 4): Promise<number> {
   const owner = requireOwnerUserId()
@@ -469,7 +469,7 @@ export async function stelleTransienteFehlerAuftraegeWiederHer(minAlterMinuten =
     .from(TABELLE)
     .select('*')
     .eq('owner_user_id', owner)
-    .eq('status', 'fehler')
+    .in('status', ['fehler', 'qa_fehler'])
     .lt('aktualisiert_am', cutoffIso)
     .order('aktualisiert_am', { ascending: true })
     .limit(10)
@@ -479,8 +479,26 @@ export async function stelleTransienteFehlerAuftraegeWiederHer(minAlterMinuten =
   for (const row of data as Zeile[]) {
     if (row.typ === 'short') continue
     const versuche = row.reparatur_versuche ?? 0
-    if (versuche >= maxAutoRetries) continue
     if (!row.fehler) continue
+
+    if (row.status === 'qa_fehler') {
+      if (!/QA gestoppt — (?:Duel |Earnings )?Script-Critic/i.test(row.fehler)) continue
+      if (versuche >= 2) continue
+      await aktualisiereAgentAuftrag(row.id, {
+        status: 'wartend',
+        start_am: new Date().toISOString(),
+        schritt: `Automatische Selbstkorrektur (Script-Critic Upgrade, Versuch ${versuche + 1}/2)…`,
+        fortschritt: Math.max(0, row.fortschritt),
+        reparatur_versuche: versuche + 1,
+        fehler: null,
+        gestartet_am: null,
+        beendet_am: null,
+      }).catch(() => undefined)
+      recovered += 1
+      continue
+    }
+
+    if (versuche >= maxAutoRetries) continue
     if (/QA gestoppt|QA vorab gestoppt|Daten-Audit blockiert/i.test(row.fehler)) continue
     if (!istTransienterAgentFehler(row.fehler)) continue
 

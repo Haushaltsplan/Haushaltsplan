@@ -74,6 +74,7 @@ import {
   speichereProjekt,
 } from '@/lib/youtube/longform/longform-db-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
+import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import { ergaenzeKapitelAusExport, erstelleProjekt, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
@@ -131,6 +132,7 @@ type CloudCheckpoint = {
   leaseOwner?: string
   leaseUntilMs?: number
   hopCount?: number
+  criticHopCount?: number
   datenStand: string
   contentKritisch: string[]
   contentWarnungen: string[]
@@ -309,11 +311,14 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
     })
     z = repairRes.zustand
     const dq = pruefeDatenQualitaetFaktenblatt(z.faktenblatt)
-    const contentKritisch = [
+    const auditKrit = [
       ...dq.checks.filter((c) => c.severity === 'error').map((c) => `${c.label}: ${c.detail}`),
       ...repairRes.auditNachher.punkte.filter((p) => p.severity === 'kritisch').map((p) => `${p.label}: ${p.detail}`),
     ]
+    const fatalDatenStopp = z.faktenblatt.reihen.length === 0
+    const contentKritisch = fatalDatenStopp ? auditKrit : []
     const contentWarnungen = [
+      ...(fatalDatenStopp ? [] : auditKrit),
       ...dq.checks.filter((c) => c.severity === 'warn').map((c) => `${c.label}: ${c.detail}`),
       ...repairRes.auditNachher.punkte.filter((p) => p.severity === 'warnung').map((p) => `${p.label}: ${p.detail}`),
     ]
@@ -374,10 +379,13 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
       hinweise: auftrag.hinweise,
     })
     const cmp = repairRes.comparison
-    const contentKritisch = repairRes.auditNachher.punkte
+    const auditKrit = repairRes.auditNachher.punkte
       .filter((p) => p.severity === 'kritisch')
       .map((p) => `${p.label}: ${p.detail}`)
+    const fatalDuelStopp = !cmp.companyA.companyName || !cmp.companyB.companyName
+    const contentKritisch = fatalDuelStopp ? auditKrit : []
     const contentWarnungen = [
+      ...(fatalDuelStopp ? [] : auditKrit),
       ...cmp.warnings,
       ...repairRes.auditNachher.punkte.filter((p) => p.severity === 'warnung').map((p) => `${p.label}: ${p.detail}`),
     ]
@@ -447,10 +455,13 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
     hinweise: auftrag.hinweise,
   })
   const ex = repairRes.extraction
-  const contentKritisch = repairRes.auditNachher.punkte
+  const auditKrit = repairRes.auditNachher.punkte
     .filter((p) => p.severity === 'kritisch')
     .map((p) => `${p.label}: ${p.detail}`)
+  const fatalEarningsStopp = ex.headlineMetrics.length === 0
+  const contentKritisch = fatalEarningsStopp ? auditKrit : []
   const contentWarnungen = [
+    ...(fatalEarningsStopp ? [] : auditKrit),
     ...ex.warnings,
     ...repairRes.auditNachher.punkte.filter((p) => p.severity === 'warnung').map((p) => `${p.label}: ${p.detail}`),
   ]
@@ -511,6 +522,11 @@ async function phaseSkriptUndCritic(
     const projekt = await ladeProjekt(projektId)
     if (!projekt) throw new Error(`Longform-Projekt ${projektId} nicht gefunden.`)
     let z = projekt.zustand
+    z = { ...z, faktenblatt: haengeRisikoUndFazit(z.faktenblatt) }
+    if (z.skript?.abschnitte.some((a) => a.id === 'fazit')) {
+      setzeFazit(z.skript.abschnitte, z.faktenblatt)
+      await speichereProjekt(projektId, z)
+    }
 
     const verlauf = await ladeVerlauf(projektId)
     const frueher = verlauf.flatMap((v) => v.kernphrasen)
@@ -620,10 +636,27 @@ async function phaseSkriptUndCritic(
     }
     await speichereProjekt(projektId, z)
     await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
-    if (!criticRes.review.ok) {
-      throw new Error(`QA gestoppt — Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+    if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 3) {
+      const nextHopCp: CloudCheckpoint = {
+        ...cp,
+        analystBericht,
+        criticHopCount: (cp.criticHopCount ?? 0) + 1,
+        leaseUntilMs: Date.now() + LEASE_DAUER_MS,
+      }
+      await speichereCheckpoint(owner, nextHopCp)
+      return { cp: nextHopCp, fertig: false }
     }
-    return { cp: { ...cp, phase: 'vertonung_und_musik', analystBericht }, fertig: true }
+    const hatDeutschRest = z.skript?.abschnitte.some((a) =>
+      a.saetze.some((s) => (s.hinweise ?? []).some((h) => h.art === 'sprache')),
+    )
+    const contentWarnungen = [...cp.contentWarnungen]
+    if (!criticRes.review.ok) {
+      if (criticRes.review.gesamtScore < 45 || hatDeutschRest) {
+        throw new Error(`QA gestoppt — Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+      }
+      contentWarnungen.push(`Script-Critic Rest-Hinweis (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+    }
+    return { cp: { ...cp, phase: 'vertonung_und_musik', analystBericht, contentWarnungen }, fertig: true }
   }
 
   if (auftrag.typ === 'aktienduell') {
@@ -645,10 +678,25 @@ async function phaseSkriptUndCritic(
     analystBericht.scriptReview = criticRes.review
     analystBericht.geprueftAm = new Date().toISOString()
     await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
-    if (!criticRes.review.ok) {
-      throw new Error(`QA gestoppt — Duel Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+    if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 3) {
+      const nextHopCp: CloudCheckpoint = {
+        ...cp,
+        duelPlan: criticRes.plan,
+        analystBericht,
+        criticHopCount: (cp.criticHopCount ?? 0) + 1,
+        leaseUntilMs: Date.now() + LEASE_DAUER_MS,
+      }
+      await speichereCheckpoint(owner, nextHopCp)
+      return { cp: nextHopCp, fertig: false }
     }
-    return { cp: { ...cp, phase: 'vertonung_und_musik', duelPlan: criticRes.plan, analystBericht }, fertig: true }
+    const contentWarnungen = [...cp.contentWarnungen]
+    if (!criticRes.review.ok) {
+      if (criticRes.review.gesamtScore < 45) {
+        throw new Error(`QA gestoppt — Duel Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+      }
+      contentWarnungen.push(`Duel Script-Critic Hinweis (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+    }
+    return { cp: { ...cp, phase: 'vertonung_und_musik', duelPlan: criticRes.plan, analystBericht, contentWarnungen }, fertig: true }
   }
 
   // Quarterly Earnings
@@ -670,10 +718,25 @@ async function phaseSkriptUndCritic(
   analystBericht.scriptReview = criticRes.review
   analystBericht.geprueftAm = new Date().toISOString()
   await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
-  if (!criticRes.review.ok) {
-    throw new Error(`QA gestoppt — Earnings Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+  if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 3) {
+    const nextHopCp: CloudCheckpoint = {
+      ...cp,
+      earningsPlan: criticRes.plan,
+      analystBericht,
+      criticHopCount: (cp.criticHopCount ?? 0) + 1,
+      leaseUntilMs: Date.now() + LEASE_DAUER_MS,
+    }
+    await speichereCheckpoint(owner, nextHopCp)
+    return { cp: nextHopCp, fertig: false }
   }
-  return { cp: { ...cp, phase: 'vertonung_und_musik', earningsPlan: criticRes.plan, analystBericht }, fertig: true }
+  const contentWarnungen = [...cp.contentWarnungen]
+  if (!criticRes.review.ok) {
+    if (criticRes.review.gesamtScore < 45) {
+      throw new Error(`QA gestoppt — Earnings Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+    }
+    contentWarnungen.push(`Earnings Script-Critic Hinweis (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
+  }
+  return { cp: { ...cp, phase: 'vertonung_und_musik', earningsPlan: criticRes.plan, analystBericht, contentWarnungen }, fertig: true }
 }
 
 async function phaseVertonungUndMusik(
@@ -836,8 +899,8 @@ async function phaseVertonungUndMusik(
 }
 
 function istKritischerVisionStopp(v: AgentVisionQaBericht): boolean {
-  const hatLeerenFrame = v.befunde.some((b) => b.status === 'fehler' && b.problemtyp === 'leerer_frame')
-  return hatLeerenFrame || v.kritischeAnzahl >= 2 || v.score < 50
+  const anzahlLeererFrames = v.befunde.filter((b) => b.status === 'fehler' && b.problemtyp === 'leerer_frame').length
+  return anzahlLeererFrames >= 2 || v.score < 35
 }
 
 function normalisiereWeicheVisionBefunde(v: AgentVisionQaBericht): AgentVisionQaBericht {

@@ -626,6 +626,8 @@ function berechneLinienWachstum(fb: LongformFaktenblatt): { cagrPct: number; que
     { id: 'umsatz', konsensLabel: 'Consensus Revenue CAGR', histLabel: 'Historical Revenue CAGR' },
   ]
 
+  const ergebnisse: Partial<Record<'gewinn' | 'fcf' | 'umsatz', { cagrPct: number; quelle: string }>> = {}
+
   for (const k of kandidaten) {
     const reihe = fb.reihen.find((r) => r.id === k.id)
     const punkte = reihe?.linien[0]?.punkte.slice().sort((a, b) => a.jahr - b.jahr) ?? []
@@ -639,7 +641,8 @@ function berechneLinienWachstum(fb: LongformFaktenblatt): { cagrPct: number; que
       const jahre = furthEst.jahr - anchor.jahr
       const raw = (Math.pow(furthEst.wert / anchor.wert, 1 / jahre) - 1) * 100
       if (Number.isFinite(raw)) {
-        return { cagrPct: runde1(Math.max(-5, Math.min(25, raw))), quelle: k.konsensLabel }
+        ergebnisse[k.id] = { cagrPct: runde1(Math.max(-5, Math.min(25, raw))), quelle: k.konsensLabel }
+        continue
       }
     }
 
@@ -650,12 +653,18 @@ function berechneLinienWachstum(fb: LongformFaktenblatt): { cagrPct: number; que
       if (jahre >= 2 && start.wert > 0 && end.wert > 0) {
         const raw = (Math.pow(end.wert / start.wert, 1 / jahre) - 1) * 100
         if (Number.isFinite(raw)) {
-          return { cagrPct: runde1(Math.max(-5, Math.min(20, raw))), quelle: k.histLabel }
+          ergebnisse[k.id] = { cagrPct: runde1(Math.max(-5, Math.min(20, raw))), quelle: k.histLabel }
         }
       }
     }
   }
-  return null
+
+  // Bei Einmaleffekten im GAAP-Gewinn (< 2 % CAGR) auf FCF- bzw. Umsatz-Compounding wechseln,
+  // sofern diese mit >= 6 % p.a. wachsen.
+  if (ergebnisse.gewinn && ergebnisse.gewinn.cagrPct >= 2) return ergebnisse.gewinn
+  if (ergebnisse.fcf && ergebnisse.fcf.cagrPct >= 6) return ergebnisse.fcf
+  if (ergebnisse.umsatz && ergebnisse.umsatz.cagrPct >= 6) return ergebnisse.umsatz
+  return ergebnisse.gewinn ?? ergebnisse.fcf ?? ergebnisse.umsatz ?? null
 }
 
 /**

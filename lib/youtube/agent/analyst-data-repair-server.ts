@@ -23,6 +23,7 @@ import type {
 } from '@/lib/youtube/agent/types'
 import { istUngueltigerSegmentName, LARGE_CAP_YOY_MAX_PCT, LARGE_CAP_YOY_MIN_PCT } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
+import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import { extrahiereForensicInsights } from '@/lib/youtube/longform/longform-forensic-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { ergaenzeKapitelAusExport, erneuereChart10k } from '@/lib/youtube/longform/longform-projekt-server'
@@ -394,6 +395,7 @@ export async function repariereUndVertiefeFaktenblatt(opts: {
     }
   }
 
+  z = { ...z, faktenblatt: haengeRisikoUndFazit(z.faktenblatt) }
   if (reparaturen.some((r) => r.erfolgreich)) {
     await speichereProjekt(opts.projektId, z).catch(() => undefined)
   }

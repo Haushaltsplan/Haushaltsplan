@@ -106,10 +106,13 @@ function weckeAgentAutomatisch(
     return Number.isFinite(ts) && jetztMs - ts > STALE_LAEUFT_MS
   })
   const recoverbarerFehler = (opts.alleAuftraege ?? []).find((a) => {
-    if (a.status !== 'fehler' || (a.reparaturVersuche ?? 0) >= 4) return false
-    if (!a.fehler || !istTransienterAgentFehler(a.fehler)) return false
     const ts = Date.parse(a.aktualisiertAm)
-    return Number.isFinite(ts) && jetztMs - ts > 2 * 60_000
+    if (!Number.isFinite(ts) || jetztMs - ts <= 2 * 60_000) return false
+    if (a.status === 'qa_fehler') {
+      return (a.reparaturVersuche ?? 0) < 2 && Boolean(a.fehler && /QA gestoppt — (?:Duel |Earnings )?Script-Critic/i.test(a.fehler))
+    }
+    if (a.status !== 'fehler' || (a.reparaturVersuche ?? 0) >= 4) return false
+    return Boolean(a.fehler && istTransienterAgentFehler(a.fehler))
   })
 
   if (inngestConfigured()) {

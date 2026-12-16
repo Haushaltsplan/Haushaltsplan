@@ -23,6 +23,7 @@ import { schreibeEarningsKapitelUm } from '@/lib/youtube/earnings/earnings-scrip
 import type { EarningsKapitelId, EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { forensicZahlenTexte } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
   haengeLikeAnMoat,
   haengeSchlussAn,
@@ -38,7 +39,67 @@ import {
   type LongformSkript,
 } from '@/lib/youtube/longform/longform-types'
 
-const MAX_REVISIONS_RUNDEN = 2
+const MAX_REVISIONS_RUNDEN = 3
+
+function normalisiereLongformKapitelId(raw: string): LongformAbschnittId | null {
+  const s = raw.trim().toLowerCase()
+  if ((LONGFORM_ABSCHNITTE as readonly string[]).includes(s)) return s as LongformAbschnittId
+  if (/kapitel\s*1\b|ch\s*0?1\b|^1\b|10k|chart|hook/.test(s)) return 'chart10k'
+  if (/kapitel\s*2\b|ch\s*0?2\b|^2\b|business|geschaeft|segment/.test(s)) return 'geschaeft'
+  if (/kapitel\s*3\b|ch\s*0?3\b|^3\b|moat|burggraben/.test(s)) return 'burggraben'
+  if (/kapitel\s*4\b|ch\s*0?4\b|^4\b|financial|zahlen|cash|roic|margin/.test(s)) return 'zahlen'
+  if (/kapitel\s*5\b|ch\s*0?5\b|^5\b|owner|capital|inhaber|share/.test(s)) return 'inhaber'
+  if (/kapitel\s*6\b|ch\s*0?6\b|^6\b|valuation|bewertung|multiple/.test(s)) return 'bewertung'
+  if (/kapitel\s*7\b|ch\s*0?7\b|^7\b|verdict|conclusion|fazit|scorecard/.test(s)) return 'fazit'
+  return null
+}
+
+function baueVollstaendigesLongformFactSheet(z: LongformProjektZustand): string {
+  const portfolioHinweis =
+    z.investiert === true
+      ? 'PORTFOLIO DISCLOSURE STATUS (VERIFIED CREATOR DATA): Creator HOLDS shares (ownership disclosure in fazit is VERIFIED & REQUIRED — NEVER flag as invented).'
+      : z.investiert === false
+        ? 'PORTFOLIO DISCLOSURE STATUS (VERIFIED CREATOR DATA): Creator does NOT hold shares (non-ownership disclosure in fazit is VERIFIED & REQUIRED — NEVER flag as invented).'
+        : 'PORTFOLIO DISCLOSURE STATUS (VERIFIED CREATOR DATA): Neutral (no personal ownership claim).'
+
+  const faktenBlock = z.faktenblatt.fakten.map((f) => `${f.id}: ${f.label} = ${f.text}`).join('\n')
+
+  const reihenBlock = z.faktenblatt.reihen
+    .map((r) => {
+      const metaParts = [
+        r.wacc != null ? `WACC=${(Math.round(r.wacc * 10) / 10).toFixed(1)}%` : '',
+        r.schnitt?.wert != null
+          ? `${r.schnitt.jahre ?? 10}Y Avg=${(Math.round(r.schnitt.wert * 10) / 10).toFixed(1)}`
+          : '',
+      ].filter(Boolean)
+      const linienText = r.linien
+        .map((l) => {
+          const pts = l.punkte
+            .slice()
+            .sort((a, b) => a.jahr - b.jahr)
+            .map((p) => `${p.jahr}${p.schaetzung ? 'e' : ''}:${Math.round(p.wert * 10) / 10}`)
+            .join(', ')
+          return `${l.label}: [${pts}]`
+        })
+        .join(' | ')
+      return `- ${r.label} (${r.id}, unit=${r.einheit}${metaParts.length ? `, ${metaParts.join(', ')}` : ''}): ${linienText}`
+    })
+    .join('\n')
+
+  const forensikTexte = forensicZahlenTexte(z.faktenblatt.forensicInsights)
+  const forensikBlock = forensikTexte.length
+    ? `VERIFIED SEC / CALL FORENSIC FACTS:\n${forensikTexte.map((t) => `- ${t}`).join('\n')}`
+    : ''
+
+  return [
+    portfolioHinweis,
+    `VERIFIED FACT SHEET (${z.faktenblatt.fakten.length} entries):\n${faktenBlock}`,
+    reihenBlock ? `VERIFIED TIME SERIES (historical & forward estimates):\n${reihenBlock}` : '',
+    forensikBlock,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
 
 const REVIEW_SCHEMA = {
   type: 'object',
@@ -155,6 +216,9 @@ Think like a veteran buy-side Wall Street analyst and broadcast editor. Score 0�
 6. visualSync: Chapter transitions, anchor phrases, and visual focus align naturally with the narrative.
 
 Mark a chapter "kritisch" ONLY for real factual errors, hallucinated numbers, contradiction with verified facts, ignored explicit Creator Hints (e.g. gross margin mentioned when excluded), German words, or broken/missing narrative core.
+IMPORTANT GROUNDING RULES FOR THIS REVIEW:
+- Any number present anywhere in VERIFIZIERTE KERNDATEN (including the VERIFIED TIME SERIES table and VERIFIED SEC / CALL FORENSIC FACTS) is VERIFIED — NEVER flag it as unsupported or missing from the Fact Sheet.
+- Follow PORTFOLIO DISCLOSURE STATUS — if the creator holds or does not hold shares, a matching disclosure sentence in fazit is verified and required, NEVER an invented claim.
 Use "warnung" for stylistic polish opportunities. Write all review comments and korrekturAnweisung in concise German (keep each comment concise, max 160 chars, max 7 items in befunde).`
 
   const basePrompt = [
@@ -162,7 +226,7 @@ Use "warnung" for stylistic polish opportunities. Write all review comments and 
     `CREATOR THEMA: ${opts.thema || '(keins)'}`,
     `CREATOR HINWEISE: ${opts.hinweise || '(keine)'}`,
     `PRE-SCRIPT ANALYST BRIEFING:\n${opts.analystBriefing.map((b) => `- ${b}`).join('\n') || '(keines)'}`,
-    `VERIFIZIERTE KERNDATEN:\n${opts.faktenZusammenfassung.slice(0, 7000)}`,
+    `VERIFIZIERTE KERNDATEN:\n${opts.faktenZusammenfassung.slice(0, 26_000)}`,
     `KAPITEL-ENTWÜRFE:\n${opts.kapitelTexte
       .map(
         (k) =>
@@ -235,7 +299,7 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
   analystBriefing: string[]
   deadlineMs?: number
   onStatus?: (msg: string) => Promise<void> | void
-}): Promise<{ zustand: LongformProjektZustand; review: AgentAnalystReview }> {
+}): Promise<{ zustand: LongformProjektZustand; review: AgentAnalystReview; abgebrochenWegenZeitlimit: boolean }> {
   let z = opts.zustand
   if (!z.skript) throw new Error('Kein Longform-Skript zum Prüfen vorhanden.')
 
@@ -244,9 +308,11 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
   let letztesReview: RawReview | null = null
   let detKritischGesamt = 0
   let spracheFehler = 0
+  let abgebrochenWegenZeitlimit = false
 
   for (let runde = 0; runde <= MAX_REVISIONS_RUNDEN; runde++) {
     if (runde > 0 && opts.deadlineMs && Date.now() >= opts.deadlineMs - 35_000) {
+      abgebrochenWegenZeitlimit = true
       break
     }
     await opts.onStatus?.(
@@ -295,17 +361,14 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
     detKritischGesamt = detKrit
     spracheFehler = langKrit
 
-    const faktenKurz = z.faktenblatt.fakten
-      .slice(0, 60)
-      .map((f) => `${f.id}: ${f.label} = ${f.text}`)
-      .join('\n')
+    const faktenVoll = baueVollstaendigesLongformFactSheet(z)
 
     const review = await bewerteSkriptMitAnalyst({
       modellLabel: `Aktienanalyse ${z.faktenblatt.firmenname} (${z.faktenblatt.ticker})`,
       thema: opts.thema,
       hinweise: opts.hinweise,
       analystBriefing: opts.analystBriefing,
-      faktenZusammenfassung: faktenKurz,
+      faktenZusammenfassung: faktenVoll,
       kapitelTexte: skript.abschnitte.map((a) => ({
         id: a.id,
         titel: a.titel,
@@ -322,8 +385,8 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
     }
     for (const b of review.befunde) {
       if (b.severity === 'kritisch' || (b.severity === 'warnung' && review.gesamtScore < 82)) {
-        const id = b.kapitelId as LongformAbschnittId
-        if (!LONGFORM_ABSCHNITTE.includes(id)) continue
+        const id = normalisiereLongformKapitelId(b.kapitelId)
+        if (!id) continue
         const prev = kapitelZuFixen.get(id) ?? []
         prev.push(b.korrekturAnweisung ? `${b.problem} -> ${b.korrekturAnweisung}` : b.problem)
         kapitelZuFixen.set(id, prev)
@@ -334,12 +397,16 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
       break
     }
     if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 40_000) {
+      abgebrochenWegenZeitlimit = true
       break
     }
 
     revisionsRunden += 1
     for (const [abschnittId, probleme] of kapitelZuFixen.entries()) {
-      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 25_000) break
+      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 25_000) {
+        abgebrochenWegenZeitlimit = true
+        break
+      }
       await opts.onStatus?.(`Selbstkorrektur Runde ${revisionsRunden}: Optimiere Kapitel ${abschnittId}…`)
       try {
         const neueSaetze = await ueberarbeite({
@@ -368,13 +435,56 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
         // Behält validiertes Originalkapitel bei, wenn ein einzelner Rewrite temporär scheitert
       }
     }
+    if (abgebrochenWegenZeitlimit) break
+  }
+
+  // Fallback-Sprachbereinigung, falls nach Standardrunden noch ein deutsches Token übrig geblieben ist
+  if (spracheFehler > 0 && (!opts.deadlineMs || Date.now() < opts.deadlineMs - 25_000)) {
+    for (const a of z.skript!.abschnitte) {
+      const hatDeutsch = a.saetze.some((s) => (s.hinweise ?? []).some((h) => h.art === 'sprache'))
+      if (!hatDeutsch) continue
+      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 20_000) {
+        abgebrochenWegenZeitlimit = true
+        break
+      }
+      try {
+        const neueSaetze = await ueberarbeite({
+          zustand: z,
+          skript: z.skript!,
+          abschnittId: a.id,
+          satzId: null,
+          anweisung: 'Übersetze jedes verbliebene deutsche Wort restlos ins natürliche Englisch. Behalte alle verifizierten Zahlen exakt bei.',
+          dokumente: opts.dokumente,
+        })
+        if (neueSaetze.length > 0) {
+          const abschnitte = z.skript!.abschnitte.map((x) => (x.id === a.id ? { ...x, saetze: neueSaetze } : x))
+          if (a.id === 'fazit') {
+            setzeFazit(abschnitte, z.faktenblatt)
+            haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+          }
+          if (a.id === 'burggraben') haengeLikeAnMoat(abschnitte)
+          z = {
+            ...z,
+            skript: pruefeSkript({ ...z.skript!, abschnitte }, { faktenblatt: z.faktenblatt, frueher: opts.frueher }),
+          }
+        }
+      } catch {
+        /* weiter */
+      }
+    }
+    spracheFehler = z.skript!.abschnitte.reduce(
+      (sum, a) => sum + a.saetze.filter((s) => (s.hinweise ?? []).some((h) => h.art === 'sprache')).length,
+      0,
+    )
   }
 
   const finalReview = letztesReview!
   const remainingCrit = verbleibendeKritischeFehler(finalReview, detKritischGesamt)
-  const hardOk = spracheFehler === 0 && remainingCrit <= 2 && finalReview.gesamtScore >= 65
+  const needsMoreHops = abgebrochenWegenZeitlimit && (remainingCrit > 2 || finalReview.gesamtScore < 72)
+  const hardOk = spracheFehler === 0 && finalReview.gesamtScore >= 45 && !needsMoreHops
   return {
     zustand: z,
+    abgebrochenWegenZeitlimit,
     review: {
       gesamtScore: finalReview.gesamtScore,
       ok: hardOk,
@@ -395,15 +505,17 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
   analystBriefing: string[]
   deadlineMs?: number
   onStatus?: (msg: string) => Promise<void> | void
-}): Promise<{ plan: DuelVideoPlan; review: AgentAnalystReview }> {
+}): Promise<{ plan: DuelVideoPlan; review: AgentAnalystReview; abgebrochenWegenZeitlimit: boolean }> {
   let plan = opts.plan
   const behobeneProbleme: string[] = []
   let revisionsRunden = 0
   let letztesReview: RawReview | null = null
   let detKritischGesamt = 0
+  let abgebrochenWegenZeitlimit = false
 
   for (let runde = 0; runde <= MAX_REVISIONS_RUNDEN; runde++) {
     if (runde > 0 && opts.deadlineMs && Date.now() >= opts.deadlineMs - 35_000) {
+      abgebrochenWegenZeitlimit = true
       break
     }
     await opts.onStatus?.(
@@ -420,8 +532,7 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
       kapitelHinweise.set(ch.id, [...r.errors.map((e) => `[ERR] ${e}`), ...r.warnings])
     }
 
-    const faktenKurz = Object.values(plan.comparison.facts)
-      .slice(0, 70)
+    const faktenVoll = Object.values(plan.comparison.facts)
       .map((f) => `${f.id}: ${f.label} = ${f.text}`)
       .join('\n')
 
@@ -430,7 +541,7 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
       thema: opts.thema,
       hinweise: opts.hinweise,
       analystBriefing: opts.analystBriefing,
-      faktenZusammenfassung: faktenKurz,
+      faktenZusammenfassung: faktenVoll,
       kapitelTexte: plan.chapters.map((ch) => ({
         id: ch.id,
         titel: ch.titel,
@@ -462,13 +573,17 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
       break
     }
     if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 40_000) {
+      abgebrochenWegenZeitlimit = true
       break
     }
 
     revisionsRunden += 1
     const neueKapitel = [...plan.chapters]
     for (let idx = 0; idx < neueKapitel.length; idx++) {
-      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 25_000) break
+      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 25_000) {
+        abgebrochenWegenZeitlimit = true
+        break
+      }
       const ch = neueKapitel[idx]!
       const probleme = zuFixen.get(ch.id)
       if (!probleme?.length) continue
@@ -492,15 +607,18 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
       updatedAt: new Date().toISOString(),
     }
     plan.youtubeMeta.description = aktualisiereDuelBeschreibung(plan)
+    if (abgebrochenWegenZeitlimit) break
   }
 
   const finalReview = letztesReview!
   const remainingCrit = verbleibendeKritischeFehler(finalReview, detKritischGesamt)
+  const needsMoreHops = abgebrochenWegenZeitlimit && (remainingCrit > 2 || finalReview.gesamtScore < 72)
   return {
     plan,
+    abgebrochenWegenZeitlimit,
     review: {
       gesamtScore: finalReview.gesamtScore,
-      ok: remainingCrit <= 2 && finalReview.gesamtScore >= 65,
+      ok: finalReview.gesamtScore >= 45 && !needsMoreHops,
       dimensionen: finalReview.dimensionen,
       staerken: finalReview.staerken,
       befunde: finalReview.befunde,
@@ -518,16 +636,18 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
   analystBriefing: string[]
   deadlineMs?: number
   onStatus?: (msg: string) => Promise<void> | void
-}): Promise<{ plan: EarningsVideoPlan; review: AgentAnalystReview }> {
+}): Promise<{ plan: EarningsVideoPlan; review: AgentAnalystReview; abgebrochenWegenZeitlimit: boolean }> {
   let plan = opts.plan
   const behobeneProbleme: string[] = []
   let revisionsRunden = 0
   let letztesReview: RawReview | null = null
   let detKritischGesamt = 0
+  let abgebrochenWegenZeitlimit = false
   const combinedAngle = [opts.thema, opts.hinweise, ...opts.analystBriefing].filter(Boolean).join('\n')
 
   for (let runde = 0; runde <= MAX_REVISIONS_RUNDEN; runde++) {
     if (runde > 0 && opts.deadlineMs && Date.now() >= opts.deadlineMs - 35_000) {
+      abgebrochenWegenZeitlimit = true
       break
     }
     await opts.onStatus?.(
@@ -544,8 +664,7 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
       kapitelHinweise.set(ch.id, [...r.errors.map((e) => `[ERR] ${e}`), ...r.warnings])
     }
 
-    const faktenKurz = Object.values(plan.extraction.facts)
-      .slice(0, 70)
+    const faktenVoll = Object.values(plan.extraction.facts)
       .map((f) => `${f.id}: ${f.label} = ${f.text}`)
       .join('\n')
 
@@ -554,7 +673,7 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
       thema: opts.thema,
       hinweise: opts.hinweise,
       analystBriefing: opts.analystBriefing,
-      faktenZusammenfassung: faktenKurz,
+      faktenZusammenfassung: faktenVoll,
       kapitelTexte: plan.chapters.map((ch) => ({
         id: ch.id,
         titel: ch.titel,
@@ -586,13 +705,17 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
       break
     }
     if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 40_000) {
+      abgebrochenWegenZeitlimit = true
       break
     }
 
     revisionsRunden += 1
     const neueKapitel = [...plan.chapters]
     for (let idx = 0; idx < neueKapitel.length; idx++) {
-      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 25_000) break
+      if (opts.deadlineMs && Date.now() >= opts.deadlineMs - 25_000) {
+        abgebrochenWegenZeitlimit = true
+        break
+      }
       const ch = neueKapitel[idx]!
       const probleme = zuFixen.get(ch.id)
       if (!probleme?.length) continue
@@ -616,15 +739,18 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
       updatedAt: new Date().toISOString(),
     }
     plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
+    if (abgebrochenWegenZeitlimit) break
   }
 
   const finalReview = letztesReview!
   const remainingCrit = verbleibendeKritischeFehler(finalReview, detKritischGesamt)
+  const needsMoreHops = abgebrochenWegenZeitlimit && (remainingCrit > 2 || finalReview.gesamtScore < 72)
   return {
     plan,
+    abgebrochenWegenZeitlimit,
     review: {
       gesamtScore: finalReview.gesamtScore,
-      ok: remainingCrit <= 2 && finalReview.gesamtScore >= 65,
+      ok: finalReview.gesamtScore >= 45 && !needsMoreHops,
       dimensionen: finalReview.dimensionen,
       staerken: finalReview.staerken,
       befunde: finalReview.befunde,

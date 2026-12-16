@@ -472,24 +472,7 @@ export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFakten
     }
   }
 
-  const moat = blatt.fakten.find((f) => f.id === 'moat.score')?.wert ?? blatt.fakten.find((f) => f.id === 'sc.burggraben')?.wert ?? null
-  const fwdAbstand = blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert ?? null
-  const fallbackAbstand = blatt.fakten.find((f) => f.id === 'val.ev_ebitda_abstand')?.wert ?? null
-  const abstand = fwdAbstand ?? fallbackAbstand
-  const text = moat != null && Number.isFinite(moat) ? bewertungsFazitAusForward(moat, abstand).text : null
-  if (text && (!hat('fazit.urteil') || fwdAbstand != null)) {
-    upsert({
-      id: 'fazit.urteil',
-      label: 'Verdict',
-      wert: null,
-      text,
-      einheit: 'text',
-      stichtag: blatt.exportDatum,
-      quelle: 'Regel aus Burggraben und Forward-Bewertung',
-    })
-  }
-
-  // Deterministische 5-Jahres-Renditespanne (Konsens-Wachstum + Exit-Multiple-Spanne)
+  // Deterministische 5-Jahres-Renditespanne zuerst berechnen, damit das Fazit niemals dagegen läuft
   const spanne5j = berechneRenditeSpanne5J(blatt)
   blatt.renditeSpanne5J = spanne5j
   if (spanne5j) {
@@ -521,6 +504,32 @@ export function haengeRisikoUndFazit(blatt: LongformFaktenblatt): LongformFakten
       einheit: 'text',
       stichtag: blatt.exportDatum,
       quelle: `${spanne5j.growthQuelle} & ${spanne5j.multipleBasisLabel}`,
+    })
+  }
+
+  const moat = blatt.fakten.find((f) => f.id === 'moat.score')?.wert ?? blatt.fakten.find((f) => f.id === 'sc.burggraben')?.wert ?? null
+  const fwdAbstand = blatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert ?? null
+  const fallbackAbstand = blatt.fakten.find((f) => f.id === 'val.ev_ebitda_abstand')?.wert ?? null
+  const abstand = fwdAbstand ?? fallbackAbstand
+  let text = moat != null && Number.isFinite(moat) ? bewertungsFazitAusForward(moat, abstand).text : null
+  if (text && spanne5j) {
+    if (spanne5j.bullCagrPct < 6 && /attractive|fairly priced|reasonable/i.test(text)) {
+      text =
+        'Strong business with a durable moat, optically cheaper than its past multiples, yet the five-year return math still argues for patience and a wider margin of safety.'
+    } else if (spanne5j.baseCagrPct >= 10 && /expensive|steep|priced for perfection|wait for a pullback/i.test(text)) {
+      text =
+        'High-quality business trading above its historical multiple, yet consensus growth still supports attractive five-year returns if execution holds.'
+    }
+  }
+  if (text && (!hat('fazit.urteil') || fwdAbstand != null || spanne5j != null)) {
+    upsert({
+      id: 'fazit.urteil',
+      label: 'Verdict',
+      wert: null,
+      text,
+      einheit: 'text',
+      stichtag: blatt.exportDatum,
+      quelle: 'Regel aus Burggraben, Forward-Bewertung und 5J-Renditespanne',
     })
   }
   return blatt

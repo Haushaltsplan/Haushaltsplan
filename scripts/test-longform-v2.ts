@@ -3292,6 +3292,111 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
     const src = readFileSync(path.join(process.cwd(), ...relPath), 'utf8')
     assert.ok(src.includes('parseLlmJsonRobust'), `${relPath.join('/')} muss parseLlmJsonRobust nutzen`)
   }
+
+  // 7) 5J-Renditespanne FCF-Fallback bei GAAP-Gewinnverzerrung + widerspruchsfreies fazit.urteil + Multi-Hop Script-Critic
+  const nowLikeFb = haengeRisikoUndFazit({
+    ticker: 'NOW',
+    firmenname: 'ServiceNow',
+    isin: null,
+    symbolYahoo: 'NOW',
+    sektor: 'Technology',
+    branche: 'Software',
+    beschreibung: '',
+    website: null,
+    exportDatum: '2026-12-16',
+    kursDatum: null,
+    fakten: [
+      { id: 'moat.score', label: 'Moat score', wert: 7, text: '7 out of 10', einheit: 'score', stichtag: '2026-12-16', quelle: 't' },
+      { id: 'val.fwd_ev_ebitda_abstand', label: 'Discount', wert: -65, text: '-65%', einheit: 'pct', stichtag: '2026-12-16', quelle: 't' },
+    ],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    scorecard: [],
+    segmente: null,
+    geografien: null,
+    reihen: [
+      {
+        id: 'gewinn',
+        label: 'Net income',
+        einheit: 'usd',
+        art: 'balken',
+        linien: [{ id: 'g', label: 'Net income', punkte: [{ jahr: 2024, wert: 1900, schaetzung: false }, { jahr: 2025, wert: 1700, schaetzung: false }, { jahr: 2026, wert: 1720, schaetzung: true }, { jahr: 2027, wert: 1750, schaetzung: true }] }],
+        wacc: null,
+        schnitt: null,
+        quelle: 't',
+        gross: null,
+      },
+      {
+        id: 'fcf',
+        label: 'Free cash flow',
+        einheit: 'usd',
+        art: 'balken',
+        linien: [{ id: 'f', label: 'FCF', punkte: [{ jahr: 2024, wert: 3500, schaetzung: false }, { jahr: 2025, wert: 4600, schaetzung: false }, { jahr: 2026, wert: 5500, schaetzung: true }, { jahr: 2027, wert: 6600, schaetzung: true }] }],
+        wacc: null,
+        schnitt: null,
+        quelle: 't',
+        gross: null,
+      },
+      {
+        id: 'ev_ebitda',
+        label: 'EV / EBITDA',
+        einheit: 'x',
+        art: 'linie',
+        linien: [{ id: 'e', label: 'EV/EBITDA', punkte: [{ jahr: 2022, wert: 60, schaetzung: false }, { jahr: 2023, wert: 55, schaetzung: false }, { jahr: 2024, wert: 50, schaetzung: false }, { jahr: 2025, wert: 45, schaetzung: false }, { jahr: 2026, wert: 16.5, schaetzung: true }] }],
+        wacc: null,
+        schnitt: { wert: 48, jahre: 5 },
+        quelle: 't',
+        gross: null,
+      },
+    ],
+    logoUrl: null,
+    waehrung: 'USD',
+    imDepot: false,
+    hinweise: [],
+  })
+  assert.ok(nowLikeFb.renditeSpanne5J, '5J-Renditespanne muss berechnet sein')
+  assert.equal(nowLikeFb.renditeSpanne5J!.growthQuelle, 'Consensus FCF CAGR')
+  assert.ok(nowLikeFb.renditeSpanne5J!.bullCagrPct >= 10)
+
+  const lowReturnContradictFb = haengeRisikoUndFazit({
+    ...nowLikeFb,
+    reihen: [
+      {
+        id: 'gewinn',
+        label: 'Net income',
+        einheit: 'usd',
+        art: 'balken',
+        linien: [{ id: 'g', label: 'Net income', punkte: [{ jahr: 2024, wert: 1700, schaetzung: false }, { jahr: 2025, wert: 1700, schaetzung: false }, { jahr: 2026, wert: 1700, schaetzung: true }] }],
+        wacc: null,
+        schnitt: null,
+        quelle: 't',
+        gross: null,
+      },
+      {
+        id: 'kgv',
+        label: 'P/E',
+        einheit: 'x',
+        art: 'linie',
+        linien: [{ id: 'k', label: 'P/E', punkte: [{ jahr: 2023, wert: 80, schaetzung: false }, { jahr: 2024, wert: 60, schaetzung: false }, { jahr: 2025, wert: 45, schaetzung: false }, { jahr: 2026, wert: 25, schaetzung: true }] }],
+        wacc: null,
+        schnitt: { wert: 18, jahre: 5 },
+        quelle: 't',
+        gross: null,
+      },
+    ],
+  })
+  const reconciledUrteil = lowReturnContradictFb.fakten.find((f) => f.id === 'fazit.urteil')?.text ?? ''
+  assert.ok(!/\battractive\b/i.test(reconciledUrteil), `Widersprüchliches Urteil bei <6% Bull CAGR: ${reconciledUrteil}`)
+
+  assert.ok(criticRaw.includes('baueVollstaendigesLongformFactSheet'))
+  assert.ok(!criticRaw.includes('z.faktenblatt.fakten\n      .slice(0, 60)'))
+  assert.ok(criticRaw.includes('normalisiereLongformKapitelId'))
+  assert.ok(criticRaw.includes('abgebrochenWegenZeitlimit'))
+  assert.ok(criticRaw.includes('const MAX_REVISIONS_RUNDEN = 3'))
+  assert.ok(cloudRunnerRaw.includes('criticHopCount'))
+  assert.ok(queueServerRaw.includes("in('status', ['fehler', 'qa_fehler'])"))
+  assert.ok(queueServerRaw.includes('versuche >= 2'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
