@@ -3229,6 +3229,24 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   const ghCronRaw = readFileSync(path.join(process.cwd(), '.github', 'workflows', 'youtube-agent-cron.yml'), 'utf8')
   assert.ok(ghCronRaw.includes('*/5 * * * *'))
   assert.ok(ghCronRaw.includes('/api/youtube/agent/cron'))
+
+  // 5) Cloud-Runner speichert pro Kapitel & setzt hängende Checkpoints vor Timeout-Reset fort
+  const cloudRunnerRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'cloud-runner-server.ts'), 'utf8')
+  assert.ok(cloudRunnerRaw.includes('deadlineMs - 25_000'))
+  assert.ok(cloudRunnerRaw.includes('MAX_CLOUD_HOPS'))
+  const fnStart = cloudRunnerRaw.indexOf('export async function fuehreCloudAgentZyklusAus')
+  const cpResumeIdx = cloudRunnerRaw.indexOf('const existingCp = await ladeCheckpoint', fnStart)
+  const staleRecoverIdx = cloudRunnerRaw.indexOf('stelleHaengendeAuftraegeWiederHer', fnStart)
+  assert.ok(fnStart > 0 && cpResumeIdx > fnStart && staleRecoverIdx > cpResumeIdx)
+
+  const agentRouteRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'agent', 'route.ts'), 'utf8')
+  assert.ok(agentRouteRaw.includes('STALE_LAEUFT_MS'))
+  assert.ok(agentRouteRaw.includes('haengenderLaufender'))
+
+  const agentCronRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'agent', 'cron', 'route.ts'), 'utf8')
+  assert.ok(agentCronRaw.includes("url.searchParams.get('async') === '1'"))
+  assert.ok(agentCronRaw.includes('status: 202'))
+  assert.ok(agentCronRaw.indexOf('NEXT_PUBLIC_APP_URL') < agentCronRaw.indexOf('VERCEL_URL', agentCronRaw.indexOf('function ermittleBasisUrl')))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

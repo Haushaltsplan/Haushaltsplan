@@ -13,7 +13,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
-const MAX_AFTER_CHAIN = 8
+const MAX_AFTER_CHAIN = 16
 
 function ermittleBasisUrl(req: Request): string | null {
   try {
@@ -24,11 +24,36 @@ function ermittleBasisUrl(req: Request): string | null {
   } catch {
     /* ignore */
   }
-  const vercelUrl = process.env.VERCEL_URL?.trim()
-  if (vercelUrl) return `https://${vercelUrl.replace(/^https?:\/\//i, '')}`
   const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim()
   if (appUrl) return appUrl.replace(/\/+$/, '')
+  const vercelUrl = process.env.VERCEL_URL?.trim()
+  if (vercelUrl) return `https://${vercelUrl.replace(/^https?:\/\//i, '')}`
   return null
+}
+
+async function stoesseNaechstenChainHopAn(opts: {
+  basisUrl: string | null
+  chain: number
+  auftragId: string
+  leaseOwner: string | null
+  secret?: string
+}) {
+  if (!opts.basisUrl || opts.chain >= MAX_AFTER_CHAIN) return
+  const nextUrl = new URL('/api/youtube/agent/cron', opts.basisUrl)
+  nextUrl.searchParams.set('inline', '1')
+  nextUrl.searchParams.set('async', '1')
+  nextUrl.searchParams.set('chain', String(opts.chain + 1))
+  nextUrl.searchParams.set('auftragId', opts.auftragId)
+  if (opts.leaseOwner) nextUrl.searchParams.set('lease', opts.leaseOwner)
+  try {
+    await fetch(nextUrl.toString(), {
+      method: 'GET',
+      headers: opts.secret ? { Authorization: `Bearer ${opts.secret}` } : {},
+      signal: AbortSignal.timeout(12_000),
+    })
+  } catch (e) {
+    console.warn('[youtube-agent/cron] after()-Handoff fehlgeschlagen (5-Min-Cron übernimmt):', e)
+  }
 }
 
 export async function GET(req: Request) {
@@ -43,6 +68,8 @@ export async function GET(req: Request) {
   const zielAuftragId = url.searchParams.get('auftragId')?.trim() || null
   const leaseOwner = url.searchParams.get('lease')?.trim() || null
   const forceInline = url.searchParams.get('inline') === '1'
+  const isAsyncHandoff = url.searchParams.get('async') === '1'
+  const basisUrl = ermittleBasisUrl(req)
 
   try {
     if (inngestConfigured() && !forceInline) {
@@ -74,36 +101,62 @@ export async function GET(req: Request) {
       })
     }
 
+    if (isAsyncHandoff) {
+      after(async () => {
+        try {
+          const ergebnis = await runWithPrimaeremOwner(() =>
+            fuehreCloudAgentZyklusAus({
+              zeitBudgetMs: 180_000,
+              zielAuftragId,
+              leaseOwner,
+              heartbeatMode: 'cloud-cron',
+            }),
+          )
+          if (ergebnis.weiterLaufen && ergebnis.auftragId) {
+            await stoesseNaechstenChainHopAn({
+              basisUrl,
+              chain,
+              auftragId: ergebnis.auftragId,
+              leaseOwner: ergebnis.leaseOwner,
+              secret,
+            })
+          }
+        } catch (e) {
+          console.error('[youtube-agent/cron] Async-Handoff Fehler:', e)
+        }
+      })
+
+      return NextResponse.json(
+        {
+          ok: true,
+          accepted: true,
+          chain,
+          auftragId: zielAuftragId,
+          zeitstempel: new Date().toISOString(),
+        },
+        { status: 202 },
+      )
+    }
+
     const ergebnis = await runWithPrimaeremOwner(() =>
       fuehreCloudAgentZyklusAus({
-        zeitBudgetMs: 210_000,
+        zeitBudgetMs: 180_000,
         zielAuftragId,
         leaseOwner,
         heartbeatMode: 'cloud-cron',
       }),
     )
 
-    if (ergebnis.weiterLaufen && ergebnis.auftragId && chain < MAX_AFTER_CHAIN) {
-      const basisUrl = ermittleBasisUrl(req)
-      if (basisUrl) {
-        const nextUrl = new URL('/api/youtube/agent/cron', basisUrl)
-        nextUrl.searchParams.set('inline', '1')
-        nextUrl.searchParams.set('chain', String(chain + 1))
-        nextUrl.searchParams.set('auftragId', ergebnis.auftragId)
-        if (ergebnis.leaseOwner) nextUrl.searchParams.set('lease', ergebnis.leaseOwner)
-
-        after(async () => {
-          try {
-            await fetch(nextUrl.toString(), {
-              method: 'GET',
-              headers: secret ? { Authorization: `Bearer ${secret}` } : {},
-              signal: AbortSignal.timeout(12_000),
-            })
-          } catch (e) {
-            console.warn('[youtube-agent/cron] after()-Handoff fehlgeschlagen (5-Min-Cron übernimmt):', e)
-          }
+    if (ergebnis.weiterLaufen && ergebnis.auftragId && chain < MAX_AFTER_CHAIN && basisUrl) {
+      after(async () => {
+        await stoesseNaechstenChainHopAn({
+          basisUrl,
+          chain,
+          auftragId: ergebnis.auftragId!,
+          leaseOwner: ergebnis.leaseOwner,
+          secret,
         })
-      }
+      })
     }
 
     return NextResponse.json({

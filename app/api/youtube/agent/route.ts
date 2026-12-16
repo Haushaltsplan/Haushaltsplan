@@ -62,6 +62,8 @@ function cleanTicker(v: unknown): string {
     .slice(0, 20)
 }
 
+const STALE_LAEUFT_MS = 5 * 60_000
+
 function ermittleOrigin(req: Request): string | null {
   try {
     const u = new URL(req.url)
@@ -69,10 +71,11 @@ function ermittleOrigin(req: Request): string | null {
   } catch {
     /* ignore */
   }
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim()
+  if (appUrl) return appUrl.replace(/\/+$/, '')
   const vercelUrl = process.env.VERCEL_URL?.trim()
   if (vercelUrl) return `https://${vercelUrl.replace(/^https?:\/\//i, '')}`
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim()
-  return appUrl ? appUrl.replace(/\/+$/, '') : null
+  return null
 }
 
 function weckeAgentAutomatisch(
@@ -91,10 +94,16 @@ function weckeAgentAutomatisch(
 
   const kandidaten = opts.geplanteAuftraege ?? []
   const jetzt = new Date()
+  const jetztMs = jetzt.getTime()
   const faellige = (opts.alleAuftraege ?? kandidaten).filter(
     (a) => a.status === 'wartend' && istAuftragFaellig(a, jetzt),
   )
   const laufend = (opts.alleAuftraege ?? []).some((a) => a.status === 'laeuft')
+  const haengenderLaufender = (opts.alleAuftraege ?? []).find((a) => {
+    if (a.status !== 'laeuft') return false
+    const ts = Date.parse(a.aktualisiertAm)
+    return Number.isFinite(ts) && jetztMs - ts > STALE_LAEUFT_MS
+  })
 
   if (inngestConfigured()) {
     const zuSenden = kandidaten.length ? kandidaten : faellige
@@ -116,10 +125,11 @@ function weckeAgentAutomatisch(
     return
   }
 
-  const hatSofortBedarf = Boolean(opts.sofortAuftragId) || (faellige.length > 0 && !laufend)
+  const hatSofortBedarf =
+    Boolean(opts.sofortAuftragId) || Boolean(haengenderLaufender) || (faellige.length > 0 && !laufend)
   if (!hatSofortBedarf) return
 
-  const zielId = opts.sofortAuftragId ?? faellige[0]?.id ?? null
+  const zielId = opts.sofortAuftragId ?? haengenderLaufender?.id ?? faellige[0]?.id ?? null
   const origin = ermittleOrigin(req)
   const secret = process.env.CRON_SECRET?.trim()
 
@@ -127,7 +137,7 @@ function weckeAgentAutomatisch(
     try {
       const res = await runWithPrimaeremOwner(() =>
         fuehreCloudAgentZyklusAus({
-          zeitBudgetMs: 210_000,
+          zeitBudgetMs: 180_000,
           zielAuftragId: zielId,
           heartbeatMode: 'cloud-cron',
         }),
@@ -135,6 +145,7 @@ function weckeAgentAutomatisch(
       if (res.weiterLaufen && res.auftragId && origin) {
         const nextUrl = new URL('/api/youtube/agent/cron', origin)
         nextUrl.searchParams.set('inline', '1')
+        nextUrl.searchParams.set('async', '1')
         nextUrl.searchParams.set('chain', '1')
         nextUrl.searchParams.set('auftragId', res.auftragId)
         if (res.leaseOwner) nextUrl.searchParams.set('lease', res.leaseOwner)

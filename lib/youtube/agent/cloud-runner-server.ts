@@ -129,6 +129,7 @@ type CloudCheckpoint = {
   phase: CloudAgentPhase
   leaseOwner?: string
   leaseUntilMs?: number
+  hopCount?: number
   datenStand: string
   contentKritisch: string[]
   contentWarnungen: string[]
@@ -146,8 +147,9 @@ type CloudCheckpoint = {
   qaZeitpunkte?: AgentQaZeitpunkt[]
 }
 
-const DEFAULT_PHASE_BUDGET_MS = 200_000
+const DEFAULT_PHASE_BUDGET_MS = 180_000
 const LEASE_DAUER_MS = 270_000
+const MAX_CLOUD_HOPS = 24
 
 function checkpointPfad(owner: string, auftragId: string): string {
   return `${owner}/agent-jobs/${auftragId}/checkpoint.json`
@@ -479,7 +481,12 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
   }
 }
 
-async function phaseSkriptUndCritic(auftrag: AgentAuftrag, cp: CloudCheckpoint): Promise<CloudCheckpoint> {
+async function phaseSkriptUndCritic(
+  owner: string,
+  auftrag: AgentAuftrag,
+  cp: CloudCheckpoint,
+  deadlineMs: number,
+): Promise<{ cp: CloudCheckpoint; fertig: boolean }> {
   const analystBericht = cp.analystBericht
   if (!analystBericht) throw new Error('Analysten-Bericht fehlt im Cloud-Checkpoint.')
 
@@ -499,26 +506,40 @@ async function phaseSkriptUndCritic(auftrag: AgentAuftrag, cp: CloudCheckpoint):
     )
 
     if (!hatAlleKapitel) {
-      await schritt(auftrag.id, 'Generiere Leitfrage & alle 7 Kapitel-Skripte…', 28, { analyst_bericht: analystBericht })
-      const hook = await erzeugeLeitfrage({
-        zustand: z,
-        fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
-        dokumente,
-      })
-      z = {
-        ...z,
-        hooks: [hook],
-        gewaehlterHook: 0,
-        skript: { leitfrage: hook.leitfrage, hookTyp: hook.typ, abschnitte: [], kernphrasen: [] },
+      let hook = z.hooks?.[z.gewaehlterHook ?? 0] ?? z.hooks?.[0] ?? null
+      if (!hook || !z.skript?.leitfrage) {
+        await schritt(auftrag.id, 'Generiere Leitfrage & starte 7-Kapitel-Skript…', 28, { analyst_bericht: analystBericht })
+        hook = await erzeugeLeitfrage({
+          zustand: z,
+          fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
+          dokumente,
+        })
+        z = {
+          ...z,
+          hooks: [hook],
+          gewaehlterHook: 0,
+          skript: { leitfrage: hook.leitfrage, hookTyp: hook.typ, abschnitte: [], kernphrasen: [] },
+        }
+        await speichereProjekt(projektId, z)
       }
-      await speichereProjekt(projektId, z)
+
+      z = await ergaenzeKapitelAusExport(projektId, z)
+      z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
 
       for (let i = 0; i < LONGFORM_AKTIVE_ABSCHNITTE.length; i++) {
         const abschnittId = LONGFORM_AKTIVE_ABSCHNITTE[i]!
+        const bereitsDa = z.skript?.abschnitte.some((a) => a.id === abschnittId && a.saetze.length > 0)
+        if (bereitsDa) continue
+
+        if (Date.now() >= deadlineMs - 25_000) {
+          await speichereProjekt(projektId, z)
+          const pausedCp: CloudCheckpoint = { ...cp, leaseUntilMs: Date.now() + LEASE_DAUER_MS }
+          await speichereCheckpoint(owner, pausedCp)
+          return { cp: pausedCp, fertig: false }
+        }
+
         const pct = 30 + Math.round(((i + 1) / LONGFORM_AKTIVE_ABSCHNITTE.length) * 18)
         await schritt(auftrag.id, `Schreibe Kapitel ${i + 1}/${LONGFORM_AKTIVE_ABSCHNITTE.length} (${abschnittId})…`, pct)
-        z = await ergaenzeKapitelAusExport(projektId, z)
-        z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
         const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
         const stueck = teil.abschnitte[0]
         if (!stueck?.saetze.length) throw new Error(`Kapitel ${abschnittId} wurde leer generiert.`)
@@ -542,9 +563,19 @@ async function phaseSkriptUndCritic(auftrag: AgentAuftrag, cp: CloudCheckpoint):
           { faktenblatt: z.faktenblatt, frueher },
         )
         z = { ...z, skript }
+        await speichereProjekt(projektId, z)
+        await speichereCheckpoint(owner, { ...cp, leaseUntilMs: Date.now() + LEASE_DAUER_MS })
       }
-      if (z.skript) haengeLikeAnMoat(z.skript.abschnitte)
-      await speichereProjekt(projektId, z)
+      if (z.skript) {
+        haengeLikeAnMoat(z.skript.abschnitte)
+        await speichereProjekt(projektId, z)
+      }
+    }
+
+    if (Date.now() >= deadlineMs - 55_000) {
+      const pausedCp: CloudCheckpoint = { ...cp, leaseUntilMs: Date.now() + LEASE_DAUER_MS }
+      await speichereCheckpoint(owner, pausedCp)
+      return { cp: pausedCp, fertig: false }
     }
 
     await schritt(auftrag.id, 'Senior-Analyst prüft & perfektioniert Skript (Selbstkontrolle)…', 50)
@@ -569,11 +600,16 @@ async function phaseSkriptUndCritic(auftrag: AgentAuftrag, cp: CloudCheckpoint):
     if (!criticRes.review.ok) {
       throw new Error(`QA gestoppt — Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
     }
-    return { ...cp, phase: 'vertonung_und_musik', analystBericht }
+    return { cp: { ...cp, phase: 'vertonung_und_musik', analystBericht }, fertig: true }
   }
 
   if (auftrag.typ === 'aktienduell') {
     if (!cp.duelPlan) throw new Error('Duel-Plan fehlt im Cloud-Checkpoint.')
+    if (Date.now() >= deadlineMs - 55_000) {
+      const pausedCp: CloudCheckpoint = { ...cp, leaseUntilMs: Date.now() + LEASE_DAUER_MS }
+      await speichereCheckpoint(owner, pausedCp)
+      return { cp: pausedCp, fertig: false }
+    }
     await schritt(auftrag.id, 'Senior-Analyst prüft & perfektioniert Duel-Skript (Selbstkontrolle)…', 44)
     const criticRes = await pruefeUndPerfektioniereDuelSkript({
       plan: cp.duelPlan,
@@ -588,11 +624,16 @@ async function phaseSkriptUndCritic(auftrag: AgentAuftrag, cp: CloudCheckpoint):
     if (!criticRes.review.ok) {
       throw new Error(`QA gestoppt — Duel Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
     }
-    return { ...cp, phase: 'vertonung_und_musik', duelPlan: criticRes.plan, analystBericht }
+    return { cp: { ...cp, phase: 'vertonung_und_musik', duelPlan: criticRes.plan, analystBericht }, fertig: true }
   }
 
   // Quarterly Earnings
   if (!cp.earningsPlan) throw new Error('Earnings-Plan fehlt im Cloud-Checkpoint.')
+  if (Date.now() >= deadlineMs - 55_000) {
+    const pausedCp: CloudCheckpoint = { ...cp, leaseUntilMs: Date.now() + LEASE_DAUER_MS }
+    await speichereCheckpoint(owner, pausedCp)
+    return { cp: pausedCp, fertig: false }
+  }
   await schritt(auftrag.id, 'Senior-Analyst prüft & perfektioniert Earnings-Skript (Selbstkontrolle)…', 44)
   const criticRes = await pruefeUndPerfektioniereEarningsSkript({
     plan: cp.earningsPlan,
@@ -607,7 +648,7 @@ async function phaseSkriptUndCritic(auftrag: AgentAuftrag, cp: CloudCheckpoint):
   if (!criticRes.review.ok) {
     throw new Error(`QA gestoppt — Earnings Script-Critic (Score ${criticRes.review.gesamtScore}/100): ${criticRes.review.fazit}`)
   }
-  return { ...cp, phase: 'vertonung_und_musik', earningsPlan: criticRes.plan, analystBericht }
+  return { cp: { ...cp, phase: 'vertonung_und_musik', earningsPlan: criticRes.plan, analystBericht }, fertig: true }
 }
 
 async function phaseVertonungUndMusik(
@@ -1300,9 +1341,9 @@ export async function fuehreCloudPhaseAus(
       return { phase: cp.phase, fertig: false }
     }
     if (cp.phase === 'skript_und_critic') {
-      cp = await phaseSkriptUndCritic(auftrag, cp)
-      await speichereCheckpoint(owner, cp)
-      return { phase: cp.phase, fertig: false }
+      const res = await phaseSkriptUndCritic(owner, auftrag, cp, deadlineMs)
+      await speichereCheckpoint(owner, res.cp)
+      return { phase: res.cp.phase, fertig: false }
     }
     if (cp.phase === 'vertonung_und_musik') {
       const res = await phaseVertonungUndMusik(auftrag, cp, deadlineMs)
@@ -1360,7 +1401,7 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
 }> {
   const owner = requireOwnerUserId()
   const heartbeatMode = opts?.heartbeatMode ?? 'cloud-cron'
-  const zeitBudgetMs = Math.max(45_000, opts?.zeitBudgetMs ?? 210_000)
+  const zeitBudgetMs = Math.max(45_000, Math.min(220_000, opts?.zeitBudgetMs ?? DEFAULT_PHASE_BUDGET_MS))
   const deadlineMs = Date.now() + zeitBudgetMs
   const myLease = opts?.leaseOwner || `lease-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
@@ -1382,12 +1423,10 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
     }
   }
 
-  await stelleHaengendeAuftraegeWiederHer(18).catch(() => 0)
-
   let aktiverAuftrag: AgentAuftrag | null = null
   let cp: CloudCheckpoint | null = null
 
-  // 1. Laufenden Cloud-Job wieder aufnehmen (falls Lease abgelaufen oder übergeben)
+  // 1. Laufenden Cloud-Job zuerst direkt über seinen Checkpoint wiederaufnehmen (kein Verlust von Projekt/Kapiteln!)
   const laufende = await listeLaufendeAgentAuftraege().catch(() => [])
   const kandidatLaufend = opts?.zielAuftragId
     ? laufende.find((a) => a.id === opts.zielAuftragId) ?? null
@@ -1401,8 +1440,26 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
         !existingCp.leaseUntilMs ||
         Date.now() > existingCp.leaseUntilMs + 15_000
       if (leaseFrei) {
+        const nextHops = (existingCp.hopCount ?? 0) + 1
+        if (nextHops > MAX_CLOUD_HOPS) {
+          await aktualisiereAgentAuftrag(kandidatLaufend.id, {
+            status: 'fehler',
+            fehler: `Cloud-Agent hat nach ${MAX_CLOUD_HOPS} Übergaben ohne Abschluss abgebrochen (Endlosschleifen-Schutz).`,
+            beendet_am: new Date().toISOString(),
+          }).catch(() => undefined)
+          return {
+            ok: true,
+            aktion: 'fehler',
+            auftragId: kandidatLaufend.id,
+            phase: existingCp.phase,
+            weiterLaufen: false,
+            leaseOwner: null,
+            grund: 'Maximale Cloud-Hop-Anzahl überschritten',
+          }
+        }
         aktiverAuftrag = kandidatLaufend
-        cp = existingCp
+        cp = { ...existingCp, hopCount: nextHops }
+        await schritt(aktiverAuftrag.id, `Cloud-Agent setzt Phase ${cp.phase} fort…`, Math.max(5, aktiverAuftrag.fortschritt))
       } else {
         return {
           ok: true,
@@ -1414,7 +1471,11 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
           grund: 'Auftrag wird bereits von einer anderen Cloud-Instanz verarbeitet',
         }
       }
+    } else {
+      await stelleHaengendeAuftraegeWiederHer(18).catch(() => 0)
     }
+  } else {
+    await stelleHaengendeAuftraegeWiederHer(18).catch(() => 0)
   }
 
   // 2. Sonst nächsten fälligen wartenden Auftrag atomar beanspruchen
@@ -1485,11 +1546,32 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
       if (cp.phase === 'daten_und_audit') {
         cp = await phaseDatenUndAudit(aktiverAuftrag, cp)
         await speichereCheckpoint(owner, cp)
+        if (Date.now() >= deadlineMs - 60_000) {
+          return {
+            ok: true,
+            aktion: 'phase_ausgefuehrt',
+            auftragId: aktiverAuftrag.id,
+            phase: cp.phase,
+            weiterLaufen: true,
+            leaseOwner: myLease,
+          }
+        }
         continue
       }
       if (cp.phase === 'skript_und_critic') {
-        cp = await phaseSkriptUndCritic(aktiverAuftrag, cp)
+        const res = await phaseSkriptUndCritic(owner, aktiverAuftrag, cp, deadlineMs)
+        cp = res.cp
         await speichereCheckpoint(owner, cp)
+        if (!res.fertig) {
+          return {
+            ok: true,
+            aktion: 'phase_ausgefuehrt',
+            auftragId: aktiverAuftrag.id,
+            phase: cp.phase,
+            weiterLaufen: true,
+            leaseOwner: myLease,
+          }
+        }
         continue
       }
       if (cp.phase === 'vertonung_und_musik') {
@@ -1509,6 +1591,16 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
         continue
       }
       if (cp.phase === 'vision_qa_und_render_start') {
+        if (Date.now() >= deadlineMs - 50_000) {
+          return {
+            ok: true,
+            aktion: 'phase_ausgefuehrt',
+            auftragId: aktiverAuftrag.id,
+            phase: cp.phase,
+            weiterLaufen: true,
+            leaseOwner: myLease,
+          }
+        }
         cp = await phaseVisionQaUndRenderStart(aktiverAuftrag, cp)
         await speichereCheckpoint(owner, cp)
         continue
