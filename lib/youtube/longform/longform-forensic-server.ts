@@ -7,6 +7,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { ladeEarningsCallZusammenfassung } from '@/lib/portfolio-analyse/earnings-call-server'
 import {
   ladeFundamentalExportAnreicherung,
@@ -367,6 +368,7 @@ CRITICAL ANTI-HALLUCINATION RULES:
       skipMessageTrim: true,
       thinkingLevel: 'medium',
       timeoutMs: 90_000,
+      maxOutputTokens: 8_192,
     })
 
     if (!r.ok || !r.reply) {
@@ -381,7 +383,7 @@ CRITICAL ANTI-HALLUCINATION RULES:
         thesisGuardrails: null,
       }
     }
-    const parsed = JSON.parse(r.reply) as Record<string, unknown>
+    const parsed = parseLlmJsonRobust<Record<string, unknown>>(r.reply)
     const validated = validiereForensicInsights(parsed, { quellenText, faktenblatt })
     const abgelehnt = (['segmentInsight', 'accountingInsight', 'bullInsight', 'riskInsight', 'thesisGuardrails'] as const).filter(
       (k) => parsed?.[k] != null && (!validated || validated[k] == null),

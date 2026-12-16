@@ -6,6 +6,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { faktenFuerPrompt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
@@ -63,27 +64,43 @@ async function frage<T>(opts: {
 }): Promise<{ daten: T; modell: string }> {
   const provider = resolveCoachProviderFromMode('gemini')
   if (!provider || provider.provider !== 'gemini') throw new Error('GEMINI_API_KEY fehlt (Long-Form nutzt den Billing-Key).')
-  const nachricht: CoachMessage = {
-    role: 'user',
-    content: opts.nutzer,
-    ...(opts.dokumente?.length ? { images: opts.dokumente.map((d) => ({ mimeType: d.mime, base64: d.base64 })) } : {}),
+
+  let letzterFehler = 'Unbekannter Gemini-Fehler'
+  for (let versuch = 1; versuch <= 2; versuch++) {
+    const text =
+      versuch === 1
+        ? opts.nutzer
+        : `${opts.nutzer}\n\nIMPORTANT: Return compact, strictly valid, complete JSON only.`
+    const nachricht: CoachMessage = {
+      role: 'user',
+      content: text,
+      ...(opts.dokumente?.length ? { images: opts.dokumente.map((d) => ({ mimeType: d.mime, base64: d.base64 })) } : {}),
+    }
+    const thinkingLevel = versuch === 2 && opts.denkstufe === 'high' ? 'medium' : opts.denkstufe
+    const r = await runCoachCompletion(provider.provider, provider.apiKey, opts.system, [nachricht], {
+      geminiModels: MODELLE[opts.rolle](),
+      geminiForcePaidApiKey: true,
+      jsonResponse: { schema: opts.schema },
+      skipMessageTrim: true,
+      thinkingLevel,
+      timeoutMs: 120_000,
+      geminiTotalBudgetMs: 240_000,
+      maxOutputTokens: opts.maxTokens ?? 32_768,
+    })
+    if (!r.ok) {
+      letzterFehler = r.hint
+      if (versuch === 1 && /429|500|502|503|504|timeout|aborted|fetch|network|quota|rate/i.test(r.hint)) {
+        continue
+      }
+      throw new Error(r.hint)
+    }
+    try {
+      return { daten: parseLlmJsonRobust<T>(r.reply), modell: r.model ?? MODELLE[opts.rolle]()[0]! }
+    } catch (e) {
+      letzterFehler = e instanceof Error ? e.message : 'Gemini lieferte kein gültiges JSON.'
+    }
   }
-  const r = await runCoachCompletion(provider.provider, provider.apiKey, opts.system, [nachricht], {
-    geminiModels: MODELLE[opts.rolle](),
-    geminiForcePaidApiKey: true,
-    jsonResponse: { schema: opts.schema },
-    skipMessageTrim: true,
-    thinkingLevel: opts.denkstufe,
-    timeoutMs: 120_000,
-    geminiTotalBudgetMs: 240_000,
-    maxOutputTokens: opts.maxTokens ?? 32_768,
-  })
-  if (!r.ok) throw new Error(r.hint)
-  try {
-    return { daten: JSON.parse(r.reply) as T, modell: r.model ?? MODELLE[opts.rolle]()[0]! }
-  } catch {
-    throw new Error('Gemini lieferte kein gültiges JSON. Bitte nochmal versuchen.')
-  }
+  throw new Error(letzterFehler)
 }
 
 const STIL = `You write long-form YouTube stock analyses in ENGLISH ONLY for a calm, sharp, independent investor who narrates with his own cloned voice.

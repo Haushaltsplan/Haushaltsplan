@@ -12,6 +12,7 @@ import {
   berechneEarningsYoutubeChapters,
   resolveEarningsBrandColor,
 } from '@/lib/youtube/earnings/earnings-math'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import {
   bereinigeEarningsStotterer,
@@ -68,7 +69,7 @@ async function rufeGeminiJson<T>(opts: {
           contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
           generationConfig: {
             temperature: 0.52,
-            maxOutputTokens: opts.maxTokens ?? 8_000,
+            maxOutputTokens: opts.maxTokens ?? 16_384,
             responseMimeType: 'application/json',
             responseSchema: opts.schema,
           },
@@ -87,7 +88,7 @@ async function rufeGeminiJson<T>(opts: {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
       }
-      return JSON.parse(raw) as T
+      return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)
     }

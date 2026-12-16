@@ -19,10 +19,10 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -n "$CRON_SECRET" ]; then
-            curl --fail --silent --show-error --max-time 280 \
+            curl --fail --silent --show-error --max-time 30 \
               -H "Authorization: Bearer $CRON_SECRET" \
-              "https://haushaltsplan-blue.vercel.app/api/youtube/agent/cron"
+              "https://haushaltsplan-blue.vercel.app/api/youtube/agent/cron?async=1"
           else
-            curl --fail --silent --show-error --max-time 280 \
-              "https://haushaltsplan-blue.vercel.app/api/youtube/agent/cron"
+            curl --fail --silent --show-error --max-time 30 \
+              "https://haushaltsplan-blue.vercel.app/api/youtube/agent/cron?async=1"
           fi

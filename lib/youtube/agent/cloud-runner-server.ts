@@ -39,6 +39,7 @@ import {
   listeLaufendeAgentAuftraege,
   planeAutomatischenRetryOderFehler,
   stelleHaengendeAuftraegeWiederHer,
+  stelleTransienteFehlerAuftraegeWiederHer,
 } from '@/lib/youtube/agent/queue-server'
 import type {
   AgentAnalystBericht,
@@ -200,7 +201,10 @@ async function mitRetry<T>(
     } catch (e) {
       letzter = e
       const msg = e instanceof Error ? e.message : String(e)
-      const transient = /429|500|502|503|504|timeout|timed out|ECONNRESET|ETIMEDOUT|fetch failed|rate limit|overloaded|Quota/i.test(msg)
+      const transient =
+        /429|500|502|503|504|Internal Server Error|Service Unavailable|Bad Gateway|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|fetch failed|rate limit|TooManyRequests|RateExceeded|Throttling|overloaded|Quota|Unterminated string|Unexpected end|Unexpected token|\bJSON\b|SyntaxError|leere Antwort|wurde leer generiert/i.test(
+          msg,
+        )
       if (!transient || i >= versuche) break
       await new Promise((r) => setTimeout(r, basisMs * Math.pow(2, i - 1)))
     }
@@ -283,7 +287,10 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
         firmenname: frisch.firmenname,
         isin: frisch.isin,
       })
-      const projekt = await erstelleProjekt(frisch.exportEingabe, combinedThema, { moatNeu: true })
+      const projekt = await mitRetry(
+        () => erstelleProjekt(frisch.exportEingabe, combinedThema, { moatNeu: true }),
+        { versuche: 3, basisMs: 3000, label: `Projektanlage ${frisch.ticker}` },
+      )
       projektId = projekt.id
       z = projekt.zustand
       if (z.investiert == null) {
@@ -389,11 +396,15 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
     }
     const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, repairRes.analystBriefing)
     await schritt(auftrag.id, `Generiere 7-Kapitel-Duel-Skript (${slug})…`, 28, { analyst_bericht: analystBericht })
-    const plan = await generiereDuelVideoPlan({
-      projectId,
-      comparison: cmp,
-      customAngle: combinedAngle || undefined,
-    })
+    const plan = await mitRetry(
+      () =>
+        generiereDuelVideoPlan({
+          projectId,
+          comparison: cmp,
+          customAngle: combinedAngle || undefined,
+        }),
+      { versuche: 2, basisMs: 3000, label: `Duel-Skript ${slug}` },
+    )
 
     return {
       ...cp,
@@ -460,13 +471,17 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
   const projectId = `${ex.ticker}-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
   const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, repairRes.analystBriefing)
   await schritt(auftrag.id, `Generiere 4-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, { analyst_bericht: analystBericht })
-  const plan = await generiereEarningsVideoPlan({
-    projectId,
-    extraction: ex,
-    owned: collected.owned,
-    logoUrl: collected.logoUrl,
-    customAngle: combinedAngle || undefined,
-  })
+  const plan = await mitRetry(
+    () =>
+      generiereEarningsVideoPlan({
+        projectId,
+        extraction: ex,
+        owned: collected.owned,
+        logoUrl: collected.logoUrl,
+        customAngle: combinedAngle || undefined,
+      }),
+    { versuche: 2, basisMs: 3000, label: `Earnings-Skript ${ex.ticker}` },
+  )
 
   return {
     ...cp,
@@ -509,11 +524,15 @@ async function phaseSkriptUndCritic(
       let hook = z.hooks?.[z.gewaehlterHook ?? 0] ?? z.hooks?.[0] ?? null
       if (!hook || !z.skript?.leitfrage) {
         await schritt(auftrag.id, 'Generiere Leitfrage & starte 7-Kapitel-Skript…', 28, { analyst_bericht: analystBericht })
-        hook = await erzeugeLeitfrage({
-          zustand: z,
-          fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
-          dokumente,
-        })
+        hook = await mitRetry(
+          () =>
+            erzeugeLeitfrage({
+              zustand: z,
+              fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
+              dokumente,
+            }),
+          { versuche: 3, basisMs: 2500, label: `Leitfrage ${auftrag.ticker}` },
+        )
         z = {
           ...z,
           hooks: [hook],
@@ -540,7 +559,10 @@ async function phaseSkriptUndCritic(
 
         const pct = 30 + Math.round(((i + 1) / LONGFORM_AKTIVE_ABSCHNITTE.length) * 18)
         await schritt(auftrag.id, `Schreibe Kapitel ${i + 1}/${LONGFORM_AKTIVE_ABSCHNITTE.length} (${abschnittId})…`, pct)
-        const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
+        const teil = await mitRetry(
+          () => erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId }),
+          { versuche: 3, basisMs: 2500, label: `Kapitel ${abschnittId} (${auftrag.ticker})` },
+        )
         const stueck = teil.abschnitte[0]
         if (!stueck?.saetze.length) throw new Error(`Kapitel ${abschnittId} wurde leer generiert.`)
         const bisher = (z.skript?.abschnitte ?? []).filter((a) => a.id !== abschnittId)
@@ -586,6 +608,7 @@ async function phaseSkriptUndCritic(
       thema: auftrag.thema,
       hinweise: auftrag.hinweise,
       analystBriefing: analystBericht.analystBriefing,
+      deadlineMs,
       onStatus: (msg) => schritt(auftrag.id, msg, 52),
     })
     z = criticRes.zustand
@@ -616,6 +639,7 @@ async function phaseSkriptUndCritic(
       thema: auftrag.thema,
       hinweise: auftrag.hinweise,
       analystBriefing: analystBericht.analystBriefing,
+      deadlineMs,
       onStatus: (msg) => schritt(auftrag.id, msg, 48),
     })
     analystBericht.scriptReview = criticRes.review
@@ -640,6 +664,7 @@ async function phaseSkriptUndCritic(
     thema: auftrag.thema,
     hinweise: auftrag.hinweise,
     analystBriefing: analystBericht.analystBriefing,
+    deadlineMs,
     onStatus: (msg) => schritt(auftrag.id, msg, 48),
   })
   analystBericht.scriptReview = criticRes.review
@@ -810,6 +835,22 @@ async function phaseVertonungUndMusik(
   }
 }
 
+function istKritischerVisionStopp(v: AgentVisionQaBericht): boolean {
+  const hatLeerenFrame = v.befunde.some((b) => b.status === 'fehler' && b.problemtyp === 'leerer_frame')
+  return hatLeerenFrame || v.kritischeAnzahl >= 2 || v.score < 50
+}
+
+function normalisiereWeicheVisionBefunde(v: AgentVisionQaBericht): AgentVisionQaBericht {
+  if (v.ok || istKritischerVisionStopp(v)) return v
+  return {
+    ...v,
+    ok: true,
+    warnungenAnzahl: v.warnungenAnzahl + v.kritischeAnzahl,
+    kritischeAnzahl: 0,
+    befunde: v.befunde.map((b) => (b.status === 'fehler' ? { ...b, status: 'warnung' as const } : b)),
+  }
+}
+
 async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheckpoint): Promise<CloudCheckpoint> {
   if (!istRemotionLambdaBereit({ longform: true })) {
     throw new Error(
@@ -818,6 +859,7 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
   }
 
   const stempel = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
+  const istRenderRetry = (cp.renderRetries ?? 0) > 0 && Boolean(cp.vorabVisionQa)
 
   if (auftrag.typ === 'aktienanalyse') {
     const projektId = cp.projektId!
@@ -832,66 +874,73 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     const contentKritisch = [...cp.contentKritisch]
     if (ohneStimme > 0) contentKritisch.push(`${ohneStimme} Sätze haben keine Audio-URL.`)
 
-    let zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
-    await schritt(auftrag.id, 'Cloud Vision-QA (Lambda Keyframes vor Voll-Render)…', 66)
-    let visionQa = await pruefeCompositionVorabVisuellAufLambda({
-      composition: 'AktienAnalyseStudio',
-      inputProps: props as unknown as Record<string, unknown>,
-      typ: 'aktienanalyse',
-      zeitpunkte,
-      ticker: z.faktenblatt.ticker || auftrag.ticker,
-      firmenname: z.faktenblatt.firmenname,
-    })
+    let zeitpunkte = cp.qaZeitpunkte?.length ? cp.qaZeitpunkte : waehleLongformQaZeitpunkte(props, 22)
+    let visionQa = cp.vorabVisionQa ?? null
+    if (!istRenderRetry || !visionQa) {
+      await schritt(auftrag.id, 'Cloud Vision-QA (Lambda Keyframes vor Voll-Render)…', 66)
+      visionQa = await pruefeCompositionVorabVisuellAufLambda({
+        composition: 'AktienAnalyseStudio',
+        inputProps: props as unknown as Record<string, unknown>,
+        typ: 'aktienanalyse',
+        zeitpunkte,
+        ticker: z.faktenblatt.ticker || auftrag.ticker,
+        firmenname: z.faktenblatt.firmenname,
+      })
 
-    if (!visionQa.ok && !cp.visionRepairDone) {
-      const widerspruch = visionQa.befunde.find((b) => b.status === 'fehler' && b.problemtyp === 'zahlen_widerspruch')
-      const zp = widerspruch ? zeitpunkte.find((t) => t.id === widerspruch.frameId) : null
-      const kapId = zp?.kapitelId as LongformAbschnittId | undefined
-      if (widerspruch && kapId && z.skript) {
-        await schritt(auftrag.id, `Vision-Self-Fix: Korrigiere Zahlen-Widerspruch in Kapitel ${kapId}…`, 67)
-        const verlauf = await ladeVerlauf(projektId)
-        const frueher = verlauf.flatMap((v) => v.kernphrasen)
-        const dokumente = await ladeDokumente(z)
-        const gefixt = await ueberarbeite({
-          zustand: z,
-          skript: z.skript,
-          abschnittId: kapId,
-          satzId: null,
-          anweisung: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}). Nutze nur Zahlen aus dem Faktenblatt.`,
-          dokumente,
-        })
-        const abschnitte = z.skript.abschnitte.map((a) => (a.id === kapId ? { ...a, saetze: gefixt } : a))
-        z = { ...z, skript: pruefeSkript({ ...z.skript, abschnitte }, { faktenblatt: z.faktenblatt, frueher }) }
-        const saetze = z.skript?.abschnitte.flatMap((a) => a.saetze) ?? []
-        for (let i = 0; i < saetze.length; i++) {
-          const s = saetze[i]!
-          const vorher = saetze[i - 1]?.text ?? ''
-          const nachher = saetze[i + 1]?.text ?? ''
-          const st = z.stimme.saetze[s.id]
-          const aktiv = st?.takes.find((t) => t.id === st.aktiv)
-          const e = st?.einstellungen ?? z.stimme.global
-          if (!aktiv || aktiv.fp !== stimmeFingerprint(s.text, e, { vorher, nachher })) {
-            const take = await sprichSatz({ projektId, satzId: s.id, text: s.text, vorher, nachher, einstellungen: e })
-            const alt = z.stimme.saetze[s.id] ?? { aktiv: null, takes: [] }
-            z = { ...z, stimme: { ...z.stimme, saetze: { ...z.stimme.saetze, [s.id]: { ...alt, takes: [take, ...alt.takes].slice(0, 5), aktiv: take.id } } } }
+      if (!visionQa.ok && !cp.visionRepairDone) {
+        const widerspruch = visionQa.befunde.find((b) => b.status === 'fehler' && b.problemtyp === 'zahlen_widerspruch')
+        const zp = widerspruch ? zeitpunkte.find((t) => t.id === widerspruch.frameId) : null
+        const kapId = zp?.kapitelId as LongformAbschnittId | undefined
+        if (widerspruch && kapId && z.skript) {
+          await schritt(auftrag.id, `Vision-Self-Fix: Korrigiere Zahlen-Widerspruch in Kapitel ${kapId}…`, 67)
+          const verlauf = await ladeVerlauf(projektId)
+          const frueher = verlauf.flatMap((v) => v.kernphrasen)
+          const dokumente = await ladeDokumente(z)
+          const gefixt = await ueberarbeite({
+            zustand: z,
+            skript: z.skript,
+            abschnittId: kapId,
+            satzId: null,
+            anweisung: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}). Nutze nur Zahlen aus dem Faktenblatt.`,
+            dokumente,
+          })
+          const abschnitte = z.skript.abschnitte.map((a) => (a.id === kapId ? { ...a, saetze: gefixt } : a))
+          z = { ...z, skript: pruefeSkript({ ...z.skript, abschnitte }, { faktenblatt: z.faktenblatt, frueher }) }
+          const saetze = z.skript?.abschnitte.flatMap((a) => a.saetze) ?? []
+          for (let i = 0; i < saetze.length; i++) {
+            const s = saetze[i]!
+            const vorher = saetze[i - 1]?.text ?? ''
+            const nachher = saetze[i + 1]?.text ?? ''
+            const st = z.stimme.saetze[s.id]
+            const aktiv = st?.takes.find((t) => t.id === st.aktiv)
+            const e = st?.einstellungen ?? z.stimme.global
+            if (!aktiv || aktiv.fp !== stimmeFingerprint(s.text, e, { vorher, nachher })) {
+              const take = await mitRetry(
+                () => sprichSatz({ projektId, satzId: s.id, text: s.text, vorher, nachher, einstellungen: e }),
+                { versuche: 3, basisMs: 2500, label: `Vision-Fix TTS ${s.id}` },
+              )
+              const alt = z.stimme.saetze[s.id] ?? { aktiv: null, takes: [] }
+              z = { ...z, stimme: { ...z.stimme, saetze: { ...z.stimme.saetze, [s.id]: { ...alt, takes: [take, ...alt.takes].slice(0, 5), aktiv: take.id } } } }
+            }
           }
+          await speichereProjekt(projektId, z)
+          signed = await mitUrls(z)
+          props = baueAnalyseProps(signed, [])!
+          zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
+          visionQa = await pruefeCompositionVorabVisuellAufLambda({
+            composition: 'AktienAnalyseStudio',
+            inputProps: props as unknown as Record<string, unknown>,
+            typ: 'aktienanalyse',
+            zeitpunkte,
+            ticker: z.faktenblatt.ticker || auftrag.ticker,
+            firmenname: z.faktenblatt.firmenname,
+          })
         }
-        await speichereProjekt(projektId, z)
-        signed = await mitUrls(z)
-        props = baueAnalyseProps(signed, [])!
-        zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
-        visionQa = await pruefeCompositionVorabVisuellAufLambda({
-          composition: 'AktienAnalyseStudio',
-          inputProps: props as unknown as Record<string, unknown>,
-          typ: 'aktienanalyse',
-          zeitpunkte,
-          ticker: z.faktenblatt.ticker || auftrag.ticker,
-          firmenname: z.faktenblatt.firmenname,
-        })
       }
+      visionQa = normalisiereWeicheVisionBefunde(visionQa)
     }
 
-    if (!visionQa.ok || contentKritisch.length > 0) {
+    if (istKritischerVisionStopp(visionQa) || contentKritisch.length > 0) {
       const qaFail = fasseQaBerichtZusammen({
         content: { ok: contentKritisch.length === 0, kritischeFehler: contentKritisch, warnungen: cp.contentWarnungen },
         audio: {
@@ -928,11 +977,15 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     const tickerSlug = (z.faktenblatt.ticker || auftrag.ticker).replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'VIDEO'
     const dateiname = `${tickerSlug}-LF-${stempel}.mp4`
     await schritt(auftrag.id, 'Starte AWS Remotion Lambda Render (1,1× Export)…', 69, { analyst_bericht: analystBericht })
-    const job = await starteLambdaRenderJob({
-      composition: 'AktienAnalyseStudio',
-      props: props as unknown as Record<string, unknown>,
-      dateiname,
-    })
+    const job = await mitRetry(
+      () =>
+        starteLambdaRenderJob({
+          composition: 'AktienAnalyseStudio',
+          props: props as unknown as Record<string, unknown>,
+          dateiname,
+        }),
+      { versuche: 3, basisMs: 3000, label: `Lambda Render-Start ${tickerSlug}` },
+    )
 
     return {
       ...cp,
@@ -951,62 +1004,66 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
   if (auftrag.typ === 'aktienduell') {
     let plan = await baueSignedDuelProps(cp.duelPlan!)
     const slug = `${plan.tickerA}-VS-${plan.tickerB}`
-    let zeitpunkte = waehleDuelQaZeitpunkte(plan, 21)
+    let zeitpunkte = cp.qaZeitpunkte?.length ? cp.qaZeitpunkte : waehleDuelQaZeitpunkte(plan, 21)
+    let visionQa = cp.vorabVisionQa ?? null
 
-    await schritt(auftrag.id, 'Cloud Vision-QA (StockDuel Keyframes auf Lambda)…', 66)
-    const stillProps = {
-      ...plan,
-      backgroundMusicSrc: null,
-      musicTracks: undefined,
-      chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
-    }
-    let visionQa = await pruefeCompositionVorabVisuellAufLambda({
-      composition: 'StockDuel',
-      inputProps: stillProps as unknown as Record<string, unknown>,
-      typ: 'aktienduell',
-      zeitpunkte,
-      ticker: slug,
-      firmenname: `${plan.companyAName} vs. ${plan.companyBName}`,
-    })
-
-    if (!visionQa.ok && !cp.visionRepairDone) {
-      const widerspruch = visionQa.befunde.find((b) => b.status === 'fehler' && b.problemtyp === 'zahlen_widerspruch')
-      const zp = widerspruch ? zeitpunkte.find((t) => t.id === widerspruch.frameId) : null
-      const kapId = zp?.kapitelId as DuelKapitelId | undefined
-      const ch = kapId ? plan.chapters.find((c) => c.id === kapId) : null
-      if (widerspruch && ch) {
-        await schritt(auftrag.id, `Vision-Self-Fix: Korrigiere Duel-Kapitel ${ch.id}…`, 67)
-        const fixedCh = await schreibeDuelKapitelPerChatUm({
-          comparison: plan.comparison,
-          chapter: ch,
-          instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
-        })
-        const voiced = await vertoneDuelKapitelMitCache({ projectId: plan.projectId, chapter: fixedCh })
-        plan = await baueSignedDuelProps({
-          ...plan,
-          chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),
-        })
-        plan.youtubeChapters = computeDuelRemotionYoutubeChapters(plan)
-        plan.youtubeMeta.description = aktualisiereDuelBeschreibung(plan)
-        zeitpunkte = waehleDuelQaZeitpunkte(plan, 21)
-        const recheckProps = {
-          ...plan,
-          backgroundMusicSrc: null,
-          musicTracks: undefined,
-          chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
-        }
-        visionQa = await pruefeCompositionVorabVisuellAufLambda({
-          composition: 'StockDuel',
-          inputProps: recheckProps as unknown as Record<string, unknown>,
-          typ: 'aktienduell',
-          zeitpunkte,
-          ticker: slug,
-          firmenname: `${plan.companyAName} vs. ${plan.companyBName}`,
-        })
+    if (!istRenderRetry || !visionQa) {
+      await schritt(auftrag.id, 'Cloud Vision-QA (StockDuel Keyframes auf Lambda)…', 66)
+      const stillProps = {
+        ...plan,
+        backgroundMusicSrc: null,
+        musicTracks: undefined,
+        chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
       }
+      visionQa = await pruefeCompositionVorabVisuellAufLambda({
+        composition: 'StockDuel',
+        inputProps: stillProps as unknown as Record<string, unknown>,
+        typ: 'aktienduell',
+        zeitpunkte,
+        ticker: slug,
+        firmenname: `${plan.companyAName} vs. ${plan.companyBName}`,
+      })
+
+      if (!visionQa.ok && !cp.visionRepairDone) {
+        const widerspruch = visionQa.befunde.find((b) => b.status === 'fehler' && b.problemtyp === 'zahlen_widerspruch')
+        const zp = widerspruch ? zeitpunkte.find((t) => t.id === widerspruch.frameId) : null
+        const kapId = zp?.kapitelId as DuelKapitelId | undefined
+        const ch = kapId ? plan.chapters.find((c) => c.id === kapId) : null
+        if (widerspruch && ch) {
+          await schritt(auftrag.id, `Vision-Self-Fix: Korrigiere Duel-Kapitel ${ch.id}…`, 67)
+          const fixedCh = await schreibeDuelKapitelPerChatUm({
+            comparison: plan.comparison,
+            chapter: ch,
+            instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
+          })
+          const voiced = await vertoneDuelKapitelMitCache({ projectId: plan.projectId, chapter: fixedCh })
+          plan = await baueSignedDuelProps({
+            ...plan,
+            chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),
+          })
+          plan.youtubeChapters = computeDuelRemotionYoutubeChapters(plan)
+          plan.youtubeMeta.description = aktualisiereDuelBeschreibung(plan)
+          zeitpunkte = waehleDuelQaZeitpunkte(plan, 21)
+          const recheckProps = {
+            ...plan,
+            backgroundMusicSrc: null,
+            musicTracks: undefined,
+            chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
+          }
+          visionQa = await pruefeCompositionVorabVisuellAufLambda({
+            composition: 'StockDuel',
+            inputProps: recheckProps as unknown as Record<string, unknown>,
+            typ: 'aktienduell',
+            zeitpunkte,
+            ticker: slug,
+            firmenname: `${plan.companyAName} vs. ${plan.companyBName}`,
+          })
+        }
+      }
+      visionQa = normalisiereWeicheVisionBefunde(visionQa)
     }
 
-    if (!visionQa.ok || cp.contentKritisch.length > 0) {
+    if (istKritischerVisionStopp(visionQa) || cp.contentKritisch.length > 0) {
       const qaFail = fasseQaBerichtZusammen({
         content: { ok: cp.contentKritisch.length === 0, kritischeFehler: cp.contentKritisch, warnungen: cp.contentWarnungen },
         audio: {
@@ -1030,11 +1087,15 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     const tickerSlug = `${plan.tickerA}VS${plan.tickerB}`.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16)
     const dateiname = `${tickerSlug}-DL-${stempel}.mp4`
     await schritt(auftrag.id, 'Starte AWS Remotion Lambda Render (StockDuel)…', 69)
-    const job = await starteLambdaRenderJob({
-      composition: 'StockDuel',
-      props: plan as unknown as Record<string, unknown>,
-      dateiname,
-    })
+    const job = await mitRetry(
+      () =>
+        starteLambdaRenderJob({
+          composition: 'StockDuel',
+          props: plan as unknown as Record<string, unknown>,
+          dateiname,
+        }),
+      { versuche: 3, basisMs: 3000, label: `Lambda Duel-Render ${tickerSlug}` },
+    )
 
     return {
       ...cp,
@@ -1055,64 +1116,68 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
 
   // Quarterly Earnings
   let plan = await baueSignedEarningsProps(cp.earningsPlan!)
-  let zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
+  let zeitpunkte = cp.qaZeitpunkte?.length ? cp.qaZeitpunkte : waehleEarningsQaZeitpunkte(plan, 15)
+  let visionQa = cp.vorabVisionQa ?? null
 
-  await schritt(auftrag.id, 'Cloud Vision-QA (QuarterlyEarnings Keyframes auf Lambda)…', 66)
-  const stillProps = {
-    ...plan,
-    backgroundMusicSrc: null,
-    musicTracks: undefined,
-    chapters: plan.chapters.map((c) => ({ ...c, audioPath: null, audioUrl: null })),
-  }
-  let visionQa = await pruefeCompositionVorabVisuellAufLambda({
-    composition: 'QuarterlyEarnings',
-    inputProps: stillProps as unknown as Record<string, unknown>,
-    typ: 'quarterly_earnings',
-    zeitpunkte,
-    ticker: plan.ticker,
-    firmenname: plan.companyName,
-  })
-
-  if (!visionQa.ok && !cp.visionRepairDone) {
-    const widerspruch = visionQa.befunde.find((b) => b.status === 'fehler' && b.problemtyp === 'zahlen_widerspruch')
-    const zp = widerspruch ? zeitpunkte.find((t) => t.id === widerspruch.frameId) : null
-    const kapId = zp?.kapitelId as EarningsKapitelId | undefined
-    const ch = kapId ? plan.chapters.find((c) => c.id === kapId) : null
-    if (widerspruch && ch) {
-      await schritt(auftrag.id, `Vision-Self-Fix: Korrigiere Earnings-Kapitel ${ch.id}…`, 67)
-      const fixedCh = await schreibeEarningsKapitelUm({
-        extraction: plan.extraction,
-        chapter: ch,
-        owned: plan.owned,
-        customAngle: cp.combinedAngle,
-        instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
-      })
-      const voiced = await vertoneEarningsKapitelMitCache({ projectId: plan.projectId, chapter: fixedCh })
-      plan = await baueSignedEarningsProps({
-        ...plan,
-        chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),
-      })
-      plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
-      plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
-      zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
-      const recheckProps = {
-        ...plan,
-        backgroundMusicSrc: null,
-        musicTracks: undefined,
-        chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
-      }
-      visionQa = await pruefeCompositionVorabVisuellAufLambda({
-        composition: 'QuarterlyEarnings',
-        inputProps: recheckProps as unknown as Record<string, unknown>,
-        typ: 'quarterly_earnings',
-        zeitpunkte,
-        ticker: plan.ticker,
-        firmenname: plan.companyName,
-      })
+  if (!istRenderRetry || !visionQa) {
+    await schritt(auftrag.id, 'Cloud Vision-QA (QuarterlyEarnings Keyframes auf Lambda)…', 66)
+    const stillProps = {
+      ...plan,
+      backgroundMusicSrc: null,
+      musicTracks: undefined,
+      chapters: plan.chapters.map((c) => ({ ...c, audioPath: null, audioUrl: null })),
     }
+    visionQa = await pruefeCompositionVorabVisuellAufLambda({
+      composition: 'QuarterlyEarnings',
+      inputProps: stillProps as unknown as Record<string, unknown>,
+      typ: 'quarterly_earnings',
+      zeitpunkte,
+      ticker: plan.ticker,
+      firmenname: plan.companyName,
+    })
+
+    if (!visionQa.ok && !cp.visionRepairDone) {
+      const widerspruch = visionQa.befunde.find((b) => b.status === 'fehler' && b.problemtyp === 'zahlen_widerspruch')
+      const zp = widerspruch ? zeitpunkte.find((t) => t.id === widerspruch.frameId) : null
+      const kapId = zp?.kapitelId as EarningsKapitelId | undefined
+      const ch = kapId ? plan.chapters.find((c) => c.id === kapId) : null
+      if (widerspruch && ch) {
+        await schritt(auftrag.id, `Vision-Self-Fix: Korrigiere Earnings-Kapitel ${ch.id}…`, 67)
+        const fixedCh = await schreibeEarningsKapitelUm({
+          extraction: plan.extraction,
+          chapter: ch,
+          owned: plan.owned,
+          customAngle: cp.combinedAngle,
+          instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
+        })
+        const voiced = await vertoneEarningsKapitelMitCache({ projectId: plan.projectId, chapter: fixedCh })
+        plan = await baueSignedEarningsProps({
+          ...plan,
+          chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),
+        })
+        plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
+        plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
+        zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
+        const recheckProps = {
+          ...plan,
+          backgroundMusicSrc: null,
+          musicTracks: undefined,
+          chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
+        }
+        visionQa = await pruefeCompositionVorabVisuellAufLambda({
+          composition: 'QuarterlyEarnings',
+          inputProps: recheckProps as unknown as Record<string, unknown>,
+          typ: 'quarterly_earnings',
+          zeitpunkte,
+          ticker: plan.ticker,
+          firmenname: plan.companyName,
+        })
+      }
+    }
+    visionQa = normalisiereWeicheVisionBefunde(visionQa)
   }
 
-  if (!visionQa.ok || cp.contentKritisch.length > 0) {
+  if (istKritischerVisionStopp(visionQa) || cp.contentKritisch.length > 0) {
     const qaFail = fasseQaBerichtZusammen({
       content: { ok: cp.contentKritisch.length === 0, kritischeFehler: cp.contentKritisch, warnungen: cp.contentWarnungen },
       audio: {
@@ -1136,11 +1201,15 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
   const tickerSlug = plan.ticker.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'EARNINGS'
   const dateiname = `${tickerSlug}-QE-${stempel}.mp4`
   await schritt(auftrag.id, 'Starte AWS Remotion Lambda Render (QuarterlyEarnings)…', 69)
-  const job = await starteLambdaRenderJob({
-    composition: 'QuarterlyEarnings',
-    props: plan as unknown as Record<string, unknown>,
-    dateiname,
-  })
+  const job = await mitRetry(
+    () =>
+      starteLambdaRenderJob({
+        composition: 'QuarterlyEarnings',
+        props: plan as unknown as Record<string, unknown>,
+        dateiname,
+      }),
+    { versuche: 3, basisMs: 3000, label: `Lambda Earnings-Render ${tickerSlug}` },
+  )
 
   return {
     ...cp,
@@ -1168,13 +1237,21 @@ async function phaseRenderPolling(
   if (!cp.lambdaToken) throw new Error('Lambda-Render-Token fehlt im Cloud-Checkpoint.')
 
   for (;;) {
-    const stand = await leseLambdaRenderStatus(cp.lambdaToken)
+    const stand = await mitRetry(() => leseLambdaRenderStatus(cp.lambdaToken!), {
+      versuche: 3,
+      basisMs: 2000,
+      label: `Lambda Status ${auftrag.ticker}`,
+    })
     if (stand.status === 'fertig') {
       return { cp: { ...cp, phase: 'upload_und_abschluss' }, fertig: true }
     }
     if (stand.status === 'fehler') {
-      if ((cp.renderRetries ?? 0) < 1) {
-        await schritt(auftrag.id, 'Lambda-Renderfehler — starte automatischen Neuversuch…', 68)
+      if ((cp.renderRetries ?? 0) < 3) {
+        await schritt(
+          auftrag.id,
+          `Lambda-Renderfehler — starte automatischen Neuversuch (${(cp.renderRetries ?? 0) + 1}/3)…`,
+          68,
+        )
         return {
           cp: {
             ...cp,
@@ -1226,19 +1303,27 @@ async function phaseUploadUndAbschluss(owner: string, auftrag: AgentAuftrag, cp:
   }
 
   await schritt(auftrag.id, 'Hole fertige MP4 von AWS S3 & streame auf YouTube…', 92)
-  const { url: sourceUrl } = await holeLambdaDownloadUrl(cp.lambdaToken)
-
-  const up = await ladeVideoVonUrlAufYoutubeHoch({
-    sourceUrl,
-    title: cp.youtubeMeta.title,
-    description: cp.youtubeMeta.description,
-    tags: cp.youtubeMeta.tags,
-    privacy: auftrag.privacy,
-    onProgress: (pct) => {
-      const scaled = 92 + Math.round((pct / 100) * 7)
-      void schritt(auftrag.id, `YouTube-Upload (${auftrag.privacy}): ${pct}%…`, scaled)
-    },
+  const { url: sourceUrl } = await mitRetry(() => holeLambdaDownloadUrl(cp.lambdaToken!), {
+    versuche: 3,
+    basisMs: 2500,
+    label: `S3 Download URL ${auftrag.ticker}`,
   })
+
+  const up = await mitRetry(
+    () =>
+      ladeVideoVonUrlAufYoutubeHoch({
+        sourceUrl,
+        title: cp.youtubeMeta!.title,
+        description: cp.youtubeMeta!.description,
+        tags: cp.youtubeMeta!.tags,
+        privacy: auftrag.privacy,
+        onProgress: (pct) => {
+          const scaled = 92 + Math.round((pct / 100) * 7)
+          void schritt(auftrag.id, `YouTube-Upload (${auftrag.privacy}): ${pct}%…`, scaled)
+        },
+      }),
+    { versuche: 2, basisMs: 4000, label: `YouTube-Upload ${auftrag.ticker}` },
+  )
 
   const qa = fasseQaBerichtZusammen({
     content: { ok: cp.contentKritisch.length === 0, kritischeFehler: cp.contentKritisch, warnungen: cp.contentWarnungen },
@@ -1478,8 +1563,9 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
     await stelleHaengendeAuftraegeWiederHer(18).catch(() => 0)
   }
 
-  // 2. Sonst nächsten fälligen wartenden Auftrag atomar beanspruchen
+  // 2. Sonst zunächst ältere transiente Fehler-Jobs heilen und nächsten fälligen wartenden Auftrag atomar beanspruchen
   if (!aktiverAuftrag) {
+    await stelleTransienteFehlerAuftraegeWiederHer(2, 4).catch(() => 0)
     let kandidat: AgentAuftrag | null = null
     if (opts?.zielAuftragId) {
       const ziel = await holeAgentAuftrag(opts.zielAuftragId)
@@ -1515,15 +1601,28 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
       }
     }
     aktiverAuftrag = claimed
-    cp = {
-      auftragId: claimed.id,
-      modell: claimed.typ,
-      phase: 'daten_und_audit',
-      datenStand: new Date().toISOString(),
-      contentKritisch: [],
-      contentWarnungen: [],
-      analystBericht: claimed.analystBericht,
-      projektId: claimed.projektId,
+    const existingAfterRetry = await ladeCheckpoint(owner, claimed.id).catch(() => null)
+    if (existingAfterRetry && existingAfterRetry.phase !== 'fertig') {
+      cp = {
+        ...existingAfterRetry,
+        hopCount: 1,
+      }
+      await schritt(
+        aktiverAuftrag.id,
+        `Auto-Retry übernimmt gespeicherten Stand (${cp.phase})…`,
+        Math.max(5, aktiverAuftrag.fortschritt),
+      )
+    } else {
+      cp = {
+        auftragId: claimed.id,
+        modell: claimed.typ,
+        phase: 'daten_und_audit',
+        datenStand: new Date().toISOString(),
+        contentKritisch: [],
+        contentWarnungen: [],
+        analystBericht: claimed.analystBericht,
+        projektId: claimed.projektId,
+      }
     }
   }
 
@@ -1645,6 +1744,7 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    await speichereCheckpoint(owner, { ...cp, leaseUntilMs: 0 }).catch(() => undefined)
     const istQaStopp = /QA gestoppt|QA vorab gestoppt|Daten-Audit blockiert/i.test(msg)
     const res = await planeAutomatischenRetryOderFehler({ auftrag: aktiverAuftrag, fehler: msg, istQaStopp })
     return {

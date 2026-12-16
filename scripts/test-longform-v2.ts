@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { entdeckeSegmentTextBlockTags } from '@/lib/portfolio-analyse/sec-edgar-dynamic-blocks'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import {
   berechnePcmLautstaerkeAusWav,
   bewerteAudioMessung,
@@ -3204,9 +3205,12 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.equal(istTransienterAgentFehler('503 Service Temporarily Unavailable'), true)
   assert.equal(istTransienterAgentFehler('request timeout ECONNRESET fetch failed'), true)
   assert.equal(istTransienterAgentFehler('Gemini Quota exceeded'), true)
+  assert.equal(istTransienterAgentFehler('Unterminated string in JSON at position 3084'), true)
+  assert.equal(istTransienterAgentFehler('TooManyRequestsException: RateExceeded'), true)
+  assert.equal(istTransienterAgentFehler('500 Internal Server Error'), true)
 
   // 2) Harte fachliche/Auth-Fehler -> kein Auto-Retry
-  assert.equal(istTransienterAgentFehler('QA vorab gestoppt (FAIL, Score 45/100)'), false)
+  assert.equal(istTransienterAgentFehler('QA vorab gestoppt (Score 40/100)'), false)
   assert.equal(istTransienterAgentFehler('Kein verbundener YouTube-Kanal in Supabase OAuth gefunden'), false)
   assert.equal(istTransienterAgentFehler('Ungültiger Ticker angegeben'), false)
 
@@ -3228,16 +3232,26 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
 
   const ghCronRaw = readFileSync(path.join(process.cwd(), '.github', 'workflows', 'youtube-agent-cron.yml'), 'utf8')
   assert.ok(ghCronRaw.includes('*/5 * * * *'))
-  assert.ok(ghCronRaw.includes('/api/youtube/agent/cron'))
+  assert.ok(ghCronRaw.includes('/api/youtube/agent/cron?async=1'))
 
-  // 5) Cloud-Runner speichert pro Kapitel & setzt hängende Checkpoints vor Timeout-Reset fort
+  // 5) Cloud-Runner speichert pro Kapitel, bewahrt Checkpoints beim Auto-Retry & setzt hängende Checkpoints vor Timeout-Reset fort
   const cloudRunnerRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'cloud-runner-server.ts'), 'utf8')
   assert.ok(cloudRunnerRaw.includes('deadlineMs - 25_000'))
   assert.ok(cloudRunnerRaw.includes('MAX_CLOUD_HOPS'))
+  assert.ok(cloudRunnerRaw.includes('ladeCheckpoint(owner, claimed.id)'))
+  assert.ok(cloudRunnerRaw.includes('(cp.renderRetries ?? 0) < 3'))
   const fnStart = cloudRunnerRaw.indexOf('export async function fuehreCloudAgentZyklusAus')
   const cpResumeIdx = cloudRunnerRaw.indexOf('const existingCp = await ladeCheckpoint', fnStart)
   const staleRecoverIdx = cloudRunnerRaw.indexOf('stelleHaengendeAuftraegeWiederHer', fnStart)
   assert.ok(fnStart > 0 && cpResumeIdx > fnStart && staleRecoverIdx > cpResumeIdx)
+
+  const criticRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'analyst-script-critic-server.ts'), 'utf8')
+  assert.ok(criticRaw.includes('maxOutputTokens: 8192'))
+  assert.ok(criticRaw.includes('deterministischesFallbackReview'))
+
+  const visionCloudRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'vision-qa-cloud-server.ts'), 'utf8')
+  assert.ok(visionCloudRaw.includes('maxOutputTokens: 8192'))
+  assert.ok(visionCloudRaw.includes('visionFallbackBericht'))
 
   const agentRouteRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'agent', 'route.ts'), 'utf8')
   assert.ok(agentRouteRaw.includes('STALE_LAEUFT_MS'))
@@ -3247,6 +3261,37 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(agentCronRaw.includes("url.searchParams.get('async') === '1'"))
   assert.ok(agentCronRaw.includes('status: 202'))
   assert.ok(agentCronRaw.indexOf('NEXT_PUBLIC_APP_URL') < agentCronRaw.indexOf('VERCEL_URL', agentCronRaw.indexOf('function ermittleBasisUrl')))
+
+  // 6) parseLlmJsonRobust + flächendeckende LLM-JSON-Absicherung + Auto-Self-Recovery für transiente Fehler-Jobs
+  assert.deepEqual(parseLlmJsonRobust<{ ok: boolean }>('{"ok":true}'), { ok: true })
+  assert.deepEqual(parseLlmJsonRobust<{ ok: boolean }>('```json\n{"ok": true}\n```'), { ok: true })
+  assert.deepEqual(parseLlmJsonRobust<{ score: number }>('Here is the result:\n{\n  "score": 88,\n}\nDone.'), {
+    score: 88,
+  })
+  assert.throws(
+    () => parseLlmJsonRobust('{"a": "unterminated'),
+    (err: unknown) => err instanceof Error && istTransienterAgentFehler(err.message),
+  )
+
+  const queueServerRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'queue-server.ts'), 'utf8')
+  assert.ok(queueServerRaw.includes('export async function stelleTransienteFehlerAuftraegeWiederHer'))
+  assert.ok(queueServerRaw.includes('istTransienterAgentFehler(row.fehler)'))
+  assert.ok(queueServerRaw.includes('versuche >= maxAutoRetries'))
+
+  assert.ok(cloudRunnerRaw.includes('stelleTransienteFehlerAuftraegeWiederHer'))
+  assert.ok(agentRouteRaw.includes('istTransienterAgentFehler'))
+  assert.ok(agentRouteRaw.includes('recoverbarerFehler'))
+
+  for (const relPath of [
+    ['lib', 'youtube', 'longform', 'longform-skript-server.ts'],
+    ['lib', 'youtube', 'duel', 'duel-script-server.ts'],
+    ['lib', 'youtube', 'earnings', 'earnings-script-server.ts'],
+    ['lib', 'youtube', 'earnings', 'earnings-extractor-server.ts'],
+    ['lib', 'youtube', 'duel', 'duel-moat-server.ts'],
+  ]) {
+    const src = readFileSync(path.join(process.cwd(), ...relPath), 'utf8')
+    assert.ok(src.includes('parseLlmJsonRobust'), `${relPath.join('/')} muss parseLlmJsonRobust nutzen`)
+  }
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

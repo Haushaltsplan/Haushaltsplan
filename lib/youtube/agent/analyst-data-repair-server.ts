@@ -6,6 +6,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { recalculateAndGroundDuel, calibrateDuelMoatPillars } from '@/lib/youtube/duel/duel-math'
 import type { DuelComparisonData } from '@/lib/youtube/duel/duel-types'
 import { extractQuarterlyEarnings, type EarningsExtractInput } from '@/lib/youtube/earnings/earnings-extractor-server'
@@ -88,10 +89,10 @@ Deliver 4 to 6 razor-sharp, actionable analytical directives in concise German:
       skipMessageTrim: true,
       thinkingLevel: 'medium',
       timeoutMs: 60_000,
-      maxOutputTokens: 1500,
+      maxOutputTokens: 4096,
     })
     if (!res.ok || !res.reply) return []
-    const parsed = JSON.parse(res.reply) as { briefing?: string[] }
+    const parsed = parseLlmJsonRobust<{ briefing?: string[] }>(res.reply)
     return (parsed.briefing ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 6)
   } catch {
     return []

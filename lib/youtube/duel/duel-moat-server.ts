@@ -6,6 +6,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { calibrateDuelMoatPillars } from '@/lib/youtube/duel/duel-math'
 import type {
   DuelAnalysisDirectives,
@@ -226,30 +227,49 @@ MANDATORY PEER & DUOPOLY CONSISTENCY:
     []
   const models = [...new Set([...envModels, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
 
-  const res = await runCoachCompletion(
-    provider.provider,
-    provider.apiKey,
-    system,
-    [{ role: 'user', content: prompt }],
-    {
-      temperature: 0.15,
-      geminiModels: models,
-      geminiForcePaidApiKey: true,
-      jsonResponse: { schema },
-      skipMessageTrim: true,
-      thinkingLevel: 'high',
-      timeoutMs: 110_000,
-    },
-  )
+  let parsed: ComparativeMoatResponse | null = null
+  let letzterFehler = 'Vergleichende Moat-Bewertung fehlgeschlagen.'
+  for (let versuch = 1; versuch <= 2; versuch++) {
+    const attemptPrompt =
+      versuch === 1
+        ? prompt
+        : `${prompt}\n\nIMPORTANT: Return strictly valid, compact, complete JSON only.`
+    try {
+      const res = await runCoachCompletion(
+        provider.provider,
+        provider.apiKey,
+        system,
+        [{ role: 'user', content: attemptPrompt }],
+        {
+          temperature: 0.15,
+          geminiModels: models,
+          geminiForcePaidApiKey: true,
+          jsonResponse: { schema },
+          skipMessageTrim: true,
+          thinkingLevel: 'medium',
+          timeoutMs: 110_000,
+          maxOutputTokens: 8_192,
+        },
+      )
 
-  if (!res.ok) {
-    throw new Error(res.hint || 'Vergleichende Moat-Bewertung fehlgeschlagen.')
-  }
-  if (!res.reply) {
-    throw new Error('Vergleichende Moat-Bewertung lieferte eine leere Antwort.')
+      if (!res.ok) {
+        letzterFehler = res.hint || 'Vergleichende Moat-Bewertung fehlgeschlagen.'
+        continue
+      }
+      if (!res.reply) {
+        letzterFehler = 'Vergleichende Moat-Bewertung lieferte eine leere Antwort.'
+        continue
+      }
+      parsed = parseLlmJsonRobust<ComparativeMoatResponse>(res.reply)
+      break
+    } catch (e) {
+      letzterFehler = e instanceof Error ? e.message : String(e)
+    }
   }
 
-  const parsed = JSON.parse(res.reply) as ComparativeMoatResponse
+  if (!parsed) {
+    throw new Error(letzterFehler)
+  }
   const peerSimilarity: DuelPeerSimilarity =
     parsed.peerSimilarity === 'near_identical_duopoly' ||
     parsed.peerSimilarity === 'direct_peers' ||

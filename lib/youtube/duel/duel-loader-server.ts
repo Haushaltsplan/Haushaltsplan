@@ -9,6 +9,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-server'
 import { ladeEarningsCallZusammenfassung } from '@/lib/portfolio-analyse/earnings-call-server'
 import {
@@ -405,10 +406,11 @@ STRICT GROUNDING RULES:
     skipMessageTrim: true,
     thinkingLevel: 'medium',
     timeoutMs: 110_000,
+    maxOutputTokens: 8_192,
   })
   if (!res.ok || !res.reply) return null
   try {
-    return JSON.parse(res.reply) as GroundedExtractionResult
+    return parseLlmJsonRobust<GroundedExtractionResult>(res.reply)
   } catch {
     return null
   }

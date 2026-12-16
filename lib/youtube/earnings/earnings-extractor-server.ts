@@ -17,6 +17,7 @@ import {
   type ParsedEarningsAttachment,
 } from '@/lib/youtube/earnings/earnings-file-parser'
 import { detectExcludeGrossMarginFromNotes, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import type {
   AccountingBasis,
   EarningsCallSpeakerRole,
@@ -862,7 +863,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
           contents: [{ role: 'user', parts }],
           generationConfig: {
             temperature: 0.12,
-            maxOutputTokens: 14_000,
+            maxOutputTokens: 24_000,
             responseMimeType: 'application/json',
             responseSchema: EXTRACTION_SCHEMA,
           },
@@ -881,7 +882,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
         lastError = `${modell} lieferte leere Antwort.`
         continue
       }
-      raw = JSON.parse(txt) as RawGeminiExtraction
+      raw = parseLlmJsonRobust<RawGeminiExtraction>(txt)
       break
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e)

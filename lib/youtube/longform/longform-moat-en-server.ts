@@ -2,6 +2,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import {
   englischOderLeer,
   klingtNachDeutsch,
@@ -68,11 +69,11 @@ async function uebersetze(moat: LongformMoat): Promise<Roh | null> {
     jsonResponse: { schema },
     thinkingLevel: 'low',
     timeoutMs: 60_000,
-    maxOutputTokens: 4_096,
+    maxOutputTokens: 8_192,
   })
   if (!r.ok) return null
   try {
-    return JSON.parse(r.reply) as Roh
+    return parseLlmJsonRobust<Roh>(r.reply)
   } catch {
     return null
   }
@@ -129,7 +130,7 @@ async function uebersetzeKurzLabels(labels: string[]): Promise<Map<string, strin
       },
       thinkingLevel: 'low',
       timeoutMs: 45_000,
-      maxOutputTokens: 2_048,
+      maxOutputTokens: 4_096,
     },
   )
   if (!r.ok) {
@@ -141,7 +142,7 @@ async function uebersetzeKurzLabels(labels: string[]): Promise<Map<string, strin
     return out
   }
   try {
-    const daten = JSON.parse(r.reply) as { en?: string[] }
+    const daten = parseLlmJsonRobust<{ en?: string[] }>(r.reply)
     offen.forEach((t, i) => {
       const en = (daten.en?.[i] ?? sektorBrancheEnglisch(t) ?? t).trim()
       out.set(t, en)

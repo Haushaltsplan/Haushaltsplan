@@ -7,6 +7,7 @@
 import 'server-only'
 
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { aktualisiereDuelBeschreibung, normalizeDuelDirectives } from '@/lib/youtube/duel/duel-math'
 import {
   buildDuelPinnedComment,
@@ -66,7 +67,7 @@ async function rufeGeminiJson<T>(opts: {
           contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
           generationConfig: {
             temperature: 0.42,
-            maxOutputTokens: opts.maxTokens ?? 10_000,
+            maxOutputTokens: opts.maxTokens ?? 16_384,
             responseMimeType: 'application/json',
             responseSchema: opts.schema,
           },
@@ -85,7 +86,7 @@ async function rufeGeminiJson<T>(opts: {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
       }
-      return JSON.parse(raw) as T
+      return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)
     }

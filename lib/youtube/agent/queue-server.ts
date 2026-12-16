@@ -382,16 +382,17 @@ export async function planeAutomatischenRetryOderFehler(opts: {
   istQaStopp?: boolean
   maxAutoRetries?: number
 }): Promise<'retry_geplant' | 'qa_fehler' | 'fehler'> {
-  const maxRetries = opts.maxAutoRetries ?? 2
+  const maxRetries = opts.maxAutoRetries ?? 4
   const versuche = opts.auftrag.reparaturVersuche ?? 0
   if (!opts.istQaStopp && istTransienterAgentFehler(opts.fehler) && versuche < maxRetries) {
     const neuVersuch = versuche + 1
-    const naechsterStartIso = new Date(Date.now() + 5 * 60_000).toISOString()
+    const delayMin = [2, 4, 8, 15][Math.min(3, versuche)] ?? 10
+    const naechsterStartIso = new Date(Date.now() + delayMin * 60_000).toISOString()
     await aktualisiereAgentAuftrag(opts.auftrag.id, {
       status: 'wartend',
       start_am: naechsterStartIso,
       reparatur_versuche: neuVersuch,
-      schritt: `Auto-Retry in 5 Min (Versuch ${neuVersuch}/${maxRetries}) nach temporärem Fehler`,
+      schritt: `Auto-Retry in ${delayMin} Min (Versuch ${neuVersuch}/${maxRetries}) nach temporärem Fehler`,
       fehler: opts.fehler.slice(0, 500),
       beendet_am: null,
     })
@@ -435,11 +436,11 @@ export async function stelleHaengendeAuftraegeWiederHer(staleMinuten = 25): Prom
   let recovered = 0
   for (const row of data as Zeile[]) {
     const versuche = row.reparatur_versuche ?? 0
-    if (versuche < 2) {
+    if (versuche < 4) {
       await aktualisiereAgentAuftrag(row.id, {
         status: 'wartend',
-        schritt: `Automatische Wiederaufnahme nach Timeout (Versuch ${versuche + 1}/2)…`,
-        fortschritt: 0,
+        schritt: `Automatische Wiederaufnahme nach Timeout (Versuch ${versuche + 1}/4)…`,
+        fortschritt: Math.max(0, row.fortschritt),
         reparatur_versuche: versuche + 1,
         fehler: null,
         gestartet_am: null,
@@ -448,10 +449,52 @@ export async function stelleHaengendeAuftraegeWiederHer(staleMinuten = 25): Prom
     } else {
       await aktualisiereAgentAuftrag(row.id, {
         status: 'fehler',
-        fehler: `Job hing länger als ${staleMinuten} Min. ohne Fortschritt (nach 2 Auto-Retries gestoppt).`,
+        fehler: `Job hing länger als ${staleMinuten} Min. ohne Fortschritt (nach 4 Auto-Retries gestoppt).`,
         beendet_am: new Date().toISOString(),
       }).catch(() => undefined)
     }
+  }
+  return recovered
+}
+
+/**
+ * Reaktiviert ältere `fehler`-Aufträge mit rein transientem Fehler (z. B. JSON-/API-/Netzwerk-Abbruch
+ * vor einem Deploy), solange noch Auto-Retry-Budget (< maxAutoRetries) übrig ist.
+ * Harte fachliche/QA-/Auth-Fehler werden niemals automatisch neu gestartet.
+ */
+export async function stelleTransienteFehlerAuftraegeWiederHer(minAlterMinuten = 2, maxAutoRetries = 4): Promise<number> {
+  const owner = requireOwnerUserId()
+  const cutoffIso = new Date(Date.now() - minAlterMinuten * 60_000).toISOString()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TABELLE)
+    .select('*')
+    .eq('owner_user_id', owner)
+    .eq('status', 'fehler')
+    .lt('aktualisiert_am', cutoffIso)
+    .order('aktualisiert_am', { ascending: true })
+    .limit(10)
+  if (error || !data?.length) return 0
+
+  let recovered = 0
+  for (const row of data as Zeile[]) {
+    if (row.typ === 'short') continue
+    const versuche = row.reparatur_versuche ?? 0
+    if (versuche >= maxAutoRetries) continue
+    if (!row.fehler) continue
+    if (/QA gestoppt|QA vorab gestoppt|Daten-Audit blockiert/i.test(row.fehler)) continue
+    if (!istTransienterAgentFehler(row.fehler)) continue
+
+    await aktualisiereAgentAuftrag(row.id, {
+      status: 'wartend',
+      start_am: new Date().toISOString(),
+      schritt: `Automatische Selbstheilung nach temporärem Fehler (Versuch ${versuche + 1}/${maxAutoRetries})…`,
+      fortschritt: Math.max(0, row.fortschritt),
+      reparatur_versuche: versuche + 1,
+      fehler: null,
+      gestartet_am: null,
+      beendet_am: null,
+    }).catch(() => undefined)
+    recovered += 1
   }
   return recovered
 }

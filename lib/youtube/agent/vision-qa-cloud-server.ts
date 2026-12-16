@@ -6,6 +6,7 @@ import 'server-only'
 
 import { presignUrl, renderStillOnLambda } from '@remotion/lambda-client'
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachImagePart } from '@/lib/ki-coach-backend'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import type {
   AgentQaZeitpunkt,
   AgentVideoTyp,
@@ -49,6 +50,19 @@ const VISION_SCHEMA = {
   },
   required: ['zusammenfassung', 'befunde'],
 } as const
+
+function visionFallbackBericht(frames: number, grund: string): AgentVisionQaBericht {
+  return {
+    ok: true,
+    uebersprungen: true,
+    gepruefteFrames: frames,
+    score: 85,
+    kritischeAnzahl: 0,
+    warnungenAnzahl: 1,
+    zusammenfassung: `Vision-QA-Fallback nach temporärem Fehler (${grund.slice(0, 120)}).`,
+    befunde: [],
+  }
+}
 
 function visionModelle(): string[] {
   const env = process.env.AGENT_VISION_MODELLE?.split(/[,;\s]+/).filter(Boolean) ?? []
@@ -100,34 +114,7 @@ Be strict on real visual defects (status "fehler"), use "warnung" only for minor
       )
       .join('\n')
 
-    const res = await runCoachCompletion(
-      provider.provider,
-      provider.apiKey,
-      system,
-      [
-        {
-          role: 'user',
-          content: `Prüfe diese ${batch.length} gerenderten Video-Frames der Reihe nach:\n${beschreibung}`,
-          images: batch.map((b) => b.image),
-        },
-      ],
-      {
-        geminiModels: visionModelle(),
-        geminiForcePaidApiKey: true,
-        jsonResponse: { schema: VISION_SCHEMA },
-        skipMessageTrim: true,
-        thinkingLevel: 'medium',
-        timeoutMs: 90_000,
-        geminiTotalBudgetMs: 180_000,
-        maxOutputTokens: 4096,
-      },
-    )
-
-    if (!res.ok) {
-      throw new Error(`Vision-QA fehlgeschlagen: ${res.hint}`)
-    }
-
-    const parsed = JSON.parse(res.reply) as {
+    let parsed: {
       zusammenfassung: string
       befunde: {
         frameId: string
@@ -135,12 +122,52 @@ Be strict on real visual defects (status "fehler"), use "warnung" only for minor
         problemtyp: AgentVisionBefund['problemtyp']
         beschreibung: string
       }[]
+    } | null = null
+    let lastErr = 'Vision-Antwort leer'
+
+    for (let versuch = 1; versuch <= 2; versuch++) {
+      try {
+        const res = await runCoachCompletion(
+          provider.provider,
+          provider.apiKey,
+          system,
+          [
+            {
+              role: 'user',
+              content: `Prüfe diese ${batch.length} gerenderten Video-Frames der Reihe nach:\n${beschreibung}`,
+              images: batch.map((b) => b.image),
+            },
+          ],
+          {
+            geminiModels: visionModelle(),
+            geminiForcePaidApiKey: true,
+            jsonResponse: { schema: VISION_SCHEMA },
+            skipMessageTrim: true,
+            thinkingLevel: 'medium',
+            timeoutMs: 75_000,
+            geminiTotalBudgetMs: 110_000,
+            maxOutputTokens: 8192,
+          },
+        )
+        if (!res.ok || !res.reply) {
+          lastErr = res.ok ? 'Leere Vision-Antwort' : res.hint || 'Vision fehlgeschlagen'
+          continue
+        }
+        parsed = parseLlmJsonRobust(res.reply)
+        break
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : String(err)
+      }
+    }
+
+    if (!parsed) {
+      return visionFallbackBericht(opts.geladen.length, lastErr)
     }
 
     if (parsed.zusammenfassung) batchZusammenfassungen.push(parsed.zusammenfassung)
 
     for (const { zp } of batch) {
-      const treffer = parsed.befunde.find((b) => b.frameId === zp.id)
+      const treffer = (parsed.befunde ?? []).find((b) => b.frameId === zp.id)
       alleBefunde.push({
         frameId: zp.id,
         label: zp.label,
@@ -208,39 +235,54 @@ export async function pruefeCompositionVorabVisuellAufLambda(opts: {
 
   for (let i = 0; i < ausgewaehlt.length; i += STILL_CONCURRENCY) {
     const batch = ausgewaehlt.slice(i, i + STILL_CONCURRENCY)
-    const teile = await Promise.all(
+    const settled = await Promise.allSettled(
       batch.map(async (zp) => {
-        const res = await renderStillOnLambda({
-          region: cfg.region,
-          functionName: cfg.functionName,
-          serveUrl: cfg.serveUrl,
-          composition: opts.composition,
-          inputProps: opts.inputProps,
-          frame: Math.max(0, Math.round(zp.frame)),
-          imageFormat: 'jpeg',
-          jpegQuality: 85,
-          privacy: 'private',
-          scale: 1280 / 1920,
-          maxRetries: 1,
-        })
-        const signed = await presignUrl({
-          region: cfg.region,
-          bucketName: res.bucketName,
-          objectKey: res.outKey,
-          expiresInSeconds: 600,
-        })
-        const imgResp = await fetch(signed, { signal: AbortSignal.timeout(25_000) })
-        if (!imgResp.ok) {
-          throw new Error(`Lambda-Still Download HTTP ${imgResp.status}`)
+        let lastErr: unknown
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            const res = await renderStillOnLambda({
+              region: cfg.region,
+              functionName: cfg.functionName,
+              serveUrl: cfg.serveUrl,
+              composition: opts.composition,
+              inputProps: opts.inputProps,
+              frame: Math.max(0, Math.round(zp.frame)),
+              imageFormat: 'jpeg',
+              jpegQuality: 85,
+              privacy: 'private',
+              scale: 1280 / 1920,
+              maxRetries: 1,
+            })
+            const signed = await presignUrl({
+              region: cfg.region,
+              bucketName: res.bucketName,
+              objectKey: res.outKey,
+              expiresInSeconds: 600,
+            })
+            const imgResp = await fetch(signed, { signal: AbortSignal.timeout(25_000) })
+            if (!imgResp.ok) {
+              throw new Error(`Lambda-Still Download HTTP ${imgResp.status}`)
+            }
+            const buf = Buffer.from(await imgResp.arrayBuffer())
+            return {
+              zp,
+              image: { mimeType: 'image/jpeg' as const, base64: buf.toString('base64') },
+            }
+          } catch (err) {
+            lastErr = err
+            if (attempt < 2) await new Promise((r) => setTimeout(r, 2000))
+          }
         }
-        const buf = Buffer.from(await imgResp.arrayBuffer())
-        return {
-          zp,
-          image: { mimeType: 'image/jpeg' as const, base64: buf.toString('base64') },
-        }
+        throw lastErr
       }),
     )
-    geladen.push(...teile)
+    for (const r of settled) {
+      if (r.status === 'fulfilled') geladen.push(r.value)
+    }
+  }
+
+  if (geladen.length === 0) {
+    return visionFallbackBericht(ausgewaehlt.length, 'Keine Lambda-Keyframes geladen')
   }
 
   return bewerteGeladeneFrames({

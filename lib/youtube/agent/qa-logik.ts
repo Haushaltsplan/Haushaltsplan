@@ -345,10 +345,10 @@ export function fasseQaBerichtZusammen(opts: {
  */
 export function istTransienterAgentFehler(msg: string): boolean {
   const s = String(msg || '')
-  if (/QA gestoppt|QA vorab gestoppt|OAuth|Refresh-Token|nicht.*verbunden|Ungültiger.*Ticker/i.test(s)) {
+  if (/QA gestoppt|QA vorab gestoppt|OAuth|Refresh-Token|nicht.*verbunden|Ungültiger.*Ticker|nicht.*konfiguriert|Daten-Audit blockiert/i.test(s)) {
     return false
   }
-  return /(\b429\b|\b502\b|\b503\b|\b504\b|timeout|timed out|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|rate limit|overloaded|temporarily unavailable|socket hang up|Quota|aborted)/i.test(
+  return /(\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|Internal Server Error|Service Unavailable|Bad Gateway|overloaded|over capacity|ResourceExhausted|DEADLINE_EXCEEDED|TooManyRequests|RateExceeded|Throttling|rate limit|Quota|temporarily unavailable|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EPROTO|socket hang up|fetch failed|network|aborted|Unterminated string|Unexpected end|Unexpected token|\bJSON\b|SyntaxError|leere Antwort|wurde leer generiert|Script-Critic fehlgeschlagen|Vision-QA fehlgeschlagen|Remotion Lambda fehlgeschlagen)/i.test(
     s,
   )
 }

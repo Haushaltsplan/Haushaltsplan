@@ -9,6 +9,7 @@ import { after, NextResponse } from 'next/server'
 import { inngest, inngestConfigured } from '@/lib/inngest/client'
 import { jsonMitOwner, runWithPrimaeremOwner } from '@/lib/request-owner'
 import { fuehreCloudAgentZyklusAus } from '@/lib/youtube/agent/cloud-runner-server'
+import { istTransienterAgentFehler } from '@/lib/youtube/agent/qa-logik'
 import {
   aktualisiereAgentAuftrag,
   legeAgentAuftraegeAn,
@@ -104,6 +105,12 @@ function weckeAgentAutomatisch(
     const ts = Date.parse(a.aktualisiertAm)
     return Number.isFinite(ts) && jetztMs - ts > STALE_LAEUFT_MS
   })
+  const recoverbarerFehler = (opts.alleAuftraege ?? []).find((a) => {
+    if (a.status !== 'fehler' || (a.reparaturVersuche ?? 0) >= 4) return false
+    if (!a.fehler || !istTransienterAgentFehler(a.fehler)) return false
+    const ts = Date.parse(a.aktualisiertAm)
+    return Number.isFinite(ts) && jetztMs - ts > 2 * 60_000
+  })
 
   if (inngestConfigured()) {
     const zuSenden = kandidaten.length ? kandidaten : faellige
@@ -126,10 +133,12 @@ function weckeAgentAutomatisch(
   }
 
   const hatSofortBedarf =
-    Boolean(opts.sofortAuftragId) || Boolean(haengenderLaufender) || (faellige.length > 0 && !laufend)
+    Boolean(opts.sofortAuftragId) ||
+    Boolean(haengenderLaufender) ||
+    ((faellige.length > 0 || Boolean(recoverbarerFehler)) && !laufend)
   if (!hatSofortBedarf) return
 
-  const zielId = opts.sofortAuftragId ?? haengenderLaufender?.id ?? faellige[0]?.id ?? null
+  const zielId = opts.sofortAuftragId ?? haengenderLaufender?.id ?? faellige[0]?.id ?? recoverbarerFehler?.id ?? null
   const origin = ermittleOrigin(req)
   const secret = process.env.CRON_SECRET?.trim()
 
