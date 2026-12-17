@@ -225,7 +225,7 @@ MANDATORY PEER & DUOPOLY CONSISTENCY:
     process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ??
     process.env.LONGFORM_GEMINI_FORENSIC?.split(/[,;\s]+/).filter(Boolean) ??
     []
-  const models = [...new Set([...envModels, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  const models = [...new Set([...envModels, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
 
   let parsed: ComparativeMoatResponse | null = null
   let letzterFehler = 'Vergleichende Moat-Bewertung fehlgeschlagen.'
@@ -244,9 +244,10 @@ MANDATORY PEER & DUOPOLY CONSISTENCY:
           temperature: 0.15,
           geminiModels: models,
           geminiForcePaidApiKey: true,
+          geminiServiceTier: 'flex',
           jsonResponse: { schema },
           skipMessageTrim: true,
-          thinkingLevel: 'medium',
+          thinkingLevel: 'low',
           timeoutMs: 110_000,
           maxOutputTokens: 8_192,
         },

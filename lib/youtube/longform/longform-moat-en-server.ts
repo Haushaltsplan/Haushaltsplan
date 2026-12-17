@@ -66,6 +66,7 @@ async function uebersetze(moat: LongformMoat): Promise<Roh | null> {
   const r = await runCoachCompletion(provider.provider, provider.apiKey, 'You translate moat notes into English. You never add information.', [{ role: 'user', content: nutzer }], {
     geminiModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
     geminiForcePaidApiKey: true,
+    geminiServiceTier: 'flex',
     jsonResponse: { schema },
     thinkingLevel: 'low',
     timeoutMs: 60_000,
@@ -121,6 +122,7 @@ async function uebersetzeKurzLabels(labels: string[]): Promise<Map<string, strin
     {
       geminiModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
       jsonResponse: {
         schema: {
           type: 'object',

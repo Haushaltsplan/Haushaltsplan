@@ -15,7 +15,7 @@ import type {
 } from '@/lib/youtube/agent/types'
 import { leseRemotionLambdaConfig } from '@/lib/youtube/remotion-lambda-server'
 
-const BATCH_GROESSE = 5
+const BATCH_GROESSE = 6
 const MAX_LAMBDA_STILLS = 6
 const STILL_CONCURRENCY = 3
 
@@ -66,7 +66,7 @@ function visionFallbackBericht(frames: number, grund: string): AgentVisionQaBeri
 
 function visionModelle(): string[] {
   const env = process.env.AGENT_VISION_MODELLE?.split(/[,;\s]+/).filter(Boolean) ?? []
-  return [...new Set([...env, 'gemini-4-carbon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  return [...new Set([...env, 'gemini-4-hydrogen', 'gemini-3.8-flash'])]
 }
 
 export async function bewerteGeladeneFrames(opts: {
@@ -141,12 +141,13 @@ Be strict on real visual defects (status "fehler"), use "warnung" only for minor
           {
             geminiModels: visionModelle(),
             geminiForcePaidApiKey: true,
+            geminiServiceTier: 'flex',
             jsonResponse: { schema: VISION_SCHEMA },
             skipMessageTrim: true,
-            thinkingLevel: 'medium',
+            thinkingLevel: 'low',
             timeoutMs: 75_000,
             geminiTotalBudgetMs: 110_000,
-            maxOutputTokens: 8192,
+            maxOutputTokens: 4096,
           },
         )
         if (!res.ok || !res.reply) {

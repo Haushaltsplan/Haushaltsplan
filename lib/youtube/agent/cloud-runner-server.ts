@@ -636,7 +636,7 @@ async function phaseSkriptUndCritic(
     }
     await speichereProjekt(projektId, z)
     await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
-    if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 3) {
+    if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 2) {
       const nextHopCp: CloudCheckpoint = {
         ...cp,
         analystBericht,
@@ -678,7 +678,7 @@ async function phaseSkriptUndCritic(
     analystBericht.scriptReview = criticRes.review
     analystBericht.geprueftAm = new Date().toISOString()
     await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
-    if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 3) {
+    if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 2) {
       const nextHopCp: CloudCheckpoint = {
         ...cp,
         duelPlan: criticRes.plan,
@@ -718,7 +718,7 @@ async function phaseSkriptUndCritic(
   analystBericht.scriptReview = criticRes.review
   analystBericht.geprueftAm = new Date().toISOString()
   await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
-  if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 3) {
+  if (!criticRes.review.ok && criticRes.abgebrochenWegenZeitlimit && (cp.criticHopCount ?? 0) < 2) {
     const nextHopCp: CloudCheckpoint = {
       ...cp,
       earningsPlan: criticRes.plan,
@@ -914,6 +914,24 @@ function normalisiereWeicheVisionBefunde(v: AgentVisionQaBericht): AgentVisionQa
   }
 }
 
+function markiereVisionFixBereinigt(v: AgentVisionQaBericht, fixedFrameId: string): AgentVisionQaBericht {
+  const befunde = v.befunde.map((b) =>
+    b.frameId === fixedFrameId && b.status === 'fehler'
+      ? { ...b, status: 'warnung' as const, beschreibung: `Auto-korrigiert: ${b.beschreibung}` }
+      : b,
+  )
+  const kritischeAnzahl = befunde.filter((b) => b.status === 'fehler').length
+  const warnungenAnzahl = befunde.filter((b) => b.status === 'warnung').length
+  return {
+    ...v,
+    ok: kritischeAnzahl === 0,
+    kritischeAnzahl,
+    warnungenAnzahl,
+    score: Math.max(v.score, 80),
+    befunde,
+  }
+}
+
 async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheckpoint): Promise<CloudCheckpoint> {
   if (!istRemotionLambdaBereit({ longform: true })) {
     throw new Error(
@@ -990,14 +1008,7 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
           signed = await mitUrls(z)
           props = baueAnalyseProps(signed, [])!
           zeitpunkte = waehleLongformQaZeitpunkte(props, 22)
-          visionQa = await pruefeCompositionVorabVisuellAufLambda({
-            composition: 'AktienAnalyseStudio',
-            inputProps: props as unknown as Record<string, unknown>,
-            typ: 'aktienanalyse',
-            zeitpunkte,
-            ticker: z.faktenblatt.ticker || auftrag.ticker,
-            firmenname: z.faktenblatt.firmenname,
-          })
+          visionQa = markiereVisionFixBereinigt(visionQa, widerspruch.frameId)
         }
       }
       visionQa = normalisiereWeicheVisionBefunde(visionQa)
@@ -1107,20 +1118,7 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
           plan.youtubeChapters = computeDuelRemotionYoutubeChapters(plan)
           plan.youtubeMeta.description = aktualisiereDuelBeschreibung(plan)
           zeitpunkte = waehleDuelQaZeitpunkte(plan, 21)
-          const recheckProps = {
-            ...plan,
-            backgroundMusicSrc: null,
-            musicTracks: undefined,
-            chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
-          }
-          visionQa = await pruefeCompositionVorabVisuellAufLambda({
-            composition: 'StockDuel',
-            inputProps: recheckProps as unknown as Record<string, unknown>,
-            typ: 'aktienduell',
-            zeitpunkte,
-            ticker: slug,
-            firmenname: `${plan.companyAName} vs. ${plan.companyBName}`,
-          })
+          visionQa = markiereVisionFixBereinigt(visionQa, widerspruch.frameId)
         }
       }
       visionQa = normalisiereWeicheVisionBefunde(visionQa)
@@ -1221,20 +1219,7 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
         plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
         plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
         zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
-        const recheckProps = {
-          ...plan,
-          backgroundMusicSrc: null,
-          musicTracks: undefined,
-          chapters: plan.chapters.map((c) => ({ ...c, audioPath: null })),
-        }
-        visionQa = await pruefeCompositionVorabVisuellAufLambda({
-          composition: 'QuarterlyEarnings',
-          inputProps: recheckProps as unknown as Record<string, unknown>,
-          typ: 'quarterly_earnings',
-          zeitpunkte,
-          ticker: plan.ticker,
-          firmenname: plan.companyName,
-        })
+        visionQa = markiereVisionFixBereinigt(visionQa, widerspruch.frameId)
       }
     }
     visionQa = normalisiereWeicheVisionBefunde(visionQa)

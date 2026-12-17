@@ -3250,7 +3250,7 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(criticRaw.includes('deterministischesFallbackReview'))
 
   const visionCloudRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'vision-qa-cloud-server.ts'), 'utf8')
-  assert.ok(visionCloudRaw.includes('maxOutputTokens: 8192'))
+  assert.ok(visionCloudRaw.includes('maxOutputTokens: 4096'))
   assert.ok(visionCloudRaw.includes('visionFallbackBericht'))
 
   const agentRouteRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'agent', 'route.ts'), 'utf8')
@@ -3393,10 +3393,43 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(!criticRaw.includes('z.faktenblatt.fakten\n      .slice(0, 60)'))
   assert.ok(criticRaw.includes('normalisiereLongformKapitelId'))
   assert.ok(criticRaw.includes('abgebrochenWegenZeitlimit'))
-  assert.ok(criticRaw.includes('const MAX_REVISIONS_RUNDEN = 3'))
+  assert.ok(criticRaw.includes('const MAX_REVISIONS_RUNDEN = 2'))
   assert.ok(cloudRunnerRaw.includes('criticHopCount'))
   assert.ok(queueServerRaw.includes("in('status', ['fehler', 'qa_fehler'])"))
   assert.ok(queueServerRaw.includes('versuche >= 2'))
+
+  // 8) Gemini API Kostensenkung (~70-80%): Flex-Tier + Smart Routing + kein Doppel-Audit + Vision-Batch=6
+  const coachRaw = readFileSync(path.join(process.cwd(), 'lib', 'ki-coach-backend.ts'), 'utf8')
+  assert.ok(coachRaw.includes("callOpts.geminiServiceTier === 'flex'"))
+  assert.ok(coachRaw.includes('/service_tier|flex/i.test(r.hint)'))
+
+  assert.ok(!criticRaw.includes('pruefeBehauptungen('))
+  assert.ok(criticRaw.includes("geminiServiceTier: 'flex'"))
+  assert.ok(criticRaw.includes("gemini-4-hydrogen"))
+  assert.ok(visionCloudRaw.includes('const BATCH_GROESSE = 6'))
+  assert.ok(visionCloudRaw.includes("thinkingLevel: 'low'"))
+  assert.ok(visionCloudRaw.includes("geminiServiceTier: 'flex'"))
+  assert.ok(cloudRunnerRaw.includes('markiereVisionFixBereinigt'))
+
+  for (const relPath of [
+    ['lib', 'youtube', 'longform', 'longform-skript-server.ts'],
+    ['lib', 'youtube', 'longform', 'longform-moat-en-server.ts'],
+    ['lib', 'youtube', 'longform', 'longform-forensic-server.ts'],
+    ['lib', 'youtube', 'agent', 'analyst-data-repair-server.ts'],
+    ['lib', 'youtube', 'duel', 'duel-loader-server.ts'],
+    ['lib', 'youtube', 'duel', 'duel-moat-server.ts'],
+  ]) {
+    const src = readFileSync(path.join(process.cwd(), ...relPath), 'utf8')
+    assert.ok(src.includes("geminiServiceTier: 'flex'"), `${relPath.join('/')} muss geminiServiceTier: 'flex' nutzen`)
+  }
+  for (const relPath of [
+    ['lib', 'youtube', 'duel', 'duel-script-server.ts'],
+    ['lib', 'youtube', 'earnings', 'earnings-script-server.ts'],
+    ['lib', 'youtube', 'earnings', 'earnings-extractor-server.ts'],
+  ]) {
+    const src = readFileSync(path.join(process.cwd(), ...relPath), 'utf8')
+    assert.ok(src.includes("service_tier: 'flex'"), `${relPath.join('/')} muss service_tier: 'flex' nutzen`)
+  }
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

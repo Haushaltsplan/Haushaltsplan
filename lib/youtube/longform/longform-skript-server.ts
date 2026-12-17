@@ -80,6 +80,7 @@ async function frage<T>(opts: {
     const r = await runCoachCompletion(provider.provider, provider.apiKey, opts.system, [nachricht], {
       geminiModels: MODELLE[opts.rolle](),
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
       jsonResponse: { schema: opts.schema },
       skipMessageTrim: true,
       thinkingLevel,
@@ -1100,7 +1101,7 @@ export async function ueberarbeite(opts: {
     nutzer,
     dokumente: ziel || !kapitelMitDokumenten(opts.abschnittId) ? [] : opts.dokumente,
     schema,
-    denkstufe: ziel ? 'low' : opts.zustand.denkstufe,
+    denkstufe: 'low',
     maxTokens: ziel ? 4_096 : 12_000,
   })
   const neu = (daten.saetze ?? []).filter((s) => s.text?.trim()).map((s) => satzAusRoh(s, opts.abschnittId, fb))

@@ -48,8 +48,11 @@ const BRIEFING_SCHEMA = {
 } as const
 
 function geminiModelle(): string[] {
-  const env = process.env.AGENT_ANALYST_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []
-  return [...new Set([...env, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  const env =
+    process.env.AGENT_BRIEFING_MODELL?.split(/[,;\s]+/).filter(Boolean) ??
+    process.env.AGENT_ANALYST_MODELL?.split(/[,;\s]+/).filter(Boolean) ??
+    []
+  return [...new Set([...env, 'gemini-4-hydrogen', 'gemini-3.8-flash'])]
 }
 
 async function generierePreScriptBriefing(opts: {
@@ -86,11 +89,12 @@ Deliver 4 to 6 razor-sharp, actionable analytical directives in concise German:
     const res = await runCoachCompletion(provider.provider, provider.apiKey, system, [{ role: 'user', content: prompt }], {
       geminiModels: geminiModelle(),
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
       jsonResponse: { schema: BRIEFING_SCHEMA },
       skipMessageTrim: true,
-      thinkingLevel: 'medium',
+      thinkingLevel: 'low',
       timeoutMs: 60_000,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 2048,
     })
     if (!res.ok || !res.reply) return []
     const parsed = parseLlmJsonRobust<{ briefing?: string[] }>(res.reply)

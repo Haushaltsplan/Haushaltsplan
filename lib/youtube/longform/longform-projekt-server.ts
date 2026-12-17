@@ -119,7 +119,7 @@ export async function erstelleProjekt(
     bilder: {},
     varianten: waehleVarianten(verlauf),
     musik: { aktiv: false, pegel: 0 },
-    denkstufe: 'medium',
+    denkstufe: 'low',
     investiert: depot,
     wiedergabeTempo: LONGFORM_STANDARD_TEMPO,
   }

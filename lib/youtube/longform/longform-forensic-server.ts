@@ -29,7 +29,7 @@ import {
 } from '@/lib/youtube/longform/longform-forensic-logik'
 import type { LongformFaktenblatt, LongformForensicInsights } from '@/lib/youtube/longform/longform-types'
 
-const MAX_QUELLEN_ZEICHEN = 45_000
+const MAX_QUELLEN_ZEICHEN = 25_000
 
 async function mitTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -359,14 +359,15 @@ CRITICAL ANTI-HALLUCINATION RULES:
       .join('\n\n')
 
     const envModels = process.env.LONGFORM_GEMINI_FORENSIC?.split(/[,;\s]+/).filter(Boolean) ?? []
-    const models = [...new Set([...envModels, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-4-hydrogen', 'gemini-3.8-flash'])]
+    const models = [...new Set([...envModels, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
 
     const r = await runCoachCompletion(provider.provider, provider.apiKey, system, [{ role: 'user', content: nutzer }], {
       geminiModels: models,
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
       jsonResponse: { schema: buildSchema() },
       skipMessageTrim: true,
-      thinkingLevel: 'medium',
+      thinkingLevel: 'low',
       timeoutMs: 90_000,
       maxOutputTokens: 8_192,
     })

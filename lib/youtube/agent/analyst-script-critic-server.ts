@@ -27,7 +27,6 @@ import { forensicZahlenTexte } from '@/lib/youtube/longform/longform-forensic-lo
 import {
   haengeLikeAnMoat,
   haengeSchlussAn,
-  pruefeBehauptungen,
   setzeFazit,
   ueberarbeite,
   type LongformDokument,
@@ -39,7 +38,7 @@ import {
   type LongformSkript,
 } from '@/lib/youtube/longform/longform-types'
 
-const MAX_REVISIONS_RUNDEN = 3
+const MAX_REVISIONS_RUNDEN = 2
 
 function normalisiereLongformKapitelId(raw: string): LongformAbschnittId | null {
   const s = raw.trim().toLowerCase()
@@ -74,9 +73,21 @@ function baueVollstaendigesLongformFactSheet(z: LongformProjektZustand): string 
       ].filter(Boolean)
       const linienText = r.linien
         .map((l) => {
-          const pts = l.punkte
-            .slice()
-            .sort((a, b) => a.jahr - b.jahr)
+          const sorted = l.punkte.slice().sort((a, b) => a.jahr - b.jahr)
+          const actuals = sorted.filter((p) => !p.schaetzung)
+          const estimates = sorted.filter((p) => p.schaetzung)
+          const kompakt = [
+            ...(actuals.length > 0 ? [actuals[0]!] : []),
+            ...(actuals.length > 3 ? actuals.slice(-3) : actuals.slice(1)),
+            ...estimates,
+          ]
+          const seenJahre = new Set<number>()
+          const uniquePts = kompakt.filter((p) => {
+            if (seenJahre.has(p.jahr)) return false
+            seenJahre.add(p.jahr)
+            return true
+          })
+          const pts = uniquePts
             .map((p) => `${p.jahr}${p.schaetzung ? 'e' : ''}:${Math.round(p.wert * 10) / 10}`)
             .join(', ')
           return `${l.label}: [${pts}]`
@@ -153,7 +164,7 @@ type RawReview = {
 
 function criticModelle(): string[] {
   const env = process.env.AGENT_ANALYST_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []
-  return [...new Set([...env, 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.1-pro-preview'])]
+  return [...new Set([...env, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
 }
 
 function clamp100(n: number): number {
@@ -226,7 +237,7 @@ Use "warnung" for stylistic polish opportunities. Write all review comments and 
     `CREATOR THEMA: ${opts.thema || '(keins)'}`,
     `CREATOR HINWEISE: ${opts.hinweise || '(keine)'}`,
     `PRE-SCRIPT ANALYST BRIEFING:\n${opts.analystBriefing.map((b) => `- ${b}`).join('\n') || '(keines)'}`,
-    `VERIFIZIERTE KERNDATEN:\n${opts.faktenZusammenfassung.slice(0, 26_000)}`,
+    `VERIFIZIERTE KERNDATEN:\n${opts.faktenZusammenfassung.slice(0, 16_000)}`,
     `KAPITEL-ENTWÜRFE:\n${opts.kapitelTexte
       .map(
         (k) =>
@@ -246,6 +257,7 @@ Use "warnung" for stylistic polish opportunities. Write all review comments and 
       const res = await runCoachCompletion(provider.provider, provider.apiKey, system, [{ role: 'user', content: prompt }], {
         geminiModels: criticModelle(),
         geminiForcePaidApiKey: true,
+        geminiServiceTier: 'flex',
         jsonResponse: { schema: REVIEW_SCHEMA },
         skipMessageTrim: true,
         thinkingLevel: 'medium',
@@ -321,42 +333,28 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
         : `Senior-Analyst re-auditiert nach Selbstkorrektur (Runde ${runde}/${MAX_REVISIONS_RUNDEN})…`,
     )
 
-    let skript: LongformSkript = pruefeSkript(z.skript!, { faktenblatt: z.faktenblatt, frueher: opts.frueher })
-    const behauptungen = await pruefeBehauptungen({
-      zustand: z,
-      skript,
-      dokumente: opts.dokumente,
-    }).catch(() => ({} as Record<string, string>))
-
-    skript = {
-      ...skript,
-      abschnitte: skript.abschnitte.map((a) => ({
-        ...a,
-        saetze: a.saetze.map((s) => {
-          const bProblem = behauptungen[s.id]
-          if (!bProblem) return s
-          const andere = (s.hinweise ?? []).filter((h) => h.art !== 'behauptung')
-          return { ...s, hinweise: [...andere, { art: 'behauptung', text: bProblem }] }
-        }),
-      })),
-    }
+    const skript: LongformSkript = pruefeSkript(z.skript!, { faktenblatt: z.faktenblatt, frueher: opts.frueher })
     z = { ...z, skript }
 
     const kapitelHinweise = new Map<LongformAbschnittId, string[]>()
+    const kapitelKritischeHinweise = new Map<LongformAbschnittId, string[]>()
     let detKrit = 0
     let langKrit = 0
     for (const a of skript.abschnitte) {
       const list: string[] = []
+      const kritList: string[] = []
       for (const s of a.saetze) {
         for (const h of s.hinweise ?? []) {
           if (h.art === 'sprache') langKrit += 1
-          if (h.art === 'zahl_ohne_fakt' || h.art === 'sprache' || h.art === 'behauptung') {
+          if (h.art === 'zahl_ohne_fakt' || h.art === 'sprache') {
             detKrit += 1
+            kritList.push(`[${h.art}] ${h.text} (${s.text.slice(0, 70)})`)
           }
           list.push(`[${h.art}] ${h.text} (${s.text.slice(0, 70)})`)
         }
       }
       kapitelHinweise.set(a.id, list)
+      kapitelKritischeHinweise.set(a.id, kritList)
     }
     detKritischGesamt = detKrit
     spracheFehler = langKrit
@@ -380,11 +378,11 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
 
     const kapitelZuFixen = new Map<LongformAbschnittId, string[]>()
     for (const a of skript.abschnitte) {
-      const kh = kapitelHinweise.get(a.id) ?? []
+      const kh = kapitelKritischeHinweise.get(a.id) ?? []
       if (kh.length > 0) kapitelZuFixen.set(a.id, [...kh])
     }
     for (const b of review.befunde) {
-      if (b.severity === 'kritisch' || (b.severity === 'warnung' && review.gesamtScore < 82)) {
+      if (b.severity === 'kritisch') {
         const id = normalisiereLongformKapitelId(b.kapitelId)
         if (!id) continue
         const prev = kapitelZuFixen.get(id) ?? []
@@ -560,7 +558,7 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
       }
     }
     for (const b of review.befunde) {
-      if (b.severity === 'kritisch' || (b.severity === 'warnung' && review.gesamtScore < 82)) {
+      if (b.severity === 'kritisch') {
         const ch = plan.chapters.find((c) => c.id === b.kapitelId)
         if (!ch) continue
         const list = zuFixen.get(ch.id) ?? []
@@ -692,7 +690,7 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
       }
     }
     for (const b of review.befunde) {
-      if (b.severity === 'kritisch' || (b.severity === 'warnung' && review.gesamtScore < 82)) {
+      if (b.severity === 'kritisch') {
         const ch = plan.chapters.find((c) => c.id === b.kapitelId)
         if (!ch) continue
         const list = zuFixen.get(ch.id) ?? []

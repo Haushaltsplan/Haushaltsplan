@@ -397,14 +397,15 @@ STRICT GROUNDING RULES:
   const envModels = process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean)
     ?? process.env.LONGFORM_GEMINI_FORENSIC?.split(/[,;\s]+/).filter(Boolean)
     ?? []
-  const models = [...new Set([...envModels, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  const models = [...new Set([...envModels, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
 
   const res = await runCoachCompletion(provider.provider, provider.apiKey, system, [{ role: 'user', content: prompt }], {
     geminiModels: models,
     geminiForcePaidApiKey: true,
+    geminiServiceTier: 'flex',
     jsonResponse: { schema },
     skipMessageTrim: true,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'low',
     timeoutMs: 110_000,
     maxOutputTokens: 8_192,
   })

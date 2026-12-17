@@ -61,21 +61,38 @@ async function rufeGeminiJson<T>(opts: {
   for (const modell of geminiModelle()) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
     try {
-      const res = await fetch(url, {
+      const payload = {
+        systemInstruction: { parts: [{ text: opts.system }] },
+        contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
+        generationConfig: {
+          temperature: 0.52,
+          maxOutputTokens: opts.maxTokens ?? 16_384,
+          responseMimeType: 'application/json',
+          responseSchema: opts.schema,
+        },
+        service_tier: 'flex',
+      }
+      let res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: opts.system }] },
-          contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
-          generationConfig: {
-            temperature: 0.52,
-            maxOutputTokens: opts.maxTokens ?? 16_384,
-            responseMimeType: 'application/json',
-            responseSchema: opts.schema,
-          },
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(140_000),
       })
+      if (!res.ok && res.status === 400) {
+        const txt400 = await res.text()
+        if (/service_tier|flex/i.test(txt400)) {
+          const { service_tier: _drop, ...standardPayload } = payload
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(standardPayload),
+            signal: AbortSignal.timeout(140_000),
+          })
+        } else {
+          letzterFehler = `${modell} HTTP 400: ${txt400.slice(0, 260)}`
+          throw new Error(letzterFehler)
+        }
+      }
       if (!res.ok) {
         const txt = await res.text()
         letzterFehler = `${modell} HTTP ${res.status}: ${txt.slice(0, 260)}`

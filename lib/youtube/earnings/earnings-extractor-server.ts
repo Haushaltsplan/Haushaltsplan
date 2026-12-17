@@ -855,21 +855,38 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
   for (const modell of geminiModelle()) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
     try {
-      const res = await fetch(url, {
+      const payload = {
+        systemInstruction: { parts: [{ text: EXTRACTOR_SYSTEM }] },
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.12,
+          maxOutputTokens: 24_000,
+          responseMimeType: 'application/json',
+          responseSchema: EXTRACTION_SCHEMA,
+        },
+        service_tier: 'flex',
+      }
+      let res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: EXTRACTOR_SYSTEM }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.12,
-            maxOutputTokens: 24_000,
-            responseMimeType: 'application/json',
-            responseSchema: EXTRACTION_SCHEMA,
-          },
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(160_000),
       })
+      if (!res.ok && res.status === 400) {
+        const txt400 = await res.text()
+        if (/service_tier|flex/i.test(txt400)) {
+          const { service_tier: _drop, ...standardPayload } = payload
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(standardPayload),
+            signal: AbortSignal.timeout(160_000),
+          })
+        } else {
+          lastError = `${modell} HTTP 400: ${txt400.slice(0, 260)}`
+          throw new Error(lastError)
+        }
+      }
       if (!res.ok) {
         const txt = await res.text()
         lastError = `${modell} HTTP ${res.status}: ${txt.slice(0, 260)}`

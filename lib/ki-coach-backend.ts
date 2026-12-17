@@ -782,6 +782,21 @@ async function callGemini(
       }
     }
 
+    if (
+      !r.ok &&
+      r.httpStatus === 400 &&
+      callOpts.geminiServiceTier === 'flex' &&
+      /service_tier|flex/i.test(r.hint) &&
+      restMs() > 10_000
+    ) {
+      console.warn(`[ki-coach] Gemini „${model}“ 400 (service_tier=flex) — Retry im Standard-Tier.`)
+      r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
+        ...callOpts,
+        geminiServiceTier: undefined,
+        timeoutMs: Math.min(perModelTimeout, restMs()),
+      })
+    }
+
     // Google Search hat oft ein eigenes, winziges Free-Kontingent — ohne Search erneut versuchen
     if (
       !r.ok &&
