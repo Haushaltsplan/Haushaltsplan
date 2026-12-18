@@ -376,7 +376,11 @@ export type LongformPruefHinweis = {
 
 export type LongformSatz = {
   id: string
+  /** Bereinigter Display-Text (ohne Audio-Tags / phonetische Hilfen) für Remotion Captions & Sync. */
   text: string
+  displayText?: string
+  /** Eleven-v4-TTS-Text inkl. erlaubter Inline-Audio-Tags & Finanz-Normalisierung. */
+  ttsText?: string
   faktIds: string[]
   visual: LongformVisual
   hinweise?: LongformPruefHinweis[]
@@ -405,7 +409,7 @@ export type LongformStimmeEinstellungen = {
  */
 export const LONGFORM_STIMME_STANDARD: LongformStimmeEinstellungen = {
   stability: 0.35,
-  similarity: 0.8,
+  similarity: 0.72,
   style: 0,
   speed: 1,
 }
@@ -421,6 +425,8 @@ export type LongformTake = {
   woerter: LongformWort[]
   /** Fingerprint aus Text + Einstellungen: gleicher Fingerprint = kein neuer Aufruf. */
   fp: string
+  /** Wenn FFmpeg `atempo` VOR dem Alignment/Timestamp-Schritt angewandt wurde (z. B. 1.12). */
+  tempoApplied?: number
   erstellt: string
 }
 
@@ -491,14 +497,14 @@ export type LongformProjektZustand = {
   freigegeben?: LongformAbschnittId[]
   /** Welches Kapitel gerade bearbeitet wird. Beliebige Reihenfolge. */
   aktivesKapitel?: LongformAbschnittId | null
-  /** Export-Tempo: 1 = normal, 1.1 = etwas knapper (Stimme+Bild). Takes bleiben 1.0. */
-  wiedergabeTempo?: 1 | 1.1
+  /** Export-Tempo: 1 = normal, 1.1 / 1.12 = strafferes Erzähltempo (Voice + Timeline). */
+  wiedergabeTempo?: 1 | 1.1 | 1.12
   /** Fertige Kapitel-MP4s. Der Schlussfilm setzt nur diese Dateien aneinander. */
   kapitelDateien?: Partial<Record<LongformAbschnittId, LongformKapitelDatei>>
 }
 
-/** Dauerhafter Standard für Longform-Exporte (Agent & neue Studio-Projekte). Takes bleiben 1.0. */
-export const LONGFORM_STANDARD_TEMPO: 1 | 1.1 = 1.1
+/** Dauerhafter Standard für Longform-Exporte (Agent & neue Studio-Projekte). Takes bleiben 1.0 bzw. atempo-vorberechnet. */
+export const LONGFORM_STANDARD_TEMPO: 1 | 1.1 | 1.12 = 1.1
 
 export type LongformKapitelDatei = { pfad: string; url?: string; dauerMs: number }
 

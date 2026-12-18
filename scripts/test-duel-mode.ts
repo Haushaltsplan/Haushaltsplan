@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Automatisierte Unit-Tests für den „Head-to-Head Stock Duels“-Videomodus (13–15 Min. / 1.950–2.150 Wörter).
+ * Automatisierte Unit-Tests für den „Head-to-Head Stock Duels“-Videomodus (12–13 Min. / 1.550–1.750 Wörter).
  * Aufruf: npm run test:duel
  */
 import assert from 'node:assert/strict'
@@ -61,7 +61,7 @@ import {
   resolveDuelChapterMusicSrc,
   waehleDuelFallbackMusik,
 } from '@/lib/youtube/duel/duel-music'
-import { DUEL_KAPITEL_IDS, DUEL_STANDARD_TEMPO, DUEL_WORT_BUDGET } from '@/lib/youtube/duel/duel-types'
+import { DUEL_KAPITEL_IDS, DUEL_KAPITEL_SPECS, DUEL_STANDARD_TEMPO, DUEL_WORT_BUDGET } from '@/lib/youtube/duel/duel-types'
 import { pruefeDuelAntiMonotonie, pruefeDuelVideoPlan, zaehleDuelWoerter } from '@/lib/youtube/duel/duel-validator'
 import {
   pruefeYppAntiSchablonen,
@@ -221,7 +221,16 @@ test('TTS Sanitizer für Stock Duels formatiert Q1-Q4, YoY, bps, ROIC, 84/100, %
   assert.ok(issues.some((x) => x.token === '81/100'))
 })
 
-test('DEFAULT_DUEL_PLAN besteht Validator strikt im 1.950–2.150 Wörter-Budget (13–15 Min.)', () => {
+test('DEFAULT_DUEL_PLAN besteht Validator strikt im 1.550–1.750 Wörter-Budget (12–13 Min.)', () => {
+  assert.equal(DUEL_WORT_BUDGET.gesamtMin, 1550)
+  assert.equal(DUEL_WORT_BUDGET.gesamtMax, 1750)
+  assert.ok(DUEL_KAPITEL_SPECS[0]!.zielWoerterMax <= 110)
+  const specMin = DUEL_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMin, 0)
+  const specMax = DUEL_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMax, 0)
+  const specMid = Math.round((specMin + specMax) / 2)
+  assert.ok(specMid >= DUEL_WORT_BUDGET.gesamtMin && specMid <= DUEL_WORT_BUDGET.gesamtMax)
+  assert.ok(specMax <= DUEL_WORT_BUDGET.gesamtMax)
+
   const rep = pruefeDuelVideoPlan(DEFAULT_DUEL_PLAN)
   assert.equal(rep.ok, true, JSON.stringify(rep.errors))
   assert.equal(rep.warnings.length, 0, JSON.stringify(rep.warnings))

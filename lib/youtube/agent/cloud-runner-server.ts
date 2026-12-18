@@ -752,12 +752,31 @@ async function phaseVertonungUndMusik(
 
     const saetze = z.skript?.abschnitte.flatMap((a) => a.saetze) ?? []
     const offen = saetze
-      .map((s, i) => ({ s, vorher: saetze[i - 1]?.text ?? '', nachher: saetze[i + 1]?.text ?? '' }))
-      .filter(({ s, vorher, nachher }) => {
+      .map((s, i) => ({
+        s,
+        vorher: saetze[i - 1]?.text ?? '',
+        vorherTts: saetze[i - 1]?.ttsText,
+        nachher: saetze[i + 1]?.text ?? '',
+        nachherTts: saetze[i + 1]?.ttsText,
+      }))
+      .filter(({ s, vorher, vorherTts, nachher, nachherTts }) => {
         const st = z.stimme.saetze[s.id]
         const aktiv = st?.takes.find((t) => t.id === st.aktiv)
         const e = st?.einstellungen ?? z.stimme.global
-        return !aktiv || aktiv.fp !== stimmeFingerprint(s.text, e, { vorher, nachher })
+        return (
+          !aktiv ||
+          aktiv.fp !==
+            stimmeFingerprint(s.text, e, {
+              vorher,
+              vorherTts,
+              nachher,
+              nachherTts,
+              ttsText: s.ttsText,
+              ticker: z.faktenblatt.ticker,
+              companyName: z.faktenblatt.firmenname,
+              tempo: z.wiedergabeTempo,
+            })
+        )
       })
 
     if (offen.length > 0) {
@@ -767,11 +786,25 @@ async function phaseVertonungUndMusik(
           await speichereProjekt(projektId, z)
           return { cp, fertig: false }
         }
-        const { s, vorher, nachher } = offen[i]!
+        const { s, vorher, vorherTts, nachher, nachherTts } = offen[i]!
         const alt: LongformSatzStimme = z.stimme.saetze[s.id] ?? { aktiv: null, takes: [] }
         const einstellungen = alt.einstellungen ?? z.stimme.global
         const take = await mitRetry(
-          () => sprichSatz({ projektId, satzId: s.id, text: s.text, vorher, nachher, einstellungen }),
+          () =>
+            sprichSatz({
+              projektId,
+              satzId: s.id,
+              text: s.text,
+              ttsText: s.ttsText,
+              vorher,
+              vorherTts,
+              nachher,
+              nachherTts,
+              ticker: z.faktenblatt.ticker,
+              companyName: z.faktenblatt.firmenname,
+              tempo: z.wiedergabeTempo,
+              einstellungen,
+            }),
           { versuche: 3, basisMs: 2500, label: `ElevenLabs Satz ${s.id}` },
         )
         const takes = [take, ...alt.takes].slice(0, 5)
@@ -991,13 +1024,42 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
           for (let i = 0; i < saetze.length; i++) {
             const s = saetze[i]!
             const vorher = saetze[i - 1]?.text ?? ''
+            const vorherTts = saetze[i - 1]?.ttsText
             const nachher = saetze[i + 1]?.text ?? ''
+            const nachherTts = saetze[i + 1]?.ttsText
             const st = z.stimme.saetze[s.id]
             const aktiv = st?.takes.find((t) => t.id === st.aktiv)
             const e = st?.einstellungen ?? z.stimme.global
-            if (!aktiv || aktiv.fp !== stimmeFingerprint(s.text, e, { vorher, nachher })) {
+            if (
+              !aktiv ||
+              aktiv.fp !==
+                stimmeFingerprint(s.text, e, {
+                  vorher,
+                  vorherTts,
+                  nachher,
+                  nachherTts,
+                  ttsText: s.ttsText,
+                  ticker: z.faktenblatt.ticker,
+                  companyName: z.faktenblatt.firmenname,
+                  tempo: z.wiedergabeTempo,
+                })
+            ) {
               const take = await mitRetry(
-                () => sprichSatz({ projektId, satzId: s.id, text: s.text, vorher, nachher, einstellungen: e }),
+                () =>
+                  sprichSatz({
+                    projektId,
+                    satzId: s.id,
+                    text: s.text,
+                    ttsText: s.ttsText,
+                    vorher,
+                    vorherTts,
+                    nachher,
+                    nachherTts,
+                    ticker: z.faktenblatt.ticker,
+                    companyName: z.faktenblatt.firmenname,
+                    tempo: z.wiedergabeTempo,
+                    einstellungen: e,
+                  }),
                 { versuche: 3, basisMs: 2500, label: `Vision-Fix TTS ${s.id}` },
               )
               const alt = z.stimme.saetze[s.id] ?? { aktiv: null, takes: [] }

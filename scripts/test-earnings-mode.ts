@@ -277,6 +277,14 @@ test('Forensische Checks, 3-Ebenen-Guidance & Markenfarben/Musik-Fallback', () =
 
 test('5-Kapitel Demo-Earnings-Plan besteht Validator und liegt im 6–8-Minuten-Budget (1,1× Export-Tempo)', () => {
   assert.equal(EARNINGS_KAPITEL_SPECS.length, 5)
+  assert.equal(EARNINGS_WORT_BUDGET.gesamtMin, 820)
+  assert.equal(EARNINGS_WORT_BUDGET.gesamtMax, 1020)
+  const specMin = EARNINGS_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMin, 0)
+  const specMax = EARNINGS_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMax, 0)
+  const specMid = Math.round((specMin + specMax) / 2)
+  assert.ok(specMid >= EARNINGS_WORT_BUDGET.gesamtMin && specMid <= EARNINGS_WORT_BUDGET.gesamtMax)
+  assert.ok(specMax <= EARNINGS_WORT_BUDGET.gesamtMax)
+
   assert.equal(EARNINGS_STANDARD_TEMPO, 1.1)
   const rep = pruefeEarningsVideoPlan(DEFAULT_EARNINGS_PLAN)
   assert.equal(rep.ok, true, JSON.stringify(rep.errors))
@@ -290,6 +298,8 @@ test('5-Kapitel Demo-Earnings-Plan besteht Validator und liegt im 6–8-Minuten-
     `Wortzahl ${rep.totalWords} außerhalb ${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax}`,
   )
   assert.ok(rep.estimatedMinutes >= 6.0 && rep.estimatedMinutes <= 8.0, `Laufzeit ${rep.estimatedMinutes} Min.`)
+  const repSlow10 = pruefeEarningsVideoPlan({ ...DEFAULT_EARNINGS_PLAN, wiedergabeTempo: 1 })
+  assert.ok(repSlow10.estimatedMinutes <= 8.0, `Laufzeit bei 1.0x (${repSlow10.estimatedMinutes} Min.) überschreitet 8.0 Min.!`)
   assert.equal(DEFAULT_EARNINGS_PLAN.chapters.length, 5)
 
   const totalByChapter = DEFAULT_EARNINGS_PLAN.chapters.reduce((s, c) => s + zaehleEarningsWoerter(c.scriptText), 0)

@@ -2,6 +2,7 @@
  * Prüfung ohne KI: Jede Zahl im Skript muss aus dem Faktenblatt kommen.
  * Dazu Floskel-Sperrliste und Wiederholungscheck gegen frühere Videos.
  */
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
 import { baueDeterministischeGuardrails, forensicZahlenTexte, zahlenImTextBelegt } from '@/lib/youtube/longform/longform-forensic-logik'
@@ -81,6 +82,7 @@ export type PruefKontext = {
 
 /** Prüft einen Satz, ergänzt fehlende Fakt-Verweise, die eindeutig passen. */
 export function pruefeSatz(satz: LongformSatz, ctx: PruefKontext): LongformSatz {
+  const cleanText = bereinigeDisplayText(satz.displayText ?? satz.text) || satz.text
   const byId = new Map(ctx.faktenblatt.fakten.map((f) => [f.id, f]))
   const hinweise: LongformPruefHinweis[] = []
   const faktIds = satz.faktIds.filter((id) => {
@@ -99,7 +101,7 @@ export function pruefeSatz(satz: LongformSatz, ctx: PruefKontext): LongformSatz 
     .filter(Boolean)
     .join('\n')
 
-  for (const z of zahlenImText(textOhneEigennamen(satz.text))) {
+  for (const z of zahlenImText(textOhneEigennamen(cleanText))) {
     const referenziert = faktIds.map((id) => byId.get(id)!).some((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
     if (referenziert) continue
     const passend = ctx.faktenblatt.fakten.find((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
@@ -114,15 +116,15 @@ export function pruefeSatz(satz: LongformSatz, ctx: PruefKontext): LongformSatz 
   }
 
   for (const re of FLOSKELN) {
-    const m = satz.text.match(re)
+    const m = cleanText.match(re)
     if (m) hinweise.push({ art: 'floskel', text: `Floskel „${m[0]}“ — klingt nach Fließband.` })
   }
 
-  if (klingtNachDeutsch(satz.text)) {
+  if (klingtNachDeutsch(cleanText)) {
     hinweise.push({ art: 'sprache', text: 'Satz klingt deutsch — Video ist Englisch only. Umschreiben.' })
   }
 
-  const eigene = ngramme(satz.text, 5)
+  const eigene = ngramme(cleanText, 5)
   if (eigene.size) {
     for (const alt of ctx.frueher) {
       const treffer = [...ngramme(alt, 5)].find((g) => eigene.has(g))

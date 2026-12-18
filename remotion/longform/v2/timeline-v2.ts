@@ -12,6 +12,7 @@ import {
   type VideoPlan,
   type VisualBeat,
 } from '../../../lib/youtube/longform-v2/types'
+import { bereinigeDisplayText, formatiereFuerElevenLabs } from '../../../lib/youtube/longform-v2/tts-sanitizer'
 
 export type TimedBeat = VisualBeat & {
   /** Lokaler Startframe innerhalb des Kapitels. */
@@ -53,30 +54,47 @@ function estimateChapterMs(ch: KapitelPlan): number {
   return Math.round((words / 2.55) * 1000)
 }
 
-function findAnchorFrame(ch: KapitelPlan, anchorPhrase: string, totalFrames: number, fallbackRatio: number): number {
-  const words = anchorPhrase
+function matchPhraseInTimings(
+  timings: KapitelPlan['wordTimings'],
+  phrase: string,
+  totalFrames: number,
+): number | null {
+  const words = bereinigeDisplayText(phrase)
     .split(/\s+/)
     .map(normWord)
     .filter(Boolean)
 
-  if (words.length && ch.wordTimings.length) {
-    const first = words[0]!
-    const second = words[1]
-    for (let i = 0; i < ch.wordTimings.length; i++) {
-      const w0 = normWord(ch.wordTimings[i]!.text)
-      if (!w0 || (!w0.startsWith(first) && !first.startsWith(w0))) continue
-      if (second) {
-        const w1 = normWord(ch.wordTimings[i + 1]?.text ?? '')
-        if (w1 && !w1.startsWith(second) && !second.startsWith(w1)) continue
-      }
-      const f = Math.round((ch.wordTimings[i]!.startMs / 1000) * HIGHEND_FPS)
-      return Math.max(0, Math.min(totalFrames - 15, f))
+  if (!words.length || !timings.length) return null
+  const first = words[0]!
+  const second = words[1]
+  for (let i = 0; i < timings.length; i++) {
+    const w0 = normWord(timings[i]!.text)
+    if (!w0 || (!w0.startsWith(first) && !first.startsWith(w0))) continue
+    if (second) {
+      const w1 = normWord(timings[i + 1]?.text ?? '')
+      if (w1 && !w1.startsWith(second) && !second.startsWith(w1)) continue
     }
+    const f = Math.round((timings[i]!.startMs / 1000) * HIGHEND_FPS)
+    return Math.max(0, Math.min(totalFrames - 15, f))
+  }
+  return null
+}
+
+function findAnchorFrame(ch: KapitelPlan, anchorPhrase: string, totalFrames: number, fallbackRatio: number): number {
+  const cleanAnchor = bereinigeDisplayText(anchorPhrase)
+  const direct = matchPhraseInTimings(ch.wordTimings, cleanAnchor, totalFrames)
+  if (direct != null) return direct
+
+  // Phonetischer Fallback (z. B. "EV/EBITDA" -> "E V to E-bit-dah", "GAAP" -> "gap")
+  const phoneticAnchor = bereinigeDisplayText(formatiereFuerElevenLabs(cleanAnchor, { preserveAudioTags: false }))
+  if (phoneticAnchor && phoneticAnchor !== cleanAnchor) {
+    const phoneticHit = matchPhraseInTimings(ch.wordTimings, phoneticAnchor, totalFrames)
+    if (phoneticHit != null) return phoneticHit
   }
 
   // Fallback über Text-Position (z. B. in der Draft-Vorschau ohne Audio)
-  const lowText = ch.scriptText.toLowerCase()
-  const idx = anchorPhrase.trim() ? lowText.indexOf(anchorPhrase.trim().toLowerCase()) : -1
+  const lowText = bereinigeDisplayText(ch.scriptText).toLowerCase()
+  const idx = cleanAnchor.trim() ? lowText.indexOf(cleanAnchor.trim().toLowerCase()) : -1
   if (idx >= 0 && lowText.length > 0) {
     return Math.max(0, Math.min(totalFrames - 15, Math.round((idx / lowText.length) * totalFrames)))
   }

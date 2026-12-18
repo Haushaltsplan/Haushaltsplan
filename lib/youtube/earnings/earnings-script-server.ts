@@ -1,6 +1,6 @@
 /**
  * 5-Kapitel-Skript-Generator für den Quarterly-Earnings-Videomodus (`server-only`).
- * Ziel-Länge: 6 bis 8 Minuten (strikt 1.020–1.260 englische Wörter gesamt, Export-Standard 1,1× Tempo).
+ * Ziel-Länge: max. 6 bis 8 Minuten (strikt 820–1.020 englische Wörter gesamt, für ruhige geklonte Stimme inkl. 1,1× Export-Tempo).
  * Wendet an: „So What?“-Regel pro Zahl, Kontrast-Brücken zwischen Kapiteln, Zero Math / Strict Grounding,
  * After-Hours-Erstminuten-Framing, Forensik-Tiefe, kein separates Intro, kein gesprochenes Like & Subscribe,
  * und exakt synchronisierte Anti-Monotonie-Beats.
@@ -33,7 +33,10 @@ import {
 } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
 import {
+  ELEVENLABS_V4_PROSODY_REGELN,
   YPP_ANTI_SCHABLONEN_REGELN,
+  formatiereBranchenFokusFuerPrompt,
+  waehleBranchenFokus,
   waehleEinstiegsPerspektive,
   waehleVariiertenDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
@@ -113,31 +116,30 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Earnings-Skript fehlgeschlagen: ${letzterFehler}`)
 }
 
-const EARNINGS_SYSTEM_PROMPT = `You are a calm, razor-sharp, institutional-grade equity analyst, CPA, and captivating financial storyteller narrating a fast, crystal-clear 6 to 8 minute (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words total across 5 chapters) YouTube Quarterly Earnings Breakdown in ENGLISH ONLY.
+const EARNINGS_SYSTEM_PROMPT = `You are a seasoned, calm, razor-sharp institutional equity analyst, CPA, and financial storyteller explaining a Quarterly Earnings report to a smart friend across a table — strictly MAX 6 to 8 minutes (${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words total across 5 chapters, calibrated for a calm, slower cloned voice with deliberate pauses) in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / STRICT FACT GROUNDING (ANTI-HALLUCINATION LOCK):
    - Every single number, percentage, basis point, dollar/euro figure, share count, quote, and guidance range MUST come verbatim from the provided VERIFIED FACT SHEET & EXTRACTION JSON.
    - NEVER compute your own percentages, sums, or ratios. NEVER invent analyst quotes, KPI values, or guidance numbers that are null or missing.
-2. HIGH-RETENTION STORYTELLING & MASTER QUESTION (WHY VIEWERS STAY UNTIL THE END):
-   - Open at 00:00 on a high-stakes market paradox, expectation collision, or detective tension — NEVER a flat news bulletin.
+2. HARD HOOK RULE & MASTER QUESTION (FIRST 15 SECONDS):
+   - Open at 00:00 with the central sector-specific earnings conflict/paradox behind the initial stock move (real inflection or trap?) — NEVER a flat news bulletin.
    - Plant ONE overarching Master Question in Chapter 1 that stays unresolved until Chapter 5's verdict and guardrails (never spoil Chapter 5's guidance punchline in Chapter 1).
-   - Build progressive suspense inside every chapter ("Headline vs. Reality", "What management celebrated vs. what analysts pressed them on").
-3. ENTERTAINING, CONVERSATIONAL RHYTHM & ZERO DRY LECTURE FLOW:
-   - Write like a charismatic, razor-sharp buy-side analyst explaining the quarter across a coffee table — engaging, witty through sharp contrast and unmasking spin (never cheesy hype, never robotic spreadsheet readout).
-   - SENTENCE RHYTHM RULE: Deliberately alternate short, punchy 4–10 word sentences ("The market didn't buy it.", "Look closer at the cash.", "One number changed everything.") with crisp 14–22 word analytical sentences. NEVER stack 3+ long multi-clause sentences in a row.
-   - BANNED DRY LECTURE SIGNPOSTS: NEVER use "First,... Second,... Third,..." enumeration or textbook transitions ("Stepping into...", "Moving to...", "Turning to...", "On capital allocation,...", "Looking ahead,...", "In summary...", "To summarize...", "Let's dive in", "Welcome back", "Game changer", "Buckle up", spoken "Like and subscribe"). Pivot strictly via cause-and-effect contrast.
-4. PLAIN-ENGLISH CLARITY & INVESTOR PLAYBOOK MOMENTS:
-   - Immediately pair every key number with one crisp "So What?" clause explaining WHY it matters and WHY the stock moved in initial trading.
-   - Translate institutional jargon (basis points, constant currency, prepayments / working capital, GAAP vs. Non-GAAP, SBC offset, operating leverage, pull-forward, forward multiple) into vivid, plain-English intuition anyone can grasp instantly.
-   - Weave 1 crisp, transferable Investor Playbook mental model into Chapters 1–4 (2–3 across the full video, max 1 natural sentence each, tied directly to a verified number from this quarter — never preachy!) so viewers leave genuinely sharper at reading earnings reports themselves.
-5. DISPLACEMENT RULE (1-FOR-1), WORD BUDGET & CONTRAST BRIDGES:
-   - Stay strictly inside each chapter's target word count. Delete generic filler so every single sentence carries analytical signal.
-   - End Chapters 1, 2, 3, and 4 with ONE sharp, curiosity-driven contrast bridge sentence pulling the viewer seamlessly into the next chapter — WITHOUT adding new numbers and WITHOUT generic phrases like "Now let's look at...".
+3. CHART-VS.-VOICE RULE & "SO WHAT?" PRINCIPLE (FEWER NUMBERS, MORE MEANING):
+   - Viewers ALREADY see the full tables, margins, and segments on screen. State AT MOST 1 to 2 anchor numbers per visual panel (the decisive inflection or sharpest outlier) — NEVER recite every minor sub-segment or table row sequentially.
+   - Immediately pair EVERY spoken number with a crisp "What does this mean for the shareholder?" sentence (cause, consequence, and WHY the stock moved).
+4. ANALYST-AT-THE-TABLE TONE & CROSS-CHAPTER NON-REDUNDANCY:
+   - Direct, calm, matter-of-fact, zero hype, zero marketing fluff, zero filler sentences.
+   - Explain any accounting quirk, CapEx spike, prepayment distortion, SBC dilution, or core risk ONCE cleanly in its main chapter; only reference it briefly in later chapters instead of repeating it.
+   - SENTENCE RHYTHM: Deliberately alternate short, punchy 4–10 word sentences with crisp 14–22 word analytical sentences. NEVER stack 3+ long multi-clause sentences in a row.
+   - BANNED DRY LECTURE SIGNPOSTS: NEVER use "First,... Second,... Third,..." enumeration or textbook transitions ("Stepping into...", "Moving to...", "Turning to...", "On capital allocation,...", "Looking ahead,...", "In summary...", "To summarize...", "Let's dive in", "Welcome back", "Game changer", "Buckle up", spoken "Like and subscribe").
+5. INVESTOR PLAYBOOK & CONTRAST BRIDGES:
+   - Translate jargon (bps, constant currency, working capital, GAAP vs. Non-GAAP, SBC offset, forward multiple) into plain-English intuition and weave 1–2 crisp transferable Investor Playbook moments across the full video (max 1 sentence each).
+   - Stay strictly inside each chapter's word budget (1-for-1 displacement rule). End Chapters 1–4 with ONE curiosity-driven contrast bridge sentence (zero new numbers).
 6. VISUAL PACING (ANTI-MONOTONY & VOICE-TO-VISUAL SYNC):
-   - Return chronological visual beats every ~22–32 words (7–11 seconds).
-   - Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText in chronological order so the screen highlights and switches scenes on the exact word spoken!
-   - Never repeat the same visualType + focusTarget consecutively. Tailor highlightBadge labels to the actual story.
+   - Return chronological visual beats every ~22–32 words (7–11 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the same visualType + focusTarget consecutively.
+
+${ELEVENLABS_V4_PROSODY_REGELN}
 
 ${YPP_ANTI_SCHABLONEN_REGELN}`
 
@@ -193,9 +195,16 @@ function buildEarningsChapterPrompt(
   const continuity = previousChapterEnding?.trim()
     ? `\nPREVIOUS CHAPTER ENDED WITH: "${previousChapterEnding.trim()}"\nOpen seamlessly from that thought without repeating it word-for-word.`
     : ''
+  const branchenFokus = waehleBranchenFokus({
+    sektor: ex.sector,
+    branche: ex.sector,
+    beschreibung: `${ex.stockReactionSummary} ${ex.focusKpis.map((k) => k.name).join(' ')} ${(ex.segments ?? []).map((s) => s.name).join(' ')}`,
+  })
   const header = `COMPANY: ${cleanName} (${ex.ticker}) | Quarter: ${ex.quarterLabel} | Sector: ${ex.sector || 'General'} | Currency: ${ex.currency} | Basis: ${ex.accountingBasisDefault}
 CHAPTER ${spec.nummer} OF 5: ${spec.titel} (${spec.zielZeit})
-TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.${continuity}`
+TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.
+
+${formatiereBranchenFokusFuerPrompt(branchenFokus)}${continuity}`
 
   switch (spec.id) {
     case 'ch01_verdict': {
@@ -240,9 +249,9 @@ INSTRUCTIONS:
   3. SENTENCE 3 ONLY — Headline vs. Core EPS / One-Off Check (Card 3 right): Discuss ONLY the contrast between Headline GAAP EPS YoY % and Core EPS ex-one-off YoY %. Do NOT mention FX or SBC in Sentence 3.
 - Express ALL amounts >= 1,000 million directly in billions with 2 decimal places (e.g. "$1.91 billion", "$1.14 billion" — NEVER "$1,907 million" or "$1,140 million"). Keep bullet statements crisp and complete (zero filler or unfinished phrases).
 - Weave 1 crisp Investor Playbook insight tied to a verified figure here, and NEVER spoil Chapter 5's guidance punchline or Chapter 2's detailed KPI walkthrough.
-- Close on ONE crisp, single-sentence Master Question ending with "?" pulling the viewer straight into Chapter 2 without boilerplate transitions.
+- Close on ONE crisp, single-sentence Master Question ending with "?" pulling the viewer straight into Chapter 2 without boilerplate transitions. Stay tightly inside ${spec.zielWoerterMin}–${spec.zielWoerterMax} words by cutting all filler.
 - Also return verdictHeadline (4–7 punchy words summarizing the print, e.g. "Bookings Shock Ignites 6.4% Rally").
-- Visual beats (7 to 9 beats, chronological): visualType "estimate_vs_actual", ordering focusTarget strictly across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')}), "quality_gaap", "quality_fx", "quality_oneoff", and "verdict_summary" (set dimOthers: true when spotlighting a single metric card). ${perspektive.visualFokusHinweis}`,
+- Visual beats (6 to 8 beats, chronological): visualType "estimate_vs_actual", ordering focusTarget strictly across "reaction_hero", each metric id (${ex.headlineMetrics.map((m) => `"${m.id}"`).join(', ')}), "quality_gaap", "quality_fx", "quality_oneoff", and "verdict_summary" (set dimOthers: true when spotlighting a single metric card). ${perspektive.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -296,11 +305,11 @@ FACT SHEET (Ch 2):
 ${factBlock(ex, 'ch2.')}${priorQuarterPromptBlock(ex, 'ch02_growth_kpis')}
 
 INSTRUCTIONS:
-- Narrative Mission: Uncover the real operational engine moving the stock (leading indicators vs. rearview revenue) in vivid, plain English.
-- Part 1 (~140–170 words): Break down the ${ex.focusKpis.length} stock-moving Focus KPIs in order of narrative importance (leading with the biggest inflection or surprise). Explain WHY Wall Street obsesses over each KPI in concrete real-world terms, cite exact YoY/consensus moves, and weave in any filingNote.
-- Part 2 (~90–110 words): Pivot via cause-and-effect contrast (NEVER say "Turning to...") to Segment Mix & Demand Durability — break down the fastest-growing vs. core revenue segments (citing exact segment figures/mix/YoY from the fact sheet) AND execute the Pull-Forward / Calendar / Organic Demand detective check${hasPullForward ? ' (highlight the detected pull-forward clearly as a key analytical trade-off!)' : ''}. Include AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is..."). Keep sentence lengths alternating crisply.
+- Narrative Mission: Uncover the real operational engine moving the stock framed through ${branchenFokus.label} levers (${branchenFokus.kernHebel}).
+- Part 1 (~110–130 words): Break down the ${ex.focusKpis.length} stock-moving Focus KPIs leading with the biggest surprise — state 1–2 anchor numbers per KPI plus an immediate "So What?" clause explaining why Wall Street cared.
+- Part 2 (~70–90 words): Pivot via cause-and-effect contrast (NEVER say "Turning to...") to CHART-VS.-VOICE Segment Mix & Demand Durability — cite ONLY the 1–2 decisive segments (no dry enumeration of every sub-segment!) and run the Pull-Forward / Organic Demand check${hasPullForward ? ' (highlight the detected pull-forward clearly as a key analytical trade-off!)' : ''}. Include AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is...").
 - End with ONE Contrast Bridge sentence leading into Chapter 3 (Margins, Cash Flow & Forensic Check) without new numbers or boilerplate.
-- Visual beats (6 to 8 beats, chronological):
+- Visual beats (5 to 7 beats, chronological):
   - First 3–4 beats: visualType "key_kpi_spotlight" across ${ex.focusKpis.map((k) => `"${k.id}"`).join(', ')} (with dimOthers: true and punchy highlightBadge).
   - Next 2–3 beats: visualType "segment_mix_panel" across "segment_mix"${segments[0] ? `, "${segments[0].id}"` : ''}, and "pull_forward".`,
         schema: {
@@ -355,12 +364,12 @@ ${factBlock(ex, 'ch3.')}${priorQuarterPromptBlock(ex, 'ch03_margins_cash')}
 
 INSTRUCTIONS:
 - Narrative Mission: Perform the Forensic Stress Test — "Real cash machine or accounting illusion?" Never use "Stepping into...", "Moving to...", or "On capital allocation,...". Mix punchy 4–10 word contrast lines with crisp analytical sentences.
-- Part 1 (~110–130 words): Analyze the margin ladder (in basis points YoY — translate bps intuitively into cents per dollar or real business economics) and explain what drove operating leverage or margin pressure, plus any GAAP vs. Non-GAAP bridge or one-time item from the filing.
-- Part 2 (~110–135 words): Compare Net/Operating Income to Free Cash Flow (FCF Conversion %) and CapEx intensity (+ working capital / prepayment effects), evaluate quarterly Share Buybacks vs. Stock-Based Compensation & Diluted Share Count YoY, and cite Cash vs. Total Debt / Net Cash balance sheet firepower.
-- Mandatory Investor Playbook Moment & Trade-Off: Weave 1 crisp, natural Investor Playbook micro-lesson on Cash Conversion (e.g., why >100% FCF conversion from customer prepayments/working capital is different from recurring profit) OR Buybacks vs. SBC (did management actually shrink diluted share count or only mop up dilution?), plus AT LEAST ONE sharp analytical trade-off ("While..., the catch is...", "On one hand... on the other hand...").
+- Part 1 (~85–100 words): CHART-VS.-VOICE margin check — focus on the decisive margin driver in bps YoY (translate bps intuitively) rather than reciting every line sequentially, plus any GAAP vs. Non-GAAP bridge or one-time item.
+- Part 2 (~85–105 words): Does profit actually arrive as real free cash flow? Cover FCF conversion / CapEx intensity (+ working capital effects), buybacks vs. SBC dilution, and a 1-sentence balance-sheet check if fortress-clean. Explain cash/SBC quirks ONCE cleanly here without repeating later!
+- Weave 1 crisp Investor Playbook micro-lesson AND at least one explicit analytical trade-off ("While..., the catch is...", "On one hand... on the other hand...").
 - End with ONE Contrast Bridge sentence pulling into Chapter 4 (Earnings Call Decoder) without new numbers or boilerplate.
-- Visual beats (6 to 8 beats, chronological):
-  - First 3–4 beats: visualType "margins_ladder_panel" across "margins_bps"${visibleMargins[0] ? `, "${visibleMargins[0].id}"` : ''}, and "accounting_note".
+- Visual beats (5 to 7 beats, chronological):
+  - First 2–3 beats: visualType "margins_ladder_panel" across "margins_bps"${visibleMargins[0] ? `, "${visibleMargins[0].id}"` : ''}, and "accounting_note".
   - Next 3–4 beats: visualType "cash_capital_panel" across "cash_conversion", "capital_allocation", and "balance_sheet".`,
         schema: {
           type: 'object',
@@ -396,12 +405,12 @@ ${JSON.stringify(
 )}${priorQuarterPromptBlock(ex, 'ch04_call_decoder')}
 
 INSTRUCTIONS:
-- Narrative Mission: "Inside the Room: What Management Celebrated vs. What Wall Street Grilled Them On."
+- Narrative Mission: "Inside the Room: What Management Celebrated vs. What Wall Street Grilled Them On." Zero repetition of Chapter 2/3 numbers.
 - ${callNote}
-- FORBIDDEN ENUMERATION: NEVER use "First,... Second,... Third,..." list signposting. Build a genuine narrative escalation arc (management's boldest claim -> structural/macro friction -> the toughest, most uncomfortable analyst pushback or strategic tension).
-- Quote or closely paraphrase each verified insight accurately, immediately pairing it with its "So What?" investor implication AND 1 natural Investor Playbook insight on reading executive subtext or Q&A pushback, plus at least one explicit trade-off contrasting management optimism against execution, CapEx, margin, or macro risk.
-- Vary sentence rhythm sharply (mix punchy 4–10 word verdicts with clear analytical sentences) and end with ONE Contrast Bridge sentence pulling into Chapter 5 (Guidance, Valuation & What To Watch Next) without new numbers or boilerplate.
-- Visual beats (6 to 8 beats, chronological): visualType "call_decoder", moving across "overview", ${ex.callInsights.map((c) => `"${c.id}"`).join(', ')} (in the narrative order you chose, with dimOthers: true on single-card spotlights), and "qa_summary".`,
+- FORBIDDEN ENUMERATION: NEVER use "First,... Second,... Third,..." list signposting. Build a crisp escalation arc (${spec.zielWoerterMin}–${spec.zielWoerterMax} words): management's boldest claim -> structural/macro friction -> the toughest analyst pushback.
+- Quote or closely paraphrase each verified insight with its immediate "So What?" implication and at least one explicit trade-off contrasting management optimism against execution/margin/macro risk.
+- End with ONE Contrast Bridge sentence pulling into Chapter 5 (Guidance, Valuation & What To Watch Next) without new numbers or boilerplate.
+- Visual beats (5 to 6 beats, chronological): visualType "call_decoder", moving across "overview", ${ex.callInsights.map((c) => `"${c.id}"`).join(', ')} (in the narrative order you chose, with dimOthers: true on single-card spotlights), and "qa_summary".`,
         schema: {
           type: 'object',
           properties: {
@@ -442,11 +451,11 @@ ${disclosureCue}
 
 INSTRUCTIONS:
 - Narrative Mission: "The Payoff: Tomorrow's Price Tag & Your Investor Checklist." Pay off Chapter 1's Master Question directly here! Never use "Looking ahead,..." or "In summary...".
-- Part 1 (~100–115 words): State the classified Guidance Verdict (${verdict}) with crisp punch! ${guidancePromptDetail} Translate the updated valuation (${g.forwardMultipleLabel ?? 'Forward Multiple'}: ${g.forwardMultipleValue != null ? `${g.forwardMultipleValue}x` : 'N/A'} — ${g.forwardMultipleNote || 'what expectations are priced in now'}) into plain English explaining what the stock price now assumes for future execution.
-- Part 2 (~85–110 words): ${guardrailOrder} Frame THESIS INTACT IF (${g.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${g.warningSignIf.join(' & ')}) as an empowering, actionable investor checklist the viewer can monitor over the next two quarters — then close on a memorable, company-specific takeaway + natural varied disclosure following the instruction above (NO like/subscribe, NO copy-paste disclaimer line).
-- Visual beats (5 to 7 beats, chronological):
+- Part 1 (~80–95 words): State the classified Guidance Verdict (${verdict}) concisely! ${guidancePromptDetail} Anchor the valuation (${g.forwardMultipleLabel ?? 'Forward Multiple'}: ${g.forwardMultipleValue != null ? `${g.forwardMultipleValue}x` : 'N/A'} — ${g.forwardMultipleNote || 'what expectations are priced in now'}) by answering clearly: **What must happen operationally for today's price to work?** If conservative valuation leaves little margin of safety, say so openly!
+- Part 2 (~75–95 words): ${guardrailOrder} Frame THESIS INTACT IF (${g.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${g.warningSignIf.join(' & ')}) concisely (briefly referencing earlier risks instead of re-explaining them), then close with a natural varied disclosure following the instruction above (NO like/subscribe, NO copy-paste disclaimer line).
+- Visual beats (4 to 6 beats, chronological):
   - First 2–3 beats: visualType "guidance_corridor" across "guidance_nq"${g.fullYearDisplay ? ', "guidance_fy"' : ''}, and "forward_multiple".
-  - Next 3–4 beats: visualType "thesis_guardrails" across ${leadWarning ? '"warning_sign", "thesis_intact"' : '"thesis_intact", "warning_sign"'}, and "final_disclosure".`,
+  - Next 2–3 beats: visualType "thesis_guardrails" across ${leadWarning ? '"warning_sign", "thesis_intact"' : '"thesis_intact", "warning_sign"'}, and "final_disclosure".`,
         schema: {
           type: 'object',
           properties: {

@@ -1,6 +1,6 @@
 /**
  * 7-Kapitel-Skript-Generator für „Head-to-Head Stock Duels“ (`Ticker A` vs. `Ticker B`).
- * - Ziel-Länge: 13–15 Minuten (striktes Wort-Budget: 1.950–2.150 englische Wörter)
+ * - Ziel-Länge: 12–13 Minuten (striktes Wort-Budget: 1.550–1.750 englische Wörter)
  * - Nutzt Gemini Billing-Key (`GEMINI_API_KEY`) mit `gemini-4-argon` (Fallback `gemini-3.1-pro-preview`, `gemini-2.5-pro`)
  * - Strict Grounding, So-What-Regel pro Zahl, Kontrast-Brücken, TTS-Normalisierung & Anti-Monotonie-Beats
  */
@@ -31,7 +31,10 @@ import {
 } from '@/lib/youtube/duel/duel-types'
 import { pruefeDuelKapitel, zaehleDuelWoerter } from '@/lib/youtube/duel/duel-validator'
 import {
+  ELEVENLABS_V4_PROSODY_REGELN,
   YPP_ANTI_SCHABLONEN_REGELN,
+  formatiereBranchenFokusFuerPrompt,
+  waehleBranchenFokus,
   waehleEinstiegsPerspektive,
   waehleVariiertenDuelDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
@@ -111,15 +114,20 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Duel-Skript fehlgeschlagen: ${letzterFehler}`)
 }
 
-const DUEL_SYSTEM_PROMPT = `You are a calm, razor-sharp institutional equity analyst narrating a 13 to 15 minute (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} words total) Head-to-Head Stock Duel in ENGLISH ONLY.
+const DUEL_SYSTEM_PROMPT = `You are a seasoned, calm, razor-sharp institutional equity analyst explaining a Head-to-Head Stock Duel to a smart friend across a table — writing a tight 12 to 13 minute (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} words total, calibrated for a calm cloned voice with deliberate pauses) breakdown in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / STRICT GROUNDING: Every single number, CAGR, margin, ROIC, WACC, valuation multiple, implied 5Y return, and score MUST come verbatim from the provided VERIFIED DUEL FACT SHEET. Every qualitative filing nuance MUST be grounded in the provided evidence quotes.
-2. THE "SO WHAT?" RULE PER METRIC: Never rattle off stats back-to-back. Immediately pair every key figure with one crisp consequence clause explaining why it matters to shareholders or separates the two rivals.
-3. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1 through 6 with ONE unique, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing new numbers and WITHOUT generic transitions like "Now let's look at...".
-4. NO BOILERPLATE / NO LIKE & SUBSCRIBE:
+2. THE "SO WHAT?" RULE PER METRIC: Never rattle off stats back-to-back. Immediately pair every spoken figure with one crisp consequence sentence explaining what it means for shareholder risk, return, or why the two rivals diverge.
+3. CHART-VS.-VOICE RULE (FEWER NUMBERS, MORE MEANING): Viewers ALREADY see the numbers in the animated charts. State AT MOST 1 to 2 anchor numbers per chart per company (key trend or sharpest outlier). NEVER read out all sub-segments, individual years, or every historical multiple sequentially. When comparing a multiple to its 10Y median, immediately interrogate whether the median was distorted by a boom/low-rate era or reflects real deceleration.
+4. HARD HOOK RULE (FIRST 15 SECONDS): Open at 00:00 with the central sector-specific head-to-head investment conflict (real compounder edge vs. valuation trap / cyclicality / AI disruption) and compress the 10-year lookback to 1–2 punchy sentences.
+5. ANALYST-AT-THE-TABLE TONE & CROSS-CHAPTER NON-REDUNDANCY: Direct, calm, matter-of-fact — zero marketing fluff or filler words. Explain each core risk or quirk (SBC dilution, CapEx spike, debt, antitrust) ONCE cleanly in its primary chapter; only reference it briefly in later chapters.
+6. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1 through 6 with ONE unique, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing new numbers and WITHOUT generic transitions like "Now let's look at...".
+7. NO BOILERPLATE / NO LIKE & SUBSCRIBE:
    - Never say "Imagine investing $10,000 into", "Welcome back", "In today's video", "Let's dive in", "Game changer", "No-brainer", "like", "subscribe", or "notification bell".
-5. VISUAL PACING (ANTI-MONOTONY): Return chronological visual beats every ~24–34 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the exact same visualType + focusTarget back-to-back.
+8. VISUAL PACING (ANTI-MONOTONY): Return chronological visual beats every ~24–34 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the exact same visualType + focusTarget back-to-back.
+
+${ELEVENLABS_V4_PROSODY_REGELN}
 
 ${YPP_ANTI_SCHABLONEN_REGELN}`
 
@@ -173,9 +181,25 @@ function buildDuelChapterPrompt(
   const b = cmp.companyB
   const nameA = bereinigeFirmenname(a.companyName)
   const nameB = bereinigeFirmenname(b.companyName)
+  const fokusA = waehleBranchenFokus({
+    sektor: a.sector || b.sector,
+    branche: a.industry || b.industry,
+    beschreibung: `${a.businessModel.summary} ${a.businessModel.segments.map((s) => s.name).join(' ')}`,
+  })
+  const fokusB = waehleBranchenFokus({
+    sektor: b.sector || a.sector,
+    branche: b.industry || a.industry,
+    beschreibung: `${b.businessModel.summary} ${b.businessModel.segments.map((s) => s.name).join(' ')}`,
+  })
+  const sectorBlock =
+    fokusA.id === fokusB.id
+      ? formatiereBranchenFokusFuerPrompt(fokusA)
+      : `${formatiereBranchenFokusFuerPrompt(fokusA)}\n${formatiereBranchenFokusFuerPrompt(fokusB)}`
   const header = `DUEL: ${nameA} (${a.ticker}) vs. ${nameB} (${b.ticker})
 CHAPTER ${spec.nummer} OF 7: ${spec.titel} (${spec.zielZeit})
-TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.`
+TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.
+
+${sectorBlock}`
 
   switch (spec.id) {
     case 'ch01_reality_check': {
@@ -192,12 +216,12 @@ VERIFIED BACKTEST & ATTRIBUTION FACTS:
 ${factLines(cmp, ['a.years', 'a.end_usd', 'a.total_return', 'a.cagr_10y', 'a.attr_', 'a.max_dd', 'b.end_usd', 'b.total_return', 'b.cagr_10y', 'b.attr_', 'b.max_dd', 'cmp.'])}
 
 INSTRUCTIONS:
-- RETENTION HOOK (FIRST 2 SENTENCES): Open immediately at 00:00 with the core tension contrast between ${nameA} and ${nameB} (e.g., how closely their earnings growth tracked versus how widely their ${cleanYears}-year returns diverged through multiple expansion), BEFORE resolving the exact $10,000 ending balances and S&P 500 benchmark.
-- Explicitly separate how much of each stock's ${cleanYears}-year return came from fundamental earnings growth vs. multiple expansion (and dividends if applicable), plus each stock's worst drawdown as a reality check.
+- HARD HOOK RULE (00:00–00:45, ${spec.zielWoerterMin}–${spec.zielWoerterMax} words total): In the FIRST 15 SECONDS state the central sector-specific head-to-head investment conflict (${fokusA.hookKonfliktBeispiel} — which rival offers real compounding edge vs. valuation trap?). Never say "Imagine investing $10,000 into...".
+- Compress the ${cleanYears}-year $10,000 check, earnings-vs-multiple attribution, and worst drawdowns to 1–2 punchy sentences citing AT MOST 1–2 anchor numbers per visual beat.
 - Never write unnecessary ".0" decimals on whole years or whole numbers (write "10 years", never "10.0 years").
 - Proofread every sentence for clean, typo-free spoken English flow — especially the closing question.
 - End the chapter with EXACTLY ONE sharp open comparison question (ending with "?").
-- Visual beats (6–8 chronological beats alternating "backtest_10y_overlay" and "return_attribution"; focusTargets: "overview", "ticker_a", "ticker_b", "spy_benchmark", "attribution", "drawdown", "open_loop"): ${p.visualFokusHinweis}`,
+- Visual beats (3–5 tight chronological beats alternating "backtest_10y_overlay" and "return_attribution"; focusTargets: "overview", "ticker_a", "ticker_b", "spy_benchmark", "attribution", "drawdown", "open_loop"): ${p.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -229,10 +253,10 @@ FACT SHEET:
 ${factLines(cmp, ['a.seg.', 'b.seg.'])}
 
 INSTRUCTIONS:
-- Open with the shared business model mechanics connecting ${nameA} and ${nameB} (e.g., Recurring vs. Transactional/Hybrid economics) before walking cleanly through ${a.ticker}'s segments and Filing Insight, then contrasting ${b.ticker}'s segments and Filing Insight.
-- Include verified segment YoY growth rates when present in the fact sheet, and write quarter references cleanly as "Q1 2026" (NEVER "Q1/2026").
+- CHART-VS.-VOICE RULE (NO dry segment/country checklists!): Focus strictly on 3 things for each rival tailored to ${fokusA.label}: (1) where the money comes from, (2) how predictable/resilient it is, and (3) the decisive sector growth engine (${fokusA.kernHebel}).
+- Pick AT MOST 1–2 anchor segment figures per company (the chart shows all slices on screen), immediately paired with their shareholder "So What?" and verified Filing Insight. Write quarter references cleanly as "Q1 2026" (NEVER "Q1/2026").
 - End with ONE crisp contrast bridge question into Competitive Moat.
-- Visual beats (8–10 chronological beats alternating "segment_donuts_split" and "filing_insight_footer"; focusTargets: "shared_flow", "ticker_a_seg_0", "ticker_a_seg_1", "filing_a", "tradeoff_a", "ticker_b_seg_0", "ticker_b_seg_1", "filing_b", "bridge_question").`,
+- Visual beats (6–8 chronological beats alternating "segment_donuts_split" and "filing_insight_footer"; focusTargets: "shared_flow", "ticker_a_seg_0", "ticker_a_seg_1", "filing_a", "tradeoff_a", "ticker_b_seg_0", "ticker_b_seg_1", "filing_b", "bridge_question").`,
         schema: {
           type: 'object',
           properties: {
@@ -260,9 +284,9 @@ ${factLines(cmp, ['a.moat.', 'b.moat.'])}
 
 INSTRUCTIONS:
 - NO-SPOILER SUSPENSE ARC (MANDATORY):
-  - Opening (00:00 – 00:30): DO NOT state the overall average moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) or declare the winner upfront. Instead, frame the competitive overlap and introduce the 4-pillar test (Pricing Power, Barriers to Replication, Switching Costs, Market Control), explicitly noting that the final score will only be tallied at the end.
-  - Rounds 1 → 4: Walk chronologically through Pricing Power, Barriers to Replication, Switching Costs, and Market Control / Network Effects, revealing both rivals' pillar scores round by round alongside key nuance (regulatory scrutiny, antitrust, legislation, acquisitions, or substitution risk) in the spoken script.
-  - Final Reveal (end of chapter): ONLY at the end, tally the four rounds to unveil the overall moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) and name the moat winner before closing with a contrast bridge into Growth & Profitability.
+  - Opening: DO NOT state the overall average moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) or declare the winner upfront. Frame the competitive overlap and 4-pillar test, noting the final tally comes at the end.
+  - Rounds 1 → 4: Walk through Pricing Power, Barriers to Replication, Switching Costs, and Market Control, grounding depth in ${fokusA.label} realities (${fokusA.kernHebel}). EDITORIAL WEIGHTING: Invest the most words in each rival's SINGLE strongest defense line and SINGLE most vulnerable chink (regulatory scrutiny, antitrust, cyclicality, patent cliff, or substitution risk); keep unremarkable rounds crisp (1–2 sentences). Do NOT repeat Chapter 2 business mechanics.
+  - Final Reveal (end of chapter): ONLY at the end, unveil the overall moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) and moat winner, then close with a contrast bridge into Growth & Profitability.
 ${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- Visual beats (7–9 chronological beats using "moat_comparison_cards" with distinct focusTargets: "intro", "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "overlap", "quotes", "final_score").`,
         schema: {
           type: 'object',
@@ -334,14 +358,15 @@ ANOMALY CONTEXT:
 - ${b.ticker}: ${b.growthProfitability.oneTimeAnomalyNote ?? 'Check CapEx intensity and SBC vs share count trends.'} ${b.growthProfitability.anomalyEvidenceQuote ? `Quote: "${b.growthProfitability.anomalyEvidenceQuote}"` : ''}
 
 INSTRUCTIONS:
+- CHART-VS.-VOICE RULE: NEVER read every margin and CAGR line sequentially! State AT MOST 1–2 anchor numbers per chart per company and immediately explain whether accounting earnings arrive as real free cash flow for shareholders (CapEx surge, FCF conversion, real SBC dilution).
 - ${
   directives.excludeGrossMargin
-    ? 'Compare 5Y/10Y Revenue & EPS CAGR, Operating Margin, Net Margin, and Free Cash Flow Conversion side by side. DO NOT mention, compare, or reference Gross Margin.'
-    : 'Compare 5Y/10Y Revenue & EPS CAGR, Gross/Operating Margin, and Free Cash Flow Conversion side by side.'
+    ? 'Focus on the decisive Revenue/EPS growth gap, Operating/Net Margin contrast, and Free Cash Flow Conversion. DO NOT mention, compare, or reference Gross Margin.'
+    : 'Focus on the decisive Revenue/EPS growth gap, Operating Margin contrast, and Free Cash Flow Conversion.'
 }
-- Explicitly test earnings quality for one-off items, CapEx surges, and SBC dilution (applying the So-What rule).
+- Explain any major cash-flow quirk or CapEx/SBC trade-off ONCE cleanly here so Chapter 5 never repeats it.
 - End with a contrast bridge into Capital Efficiency & Balance Sheet.
-- Visual beats (9–11 chronological beats rotating across "growth_cagr_parallel", "margins_fcf_parallel", "forensic_quality_check"; focusTargets: "rev_eps_cagr", "margins", "fcf_conversion", "capex_sbc", "anomaly").`,
+- Visual beats (6–8 chronological beats rotating across "growth_cagr_parallel", "margins_fcf_parallel", "forensic_quality_check"; focusTargets: "rev_eps_cagr", "margins", "fcf_conversion", "capex_sbc", "anomaly").`,
         schema: {
           type: 'object',
           properties: {
@@ -390,9 +415,10 @@ ${factLines(cmp, [
 - ${b.ticker} Allocation Note: ${b.capitalBalance.capitalAllocationSummary}
 
 INSTRUCTIONS:
-- Compare ROIC vs. WACC (Value Spread) directly, then evaluate balance sheet leverage (Net Debt / EBITDA & cash cushion) and capital allocation (buybacks vs. dividends vs. reinvestment).
+- Keep this chapter tight (${spec.zielWoerterMin}–${spec.zielWoerterMax} words) with ZERO repetition of Chapter 4 Cash Machine arguments.
+- Focus on ROIC vs. WACC (Value Spread) with 1–2 anchor numbers per company + immediate "So What?". Keep benign/fortress balance sheets to 1–2 crisp sentences; spend real analytical weight on whether buybacks/dividends genuinely reward owners vs. merely offsetting SBC dilution.
 - End with a contrast bridge into Valuation & 5-Year Returns.
-- Visual beats (7–9 chronological beats alternating "roic_wacc_panels" and "balance_capital_split"; focusTargets: "roic_a", "roic_b", "value_spread", "leverage", "allocation").`,
+- Visual beats (5–7 chronological beats alternating "roic_wacc_panels" and "balance_capital_split"; focusTargets: "roic_a", "roic_b", "value_spread", "leverage", "allocation").`,
         schema: {
           type: 'object',
           properties: {
@@ -421,7 +447,9 @@ ${factLines(cmp, [
 ])}
 
 INSTRUCTIONS:
-- Compare Forward P/E and EV/EBITDA against each company's own 10-year historical median, then walk through the deterministically computed Implied 5Y CAGR ranges (Base vs. Bull exit assumptions) for both stocks.
+- Focus on the 2–3 most meaningful multiples for ${fokusA.label} (${fokusA.bewertungsMultiples}).
+- CHART-VS.-VOICE RULE: State AT MOST 1–2 anchor numbers per chart per company (current vs. own 10Y median) — NEVER recite every historical multiple mechanically. Immediately interrogate whether each rival's 10Y median was distorted by a boom/low-rate era or reflects genuine growth deceleration.
+- Core question to answer explicitly for BOTH rivals: **What must happen operationally for each rival's current share price to work?** Then walk through the deterministic Implied 5Y CAGR ranges (Base vs. Bull exit assumptions).
 - End with a sharp contrast bridge into the Dual Scorecard & Final Verdict.
 - Visual beats (7–9 chronological beats alternating "valuation_corridor_stacked" and "implied_cagr_5y"; focusTargets: "forward_pe", "ev_ebitda", "implied_a", "implied_b", "spread").`,
         schema: {
@@ -454,7 +482,9 @@ OWNERSHIP & DISCLAIMER RULE:
 ${disc}
 
 INSTRUCTIONS:
-- Present the 100-point scorecard comparison across all 5 pillars without repeating raw tables mechanically, deliver a nuanced verdict ("Choose ${a.ticker} if... vs. Choose ${b.ticker} if..."), state one measurable Thesis Guardrail and Exit Trigger per stock, and close naturally with the ownership disclosure and research-only caveat.
+- Present the 100-point scorecard comparison concisely (NO mechanical row-by-row table reading — spotlight where the duel is actually won or lost!).
+- ZERO cross-chapter repetition: briefly reference core risks already unpacked earlier instead of re-explaining them from scratch.
+- Deliver an honest, contradiction-free verdict ("Choose ${a.ticker} if... vs. Choose ${b.ticker} if..."): if conservative modeling leaves little margin of safety for either stock, state that openly! Give one measurable Thesis Guardrail and Exit Trigger per stock, and close naturally with the varied ownership disclosure.
 ${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- Visual beats (7–9 chronological beats transitioning from "dual_scorecard_table" to "investor_fit_guardrails"; focusTargets: "categories", "total_score", "choose_a", "choose_b", "guardrails").`,
         schema: {
           type: 'object',

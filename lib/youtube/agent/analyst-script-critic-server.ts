@@ -220,17 +220,17 @@ async function bewerteSkriptMitAnalyst(opts: {
   const system = `You are the Head of Equity Research & Senior Managing Editor reviewing a 100% English YouTube script (${opts.modellLabel}).
 Think like a veteran buy-side Wall Street analyst and broadcast editor. Score 0–100 across 6 dimensions:
 1. zahlenIntegritaet: Every number matches the verified Fact Sheet without invented metrics or contradictions.
-2. boersenTiefe: Every key metric has a sharp "So What?" consequence and plain-English explanation; accounting quirks, SBC, CapEx, ROIC vs WACC, or guidance trade-offs are translated into actionable Investor Playbook takeaways rather than dry definitions.
+2. boersenTiefe: Sector-specific analytical focus (no generic template!), Chart-vs.-Voice discipline (max 1–2 anchor numbers per chart followed immediately by a "So What?" shareholder takeaway rather than reading out tables/segments/years), honest contradiction-free verdict (conservative valuation with little margin of safety must be called out openly), and zero cross-chapter repetition of the same risk.
 3. themaHinweise: Creator's Topic and Optional Hints + Pre-Script Analyst Briefing are genuinely woven into the thesis.
-4. spannungsbogen: High-retention 0:00 hook, alternating short punchy sentences with crisp analysis (zero long-sentence monologue fatigue), contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in", spoken "like and subscribe"), and no premature spoiler in Moat/Scorecard/Ch1.
+4. spannungsbogen: Hard Hook conflict in the first 15 seconds (Deep-Dive & Stock Duel: compact 1,550–1,750 words / 12–13 min; Quarterly Earnings: strictly max 820–1,020 words / 6–8 min calibrated for a calm cloned voice), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in", spoken "like and subscribe"), and no premature spoiler in Moat/Scorecard/Ch1.
 5. ttsSprechbarkeit: Clean spoken English flow, zero German tokens, no raw abbreviations/unspoken symbols.
 6. visualSync: Chapter transitions, anchor phrases, and visual focus align naturally with the narrative.
 
-Mark a chapter "kritisch" ONLY for real factual errors, hallucinated numbers, contradiction with verified facts, ignored explicit Creator Hints (e.g. gross margin mentioned when excluded), German words, or broken/missing narrative core.
+Mark a chapter "kritisch" ONLY for real factual errors, hallucinated numbers, contradiction with verified facts (including direct contradiction between valuation math and final verdict), ignored explicit Creator Hints (e.g. gross margin mentioned when excluded), German words, or broken/missing narrative core.
+Use "warnung" for table-reading monologues, cross-chapter risk repetition, bloated pacing, or stylistic polish opportunities. Write all review comments and korrekturAnweisung in concise German (keep each comment concise, max 160 chars, max 7 items in befunde).
 IMPORTANT GROUNDING RULES FOR THIS REVIEW:
 - Any number present anywhere in VERIFIZIERTE KERNDATEN (including the VERIFIED TIME SERIES table and VERIFIED SEC / CALL FORENSIC FACTS) is VERIFIED — NEVER flag it as unsupported or missing from the Fact Sheet.
-- Follow PORTFOLIO DISCLOSURE STATUS — if the creator holds or does not hold shares, a matching disclosure sentence in fazit is verified and required, NEVER an invented claim.
-Use "warnung" for stylistic polish opportunities. Write all review comments and korrekturAnweisung in concise German (keep each comment concise, max 160 chars, max 7 items in befunde).`
+- Follow PORTFOLIO DISCLOSURE STATUS — if the creator holds or does not hold shares, a matching disclosure sentence in fazit is verified and required, NEVER an invented claim.`
 
   const basePrompt = [
     `MODELL: ${opts.modellLabel}`,

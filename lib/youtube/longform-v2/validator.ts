@@ -1,13 +1,13 @@
 /**
- * Deterministische Prüfungen (ohne KI) für das 15-Minuten High-End Format (GEMINI.md):
- * - Wortbudget (2.100–2.300 Wörter gesamt, pro Kapitel im Zielkorridor)
+ * Deterministische Prüfungen (ohne KI) für das 12–13-Minuten High-End Format:
+ * - Wortbudget (1.550–1.750 Wörter gesamt, pro Kapitel im Zielkorridor)
  * - Zahlen-Disziplin (jede Zahl kommt aus fundamentals.json)
  * - Anti-Monotonie-Regel (keine identischen Chart-Typen hintereinander, Fokus-Wechsel alle ~8–12 s)
  * - Flow-Schutz (kein gesprochenes Like & Subscribe, Kapitel 1 Einstieg & Open Loop, kein Deutsch)
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
-import { pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { bereinigeDisplayText, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import type { FactEntry, KapitelPlan, VideoPlan, VisualBeat } from '@/lib/youtube/longform-v2/types'
 import { LONGFORM_WORT_BUDGET, pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storytelling-regeln'
 
@@ -93,7 +93,8 @@ export function pruefeKapitel(ch: KapitelPlan, facts: Record<string, FactEntry>)
   const warnings: string[] = []
   const prefix = `Kapitel ${ch.nummer} (${ch.id})`
 
-  const words = zaehleWoerter(ch.scriptText)
+  const cleanScript = bereinigeDisplayText(ch.displayText ?? ch.scriptText)
+  const words = zaehleWoerter(cleanScript)
   if (words < ch.targetWords[0] * 0.8) {
     warnings.push(`${prefix}: zu kurz (${words} Wörter, Ziel ${ch.targetWords[0]}–${ch.targetWords[1]}).`)
   } else if (words > ch.targetWords[1] * 1.2) {
@@ -101,22 +102,22 @@ export function pruefeKapitel(ch: KapitelPlan, facts: Record<string, FactEntry>)
   }
 
   if (ch.nummer === 1) {
-    if (!ch.scriptText.trim().endsWith('?')) {
+    if (!cleanScript.trim().endsWith('?')) {
       warnings.push(`${prefix}: Kapitel 1 sollte mit einer offenen Bewertungsfrage (?) enden.`)
     }
   }
 
   for (const re of VERBOTENE_PHRASEN) {
-    const m = ch.scriptText.match(re)
+    const m = cleanScript.match(re)
     if (m) errors.push(`${prefix}: Verbotene Phrase "${m[0]}" gefunden (Flow/Like-Verbot).`)
   }
 
-  if (klingtNachDeutsch(ch.scriptText)) {
+  if (klingtNachDeutsch(cleanScript)) {
     errors.push(`${prefix}: Text enthält deutsche Wörter (Skript muss 100 % Englisch sein).`)
   }
 
   // Zahlen-Disziplin prüfen
-  let cleaned = ch.scriptText
+  let cleaned = cleanScript
   for (const re of EIGENNAMEN_ZAHLEN) cleaned = cleaned.replace(re, ' ')
   const allFacts = Object.values(facts)
   for (const z of zahlenImText(cleaned)) {
@@ -128,7 +129,7 @@ export function pruefeKapitel(ch: KapitelPlan, facts: Record<string, FactEntry>)
   }
 
   // Anti-Monotonie prüfen
-  for (const issue of pruefeAntiMonotonie(ch.beats, ch.scriptText)) {
+  for (const issue of pruefeAntiMonotonie(ch.beats, cleanScript)) {
     warnings.push(`${prefix}: ${issue}`)
   }
 
@@ -158,14 +159,14 @@ export function pruefeVideoPlan(plan: VideoPlan): ValidationReport {
 
   if (totalWords < LONGFORM_WORT_BUDGET.gesamtMin || totalWords > LONGFORM_WORT_BUDGET.gesamtMax) {
     warnings.push(
-      `Gesamtwortzahl ${totalWords} liegt außerhalb des 13–14,5-Minuten-Zielbereichs (${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} Wörter).`,
+      `Gesamtwortzahl ${totalWords} liegt außerhalb des 12–13-Minuten-Zielbereichs (${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} Wörter).`,
     )
   }
 
   const ypp = pruefeYppAntiSchablonen(plan.chapters.map((c) => c.scriptText).join(' '))
   warnings.push(...ypp.warnings)
 
-  const estimatedMinutes = Math.round((totalWords / 153) * 10) / 10
+  const estimatedMinutes = Math.round((totalWords / 132) * 10) / 10
   return {
     ok: errors.length === 0,
     totalWords,

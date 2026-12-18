@@ -30,13 +30,13 @@ export type KapitelSpec = {
 }
 
 export const KAPITEL_SPECS: readonly KapitelSpec[] = [
-  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 01:10', zielWoerterMin: 155, zielWoerterMax: 180 },
-  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '01:10 – 02:50', zielWoerterMin: 225, zielWoerterMax: 255 },
-  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '02:50 – 04:40', zielWoerterMin: 250, zielWoerterMax: 285 },
-  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '04:40 – 07:45', zielWoerterMin: 420, zielWoerterMax: 470 },
-  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '07:45 – 09:40', zielWoerterMin: 255, zielWoerterMax: 285 },
-  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '09:40 – 11:40', zielWoerterMin: 270, zielWoerterMax: 305 },
-  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '11:40 – 14:00', zielWoerterMin: 295, zielWoerterMax: 330 },
+  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 00:35', zielWoerterMin: 75, zielWoerterMax: 90 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '00:35 – 02:10', zielWoerterMin: 210, zielWoerterMax: 230 },
+  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '02:10 – 04:15', zielWoerterMin: 265, zielWoerterMax: 290 },
+  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '04:15 – 06:00', zielWoerterMin: 220, zielWoerterMax: 250 },
+  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '06:00 – 07:15', zielWoerterMin: 135, zielWoerterMax: 160 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '07:15 – 09:50', zielWoerterMin: 330, zielWoerterMax: 360 },
+  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '09:50 – 12:30', zielWoerterMin: 275, zielWoerterMax: 300 },
 ] as const
 
 export type VisualType =
@@ -332,15 +332,18 @@ export type KapitelPlan = {
   titel: string
   targetWords: [number, number]
   wordCount: number
-  /** Lesbarer Skripttext (manuell editierbar in video-plan.json). */
+  /** Bereinigter Display-Skripttext ohne `[...]`-Tags oder phonetische Hilfen (für Remotion & Captions). */
   scriptText: string
-  /** Automatisch durch ElevenLabs-Sanity-Check aufbereiteter Sprechtext. */
+  displayText?: string
+  /** Automatisch durch ElevenLabs-v4-Normalizer aufbereiteter Sprechtext inkl. Audio-Tags. */
   ttsText: string
-  /** SHA-256 Hash über ttsText + Modell + Voice-ID + Voice-Settings. */
+  /** SHA-256 Hash über ttsText + Modell + Voice-ID + Voice-Settings + Tempo. */
   textHash: string | null
   /** Relativer Pfad zur gecachten MP3 (z. B. audio/ch01-<hash>.mp3) oder HTTP-URL beim Remotion-Render. */
   audioPath: string | null
   durationMs: number | null
+  /** Wenn Audio bereits per FFmpeg `atempo` vor den Timestamps beschleunigt wurde (z. B. 1.12). */
+  tempoApplied?: number
   wordTimings: WordTiming[]
   beats: VisualBeat[]
   faktIds: string[]

@@ -1,18 +1,32 @@
 /**
- * Kapitelweises ElevenLabs Hash-Caching für die 15-Minuten-Pipeline (GEMINI.md).
+ * Kapitelweises ElevenLabs-v4 Hash-Caching für die 15-Minuten-Pipeline (GEMINI.md).
  *
- * - Nutzt `eleven_v4` (Stability + Similarity) über `/with-timestamps`.
- * - Berechnet SHA-256 über `ttsText` + Voice-ID + Modell + Settings.
- * - Unveränderte Kapitel werden 100 % aus dem lokalen Cache (`out/longform/<TICKER>/audio/`) wiederverwendet.
- * - Kapitel > 4.200 Zeichen werden automatisch satzsauber gechunkt und nahtlos mit korrigierten Timestamps zusammengefügt.
+ * - Nutzt `eleven_v4` (`stability: 0.35`, `similarity_boost: 0.72`, `use_speaker_boost: true`,
+ *   und optional `clone_strength: 0.2` bei PVC; kein `style`/`speed`/SSML).
+ * - Hält `displayText`/`scriptText` (sauber für Remotion) getrennt von `ttsText` (inkl. Audio-Tags & Aussprache-Dictionary).
+ * - Wendet optionale Tempo-Beschleunigung (`atempo`, z. B. `1.12x`) ZWINGEND VOR Alignment/Timestamps an.
+ * - Übergibt `previous_text` & `next_text` aus `ttsText` über Chunk- und Kapitelgrenzen hinweg.
+ * - Unterstützt `--hook-test` (~30 Sekunden Hook vorab generieren & anhören).
  */
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
-import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
-import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import {
+  elevenLabsModell,
+  elevenLabsVoiceSettings,
+  klemmeV4Stability,
+  pruefePvcVoiceKompatibilitaet,
+} from '@/lib/youtube/elevenlabs-modell'
+import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import {
+  berechneKapitelHash,
+  bereinigeDisplayText,
+  extrahiereHookTestText,
+  formatiereFuerElevenLabs,
+  pruefeTtsSanity,
+} from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { CHAPTER_GAP_MS, type KapitelPlan, type VideoPlan, type WordTiming } from '@/lib/youtube/longform-v2/types'
+import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 
 const MPEG1_L3_BITRATE = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 const MPEG_SAMPLE = [44100, 48000, 32000]
@@ -44,8 +58,8 @@ function mp3DauerMs(buf: Buffer): number | null {
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
 const MAX_CHUNK_CHARS = 4200
-const DEFAULT_STABILITY = 0.42
-const DEFAULT_SIMILARITY = 0.8
+const DEFAULT_STABILITY = 0.35
+const DEFAULT_SIMILARITY = 0.72
 
 /** Teilt sehr lange Kapitel (> 4.200 Zeichen) sauber an Satzgrenzen. */
 export function teileInTtsChunks(text: string, maxChars = MAX_CHUNK_CHARS): string[] {
@@ -86,14 +100,18 @@ async function rufeElevenLabsChunk(opts: {
   modelId: string
   stability: number
   similarity: number
+  cloneStrength?: number | null
 }): Promise<{ mp3: Buffer; durationMs: number; wordTimings: WordTiming[] }> {
+  const voiceSettings = elevenLabsVoiceSettings({
+    stability: opts.stability,
+    similarity: opts.similarity,
+    cloneStrength: opts.cloneStrength,
+    modell: opts.modelId,
+  })
   const body: Record<string, unknown> = {
     text: opts.text,
     model_id: opts.modelId,
-    voice_settings: elevenLabsVoiceSettings({
-      stability: opts.stability,
-      similarity: opts.similarity,
-    }),
+    voice_settings: voiceSettings,
     language_code: 'en',
   }
   if (opts.previousText?.trim()) body.previous_text = opts.previousText.trim().slice(-600)
@@ -103,6 +121,10 @@ async function rufeElevenLabsChunk(opts: {
   const headers = { 'xi-api-key': opts.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' }
 
   let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  if (!res.ok && res.status === 400 && 'clone_strength' in voiceSettings) {
+    delete voiceSettings.clone_strength
+    res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  }
   if (!res.ok && res.status === 400) {
     delete body.language_code
     res = await fetch(url.replace('mp3_44100_192', 'mp3_44100_128'), {
@@ -138,15 +160,29 @@ export type VertonungErgebnis = {
   totalDurationMs: number
 }
 
+function berechneKapitelTtsText(ch: KapitelPlan, plan: VideoPlan): string {
+  const sourceRaw = ch.ttsText?.trim() || ch.scriptText
+  ch.displayText = bereinigeDisplayText(ch.scriptText)
+  ch.scriptText = ch.displayText
+  return formatiereFuerElevenLabs(sourceRaw, {
+    ticker: plan.ticker,
+    companyName: plan.companyName,
+    preserveAudioTags: true,
+    maxTagsPerParagraph: 2,
+  })
+}
+
 /**
  * Vertont alle Kapitel im `VideoPlan` mit kapitelweisem Hash-Caching.
- * Aktualisiert `ttsText`, `textHash`, `audioPath`, `durationMs`, `wordTimings` und `youtubeChapters`.
+ * Aktualisiert `displayText`, `ttsText`, `textHash`, `audioPath`, `durationMs`, `wordTimings` und `youtubeChapters`.
+ * Ist `tempo > 1` (z. B. `1.12`), wird FFmpeg `atempo` ZWINGEND VOR den Remotion-Timestamps ausgeführt.
  */
 export async function vertoneVideoPlanMitCache(opts: {
   plan: VideoPlan
   projectDir: string
   stability?: number
   similarity?: number
+  tempo?: number
   force?: boolean
 }): Promise<VertonungErgebnis> {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim()
@@ -155,22 +191,26 @@ export async function vertoneVideoPlanMitCache(opts: {
     throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt in .env.local.')
   }
   const modelId = elevenLabsModell()
-  const stability = opts.stability ?? DEFAULT_STABILITY
+  const stability = klemmeV4Stability(opts.stability ?? DEFAULT_STABILITY, DEFAULT_STABILITY)
   const similarity = opts.similarity ?? DEFAULT_SIMILARITY
+  const tempo = opts.tempo && Number.isFinite(opts.tempo) && opts.tempo > 1.005 ? Math.round(opts.tempo * 100) / 100 : 1
+  const cloneStrength = await pruefePvcVoiceKompatibilitaet(voiceId, apiKey)
 
   const audioDir = path.join(opts.projectDir, 'audio')
   await fs.mkdir(audioDir, { recursive: true })
+
+  // Erst alle ttsText-Versionen berechnen, damit previous_text/next_text sauber aus tts_text kommen!
+  const chapterTtsTexts = opts.plan.chapters.map((ch) => berechneKapitelTtsText(ch, opts.plan))
 
   let generated = 0
   let reused = 0
 
   for (let i = 0; i < opts.plan.chapters.length; i++) {
     const ch = opts.plan.chapters[i]!
-    const prevCh = opts.plan.chapters[i - 1]
-    const nextCh = opts.plan.chapters[i + 1]
+    const prevTts = chapterTtsTexts[i - 1]
+    const nextTts = chapterTtsTexts[i + 1]
 
-    // Immer frischen ElevenLabs-Sanity-Check aus aktuellem (evtl. manuell editiertem) scriptText berechnen
-    ch.ttsText = formatiereFuerElevenLabs(ch.scriptText)
+    ch.ttsText = chapterTtsTexts[i]!
     const sanityIssues = pruefeTtsSanity(ch.ttsText)
     if (sanityIssues.length) {
       ch.warnings = [
@@ -179,7 +219,7 @@ export async function vertoneVideoPlanMitCache(opts: {
       ]
     }
 
-    const hash = berechneKapitelHash({ ttsText: ch.ttsText, voiceId, modelId, stability, similarity })
+    const hash = berechneKapitelHash({ ttsText: ch.ttsText, voiceId, modelId, stability, similarity, tempo })
     const relAudio = `audio/ch0${ch.nummer}-${hash}.mp3`
     const absAudio = path.join(opts.projectDir, relAudio)
 
@@ -206,8 +246,8 @@ export async function vertoneVideoPlanMitCache(opts: {
 
     for (let c = 0; c < chunks.length; c++) {
       const chunkText = chunks[c]!
-      const prevContext = c > 0 ? chunks[c - 1] : prevCh?.ttsText
-      const nextContext = c < chunks.length - 1 ? chunks[c + 1] : nextCh?.ttsText
+      const prevContext = c > 0 ? chunks[c - 1] : prevTts
+      const nextContext = c < chunks.length - 1 ? chunks[c + 1] : nextTts
       const res = await rufeElevenLabsChunk({
         text: chunkText,
         previousText: prevContext,
@@ -217,6 +257,7 @@ export async function vertoneVideoPlanMitCache(opts: {
         modelId,
         stability,
         similarity,
+        cloneStrength,
       })
       buffers.push(c === 0 ? res.mp3 : ohneId3Header(res.mp3))
       for (const w of res.wordTimings) {
@@ -229,18 +270,37 @@ export async function vertoneVideoPlanMitCache(opts: {
       offsetMs += res.durationMs
     }
 
-    const combined = Buffer.concat(buffers)
-    await fs.writeFile(absAudio, combined)
+    let finalMp3: Buffer = Buffer.concat(buffers)
+    let finalDurationMs = offsetMs
+    let finalWords = allWords
+    let tempoApplied: number | undefined
+
+    // Tempo (z. B. 1.12x via FFmpeg atempo) ZWINGEND VOR den Remotion-Timestamps ausführen!
+    if (tempo > 1) {
+      const atempoRes = await beschleunigeMp3MitFfmpegAtempo({ mp3: finalMp3, tempo })
+      if (atempoRes.applied) {
+        finalMp3 = atempoRes.mp3
+        const accMs = mp3DauerMs(finalMp3)
+        finalDurationMs = accMs ?? Math.max(100, Math.round(offsetMs / atempoRes.tempo))
+        finalWords = skaliereWordTimingsNachAtempo(allWords, offsetMs, finalDurationMs)
+        tempoApplied = atempoRes.tempo
+      }
+    }
+
+    await fs.writeFile(absAudio, finalMp3)
 
     ch.textHash = hash
     ch.audioPath = relAudio
-    ch.durationMs = offsetMs
-    ch.wordTimings = allWords
+    ch.durationMs = finalDurationMs
+    ch.tempoApplied = tempoApplied
+    ch.wordTimings = finalWords
     generated += 1
-    process.stdout.write(`               -> gespeichert: ${relAudio} (${(offsetMs / 1000).toFixed(1)}s, ${allWords.length} Wörter)\n`)
+    process.stdout.write(
+      `               -> gespeichert: ${relAudio} (${(finalDurationMs / 1000).toFixed(1)}s, ${finalWords.length} Wörter${tempoApplied ? `, ${tempoApplied}× atempo` : ''})\n`,
+    )
   }
 
-  // Exakte YouTube-Kapitel-Timestamps aus echten Audio-Dauern berechnen
+  // Exakte YouTube-Kapitel-Timestamps aus (ggf. bereits atempo-beschleunigten) Audio-Dauern berechnen
   const timestamps = berechneYoutubeKapitelTimestamps(opts.plan.chapters)
   opts.plan.youtubeChapters = timestamps
   opts.plan.youtubeMeta.description = aktualisiereBeschreibungMitKapiteln(opts.plan)
@@ -248,6 +308,88 @@ export async function vertoneVideoPlanMitCache(opts: {
 
   const totalDurationMs = opts.plan.chapters.reduce((sum, ch) => sum + (ch.durationMs ?? 0), 0)
   return { generated, reused, totalDurationMs }
+}
+
+export type HookTestErgebnis = {
+  audioPath: string
+  displayText: string
+  ttsText: string
+  durationMs: number
+  wordCount: number
+  voiceSettings: Record<string, number | boolean>
+  tempoApplied: number | null
+}
+
+/**
+ * Test-Modus: Generiert NUR den Hook (die ersten ~30 Sekunden aus Kapitel 1) zur Stimm-/Prosodie-Prüfung,
+ * bevor der volle 15-Minuten-Render startet.
+ */
+export async function vertoneHookTestMitCache(opts: {
+  plan: VideoPlan
+  projectDir: string
+  stability?: number
+  similarity?: number
+  tempo?: number
+  targetSeconds?: number
+}): Promise<HookTestErgebnis> {
+  const apiKey = process.env.ELEVENLABS_API_KEY?.trim()
+  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim()
+  if (!apiKey || !voiceId) {
+    throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt in .env.local.')
+  }
+  const ch1 = opts.plan.chapters[0]
+  if (!ch1) throw new Error('Kein Kapitel 1 für den Hook-Test vorhanden.')
+
+  const modelId = elevenLabsModell()
+  const stability = klemmeV4Stability(opts.stability ?? DEFAULT_STABILITY, DEFAULT_STABILITY)
+  const similarity = opts.similarity ?? DEFAULT_SIMILARITY
+  const tempo = opts.tempo && Number.isFinite(opts.tempo) && opts.tempo > 1.005 ? Math.round(opts.tempo * 100) / 100 : 1
+  const cloneStrength = await pruefePvcVoiceKompatibilitaet(voiceId, apiKey)
+
+  const snippet = extrahiereHookTestText(ch1.ttsText?.trim() || ch1.scriptText, {
+    ticker: opts.plan.ticker,
+    companyName: opts.plan.companyName,
+    targetSeconds: opts.targetSeconds ?? 30,
+  })
+  const fullTts = berechneKapitelTtsText(ch1, opts.plan)
+  const restNext = fullTts.slice(snippet.tts_text.length).trim().slice(0, 600) || undefined
+
+  const res = await rufeElevenLabsChunk({
+    text: snippet.tts_text,
+    nextText: restNext,
+    apiKey,
+    voiceId,
+    modelId,
+    stability,
+    similarity,
+    cloneStrength,
+  })
+
+  let finalMp3: Buffer = res.mp3
+  let durationMs = res.durationMs
+  let tempoApplied: number | null = null
+  if (tempo > 1) {
+    const atempoRes = await beschleunigeMp3MitFfmpegAtempo({ mp3: finalMp3, tempo })
+    if (atempoRes.applied) {
+      finalMp3 = atempoRes.mp3
+      durationMs = mp3DauerMs(finalMp3) ?? Math.max(100, Math.round(res.durationMs / atempoRes.tempo))
+      tempoApplied = atempoRes.tempo
+    }
+  }
+
+  await fs.mkdir(opts.projectDir, { recursive: true })
+  const outPath = path.join(opts.projectDir, 'hook-test.mp3')
+  await fs.writeFile(outPath, finalMp3)
+
+  return {
+    audioPath: outPath,
+    displayText: snippet.display_text,
+    ttsText: snippet.tts_text,
+    durationMs,
+    wordCount: snippet.display_text.split(/\s+/).filter(Boolean).length,
+    voiceSettings: elevenLabsVoiceSettings({ stability, similarity, cloneStrength, modell: modelId }),
+    tempoApplied,
+  }
 }
 
 export function formatiereTimestamp(totalSeconds: number): string {

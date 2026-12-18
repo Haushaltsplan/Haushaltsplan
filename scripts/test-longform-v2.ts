@@ -121,7 +121,9 @@ import {
   LONGFORM_STORYTELLING_REGELN,
   LONGFORM_WORT_BUDGET,
   YPP_ANTI_SCHABLONEN_REGELN,
+  formatiereBranchenFokusFuerPrompt,
   pruefeYppAntiSchablonen,
+  waehleBranchenFokus,
   waehleEinstiegsPerspektive,
   waehleVariiertenDisclaimerHinweis,
   waehleVariiertenSchlussSatz,
@@ -136,7 +138,23 @@ import {
 } from '@/lib/youtube/render-progress'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS } from '@/remotion/longform/long-types'
 import { berechneLongTimeline, LONG_DISCLAIMER_PAUSE } from '@/remotion/longform/long-timeline'
-import { berechneKapitelHash, formatiereFuerElevenLabs, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import {
+  baueTtsUndDisplayText,
+  berechneKapitelHash,
+  bereinigeDisplayText,
+  bereinigeUndBegrenzeAudioTags,
+  ELEVENLABS_V4_AUDIO_TAGS,
+  extrahiereHookTestText,
+  FINANCE_TTS_DICTIONARY,
+  formatiereFuerElevenLabs,
+  pruefeTtsSanity,
+  waehleHookTestSaetze,
+} from '@/lib/youtube/longform-v2/tts-sanitizer'
+import {
+  elevenLabsVoiceSettings,
+  entferneSsmlTags,
+} from '@/lib/youtube/elevenlabs-modell'
+import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
 import { computeHighEndTimeline, fmtMoneyM, fmtSharePrice } from '@/remotion/longform/v2/timeline-v2'
@@ -169,7 +187,7 @@ test('TTS Sanitizer formatiert nackte M/B/T, Multiples, Scores und Finanz-Kürze
   assert.ok(out.includes('906 million'), out)
   assert.ok(out.includes('28.4 times'), out)
   assert.ok(out.includes('forward P E'), out)
-  assert.ok(out.includes('E V to EBITDA'), out)
+  assert.ok(out.includes('E V to E-bit-dah'), out)
   assert.ok(out.includes('ten year average'), out)
   assert.ok(out.includes('34 out of 40'), out)
   assert.ok(out.includes('R O I C'), out)
@@ -2984,8 +3002,17 @@ test('Live-Render-Progress-Parser erkennt Bundling, Rendering, Encoding, ANSI & 
   assert.ok(formatiereRenderSchritt(e, 'Rendere Longform-MP4 (1,1×)').includes('Encodiere MP4 96%'))
 })
 
-test('Storytelling- & Pacing-Regeln: So-What, Kontrast-Brücken, 1.950–2.150 Wortbudget & Verdrängungs-Regel', () => {
+test('Storytelling- & Pacing-Regeln: So-What, Chart-vs.-Voice, Hard Hook, 1.550–1.750 Wortbudget & Verdrängungs-Regel', () => {
+  assert.equal(LONGFORM_WORT_BUDGET.gesamtMin, 1550)
+  assert.equal(LONGFORM_WORT_BUDGET.gesamtMax, 1750)
+  assert.equal(LONGFORM_WORT_BUDGET.zielMinutenMin, 12)
+  assert.equal(LONGFORM_WORT_BUDGET.zielMinutenMax, 13)
+  assert.ok(LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0] >= 70 && LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1] <= 95)
+
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('THE "SO WHAT?" RULE'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('THE "CHART-VS.-VOICE" RULE'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('HARD HOOK RULE'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('CROSS-CHAPTER NON-REDUNDANCY'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('CONTRAST BRIDGES BETWEEN CHAPTERS'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('WITHOUT introducing any new numbers'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('DISPLACEMENT RULE (1-FOR-1)'))
@@ -3001,15 +3028,72 @@ test('Storytelling- & Pacing-Regeln: So-What, Kontrast-Brücken, 1.950–2.150 W
   const v2Max = KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMax, 0)
   assert.equal(v2Max, sumMax)
 
-  // pruefeVideoPlan warnt konsequent bei Überschreiten von 2.150 Wörtern (z. B. 2.300 Wörter)
+  // pruefeVideoPlan warnt konsequent bei Überschreiten von 1.750 Wörtern (z. B. 1.904 Wörter)
   const overPlan = structuredClone(DEFAULT_VIDEO_PLAN)
-  const filler = 'word '.repeat(329).trim() // 7 * 329 = 2.303 Wörter
+  const filler = 'word '.repeat(272).trim() // 7 * 272 = 1.904 Wörter
   for (const ch of overPlan.chapters) {
     ch.scriptText = filler
   }
   const repOver = pruefeVideoPlan(overPlan)
   assert.ok(repOver.totalWords > LONGFORM_WORT_BUDGET.gesamtMax)
   assert.ok(repOver.warnings.some((w) => w.includes(`${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax}`)))
+})
+
+test('Branchen-spezifischer Fokus: alle 6 Archetypen + Fallback werden dynamisch erkannt', () => {
+  const saas = waehleBranchenFokus({ sektor: 'Technology', branche: 'Software - Application' })
+  assert.equal(saas.id, 'software_saas')
+  assert.match(saas.kernHebel, /Net Retention|RPO/i)
+  assert.match(saas.kernHebel, /SBC/i)
+  assert.match(saas.kernHebel, /AI/i)
+
+  const semi = waehleBranchenFokus({ sektor: 'Technology', branche: 'Semiconductors' })
+  assert.equal(semi.id, 'halbleiter_hardware_industrie')
+  assert.match(semi.kernHebel, /cyclicality/i)
+  assert.match(semi.kernHebel, /CapEx/i)
+  assert.match(semi.kernHebel, /backlog/i)
+
+  const ind = waehleBranchenFokus({ sektor: 'Industrials', branche: 'Aerospace & Defense' })
+  assert.equal(ind.id, 'halbleiter_hardware_industrie')
+
+  const medtech = waehleBranchenFokus({ sektor: 'Healthcare', branche: 'Medical Devices' })
+  assert.equal(medtech.id, 'gesundheit_medtech_pharma')
+  assert.match(medtech.kernHebel, /patent|pipeline/i)
+  assert.match(medtech.kernHebel, /reimbursement/i)
+
+  const pharma = waehleBranchenFokus({ sektor: 'Healthcare', branche: 'Biotechnology' })
+  assert.equal(pharma.id, 'gesundheit_medtech_pharma')
+
+  const luxury = waehleBranchenFokus({ sektor: 'Consumer Cyclical', branche: 'Luxury Goods' })
+  assert.equal(luxury.id, 'konsum_luxus_retail')
+  assert.match(luxury.kernHebel, /brand/i)
+  assert.match(luxury.kernHebel, /gross-margin/i)
+  assert.match(luxury.kernHebel, /inflation/i)
+
+  const retail = waehleBranchenFokus({ sektor: 'Consumer Defensive', branche: 'Discount Stores' })
+  assert.equal(retail.id, 'konsum_luxus_retail')
+
+  const payments = waehleBranchenFokus({ sektor: 'Financial Services', branche: 'Credit Services', beschreibung: 'Global payment network processing card transactions.' })
+  assert.equal(payments.id, 'finanzdaten_ratings_zahlung')
+  assert.match(payments.kernHebel, /network effects/i)
+  assert.match(payments.kernHebel, /transaction/i)
+  assert.match(payments.kernHebel, /operating leverage/i)
+
+  const energy = waehleBranchenFokus({ sektor: 'Energy', branche: 'Oil & Gas Integrated' })
+  assert.equal(energy.id, 'energie_rohstoffe_versorger')
+  assert.match(energy.kernHebel, /break-even/i)
+  assert.match(energy.kernHebel, /balance-sheet/i)
+  assert.match(energy.kernHebel, /commodity/i)
+
+  const util = waehleBranchenFokus({ sektor: 'Utilities', branche: 'Utilities - Regulated Electric' })
+  assert.equal(util.id, 'energie_rohstoffe_versorger')
+
+  const fallback = waehleBranchenFokus({ sektor: '', branche: '' })
+  assert.equal(fallback.id, 'allgemein')
+
+  const block = formatiereBranchenFokusFuerPrompt(saas)
+  assert.ok(block.includes(`SECTOR-SPECIFIC ANALYTICAL FOCUS (${saas.label})`))
+  assert.ok(block.includes(saas.kernHebel))
+  assert.ok(block.includes(saas.bewertungsMultiples))
 })
 
 test('YPP Anti-Schablonen-Regeln: Zero Boilerplate, Einstiegsvariation, >=2 Abwägungen & Validator', () => {
@@ -3430,6 +3514,182 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
     const src = readFileSync(path.join(process.cwd(), ...relPath), 'utf8')
     assert.ok(src.includes("service_tier: 'flex'"), `${relPath.join('/')} muss service_tier: 'flex' nutzen`)
   }
+})
+
+test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC clone_strength), display_text vs tts_text, Finanz-Dictionary, atempo-Timestamps & Hook-Test', () => {
+  // 1. Voice Settings & SSML-Strip
+  const v4Std = elevenLabsVoiceSettings({ stability: 0.35, similarity: 0.72, style: 0.5, speed: 1.15, modell: 'eleven_v4' })
+  assert.equal(v4Std.stability, 0.35)
+  assert.equal(v4Std.similarity_boost, 0.72)
+  assert.equal(v4Std.use_speaker_boost, true)
+  assert.equal('speed' in v4Std, false)
+  assert.equal('style' in v4Std, false)
+  assert.equal('clone_strength' in v4Std, false)
+
+  const v4ClampedLow = elevenLabsVoiceSettings({ stability: 0.1, similarity: 0.72, modell: 'eleven_v4' })
+  assert.equal(v4ClampedLow.stability, 0.3)
+  const v4ClampedHigh = elevenLabsVoiceSettings({ stability: 0.85, similarity: 0.72, modell: 'eleven_v4' })
+  assert.equal(v4ClampedHigh.stability, 0.42)
+
+  const v4Pvc = elevenLabsVoiceSettings({ stability: 0.35, similarity: 0.72, cloneStrength: 0.2, modell: 'eleven_v4' })
+  assert.equal(v4Pvc.clone_strength, 0.2)
+  assert.equal(entferneSsmlTags('Revenue rose <break time="0.5s"/> by <emphasis>20%</emphasis>.'), 'Revenue rose by 20%.')
+
+  // 2. Trennung tts_text vs. display_text & Begrenzung auf max 2 Audio-Tags pro Absatz
+  const rawWithTags =
+    '[curious] Could $NOW sustain its growth — or is valuation stretched? [calm, measured] EBITDA hit $1,907M under GAAP while Non-GAAP multiple sits at 19.1x. [pause] Wait. [shouts] Unapproved tag! [serious] Third approved tag in paragraph should drop.'
+  const { display_text, tts_text } = baueTtsUndDisplayText(rawWithTags, {
+    ticker: 'NOW',
+    companyName: 'ServiceNow',
+  })
+  assert.ok(!/\[|\]|<|>/.test(display_text), `display_text darf keine Tags enthalten: ${display_text}`)
+  assert.ok(display_text.includes('EBITDA'), display_text)
+  assert.ok(display_text.includes('GAAP'), display_text)
+  assert.ok(display_text.includes('$NOW'), display_text)
+  assert.ok(display_text.includes('19.1x'), display_text)
+
+  assert.ok(tts_text.includes('[curious]'), tts_text)
+  assert.ok(tts_text.includes('[calm, measured]'), tts_text)
+  assert.ok(!tts_text.includes('[shouts]'), `Unerlaubter Tag blieb erhalten: ${tts_text}`)
+  assert.ok(!tts_text.includes('[serious]'), `3. Tag im selben Absatz hätte gekappt werden müssen: ${tts_text}`)
+  assert.ok(tts_text.includes('ServiceNow'), tts_text)
+  assert.ok(tts_text.includes('E-bit-dah'), tts_text)
+  assert.ok(tts_text.includes('non-gap'), tts_text)
+  assert.ok(tts_text.includes('gap'), tts_text)
+  assert.ok(tts_text.includes('19.1 times'), tts_text)
+  assert.ok(tts_text.includes('—'), `Gedankenstrich für Atempause muss erhalten bleiben: ${tts_text}`)
+  assert.equal(pruefeTtsSanity(tts_text).length, 0, `Sanity-Issues: ${JSON.stringify(pruefeTtsSanity(tts_text))}`)
+
+  // Ohne Company-Map wird $NOW zu barem NOW ohne Dollar-Zeichen
+  const nakedTicker = formatiereFuerElevenLabs('$NOW trades at 19.1x EBITDA.')
+  assert.ok(nakedTicker.includes('NOW trades at 19.1 times E-bit-dah'), nakedTicker)
+  assert.equal(pruefeTtsSanity(nakedTicker).length, 0)
+  assert.ok(FINANCE_TTS_DICTIONARY.length >= 20)
+  assert.deepEqual([...ELEVENLABS_V4_AUDIO_TAGS], ['curious', 'serious', 'leaning in', 'calm, measured', 'pause'])
+
+  // 3. Multi-Paragraph Tag-Cap (max 2 pro Absatz)
+  const twoPara = bereinigeUndBegrenzeAudioTags(
+    '[curious] First [pause] second [serious] third.\n\n[leaning in] Fourth [calm, measured] fifth [pause] sixth.',
+    2,
+  )
+  assert.equal((twoPara.match(/\[[^\]]+\]/g) ?? []).length, 4)
+
+  // 4. woerterAusZeichen ignoriert [audio_tag]-Tokens für saubere Remotion-Captions + atempo Timestamp-Skalierung
+  const chars = [...'[curious] Hello world!']
+  const starts = chars.map((_, i) => i * 0.1)
+  const ends = chars.map((_, i) => (i + 1) * 0.1)
+  const woerter = woerterAusZeichen(chars, starts, ends)
+  assert.deepEqual(
+    woerter.map((w) => w.text),
+    ['Hello', 'world!'],
+  )
+
+  const scaled = skaliereWordTimingsNachAtempo(woerter, 2240, 2000) // 1.12x atempo
+  assert.equal(scaled[0]!.startMs, Math.round(1000 * (2000 / 2240)))
+  assert.ok(scaled[1]!.endMs <= 2000)
+
+  // Takes mit tempoApplied werden in baueAnalyseProps nicht doppelt geteilt
+  const fakeZ: LongformProjektZustand = {
+    version: 1,
+    thema: 'Test',
+    faktenblatt: {
+      ticker: 'NOW',
+      firmenname: 'ServiceNow',
+      isin: null,
+      symbolYahoo: 'NOW',
+      sektor: 'Tech',
+      branche: 'Software',
+      beschreibung: '',
+      website: null,
+      exportDatum: '2026-12-18',
+      kursDatum: null,
+      fakten: [],
+      chart: null,
+      moat: null,
+      burggraben: null,
+      scorecard: [],
+      segmente: null,
+      geografien: null,
+      reihen: [],
+      logoUrl: null,
+      waehrung: 'USD',
+      imDepot: false,
+      hinweise: [],
+    },
+    quellen: [],
+    hooks: null,
+    gewaehlterHook: null,
+    skript: {
+      leitfrage: 'Worth owning?',
+      hookTyp: 'offene_frage',
+      kernphrasen: [],
+      abschnitte: [
+        {
+          id: 'chart10k',
+          titel: '10Y',
+          saetze: [
+            {
+              id: 's1',
+              text: 'Already scaled via atempo.',
+              displayText: 'Already scaled via atempo.',
+              ttsText: '[calm, measured] Already scaled via atempo.',
+              faktIds: [],
+              visual: { szene: 'chart_linie' },
+            },
+          ],
+        },
+      ],
+    },
+    stimme: {
+      global: { ...LONGFORM_STIMME_STANDARD },
+      saetze: {
+        s1: {
+          aktiv: 't1',
+          takes: [{ id: 't1', pfad: 'p.mp3', dauerMs: 2000, tempoApplied: 1.12, woerter: [{ text: 'Already', startMs: 0, endMs: 400 }], fp: 'x', erstellt: '2026-12-18' }],
+        },
+      },
+    },
+    bilder: {},
+    varianten: {
+      hookSzene: 'hook_zahl',
+      chartStil: 'linie_flaeche',
+      moatLayout: 'karten',
+      aboPosition: 0.5,
+      aboText: '',
+      akzent: '#E9B44C',
+      kameraSeed: 1,
+    },
+    musik: { aktiv: false, pegel: 0 },
+    denkstufe: 'low',
+    investiert: false,
+    wiedergabeTempo: 1.12,
+  }
+  const built = baueAnalyseProps(fakeZ)
+  assert.equal(built?.saetze[0]?.dauerMs, 2000)
+  assert.equal(built?.saetze[0]?.tempoApplied, 1.12)
+
+  // 5. Hook-Test-Modus (~30s) + Pipeline/Route Verdrahtung
+  const longHookPara = Array.from({ length: 12 }, (_, i) => `[curious] Sentence ${i + 1} delivers a crisp financial observation on EBITDA.`).join(' ')
+  const hookSnippet = extrahiereHookTestText(longHookPara, { targetSeconds: 30, wpm: 155, ticker: 'NOW', companyName: 'ServiceNow' })
+  assert.ok(hookSnippet.estimatedSeconds <= 38 && hookSnippet.estimatedSeconds >= 10)
+  assert.ok(hookSnippet.display_text.includes('EBITDA'))
+  assert.ok(!hookSnippet.display_text.includes('[curious]'))
+  assert.ok(hookSnippet.tts_text.includes('E-bit-dah'))
+
+  const pickedSaetze = waehleHookTestSaetze(
+    Array.from({ length: 12 }, (_, i) => ({ id: `h${i}`, text: 'Ten concise words give investors a clean thirty second hook.' })),
+    30,
+  )
+  assert.equal(pickedSaetze.length, 7)
+
+  const cliRaw = readFileSync(path.join(process.cwd(), 'scripts', 'longform-pipeline.ts'), 'utf8')
+  assert.ok(cliRaw.includes('--hook-test'))
+  assert.ok(cliRaw.includes('vertoneHookTestMitCache'))
+  const stimmeApiRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'longform', 'stimme', 'route.ts'), 'utf8')
+  assert.ok(stimmeApiRaw.includes("body.aktion === 'hook_test'"))
+  const studioUiRaw = readFileSync(path.join(process.cwd(), 'components', 'youtube', 'longform', 'longform-studio.client.tsx'), 'utf8')
+  assert.ok(studioUiRaw.includes('Hook testen (~30s)'))
+  assert.ok(studioUiRaw.includes('1.12'))
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

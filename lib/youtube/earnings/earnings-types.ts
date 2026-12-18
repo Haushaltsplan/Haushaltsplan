@@ -1,5 +1,5 @@
 /**
- * Zentrale Typen für den eigenständigen „Quarterly Earnings“-Videomodus (6–8 Minuten / 1.020–1.260 Wörter, 5 Kapitel).
+ * Zentrale Typen für den eigenständigen „Quarterly Earnings“-Videomodus (6–8 Minuten / 820–1.020 Wörter, 5 Kapitel).
  * Komplett unabhängig vom 14-Minuten-Deep-Dive und browser-sicher (kein `server-only`).
  */
 
@@ -15,8 +15,8 @@ export function resolveEarningsTempo(tempo?: number | null): 1 | 1.1 {
 }
 
 export const EARNINGS_WORT_BUDGET = {
-  gesamtMin: 1020,
-  gesamtMax: 1260,
+  gesamtMin: 820,
+  gesamtMax: 1020,
   zielMinutenMin: 6.0,
   zielMinutenMax: 8.0,
 } as const
@@ -41,11 +41,11 @@ export type EarningsKapitelSpec = {
 }
 
 export const EARNINGS_KAPITEL_SPECS: readonly EarningsKapitelSpec[] = [
-  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat, Miss & Market Reaction', zielZeit: '00:00 – 01:15', zielWoerterMin: 200, zielWoerterMax: 240 },
-  { id: 'ch02_growth_kpis', nummer: 2, titel: 'Growth Engine: Segments & Stock-Moving KPIs', zielZeit: '01:15 – 02:55', zielWoerterMin: 230, zielWoerterMax: 275 },
-  { id: 'ch03_margins_cash', nummer: 3, titel: 'Margins, Cash Flow & Forensic Check', zielZeit: '02:55 – 04:25', zielWoerterMin: 220, zielWoerterMax: 265 },
-  { id: 'ch04_call_decoder', nummer: 4, titel: 'Earnings Call Decoder: Management vs. Wall Street', zielZeit: '04:25 – 05:55', zielWoerterMin: 210, zielWoerterMax: 255 },
-  { id: 'ch05_guidance_thesis', nummer: 5, titel: 'Guidance, Valuation & What To Watch Next', zielZeit: '05:55 – 07:20', zielWoerterMin: 180, zielWoerterMax: 225 },
+  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat, Miss & Market Reaction', zielZeit: '00:00 – 01:15', zielWoerterMin: 165, zielWoerterMax: 195 },
+  { id: 'ch02_growth_kpis', nummer: 2, titel: 'Growth Engine: Segments & Stock-Moving KPIs', zielZeit: '01:15 – 02:45', zielWoerterMin: 185, zielWoerterMax: 220 },
+  { id: 'ch03_margins_cash', nummer: 3, titel: 'Margins, Cash Flow & Forensic Check', zielZeit: '02:45 – 04:10', zielWoerterMin: 175, zielWoerterMax: 210 },
+  { id: 'ch04_call_decoder', nummer: 4, titel: 'Earnings Call Decoder: Management vs. Wall Street', zielZeit: '04:10 – 05:35', zielWoerterMin: 165, zielWoerterMax: 200 },
+  { id: 'ch05_guidance_thesis', nummer: 5, titel: 'Guidance, Valuation & What To Watch Next', zielZeit: '05:35 – 07:00', zielWoerterMin: 155, zielWoerterMax: 190 },
 ] as const
 
 export type EarningsVisualType =

@@ -5,11 +5,16 @@
 import 'server-only'
 
 import { createHash, randomUUID } from 'node:crypto'
-import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
+import {
+  elevenLabsModell,
+  elevenLabsVoiceSettings,
+  pruefePvcVoiceKompatibilitaet,
+} from '@/lib/youtube/elevenlabs-modell'
 import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
-import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 import { ladeHoch, projektPfad } from '@/lib/youtube/longform/longform-db-server'
 import type { LongformStimmeEinstellungen, LongformTake } from '@/lib/youtube/longform/longform-types'
+import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
 
@@ -45,21 +50,51 @@ function klemme(v: number, min: number, max: number, fallback: number): number {
   return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
 }
 
-export function normiereEinstellungen(e: Partial<LongformStimmeEinstellungen> | null | undefined, basis: LongformStimmeEinstellungen): LongformStimmeEinstellungen {
+export function normiereEinstellungen(
+  e: Partial<LongformStimmeEinstellungen> | null | undefined,
+  basis: LongformStimmeEinstellungen,
+): LongformStimmeEinstellungen {
   return {
-    stability: klemme(Number(e?.stability), 0, 1, basis.stability),
+    stability: klemme(Number(e?.stability), 0.3, 0.42, klemme(basis.stability, 0.3, 0.42, 0.35)),
     similarity: klemme(Number(e?.similarity), 0, 1, basis.similarity),
-    style: klemme(Number(e?.style), 0, 1, basis.style),
-    speed: klemme(Number(e?.speed), 0.7, 1.2, basis.speed),
+    style: 0,
+    speed: 1,
   }
 }
 
-export function stimmeFingerprint(text: string, e: LongformStimmeEinstellungen, kontext: { vorher: string; nachher: string }): string {
-  const tts = formatiereFuerElevenLabs(text)
-  const prev = kontext.vorher.trim() ? formatiereFuerElevenLabs(kontext.vorher.trim()).slice(-200) : ''
-  const next = kontext.nachher.trim() ? formatiereFuerElevenLabs(kontext.nachher.trim()).slice(0, 200) : ''
+export function stimmeFingerprint(
+  text: string,
+  e: LongformStimmeEinstellungen,
+  kontext: {
+    vorher: string
+    nachher: string
+    ttsText?: string
+    vorherTts?: string
+    nachherTts?: string
+    ticker?: string
+    companyName?: string
+    tempo?: number
+  },
+): string {
+  const fmtOpts = { ticker: kontext.ticker, companyName: kontext.companyName }
+  const tts = kontext.ttsText?.trim() || formatiereFuerElevenLabs(text, fmtOpts)
+  const prevSrc = kontext.vorherTts?.trim() || kontext.vorher.trim()
+  const nextSrc = kontext.nachherTts?.trim() || kontext.nachher.trim()
+  const prev = prevSrc ? formatiereFuerElevenLabs(prevSrc, fmtOpts).slice(-240) : ''
+  const next = nextSrc ? formatiereFuerElevenLabs(nextSrc, fmtOpts).slice(0, 240) : ''
   return createHash('sha1')
-    .update(JSON.stringify(['tts-v2', tts, e, prev, next, elevenLabsModell(), process.env.ELEVENLABS_VOICE_ID ?? '']))
+    .update(
+      JSON.stringify([
+        'tts-v4',
+        tts,
+        { stability: e.stability, similarity: e.similarity },
+        prev,
+        next,
+        kontext.tempo ?? 1,
+        elevenLabsModell(),
+        process.env.ELEVENLABS_VOICE_ID ?? '',
+      ]),
+    )
     .digest('hex')
     .slice(0, 16)
 }
@@ -68,8 +103,14 @@ export async function sprichSatz(opts: {
   projektId: string
   satzId: string
   text: string
+  ttsText?: string
   vorher: string
+  vorherTts?: string
   nachher: string
+  nachherTts?: string
+  ticker?: string
+  companyName?: string
+  tempo?: number
   einstellungen: LongformStimmeEinstellungen
 }): Promise<LongformTake> {
   const key = process.env.ELEVENLABS_API_KEY?.trim()
@@ -77,19 +118,27 @@ export async function sprichSatz(opts: {
   if (!key || !voice) throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt.')
   const rawText = opts.text.trim()
   if (rawText.length < 2) throw new Error('Leerer Satz.')
-  const ttsText = formatiereFuerElevenLabs(rawText) || rawText
-  const prevTts = opts.vorher.trim() ? formatiereFuerElevenLabs(opts.vorher.trim()).slice(-600) : ''
-  const nextTts = opts.nachher.trim() ? formatiereFuerElevenLabs(opts.nachher.trim()).slice(0, 600) : ''
+
+  const fmtOpts = { ticker: opts.ticker, companyName: opts.companyName }
+  const ttsText =
+    (opts.ttsText?.trim() ? formatiereFuerElevenLabs(opts.ttsText, fmtOpts) : formatiereFuerElevenLabs(rawText, fmtOpts)) ||
+    rawText
+  const prevRaw = opts.vorherTts?.trim() || opts.vorher.trim()
+  const nextRaw = opts.nachherTts?.trim() || opts.nachher.trim()
+  const prevTts = prevRaw ? formatiereFuerElevenLabs(prevRaw, fmtOpts).slice(-600) : ''
+  const nextTts = nextRaw ? formatiereFuerElevenLabs(nextRaw, fmtOpts).slice(0, 600) : ''
+
+  const cloneStrength = await pruefePvcVoiceKompatibilitaet(voice, key)
+  const voiceSettings = elevenLabsVoiceSettings({
+    stability: opts.einstellungen.stability,
+    similarity: opts.einstellungen.similarity,
+    cloneStrength,
+  })
 
   const body: Record<string, unknown> = {
     text: ttsText,
     model_id: elevenLabsModell(),
-    voice_settings: elevenLabsVoiceSettings({
-      stability: opts.einstellungen.stability,
-      similarity: opts.einstellungen.similarity,
-      style: opts.einstellungen.style,
-      speed: opts.einstellungen.speed,
-    }),
+    voice_settings: voiceSettings,
     language_code: 'en',
   }
   if (prevTts) body.previous_text = prevTts
@@ -98,10 +147,18 @@ export async function sprichSatz(opts: {
   const url = `${TTS_URL}/${encodeURIComponent(voice)}/with-timestamps?output_format=mp3_44100_192`
   const kopf = { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'application/json' }
   let res = await fetch(url, { method: 'POST', headers: kopf, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) })
+  if (!res.ok && res.status === 400 && 'clone_strength' in voiceSettings) {
+    delete voiceSettings.clone_strength
+    res = await fetch(url, { method: 'POST', headers: kopf, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) })
+  }
   if (!res.ok && res.status === 400) {
-    // Fallback: ohne language_code / mit 128 kbps (manche Modelle/Plan-Kombi).
     delete body.language_code
-    res = await fetch(url.replace('mp3_44100_192', 'mp3_44100_128'), { method: 'POST', headers: kopf, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) })
+    res = await fetch(url.replace('mp3_44100_192', 'mp3_44100_128'), {
+      method: 'POST',
+      headers: kopf,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    })
   }
   if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 220)}`)
   const j = (await res.json()) as {
@@ -112,21 +169,49 @@ export async function sprichSatz(opts: {
   if (!j.audio_base64) throw new Error('ElevenLabs lieferte kein Audio.')
   const a = j.alignment?.characters?.length ? j.alignment : j.normalized_alignment
   const ends = a?.character_end_times_seconds ?? []
-  const woerter = woerterAusZeichen(a?.characters ?? [], a?.character_start_times_seconds ?? [], ends)
-  const audio = Buffer.from(j.audio_base64, 'base64')
-  const dateiMs = mp3DauerMs(audio)
-  const alignmentMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 40
-  const dauerMs = Math.max(alignmentMs, dateiMs ?? 0)
+  const rawWoerter = woerterAusZeichen(a?.characters ?? [], a?.character_start_times_seconds ?? [], ends)
+  const rawAudio: Buffer = Buffer.from(j.audio_base64, 'base64')
+  const rawDateiMs = mp3DauerMs(rawAudio)
+  const rawAlignmentMs = Math.round((ends.length ? ends[ends.length - 1]! : 0) * 1000) + 40
+  const rawDauerMs = Math.max(rawAlignmentMs, rawDateiMs ?? 0)
+
+  // Sprechtempo-Anpassung (FFmpeg atempo ohne Tonhöhenänderung) zwingend VOR den Timestamps für Remotion!
+  let finalAudio = rawAudio
+  let finalDauerMs = rawDauerMs
+  let finalWoerter = rawWoerter
+  let tempoApplied: number | undefined
+
+  if (opts.tempo && Number.isFinite(opts.tempo) && opts.tempo > 1.005) {
+    const tempoRes = await beschleunigeMp3MitFfmpegAtempo({ mp3: rawAudio, tempo: opts.tempo })
+    if (tempoRes.applied) {
+      finalAudio = tempoRes.mp3
+      const accDateiMs = mp3DauerMs(finalAudio)
+      const scaledMs = Math.max(100, Math.round(rawDauerMs / tempoRes.tempo))
+      finalDauerMs = accDateiMs ? Math.max(accDateiMs, Math.min(scaledMs + 60, accDateiMs + 40)) : scaledMs
+      finalWoerter = skaliereWordTimingsNachAtempo(rawWoerter, rawDauerMs, finalDauerMs)
+      tempoApplied = tempoRes.tempo
+    }
+  }
 
   const id = randomUUID()
   const pfad = projektPfad(opts.projektId, 'stimme', `${opts.satzId}-${id}.mp3`)
-  await ladeHoch(pfad, audio, 'audio/mpeg')
+  await ladeHoch(pfad, finalAudio, 'audio/mpeg')
   return {
     id,
     pfad,
-    dauerMs,
-    woerter,
-    fp: stimmeFingerprint(rawText, opts.einstellungen, { vorher: opts.vorher, nachher: opts.nachher }),
+    dauerMs: finalDauerMs,
+    woerter: finalWoerter,
+    tempoApplied,
+    fp: stimmeFingerprint(rawText, opts.einstellungen, {
+      vorher: opts.vorher,
+      nachher: opts.nachher,
+      ttsText: opts.ttsText,
+      vorherTts: opts.vorherTts,
+      nachherTts: opts.nachherTts,
+      ticker: opts.ticker,
+      companyName: opts.companyName,
+      tempo: opts.tempo,
+    }),
     erstellt: new Date().toISOString(),
   }
 }

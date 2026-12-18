@@ -68,20 +68,21 @@ function satzFenster(t: LongTimeline, i: number) {
 }
 
 function Ton({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
-  const tempo = p.wiedergabeTempo === 1.1 ? 1.1 : 1
+  const tempo = p.wiedergabeTempo === 1.12 ? 1.12 : p.wiedergabeTempo === 1.1 ? 1.1 : 1
 
   return (
     <>
       {p.saetze.map((s, i) => {
         if (!s.audioUrl) return null
         const fenster = satzFenster(t, i)
+        const playRate = s.tempoApplied && s.tempoApplied > 1 ? 1 : tempo
         return (
           <Sequence key={s.id} from={fenster.start} durationInFrames={fenster.laenge} premountFor={30} styleWhilePremounted={{ opacity: 0 }}>
             <Audio
               src={s.audioUrl}
               volume={1}
-              playbackRate={tempo}
-              preservePitch={tempo !== 1}
+              playbackRate={playRate}
+              preservePitch={playRate !== 1}
               disallowFallbackToHtml5Audio
             />
           </Sequence>

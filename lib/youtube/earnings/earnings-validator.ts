@@ -1,5 +1,5 @@
 /**
- * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 1.020–1.260 Wörter).
+ * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 820–1.020 Wörter).
  * Kein `server-only` — nutzbar in API-Routen, UI-Studio und Unit-Tests.
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
@@ -208,7 +208,7 @@ export function pruefeEarningsVideoPlan(plan: EarningsVideoPlan): EarningsValida
   const estimatedMinutes =
     audioMsSum > 5000
       ? Math.round(((audioMsSum / tempo / 1000 + plan.chapters.length * 1.5 + 3) / 60) * 10) / 10
-      : Math.round(((totalWords / 152 / tempo + (plan.chapters.length * 1.5 + 3) / 60)) * 10) / 10
+      : Math.round(((totalWords / 132 / tempo + (plan.chapters.length * 1.5 + 3) / 60)) * 10) / 10
 
   return {
     ok: errors.length === 0,

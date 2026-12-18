@@ -7,6 +7,7 @@ import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } from '@/lib/ki-coach-backend'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
+import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { faktenFuerPrompt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
@@ -18,6 +19,8 @@ import {
 import {
   LONGFORM_KAPITEL_WORT_BUDGET,
   LONGFORM_STORYTELLING_REGELN,
+  formatiereBranchenFokusFuerPrompt,
+  waehleBranchenFokus,
   waehleEinstiegsPerspektive,
   waehleVariiertenDisclaimerHinweis,
   waehleVariiertenSchlussSatz,
@@ -106,9 +109,9 @@ async function frage<T>(opts: {
 
 const STIL = `You write long-form YouTube stock analyses in ENGLISH ONLY for a calm, sharp, independent investor who narrates with his own cloned voice.
 LANGUAGE LOCK: Every spoken word must be English. Sources may be German (company description, moat reasons) — translate meaning, never paste German words (no "Burggraben", "Technologie", "Halbleiter", "Umsatz", "Aktie", umlauts, etc.). On-screen fokus/titles: English only.
-Voice: confident, warm, slightly dry humour, zero hype, but entertaining — tension and curiosity, not a spreadsheet readout. Talk to one viewer ("you"). Use contractions.
+Voice: seasoned equity analyst explaining a stock to a friend across a table — direct, calm, matter-of-fact, slightly dry humour, zero hype, zero marketing fluff, zero filler words. Talk to one viewer ("you"). Use contractions.
 Cold open: the first sentence must land like a trailer beat (a shocking number, a sharp claim, or a dilemma). No throat-clearing.
-Sentences are spoken by text-to-speech: 6 to 22 words, one idea each, no lists, no brackets, no emojis, no abbreviations the voice could misread (write "percent" only via the % sign attached to a number).
+Sentences are spoken by text-to-speech: mix short punchy 4–6 word sentences between 8–22 word explanatory sentences, one idea each, use em-dashes ("—") for natural breathing pauses, no parenthetical (...) brackets, no emojis, no SSML XML tags, and optionally at most 1–2 approved Eleven v4 inline audio tags per paragraph ([curious], [serious], [leaning in], [calm, measured], [pause]). Write "percent" only via the % sign attached to a number.
 Every number you write must be copied exactly from the FACT SHEET text column and its fact id listed in faktIds. Never compute, round differently, convert or invent numbers, dates, names or events. If a fact is missing, say it qualitatively or leave it out.
 Qualitative claims must come from the company description, the moat check texts or the attached documents. No outside knowledge about recent news, products or people unless it is in the sources.
 Banned phrases: "let's dive in", "in today's video", "without further ado", "game changer", "buckle up", "at the end of the day", "it's worth noting", "delve", "testament to", "stay tuned", "no-brainer", "smash that like button", "now let's look at", "as you can see".
@@ -203,9 +206,15 @@ function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: Lon
   const mitMix = abschnitt == null || abschnitt === 'hook' || abschnitt === 'geschaeft'
   const hatForwardFazit = fb.fakten.some((f) => f.id === 'val.fwd_ev_ebitda_abstand')
   const blatt = abschnitt ? { ...fb, fakten: fb.fakten.filter((f) => faktPasst(f.id, abschnitt, hatForwardFazit)) } : fb
+  const branchenFokus = waehleBranchenFokus({
+    sektor: fb.sektor,
+    branche: fb.branche,
+    beschreibung: fb.beschreibung,
+  })
   return [
     `COMPANY: ${firmaName(fb)} (${fb.ticker})${fb.sektor ? `, sector ${fb.sektor}` : ''}${fb.branche ? `, industry ${fb.branche}` : ''}`,
     `VIDEO TOPIC FROM THE CREATOR: ${thema || '(none given, choose the most interesting angle the data supports)'}`,
+    formatiereBranchenFokusFuerPrompt(branchenFokus),
     mitBeschreibung && fb.beschreibung ? `COMPANY DESCRIPTION (German source — translate into English meaning only, never quote German):\n${fb.beschreibung.slice(0, 2500)}` : '',
     moatFuerKapitel(fb, abschnitt),
     (abschnitt == null || abschnitt === 'burggraben') && fb.burggraben
@@ -274,13 +283,19 @@ function satzAusRoh(r: SatzRoh, abschnitt: LongformAbschnittId, fb: LongformFakt
   if (szene === 'chart_drawdown' && !fb.chart?.drawdown) szene = 'chart_linie'
   if (szene === 'chart_vergleich' && fb.chart?.endwertSpy == null) szene = 'chart_endwert'
   if (abschnitt !== 'burggraben' && (szene === 'moat_pfeiler' || szene === 'moat_scorecard') && !fb.moat && !fb.burggraben) szene = 'moat_geschaeft'
-  const text = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(r.text.replace(/\s+/g, ' ').trim()))
+  const { display_text, tts_text } = baueTtsUndDisplayText(r.text.replace(/\s+/g, ' ').trim(), {
+    ticker: fb.ticker,
+    companyName: bereinigeFirmenname(fb.firmenname),
+  })
+  const text = display_text || bereinigeDoppelteArtikel(bereinigeAktienklassenImText(r.text.replace(/\s+/g, ' ').trim()))
   const faktIds = [...new Set(r.faktIds ?? [])].filter((id) => !id.startsWith('hook.'))
   if (abschnitt === 'burggraben' && faktIds.some((id) => id.startsWith('km.'))) szene = 'moat_finanzen'
   const bildSzene = szene === 'bild' || szene === 'hook_bild'
   return {
     id: neueSatzId(abschnitt),
     text,
+    displayText: text,
+    ttsText: tts_text || text,
     faktIds,
     visual: {
       szene,
@@ -574,7 +589,7 @@ function zahlenAuftrag(fb: LongformFaktenblatt): string {
   if (!schritte.length) {
     return 'zahlen: no yearly series is in the fact sheet. Write one sentence that says the yearly figures are not in the filing export. Scene zahl_reihe. Do not invent a chart or a number.'
   }
-  return `zahlen (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[1]} spoken words, ~2:45 to 3:05 minutes — 3 logical blocks per GEMINI.md: Growth & Cash Conversion, Profitability, Capital Efficiency): Scene zahl_reihe only (NO scene bild). One idea per sentence, paired with a crisp "So What?" shareholder takeaway (never isolated metric dumps). Every number needs its fact id. Do not invent a year, a figure, or an estimate. Do not read out every single historical year — focus on the 10-year trend (CAGR), latest completed year, and 2-year estimates where available. DYNAMIC EDITORIAL WEIGHTING: keep unremarkable sub-metrics concise and invest analytical depth into whatever genuinely drives debate for ${firmaName(fb)} (e.g., CapEx vs. FCF conversion, margin trajectory, or ROIC vs. WACC spread), including AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is...", or "at the expense of..."). At most two sentences per fokus (a third only for an estimate fact, loss year, or verified filing insight). When umsatz is active, free cash flow appears as an overlay line on the same chart so mention cash conversion naturally. Same fokus keeps one chart; next fokus cuts straight to the next chart. No valuation multiples, no debt/share-count charts here (those belong in Chapter 5). End the final sentence with one unique, content-driven contrast bridge (zero new numbers) pulling into Capital Allocation & Balance Sheet. Order:\n${schritte.join('\n')}`
+  return `zahlen (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.zahlen[1]} spoken words — compact Cash Machine check, Chart-vs.-Voice discipline): Scene zahl_reihe only (NO scene bild). CHART-VS.-VOICE RULE: State at most 1 to 2 anchor numbers per chart (the key trend or sharpest outlier — NEVER read out every historical year or every sub-line). Every spoken number needs its fact id and an immediate "So What?" sentence explaining whether accounting profits actually arrive as real free cash flow for shareholders (CapEx burden, FCF conversion, margin durability, ROIC vs. WACC value spread). Do not invent a year, a figure, or an estimate. DYNAMIC EDITORIAL WEIGHTING: keep unremarkable metrics to one crisp sentence and invest depth into whatever genuinely drives debate for ${firmaName(fb)} (e.g., CapEx vs. FCF conversion, margin trajectory, or ROIC vs. WACC spread), including AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is...", or "at the expense of..."). Explain any major cash-flow quirk ONCE cleanly here so later chapters never repeat it. At most two sentences per fokus (a third only for an estimate fact, loss year, or verified filing insight). When umsatz is active, free cash flow appears as an overlay line on the same chart so mention cash conversion naturally. Same fokus keeps one chart; next fokus cuts straight to the next chart. No valuation multiples, no debt/share-count charts here (those belong in Capital Allocation). End the final sentence with one unique, content-driven contrast bridge (zero new numbers) pulling into Capital Allocation & Balance Sheet. Order:\n${schritte.join('\n')}`
 }
 
 function bewertungAuftrag(fb: LongformFaktenblatt): string {
@@ -601,7 +616,8 @@ function bewertungAuftrag(fb: LongformFaktenblatt): string {
   if (!schritte.length) {
     return 'bewertung: no yearly multiple series is in the fact sheet. Write one sentence that says the yearly multiples are not in the filing export. Scene zahl_reihe. Do not invent a chart or a number.'
   }
-  return `bewertung (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[1]} spoken words, ~1:45 to 2:00 minutes): Scene zahl_reihe only (NO scene bild). Historical valuation corridor charts. One idea per sentence, translating what each multiple means for the buyer ("So What?"). Every number needs its fact id. Do not invent a year, a figure, or an average. Compare each multiple directly to the company's own historical average (discount vs premium), weighting more emphasis onto the multiple that best captures the company's current valuation debate and weighing one explicit trade-off between multiple level and fundamental quality. Every sentence must be a complete spoken clause; never output isolated one-word fragments such as "valuation.". Do not cite val.ntm_pe, val.ltm_pe, val.ntm_ev_ebitda, val.ev_ebitda_mitte, val.ev_ebitda_abstand, val.ntm_fcf_rendite, or val.peg_ratio. Those are not the lines on screen. End with one unique contrast-bridge sentence (zero new numbers) leading into Risks, Scorecard & Buy Zone (never "Now let's look at risks"). Order:\n${schritte.join('\n')}`
+  const branchenFokus = waehleBranchenFokus({ sektor: fb.sektor, branche: fb.branche, beschreibung: fb.beschreibung })
+  return `bewertung (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.bewertung[1]} spoken words, ~2:30 minutes — Valuation Corridor): Scene zahl_reihe only (NO scene bild). Focus analytical weight on the 2 to 3 most meaningful multiples for this sector (${branchenFokus.bewertungsMultiples}). CHART-VS.-VOICE RULE: State at most 1 to 2 anchor numbers per chart (current vs. own historical average) — NEVER recite every historical multiple sequentially. Immediately follow every number with its "So What?" interrogation: was the historical average distorted by a boom or low-rate era, or has growth genuinely cooled? Most importantly, answer clearly: WHAT MUST HAPPEN OPERATIONALLY for today's share price to work? Every number needs its fact id. Do not invent a year, a figure, or an average. Weigh one explicit trade-off between valuation level and fundamental quality. Every sentence must be a complete spoken clause; never output isolated one-word fragments such as "valuation.". Do not cite val.ntm_pe, val.ltm_pe, val.ntm_ev_ebitda, val.ev_ebitda_mitte, val.ev_ebitda_abstand, val.ntm_fcf_rendite, or val.peg_ratio. Those are not the lines on screen. End with one unique contrast-bridge sentence (zero new numbers) leading into Risks, Scorecard & Buy Zone (never "Now let's look at risks"). Order:\n${schritte.join('\n')}`
 }
 
 function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt, investiert: boolean | null = null): string {
@@ -612,30 +628,33 @@ function abschnittAuftrag(id: LongformAbschnittId, fb: LongformFaktenblatt, inve
     case 'chart10k': {
       const jahre = Math.round(fb.chart?.jahre ?? 10)
       const perspektive = waehleEinstiegsPerspektive('deepdive', fb.ticker)
-      return `chart10k (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1]} words, ~65–75 seconds — starts immediately at 00:00 with ZERO separate intro): OPENING PERSPECTIVE (${perspektive.titel}): ${perspektive.promptAnweisung} Do NOT start with the boilerplate phrase "Imagine investing $10,000 into ${firma}...". Use the ${jahre}-year $10,000 portfolio facts cleanly across scenes (NO scene bild): (1) chart_linie while both curves race synchronously — k10.nur_kurs (price only), k10.dividenden_usd if present, then k10.endwert (dividends reinvested) + k10.cagr (annual CAGR); (2) ${fb.chart?.drawdown ? 'chart_drawdown for the largest historical drawdown (k10.drawdown, k10.drawdown_hoch_wert, k10.drawdown_wert) as a reality check — ALWAYS name the prior peak value (k10.drawdown_hoch_wert) FIRST before stating the trough value it compressed down to (never say "your original $10,000 position compressed down to $XX,XXX" when the trough exceeds $10,000 — e.g. "After growing from $10,000 to a peak of [k10.drawdown_hoch_wert], the position compressed down to [k10.drawdown_wert] by [k10.drawdown_tief]..."), say holding through it was required, and never call a price a bottom;' : 'Do not describe a correction or bottom (no drawdown fact).'} (3) chart_vergleich comparing directly against the S&P 500 (${fb.chart?.endwertSpy != null ? 'k10.spy_endwert / k10.spy_rendite / k10.vs_spy' : 'qualitatively'}${fb.chart?.endwertSektor != null ? ', optionally k10.sektor_endwert / k10.vs_sektor' : ''}). Visual rhythm hint: ${perspektive.visualFokusHinweis} (4) End the VERY LAST sentence of this chapter with EXACTLY ONE sharp open valuation question / contrast bridge (the Open Loop guiding the rest of the video). Each chart sentence = one core number matching faktIds + betonung, paired with its "So What?" consequence.`
+      const branchenFokus = waehleBranchenFokus({ sektor: fb.sektor, branche: fb.branche, beschreibung: fb.beschreibung })
+      return `chart10k (HARD HOOK — TARGET: strictly ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1]} words, 00:00–00:35, ZERO separate intro): OPENING PERSPECTIVE (${perspektive.titel}): ${perspektive.promptAnweisung} FIRST 15 SECONDS MANDATE: Open immediately with the central sector-specific investment conflict (${branchenFokus.hookKonfliktBeispiel} — real opportunity or value trap?). Do NOT start with "Imagine investing $10,000 into ${firma}...". Compress the ${jahre}-year $10,000 reality check to 1–2 punchy sentences (NO scene bild), max 1–2 anchor numbers per visual beat: (1) chart_linie with k10.endwert (dividends reinvested) + k10.cagr (skip granular k10.nur_kurs / k10.dividenden_usd listings unless essential to the conflict); (2) ${fb.chart?.drawdown ? 'chart_drawdown for the max drawdown (k10.drawdown, k10.drawdown_hoch_wert, k10.drawdown_wert) ONLY if it sharpens the conflict — ALWAYS name prior peak (k10.drawdown_hoch_wert) BEFORE trough (k10.drawdown_wert);' : 'skip drawdown (no drawdown fact).'} (3) chart_vergleich against the S&P 500 (${fb.chart?.endwertSpy != null ? 'k10.spy_endwert / k10.vs_spy' : 'qualitatively'}). Visual rhythm hint: ${perspektive.visualFokusHinweis} (4) End the VERY LAST sentence with EXACTLY ONE sharp open valuation question (the Open Loop ending with "?"). Every spoken number matches faktIds + betonung.`
     }
     case 'geschaeft': {
-      return `geschaeft (TARGET: strictly ${LONGFORM_KAPITEL_WORT_BUDGET.geschaeft[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.geschaeft[1]} spoken words, ~1:35 to 1:45 minutes, 9 to 12 sentences total): how ${firma} gets paid in crisp everyday English. Never add share-class suffixes like 'C' or 'B' to ${firma}. Remotion draws full-frame beats — do NOT use scene bild. No scores, no moat theory, no IR fluff.
-moat_geschaeft — 2 to 3 short sentences (~45 to 55 words): (1) Cold open: ONE concrete everyday payment moment from the fact sheet or business description (who pays for what). Do not list multiple customer types in one sentence. (2) What ${firma} does in the middle and how that turns into operating margin/cash.
-${fb.segmente ? `moat_segmente (PRODUCT SEGMENTS — ~125 to 145 words, ZERO redundancy): Walk through the main product segments ONCE in descending order of share (${fb.segmente.eintraege.map((e, idx) => `${e.name === 'Other' ? 'seg.other' : `seg.${idx}`} ${e.name} ${e.anteilPct}%`).join(', ')}).
-CRITICAL ANTI-REDUNDANCY RULE: Merge each segment's name, its exact share percentage (seg.N), AND its everyday plain-English explanation + "So What?" significance into ONE single smooth breath/sentence (e.g. name + share % + what customers buy and why it matters). NEVER list all segment percentages first and then explain them a second time! Only add a second short sentence for a standout growth/margin fact (seg.N.marge or seg.N.wachstum) when useful. Set fokus = "seg.N" and faktIds = ["seg.N"] (plus margin/growth if cited), with betonung on the share percentage. ${fb.fakten.some((f) => f.id === 'seg.other') ? 'Keep seg.other in one brief closing clause or short sentence at the very end of the segments block, never first.' : ''} Never mix seg.* and geo.* in the same sentence.${fb.geografien ? `\nThen transition cleanly to GEOGRAPHIC DISTRIBUTION (~40 to 50 words, 2 to 3 sentences, still scene moat_segmente) using fokus = "geo.N" and faktIds = ["geo.N"]: cover the regions (${fb.geografien.eintraege.map((g, idx) => `geo.${idx} ${g.name} ${g.anteilPct}%`).join(', ')}) clearly in descending order so the visual switches to the geographic view at that exact moment.` : ''}` : 'No revenue mix is available — stay on moat_geschaeft with 3 to 4 crisp sentences.'}
-End the final sentence of the chapter with one crisp contrast bridge (zero new numbers) questioning how defensible these revenue engines truly are — pulling directly into the 4-pillar Moat chapter.`
+      const branchenFokus = waehleBranchenFokus({ sektor: fb.sektor, branche: fb.branche, beschreibung: fb.beschreibung })
+      return `geschaeft (TARGET: strictly ${LONGFORM_KAPITEL_WORT_BUDGET.geschaeft[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.geschaeft[1]} spoken words, ~90 seconds — How They Make Money): Explain clearly in everyday English — zero corporate fluff, zero dry segment or country checklists! Focus strictly on 3 things tailored to ${branchenFokus.label}: (1) where the money actually comes from, (2) how predictable/resilient it is, and (3) the single decisive growth engine for this sector (${branchenFokus.kernHebel}). Never add share-class suffixes like 'C' or 'B' to ${firma}. Remotion draws full-frame beats — do NOT use scene bild.
+moat_geschaeft — 2 to 3 crisp sentences (~55 to 70 words): concrete everyday payment moment (who pays for what), how ${firma} turns it into margin/cash, and how resilient that demand is across cycles.
+${fb.segmente ? `moat_segmente (CHART-VS.-VOICE — ~110 to 130 words, NO table readout!): Viewers already see every segment bar and country slice on screen. Highlight ONLY the 1 to 2 anchor product segments (${fb.segmente.eintraege.slice(0, 3).map((e, idx) => `${e.name === 'Other' ? 'seg.other' : `seg.${idx}`} ${e.name} ${e.anteilPct}%`).join(', ')}) that actually drive the core engine and margin/growth story — merge name + share % + immediate "So What?" significance in one tight sentence (fokus = "seg.N", faktIds = ["seg.N"]). Skip listing minor sub-segments or reciting every percentage sequentially.${fb.geografien ? `\nAdd 1 to 2 brief sentences (~25 to 35 words, still scene moat_segmente, fokus = "geo.0") capturing geographic resilience/exposure using at most 1 anchor region fact (e.g. ${fb.geografien.eintraege[0]?.name ?? 'core region'} ${fb.geografien.eintraege[0]?.anteilPct ?? ''}%). Never mix seg.* and geo.* in the same sentence.` : ''}` : 'No revenue mix is available — stay on moat_geschaeft with 3 to 4 crisp sentences.'}
+End the final sentence with one crisp contrast bridge (zero new numbers) questioning how defensible these revenue engines truly are — pulling directly into the 4-pillar Moat chapter.`
     }
-    case 'burggraben':
-      return `burggraben (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.burggraben[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.burggraben[1]} spoken words, ~1:45 to 1:55 minutes — ONLY the 4-pillar moat, NO scene bild and NO repetition of how the business makes money): Start directly on the first pillar (forbidden here: customers, revenue mix, seg.* facts, scene moat_geschaeft, scene moat_segmente).
-Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_pfeiler, setting fokus = exact pillar id (preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte) — 2 to 3 crisp sentences per pillar grounded strictly in the moat check reasons, translating each score into its "So What?" economic effect. Credibility rule: do NOT give 10/10 everywhere; clearly explain why the weakest pillar sits below perfection (regulation, competition, or tech shifts). Then close with 1–2 sentences of scene moat_scorecard giving the overall moat verdict (Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0, citing moat.score ONCE) and optional km.* moat evidence (scene moat_finanzen), ending with one crisp contrast-bridge sentence (zero new numbers) asking whether this moat actually shows up in cash flow and capital efficiency. Never add a like or subscribe line.`
+    case 'burggraben': {
+      const branchenFokus = waehleBranchenFokus({ sektor: fb.sektor, branche: fb.branche, beschreibung: fb.beschreibung })
+      return `burggraben (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.burggraben[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.burggraben[1]} spoken words, ~2 minutes — The Moat: strongest defense line & most vulnerable point, NO scene bild and NO repetition of Chapter 2 business mechanics): Start directly on the moat (forbidden here: customer walkthroughs, revenue mix, seg.* facts, scene moat_geschaeft, scene moat_segmente).
+Say "moat", never the German word. Evaluate the 4 pillars with scene moat_pfeiler (fokus = exact pillar id: preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte), grounded strictly in the moat check reasons and ${branchenFokus.label} realities (${branchenFokus.kernHebel}). EDITORIAL WEIGHTING: Spend the deepest analytical punch on (a) the SINGLE strongest defense line and (b) the SINGLE most vulnerable chink in the armor (why the weakest pillar falls below perfection — regulation, competition, cycle, patent cliff, or tech shift); keep unremarkable pillars to 1–2 crisp sentences. Close with 1–2 sentences of scene moat_scorecard giving the overall moat verdict (Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0, citing moat.score ONCE) and optional km.* evidence (scene moat_finanzen), ending with one crisp contrast-bridge sentence (zero new numbers) asking whether this moat actually converts into shareholder cash flow. Never add a like or subscribe line.`
+    }
     case 'zahlen':
       return zahlenAuftrag(fb)
     case 'inhaber': {
       const netDebtFakt = fb.fakten.find((f) => f.id === 'km.net_debt_ebitda')
       const cleanBalance = netDebtFakt?.wert != null && netDebtFakt.wert < 1.0
       const weightCue = cleanBalance
-        ? 'DYNAMIC EDITORIAL WEIGHTING: Balance sheet leverage is benign here (<1x Net Debt/EBITDA), so keep debt brief (1–2 crisp sentences) and spend more analytical depth on buybacks vs. SBC dilution and owner alignment.'
+        ? 'DYNAMIC EDITORIAL WEIGHTING: Leverage is benign (<1x Net Debt/EBITDA) — cover debt in 1 crisp sentence and invest the remaining words into buybacks vs. real SBC dilution.'
         : 'DYNAMIC EDITORIAL WEIGHTING: Weigh debt load and interest coverage carefully against buyback capacity and SBC dilution.'
-      return `inhaber (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[1]} spoken words, ~1:45 to 1:55 minutes — Capital Allocation, Balance Sheet & Ownership, NO scene bild): ${weightCue} Cover three clean beats, giving every key number a "So What?" shareholder takeaway and including at least one explicit analytical trade-off:
-1. Share Count (buybacks vs. stock-based compensation dilution): if reihe.aktien.* exists, write 2 to 3 sentences with scene zahl_reihe and fokus = "aktien", translating what management's share-count trend (reihe.aktien.aenderung / km.aktien_verwaesserung) does to an owner's slice.
-2. Balance Sheet Stability: if reihe.schulden.* or km.net_debt_ebitda exists, write 1 to 3 sentences (weighted to leverage relevance) with scene zahl_reihe and fokus = "schulden", citing reihe.schulden.deckung and/or km.net_debt_ebitda / km.zinsdeckung to judge debt resilience.
-3. Ownership Reality Check: 2 crisp sentences with scene inhaber_anteile covering who owns the shares (own.institutionen, own.insider, top holders own.inst1/2/3, and own.insider_netto if present — skip missing facts, never invent holders). Whenever own.insider_netto shows insider selling at large-cap or Big Tech companies, explicitly clarify that these are typically routine, pre-scheduled Rule 10b5-1 sales tied to stock-based compensation rather than panic selling by management. End with one unique contrast bridge (zero new numbers) pivoting straight to whether the stock's price tag leaves real upside.`
+      return `inhaber (TARGET: strictly ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.inhaber[1]} spoken words — tight Capital Allocation, Balance Sheet & Ownership check, NO scene bild, ZERO repetition of Cash Machine points already explained): ${weightCue} Keep at most 1–2 anchor numbers per chart with an immediate "So What?" shareholder takeaway and at least one explicit trade-off:
+1. Share Count (buybacks vs. SBC dilution): if reihe.aktien.* exists, write 2 crisp sentences with scene zahl_reihe and fokus = "aktien" answering whether cash returns actually shrink share count or merely mask stock-based compensation.
+2. Balance Sheet Stability: if reihe.schulden.* or km.net_debt_ebitda exists, write 1 to 2 crisp sentences with scene zahl_reihe and fokus = "schulden" (cite reihe.schulden.deckung / km.net_debt_ebitda / km.zinsdeckung).
+3. Ownership Reality Check: 1 to 2 short sentences with scene inhaber_anteile covering who owns the shares (own.institutionen, own.insider, optionally own.insider_netto — skip missing facts, never invent holders). When own.insider_netto shows insider selling at large-cap or Big Tech firms, clarify briefly that routine sales are typically pre-scheduled Rule 10b5-1 plans tied to SBC rather than panic. End with one unique contrast bridge (zero new numbers) pivoting straight to whether today's share price works.`
     }
     case 'bewertung':
       return bewertungAuftrag(fb)
@@ -648,10 +667,10 @@ Say "moat", never the German word. Cover all 4 pillars cleanly with scene moat_p
       const abstand = fb.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert
       const leadBear = abstand != null && abstand > 10
       const disclosureCue = waehleVariiertenDisclaimerHinweis(firma, investiert, fb.ticker)
-      return `fazit (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.fazit[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.fazit[1]} spoken words, ~2:00 to 2:10 minutes — Bull vs. Bear contrast, Quality Scorecard ONCE, Accumulation Zone, 5Y Return Range & Thesis Guardrails; NO scene bild and NO spoken like/subscribe):
-1. Contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present; ${leadBear ? 'lead with the biggest Bear valuation/execution risks first given the premium multiple, then test against bull strengths' : 'contrast bull strengths and bear risks with an explicit analytical trade-off'}), keeping every point anchored in its "So What?" investor impact.
+      return `fazit (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.fazit[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.fazit[1]} spoken words, ~2 minutes — Risks, Quality Scorecard, Honest Verdict & Action Zone; NO scene bild, NO spoken like/subscribe, ZERO cross-chapter repetition):
+1. Briefly contrast the 3 biggest risks against the strongest bull-case strengths (scene risiko_karte, citing risk.* facts when present; ${leadBear ? 'lead with the biggest Bear valuation/execution risks first given the premium multiple, then test against bull strengths' : 'contrast bull strengths and bear risks with an explicit analytical trade-off'}). Reference core risks ALREADY unpacked earlier briefly — NEVER re-explain them from scratch!
 2. Present the Quality Scorecard ONCE cleanly without repeating it (scene scorecard_spalten, citing sc.* facts). Use exact moat verdict thresholds consistent with Chapter 3: Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0 (never call a 7/10 moat "narrow moat").
-3. Valuation, 5-Year Return Range & Guardrails (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative, explicitly state that on a forward basis the stock ALREADY trades at a discount below its historical average. ${hat5Y ? 'State the pre-computed implied 5-year return range using val.cagr5y_range (never invent your own return math).' : ''} Cite moat.score, then add the two Thesis Guardrail sentences (fokus = "guardrails_hold" followed by fokus = "guardrails_exit"). Always write Thesis/Exit Guardrails as complete, natural English sentences with proper verbs (e.g. "...as long as [segment] growth remains above 8%..." / "...if growth drops below 8% for two consecutive quarters...") — NEVER read raw ">" or "<" operators verbatim, and keep the WACC figure identical to Chapter 4 across both hold and exit triggers.
+3. Honest, Contradiction-Free Verdict, 5-Year Return Range & Guardrails (scene fazit_antwort strictly — NEVER jump back to risiko_karte or scorecard_spalten once valuation starts): Anchor your valuation call strictly on val.fwd_ev_ebitda and val.fwd_ev_ebitda_abstand vs. reihe.ev_ebitda.schnitt (10Y average). If val.fwd_ev_ebitda_abstand is negative, state clearly that on a forward basis the stock trades below its historical average; if conservative modeling leaves little margin of safety, say so bluntly (e.g., "First-class business, yet today's price leaves little cushion — compelling closer to X"). ${hat5Y ? 'State the pre-computed implied 5-year return range using val.cagr5y_range (never invent your own return math).' : ''} Cite moat.score, then add the two Thesis Guardrail sentences (fokus = "guardrails_hold" followed by fokus = "guardrails_exit") as complete natural English sentences with proper verbs (NEVER read raw ">" or "<" operators verbatim, and keep WACC identical to Chapter 4).
 4. End cleanly with ONE natural, company-specific disclaimer sentence (scene "disclaimer") and ONE brief varied closing line (scene "schluss") — NO duplicate ownership disclaimer, NO like-and-subscribe pitch, NO copy-paste boilerplate: ${disclosureCue}`
     }
     default:
@@ -723,6 +742,7 @@ kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks
   kappeZahlenSaetze(abschnitte, fb)
   stelleBewertungFokusSicher(abschnitte)
   bereinigeBurggraben(abschnitte)
+  begrenzeKapitelAudioTags(abschnitte)
   if (nur === 'fazit') {
     haengeRisikoUndFazit(fb)
     const fazitAbs = abschnitte.find((a) => a.id === 'fazit')
@@ -730,7 +750,7 @@ kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks
     setzeFazit(abschnitte, fb)
     haengeSchlussAn(abschnitte, fb, z.investiert)
   }
-  const deutsch = abschnitte.flatMap((a) => a.saetze).filter((s) => klingtNachDeutsch(s.text))
+  const deutsch = abschnitte.flatMap((a) => a.saetze).filter((s) => klingtNachDeutsch(bereinigeDisplayText(s.text)))
   if (deutsch.length) {
     throw new Error(
       `Skript enthält noch deutsche Wörter (z. B. „${deutsch[0]!.text.slice(0, 80)}“). Bitte Skript neu erzeugen — nur Englisch erlaubt.`,
@@ -740,6 +760,33 @@ kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks
     throw new Error('Leitfrage ist nicht auf Englisch. Bitte anderen Hook wählen oder neu erzeugen.')
   }
   return { leitfrage: opts.hook.leitfrage, hookTyp: opts.hook.typ, abschnitte, kernphrasen: (daten.kernphrasen ?? []).slice(0, 12) }
+}
+
+/** Begrenzt Inline-Audio-Tags pro Absatz (~4–5 Sätze) strikt auf höchstens 2 Stück. */
+function begrenzeKapitelAudioTags(abschnitte: LongformAbschnitt[]) {
+  for (const a of abschnitte) {
+    let tagsInAbsatz = 0
+    a.saetze.forEach((s, idx) => {
+      if (idx > 0 && idx % 4 === 0) tagsInAbsatz = 0
+      const srcTts = s.ttsText ?? s.text
+      const matches = srcTts.match(/\[[^\]]{1,48}\]/g) ?? []
+      if (!matches.length) return
+      if (tagsInAbsatz >= 2) {
+        s.ttsText = srcTts.replace(/\[[^\]]{1,48}\]\s*/g, '').replace(/\s{2,}/g, ' ').trim()
+      } else {
+        const erlaubt = Math.max(0, 2 - tagsInAbsatz)
+        let seen = 0
+        s.ttsText = srcTts
+          .replace(/\[[^\]]{1,48}\]/g, (m) => {
+            seen += 1
+            return seen <= erlaubt ? m : ''
+          })
+          .replace(/\s{2,}/g, ' ')
+          .trim()
+        tagsInAbsatz += Math.min(erlaubt, matches.length)
+      }
+    })
+  }
 }
 
 /** Wenn SPY-Daten da sind, muss mindestens eine chart_vergleich-Szene existieren. */

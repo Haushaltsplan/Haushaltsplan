@@ -46,16 +46,16 @@ const HINWEIS_FARBE: Record<string, string> = {
   wiederholung: 'border-sky-500/40 bg-sky-500/10 text-sky-200',
 }
 
-/** Eleven v4: nur Stabilität + Ähnlichkeit (Style/Speed gibt es dort nicht). */
+/** Eleven v4: nur Stabilität (0.30–0.42), Ähnlichkeit & Speaker-Boost (kein style/speed/SSML). */
 const REGLER: { key: keyof LongformStimmeEinstellungen; label: string; min: number; max: number; step: number }[] = [
-  { key: 'stability', label: 'Stabilität', min: 0, max: 1, step: 0.05 },
-  { key: 'similarity', label: 'Ähnlichkeit', min: 0, max: 1, step: 0.05 },
+  { key: 'stability', label: 'Stabilität (0.30–0.42)', min: 0.3, max: 0.42, step: 0.01 },
+  { key: 'similarity', label: 'Ähnlichkeit', min: 0.5, max: 0.95, step: 0.01 },
 ]
 
 export function StimmRegler({ wert, onChange }: { wert: LongformStimmeEinstellungen; onChange: (w: LongformStimmeEinstellungen) => void }) {
   return (
     <div className="space-y-2">
-      <p className="text-[11px] text-[var(--app-text-muted)]">Eleven v4 · niedrigere Stabilität = expressiver</p>
+      <p className="text-[11px] text-[var(--app-text-muted)]">Eleven v4 · Default 0.35 / 0.72 · Speaker Boost aktiv (Audio-Tags steuern Prosodie)</p>
       <div className="grid gap-2 sm:grid-cols-2">
         {REGLER.map((r) => (
           <label key={r.key} className="text-xs text-[var(--app-text-muted)]">

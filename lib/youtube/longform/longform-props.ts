@@ -48,28 +48,32 @@ function logosMitNachreichung(visual: LongformVisual, manuell: LongformProjektZu
   return out
 }
 
-/** Takes bleiben 1.0; Export verkürzt Timeline und spielt Audio schneller. */
-function mitTempo<T extends { dauerMs: number; woerter: { text: string; startMs: number; endMs: number }[] }>(
-  saetze: T[],
-  tempo: number,
-): T[] {
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
+
+/** Bereits mit `atempo` vorab beschleunigte Takes nicht doppelt skalieren; nur 1.0x Takes auf `tempo` skalieren. */
+function mitTempo<
+  T extends { dauerMs: number; tempoApplied?: number; woerter: { text: string; startMs: number; endMs: number }[] },
+>(saetze: T[], tempo: number): T[] {
   if (tempo === 1) return saetze
-  return saetze.map((s) => ({
-    ...s,
-    dauerMs: Math.max(1, Math.round(s.dauerMs / tempo)),
-    woerter: s.woerter.map((w) => ({
-      ...w,
-      startMs: Math.round(w.startMs / tempo),
-      endMs: Math.round(w.endMs / tempo),
-    })),
-  }))
+  return saetze.map((s) => {
+    if (s.tempoApplied && s.tempoApplied > 1) return s
+    return {
+      ...s,
+      dauerMs: Math.max(1, Math.round(s.dauerMs / tempo)),
+      woerter: s.woerter.map((w) => ({
+        ...w,
+        startMs: Math.round(w.startMs / tempo),
+        endMs: Math.round(w.endMs / tempo),
+      })),
+    }
+  })
 }
 
 export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMusikTrack[] = [], opts?: { sfx?: boolean }): AktienAnalyseProps | null {
   const fb = z.faktenblatt
   const skript = z.skript
   if (!skript) return null
-  const tempo: 1 | 1.1 = z.wiedergabeTempo === 1.1 ? 1.1 : 1
+  const tempo: 1 | 1.1 | 1.12 = z.wiedergabeTempo === 1.12 ? 1.12 : z.wiedergabeTempo === 1.1 ? 1.1 : 1
 
   const saetzeRoh: LongSatzProps[] = skript.abschnitte.flatMap((a) => {
     const abschnittSaetze = a.id === 'fazit' ? korrigiereFazitSzenen(a.saetze) : a.saetze
@@ -81,11 +85,12 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
       return {
         id: s.id,
         abschnittId: a.id,
-        text: s.text,
+        text: bereinigeDisplayText(s.displayText ?? s.text) || s.text,
         visual: { ...s.visual, konkurrentLogos: [] },
         faktIds: s.faktIds,
         audioUrl: take?.url ?? null,
         dauerMs: take?.dauerMs ?? 0,
+        tempoApplied: take?.tempoApplied,
         woerter: take?.woerter ?? [],
         bildUrl: bild?.url ?? null,
         bildArt: bild?.art ?? null,

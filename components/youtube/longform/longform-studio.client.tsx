@@ -838,17 +838,19 @@ export function LongformStudio() {
           <label className="flex items-center gap-2 text-[var(--app-text-muted)]">
             Export
             <select
-              value={z.wiedergabeTempo === 1.1 ? '1.1' : '1'}
+              value={z.wiedergabeTempo === 1.12 ? '1.12' : z.wiedergabeTempo === 1.1 ? '1.1' : '1'}
               onChange={(e) => {
-                const wiedergabeTempo = e.target.value === '1.1' ? (1.1 as const) : (1 as const)
+                const wiedergabeTempo =
+                  e.target.value === '1.12' ? (1.12 as const) : e.target.value === '1.1' ? (1.1 as const) : (1 as const)
                 setProjekt({ ...projekt, zustand: { ...z, wiedergabeTempo } })
                 setDirty(true)
               }}
               className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[var(--app-text)]"
-              title="Nur beim Rendern. Takes bleiben bei 1,0."
+              title="Nur beim Rendern bzw. Vorab-atempo."
             >
               <option value="1">1,0×</option>
               <option value="1.1">1,1×</option>
+              <option value="1.12">1,12×</option>
             </select>
           </label>
           <label className="ml-auto flex items-center gap-2 text-[var(--app-text-muted)]">
@@ -1034,7 +1036,28 @@ export function LongformStudio() {
             <span className="text-xs text-[var(--app-text-muted)]">{stimmeFertig ? 'Alle Sätze vertont' : 'Einzelne Sätze können neu gesprochen werden'}</span>
             <button
               type="button"
-              className={`${LF_KNOPF_PRIMAER} ml-auto`}
+              className={`${LF_KNOPF} ml-auto`}
+              disabled={laeuft != null}
+              title="Nur die ersten ~30 Sekunden (Hook) über ElevenLabs v4 vertonen & vorab anhören"
+              onClick={() =>
+                void aktion('hook-test', async () => {
+                  await lfApi('/api/youtube/longform/stimme', {
+                    json: { id: projekt.id, aktion: 'einstellungen', einstellungen: z.stimme.global },
+                  })
+                  const res = await lfApi<{ zustand: LongformProjektZustand; hookTestSatzIds?: string[] }>(
+                    '/api/youtube/longform/stimme',
+                    { json: { id: projekt.id, aktion: 'hook_test', sekunden: 30 } },
+                  )
+                  setProjekt({ ...projekt, zustand: res.zustand })
+                  setDirty(false)
+                })
+              }
+            >
+              {laeuft === 'hook-test' ? 'Hook-Test…' : 'Hook testen (~30s)'}
+            </button>
+            <button
+              type="button"
+              className={LF_KNOPF_PRIMAER}
               disabled={laeuft != null}
               onClick={() =>
                 void aktion('stimme-settings', async () => {

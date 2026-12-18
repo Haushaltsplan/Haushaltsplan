@@ -27,6 +27,8 @@ export type LongSatzProps = {
   audioUrl: string | null
   /** Echte Audio-Länge; ohne Take geschätzt aus der Wortzahl. */
   dauerMs: number
+  /** Wenn Audio bereits per FFmpeg `atempo` beschleunigt wurde, spielt Remotion mit 1.0x ab. */
+  tempoApplied?: number
   woerter: LongformWort[]
   bildUrl: string | null
   bildArt: 'foto' | 'video' | null
@@ -69,8 +71,8 @@ export type AktienAnalyseProps = {
    * null = die Sätze sind schon der ganze Film. −1 = Position unbekannt, keine Abo-Karte.
    */
   filmStartFrame?: number | null
-  /** 1 = normal, 1.1 = Export etwas knapper (Timeline + Audio). */
-  wiedergabeTempo?: 1 | 1.1
+  /** 1 = normal, 1.1 / 1.12 = Export etwas knapper (Timeline + Audio). */
+  wiedergabeTempo?: 1 | 1.1 | 1.12
   /** Verifizierte Forensic-Insights aus 10-Q/10-K & Earnings Calls (optional). */
   forensicInsights?: LongformForensicInsights | null
   /** Deterministische 5-Jahres-Renditespanne (Kapitel 7). */

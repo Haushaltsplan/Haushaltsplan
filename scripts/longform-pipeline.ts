@@ -12,7 +12,15 @@
  *        Hash-Caching nur geänderte Kapitel, berechnet exakte YouTube-Kapitel-Timestamps,
  *        rendert die 1080p MP4 via Remotion CLI und lädt sie als `private` auf YouTube hoch.
  *
+ *   npm run youtube:longform -- MA --hook-test [--tempo=1.12]
+ *     -> Generiert & speichert NUR den ~30s Hook (`out/longform/MA/hook-test.mp3`)
+ *        zur Stimm- & Aussprachekontrolle, bevor der volle 15-Minuten-Render läuft.
+ *
  * Optionale Flags:
+ *   --hook-test          Nur die ersten ~30 Sekunden (Kapitel 1) über ElevenLabs vertonen & stoppen
+ *   --tempo=1.12         Sprechtempo-Anpassung (FFmpeg atempo, vor Alignment/Timestamps!)
+ *   --stability=0.35     Eleven v4 Stability (0.30–0.42, Standard 0.35)
+ *   --similarity=0.72    Eleven v4 Similarity Boost (Standard 0.72)
  *   --owned=true|false   Überschreibt automatischen Supabase-Depot-Check für Kap. 7
  *   --skip-fetch         Nutzt bestehende `fundamentals.json` ohne erneuten edgartools-Abruf
  *   --skip-upload        Rendert die MP4 lokal, überspringt aber den YouTube-Upload
@@ -28,7 +36,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { ladeAutoAppExportFuerTicker, reichereFundamentalsMitAppDatenAn } from '@/lib/youtube/longform-v2/app-data-bridge'
 import { pruefeDatenQualitaetV2 } from '@/lib/youtube/longform-v2/data-quality-gate'
-import { vertoneVideoPlanMitCache } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { vertoneHookTestMitCache, vertoneVideoPlanMitCache } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
 import { pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
@@ -48,35 +56,51 @@ function ladeEnvLocal() {
 
 type CliOpts = {
   ticker: string
-  mode: 'draft' | 'auto'
+  mode: 'draft' | 'auto' | 'hook-test'
   ownedOverride: boolean | null
   appExportPath: string | null
   skipFetch: boolean
   skipUpload: boolean
   forceTts: boolean
   allowWarnings: boolean
+  tempo?: number
+  stability?: number
+  similarity?: number
   privacy: 'private' | 'unlisted' | 'public'
 }
 
 function parseArgs(argv: string[]): CliOpts {
   const positional: string[] = []
-  let mode: 'draft' | 'auto' = 'draft'
+  let mode: 'draft' | 'auto' | 'hook-test' = 'draft'
   let ownedOverride: boolean | null = null
   let appExportPath: string | null = null
   let skipFetch = false
   let skipUpload = false
   let forceTts = false
   let allowWarnings = false
+  let tempo: number | undefined
+  let stability: number | undefined
+  let similarity: number | undefined
   let privacy: 'private' | 'unlisted' | 'public' = 'private'
 
   for (const arg of argv) {
     if (arg === '--draft') mode = 'draft'
     else if (arg === '--auto') mode = 'auto'
+    else if (arg === '--hook-test') mode = 'hook-test'
     else if (arg === '--skip-fetch') skipFetch = true
     else if (arg === '--skip-upload') skipUpload = true
     else if (arg === '--force-tts') forceTts = true
     else if (arg === '--allow-warnings' || arg === '--force') allowWarnings = true
-    else if (arg.startsWith('--app-export=')) {
+    else if (arg.startsWith('--tempo=')) {
+      const n = Number(arg.slice('--tempo='.length))
+      if (Number.isFinite(n) && n >= 0.7 && n <= 1.5) tempo = n
+    } else if (arg.startsWith('--stability=')) {
+      const n = Number(arg.slice('--stability='.length))
+      if (Number.isFinite(n)) stability = Math.min(0.42, Math.max(0.3, n))
+    } else if (arg.startsWith('--similarity=')) {
+      const n = Number(arg.slice('--similarity='.length))
+      if (Number.isFinite(n) && n >= 0 && n <= 1) similarity = n
+    } else if (arg.startsWith('--app-export=')) {
       appExportPath = arg.slice('--app-export='.length).trim() || null
     } else if (arg.startsWith('--owned=')) {
       const v = arg.split('=')[1]?.toLowerCase()
@@ -91,9 +115,9 @@ function parseArgs(argv: string[]): CliOpts {
 
   const ticker = (positional[0] ?? '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '')
   if (!ticker) {
-    throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto] [--app-export=pfad.json] [--owned=true|false] [--skip-fetch] [--skip-upload]')
+    throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto | --hook-test] [--tempo=1.12] [--stability=0.35] [--app-export=pfad.json]')
   }
-  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, allowWarnings, privacy }
+  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, allowWarnings, tempo, stability, similarity, privacy }
 }
 
 function runCommandAsync(cmd: string, args: string[]): Promise<void> {
@@ -292,8 +316,8 @@ async function main() {
 
   let plan: VideoPlan
 
-  // Im --auto Modus vorhandene (ggf. manuell editierte) video-plan.json wiederverwenden
-  if (opts.mode === 'auto' && existsSync(planPath)) {
+  // Im --auto oder --hook-test Modus vorhandene (ggf. manuell editierte) video-plan.json wiederverwenden
+  if ((opts.mode === 'auto' || opts.mode === 'hook-test') && existsSync(planPath)) {
     process.stdout.write(`[1/5] Lade vorhandene Projektdatei: ${planPath}\n`)
     plan = JSON.parse(await fs.readFile(planPath, 'utf8')) as VideoPlan
     if (opts.ownedOverride !== null) plan.owned = opts.ownedOverride
@@ -367,7 +391,27 @@ async function main() {
 
   if (opts.mode === 'draft') {
     process.stdout.write(`\n[DRAFT FERTIG] Prüfe und editiere bei Bedarf:\n  ${planPath}\n`)
-    process.stdout.write(`Danach kompletter Durchlauf (nur geänderte Kapitel werden neu vertont):\n  npm run youtube:longform -- ${opts.ticker} --auto\n`)
+    process.stdout.write(`Danach Hook vorab testen (~30s):\n  npm run youtube:longform -- ${opts.ticker} --hook-test\n`)
+    process.stdout.write(`Oder kompletter Durchlauf:\n  npm run youtube:longform -- ${opts.ticker} --auto\n`)
+    return
+  }
+
+  if (opts.mode === 'hook-test') {
+    process.stdout.write('\n[HOOK-TEST ~30s] Generiere nur den Anfang von Kapitel 1 über Eleven v4...\n')
+    const hookRes = await vertoneHookTestMitCache({
+      plan,
+      projectDir,
+      stability: opts.stability,
+      similarity: opts.similarity,
+      tempo: opts.tempo,
+    })
+    process.stdout.write(`  Audio:         ${hookRes.audioPath}\n`)
+    process.stdout.write(`  Dauer:         ${(hookRes.durationMs / 1000).toFixed(1)}s (${hookRes.wordCount} Wörter${hookRes.tempoApplied ? `, ${hookRes.tempoApplied}× atempo` : ''})\n`)
+    process.stdout.write(`  VoiceSettings: ${JSON.stringify(hookRes.voiceSettings)}\n`)
+    process.stdout.write(`  display_text:  ${hookRes.displayText}\n`)
+    process.stdout.write(`  tts_text:      ${hookRes.ttsText}\n`)
+    process.stdout.write('\n[HOOK-TEST FERTIG] Audio anhören, danach vollen Render starten mit:\n')
+    process.stdout.write(`  npm run youtube:longform -- ${opts.ticker} --auto\n`)
     return
   }
 
@@ -376,6 +420,9 @@ async function main() {
   const tts = await vertoneVideoPlanMitCache({
     plan,
     projectDir,
+    stability: opts.stability,
+    similarity: opts.similarity,
+    tempo: opts.tempo,
     force: opts.forceTts,
   })
   plan.youtubeMeta.privacy = opts.privacy

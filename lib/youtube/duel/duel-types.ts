@@ -1,6 +1,6 @@
 /**
  * Zentrale Typen für den eigenständigen „Head-to-Head Stock Duels“-Videomodus (`Ticker A` vs. `Ticker B`).
- * Ziel-Laufzeit: 13–15 Minuten (striktes Wort-Budget: 1.950–2.150 englische Wörter).
+ * Ziel-Laufzeit: 12–13 Minuten (striktes Wort-Budget: 1.550–1.750 englische Wörter).
  * Browser- & Remotion-sicher (kein `server-only`, kein `node:*`).
  */
 
@@ -19,10 +19,10 @@ export const DUEL_COLOR_A = '#38BDF8' // Cyan / Blau für Ticker A
 export const DUEL_COLOR_B = '#F59E0B' // Amber / Gold für Ticker B
 
 export const DUEL_WORT_BUDGET = {
-  gesamtMin: 1950,
-  gesamtMax: 2150,
-  zielMinutenMin: 13,
-  zielMinutenMax: 15,
+  gesamtMin: 1550,
+  gesamtMax: 1750,
+  zielMinutenMin: 12,
+  zielMinutenMax: 13,
 } as const
 
 export const DUEL_KAPITEL_IDS = [
@@ -47,13 +47,13 @@ export type DuelKapitelSpec = {
 }
 
 export const DUEL_KAPITEL_SPECS: readonly DuelKapitelSpec[] = [
-  { id: 'ch01_reality_check', nummer: 1, titel: 'The 10-Year Reality Check', zielZeit: '00:00 – 01:45', zielWoerterMin: 220, zielWoerterMax: 250 },
-  { id: 'ch02_business_model', nummer: 2, titel: 'How They Make Money', zielZeit: '01:45 – 04:15', zielWoerterMin: 310, zielWoerterMax: 345 },
-  { id: 'ch03_moat_edge', nummer: 3, titel: 'Moat & Competitive Edge', zielZeit: '04:15 – 06:30', zielWoerterMin: 285, zielWoerterMax: 315 },
-  { id: 'ch04_growth_profitability', nummer: 4, titel: 'Growth & Profitability Showdown', zielZeit: '06:30 – 09:00', zielWoerterMin: 340, zielWoerterMax: 375 },
-  { id: 'ch05_capital_balance', nummer: 5, titel: 'Capital Efficiency & Balance Sheet', zielZeit: '09:00 – 11:00', zielWoerterMin: 265, zielWoerterMax: 295 },
-  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & 5-Year Return Corridor', zielZeit: '11:00 – 13:00', zielWoerterMin: 270, zielWoerterMax: 300 },
-  { id: 'ch07_scorecard_verdict', nummer: 7, titel: 'Dual Scorecard & Final Verdict', zielZeit: '13:00 – 14:45', zielWoerterMin: 260, zielWoerterMax: 290 },
+  { id: 'ch01_reality_check', nummer: 1, titel: 'The 10-Year Reality Check', zielZeit: '00:00 – 00:45', zielWoerterMin: 85, zielWoerterMax: 105 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'How They Make Money', zielZeit: '00:45 – 02:35', zielWoerterMin: 215, zielWoerterMax: 240 },
+  { id: 'ch03_moat_edge', nummer: 3, titel: 'Moat & Competitive Edge', zielZeit: '02:35 – 04:40', zielWoerterMin: 250, zielWoerterMax: 275 },
+  { id: 'ch04_growth_profitability', nummer: 4, titel: 'Growth & Profitability Showdown', zielZeit: '04:40 – 06:35', zielWoerterMin: 235, zielWoerterMax: 260 },
+  { id: 'ch05_capital_balance', nummer: 5, titel: 'Capital Efficiency & Balance Sheet', zielZeit: '06:35 – 08:05', zielWoerterMin: 180, zielWoerterMax: 205 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & 5-Year Return Corridor', zielZeit: '08:05 – 10:35', zielWoerterMin: 300, zielWoerterMax: 330 },
+  { id: 'ch07_scorecard_verdict', nummer: 7, titel: 'Dual Scorecard & Final Verdict', zielZeit: '10:35 – 12:45', zielWoerterMin: 265, zielWoerterMax: 295 },
 ] as const
 
 export type DuelVisualType =

@@ -1,5 +1,5 @@
 /**
- * Deterministische Prüfungen für den „Head-to-Head Stock Duels“-Videomodus (13–15 Min / 1.950–2.150 Wörter).
+ * Deterministische Prüfungen für den „Head-to-Head Stock Duels“-Videomodus (12–13 Min / 1.550–1.750 Wörter).
  * Browser- & Remotion-sicher (kein `server-only`).
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
@@ -191,7 +191,7 @@ export function pruefeDuelVideoPlan(plan: DuelVideoPlan): DuelValidationReport {
 
   if (totalWords < DUEL_WORT_BUDGET.gesamtMin || totalWords > DUEL_WORT_BUDGET.gesamtMax) {
     warnings.push(
-      `Gesamtwortzahl ${totalWords} liegt außerhalb des strikten Budgets (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} Wörter / 13–15 Min.).`,
+      `Gesamtwortzahl ${totalWords} liegt außerhalb des strikten Budgets (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} Wörter / 12–13 Min.).`,
     )
   }
 
@@ -207,7 +207,7 @@ export function pruefeDuelVideoPlan(plan: DuelVideoPlan): DuelValidationReport {
     }
   }
 
-  const estimatedMinutes = Math.round((totalWords / 150) * 10) / 10
+  const estimatedMinutes = Math.round((totalWords / 132) * 10) / 10
   return {
     ok: errors.length === 0,
     totalWords,

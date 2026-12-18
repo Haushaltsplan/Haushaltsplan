@@ -6,24 +6,184 @@
  */
 
 export const LONGFORM_WORT_BUDGET = {
-  gesamtMin: 1950,
-  gesamtMax: 2150,
-  zielMinutenMin: 13,
-  zielMinutenMax: 14.5,
+  gesamtMin: 1550,
+  gesamtMax: 1750,
+  zielMinutenMin: 12,
+  zielMinutenMax: 13,
 } as const
 
 export const LONGFORM_KAPITEL_WORT_BUDGET = {
-  chart10k: [155, 180],
-  geschaeft: [225, 255],
-  burggraben: [250, 285],
-  zahlen: [420, 470],
-  inhaber: [255, 285],
-  bewertung: [270, 305],
-  fazit: [295, 330],
+  chart10k: [75, 90],
+  geschaeft: [210, 230],
+  burggraben: [265, 290],
+  zahlen: [220, 250],
+  inhaber: [135, 160],
+  bewertung: [330, 360],
+  fazit: [275, 300],
 } as const satisfies Record<
   'chart10k' | 'geschaeft' | 'burggraben' | 'zahlen' | 'inhaber' | 'bewertung' | 'fazit',
   readonly [number, number]
 >
+
+export type BranchenArchetyp =
+  | 'software_saas'
+  | 'halbleiter_hardware_industrie'
+  | 'gesundheit_medtech_pharma'
+  | 'konsum_luxus_retail'
+  | 'finanzdaten_ratings_zahlung'
+  | 'energie_rohstoffe_versorger'
+  | 'allgemein'
+
+export type BranchenFokus = {
+  id: BranchenArchetyp
+  label: string
+  kernHebel: string
+  hookKonfliktBeispiel: string
+  bewertungsMultiples: string
+}
+
+const BRANCHEN_FOKUS_MAP: Record<BranchenArchetyp, BranchenFokus> = {
+  finanzdaten_ratings_zahlung: {
+    id: 'finanzdaten_ratings_zahlung',
+    label: 'Financial Data / Ratings / Payment Networks',
+    kernHebel:
+      'network effects, transaction or debt-issuance volumes, high operating leverage, and regulatory or antitrust pressure',
+    hookKonfliktBeispiel:
+      'high-margin tollbooth economics vs. regulatory limits or transaction-volume slowdown',
+    bewertungsMultiples: 'Forward P/E, EV/EBITDA, and Free Cash Flow Yield',
+  },
+  gesundheit_medtech_pharma: {
+    id: 'gesundheit_medtech_pharma',
+    label: 'Healthcare / MedTech / Pharma',
+    kernHebel:
+      'regulation, patent cliffs and product pipeline depth, reimbursement systems, recurring consumables vs. one-time equipment sales, and demographic demand',
+    hookKonfliktBeispiel:
+      'durable medical demand vs. patent cliff, pipeline execution, or reimbursement pressure',
+    bewertungsMultiples: 'Forward P/E, EV/EBITDA, and Free Cash Flow Yield',
+  },
+  halbleiter_hardware_industrie: {
+    id: 'halbleiter_hardware_industrie',
+    label: 'Semiconductors / Hardware / Industrials',
+    kernHebel:
+      'cyclicality, inventory cycles, CapEx intensity, order backlog visibility, pricing power during bottlenecks, and technological lead',
+    hookKonfliktBeispiel:
+      'engineering leadership and bottleneck pricing power vs. cycle downturns, inventory swings, or heavy CapEx',
+    bewertungsMultiples: 'EV/EBITDA, cycle-normalized Forward P/E, and Free Cash Flow Yield',
+  },
+  software_saas: {
+    id: 'software_saas',
+    label: 'Software / SaaS / Platforms',
+    kernHebel:
+      'recurring revenue durability, Net Retention / RPO, switching costs, real Stock-Based Compensation (SBC) dilution relative to FCF/revenue, and technological disruption (such as AI)',
+    hookKonfliktBeispiel:
+      'sticky recurring software revenues vs. SBC dilution, valuation compression, or AI seat disruption',
+    bewertungsMultiples: 'Free Cash Flow Yield (EV/FCF), SBC-aware Forward P/E, and EV/EBITDA (EV/Sales only if unprofitable)',
+  },
+  konsum_luxus_retail: {
+    id: 'konsum_luxus_retail',
+    label: 'Consumer Goods / Luxury / Retail',
+    kernHebel:
+      'brand strength, gross-margin stability, pricing power against inflation, physical store vs. e-commerce expansion, and repeat customer loyalty',
+    hookKonfliktBeispiel:
+      'enduring brand moat and pricing power vs. consumer spending pressure, margin squeeze, or valuation ceiling',
+    bewertungsMultiples: 'Forward P/E, EV/EBITDA, and Free Cash Flow Yield',
+  },
+  energie_rohstoffe_versorger: {
+    id: 'energie_rohstoffe_versorger',
+    label: 'Energy / Materials / Utilities',
+    kernHebel:
+      'capital allocation discipline, balance-sheet stability, cost structure and break-even price, dividend/FCF coverage, and interest-rate or commodity sensitivity',
+    hookKonfliktBeispiel:
+      'strong cash yield and asset base vs. commodity price swings, rate sensitivity, or heavy reinvestment needs',
+    bewertungsMultiples: 'EV/EBITDA, Free Cash Flow Yield, and Dividend-to-FCF coverage (plus Forward P/E)',
+  },
+  allgemein: {
+    id: 'allgemein',
+    label: 'Quality Compounder (Diversified)',
+    kernHebel:
+      'revenue durability, competitive moat, free-cash-flow conversion, capital allocation discipline, and valuation margin of safety',
+    hookKonfliktBeispiel:
+      'proven compounding quality vs. real structural risk or an unforgiving valuation multiple',
+    bewertungsMultiples: 'Forward P/E, EV/EBITDA, and Free Cash Flow Yield',
+  },
+}
+
+function testeBranchenMuster(text: string): BranchenArchetyp | null {
+  if (!text) return null
+  if (
+    /\b(payments?|credit\s+services?|card\s+networks?|financial\s+data|stock\s+exchanges?|rating(?:s)?\s+agenc(?:y|ies)|credit\s+ratings?|clearing|capital\s+markets?|transaction\s+networks?|zahlungsnetz(?:werk)?|zahlungsdienst(?:leister)?|kreditratings?|finanzdaten|börsenbetreiber|fintech|acquiring)\b/i.test(
+      text,
+    )
+  ) {
+    return 'finanzdaten_ratings_zahlung'
+  }
+  if (
+    /\b(healthcare|health\s+care|medtech|medical\s+(?:devices?|instruments?|equipment|tech)|pharma|pharmaceuticals?|biotech|biotechnology|diagnostics?|drug\s+manufactur(?:er|ing|ers)?|life\s+sciences?|gesundheit|medizintechnik|arzneimittel|surgical|reimbursement|patent\s+cliffs?)\b/i.test(
+      text,
+    )
+  ) {
+    return 'gesundheit_medtech_pharma'
+  }
+  if (
+    /\b(semiconductors?|foundr(?:y|ies)|chipmakers?|wafers?|lithography|hardware|computer\s+hardware|industrials?|aerospace|defense|machinery|automation|electrical\s+equipment|electronic\s+components?|halbleiter|industrie|maschinenbau|anlagenbau|railroads?|freight|logistics|specialty\s+industrial|building\s+products?|auto(?:motive)?\s+manufactur(?:er|ing|ers)?)\b/i.test(
+      text,
+    )
+  ) {
+    return 'halbleiter_hardware_industrie'
+  }
+  if (
+    /\b(software|saas|cloud\s+platforms?|application\s+software|infrastructure\s+software|cybersecurity|enterprise\s+software|databases?|internet\s+content|interactive\s+media|digital\s+platforms?|subscription\s+software|workflows?|crm|erp)\b/i.test(
+      text,
+    )
+  ) {
+    return 'software_saas'
+  }
+  if (
+    /\b(luxury|apparel|footwear|consumer\s+(?:cyclical|defensive|staples|discretionary|goods|products)|retail|discount\s+stores?|specialty\s+retail|grocer(?:y|ies)|beverages?|packaged\s+foods?|restaurants?|household\s+products?|personal\s+products?|cosmetics|luxus|konsumgüter|einzelhandel|markenartikel|home\s+improvement|fashion)\b/i.test(
+      text,
+    )
+  ) {
+    return 'konsum_luxus_retail'
+  }
+  if (
+    /\b(energy|oil\s*&?\s*gas|petroleum|refining|pipelines?|midstream|mining|metals?|materials?|basic\s+materials?|chemicals?|steel|copper|gold|utilit(?:y|ies)|electric\s+utilit(?:y|ies)|water\s+utilit(?:y|ies)|gas\s+utilit(?:y|ies)|renewables?|energie|rohstoffe|versorger|bergbau|öl|erdgas|strom)\b/i.test(
+      text,
+    )
+  ) {
+    return 'energie_rohstoffe_versorger'
+  }
+  return null
+}
+
+/**
+ * Ordnet jedes Unternehmen dynamisch einem branchenspezifischen Analyse-Archetyp zu.
+ * Prüfreihenfolge: Branche (präziser) -> Sektor -> Geschäftsbeschreibung -> Fallback `allgemein`.
+ */
+export function waehleBranchenFokus(input: {
+  sektor?: string | null
+  branche?: string | null
+  beschreibung?: string | null
+}): BranchenFokus {
+  const branche = input.branche?.trim() ?? ''
+  const sektor = input.sektor?.trim() ?? ''
+  const beschreibung = (input.beschreibung?.trim() ?? '').slice(0, 1200)
+
+  // Spezifische Branchen-Signale zuerst prüfen, damit z. B. Payments/Ratings nicht in generisches Tech/Finance fallen.
+  const treffer =
+    testeBranchenMuster(branche) ??
+    testeBranchenMuster(sektor) ??
+    testeBranchenMuster(beschreibung) ??
+    'allgemein'
+
+  return BRANCHEN_FOKUS_MAP[treffer]
+}
+
+export function formatiereBranchenFokusFuerPrompt(fokus: BranchenFokus): string {
+  return `SECTOR-SPECIFIC ANALYTICAL FOCUS (${fokus.label}):
+- Core analytical levers (prioritize these over generic filler): ${fokus.kernHebel}.
+- Central hook tension angle (state this sector conflict in the first 15 seconds): ${fokus.hookKonfliktBeispiel}.
+- Most meaningful valuation multiples for this business model: ${fokus.bewertungsMultiples}.`
+}
 
 /**
  * Verbindliche YPP-Monetarisierungs- & Anti-Schablonen-Regeln (Verbot identischer Textbausteine,
@@ -40,22 +200,46 @@ export const YPP_ANTI_SCHABLONEN_REGELN = `YPP ORIGINALITY & ANTI-TEMPLATE RULES
 3. VISUAL & DRAMATURGICAL VARIATION (SAME CLEAN DARK-UI SYSTEM):
    - Keep the existing clean Dark-UI design system intact, but vary the sequence, pacing emphasis, callout badge wording (highlightBadge), and quote-card ordering to fit each company's narrative arc so consecutive videos never follow an identical second-by-second mechanical template.`
 
+export const ELEVENLABS_V4_PROSODY_REGELN = `ELEVENLABS V4 VOICE PROSODY & INLINE AUDIO TAG RULES (STRICT):
+- Max 1 to 2 inline audio tags per paragraph (NEVER spam tags; never sound theatrical or exaggerated — keep a calm, authoritative, serious finance tone).
+- Use ONLY these exact whitelisted inline tags matched strictly to context:
+  * Hook, open questions & Risks: [curious], [serious], [leaning in]
+  * Financial figures, margins, cash flows & balance sheet: [calm, measured]
+  * Escalation / right before a sharp punchline or contrast: [pause]
+- RHYTHM & PAUSES: Deliberately mix crisp 4–6 word punchy sentences ("Look closer at the cash.", "One number changed everything.") between longer explanatory sentences, and use em-dashes ("—") for natural breathing pauses.
+- NEVER output SSML XML tags (<break>, <prosody>, <phoneme>, etc.).`
+
 /**
  * Zentrale Storytelling- und Pacing-Regeln für den System-Prompt:
  * 1. „So What?“-Regel pro Kennzahl (Aktionärs-Konsequenz statt Zahlensalat)
- * 2. Spannungsbögen & Kontrast-Brücken zwischen den Kapiteln (ohne neue Zahlen)
- * 3. Striktes Wort- & Längen-Budget (1.950–2.150 Wörter ≈ 13–14,5 Min) + 1:1 Verdrängungs-Regel
- * 4. YPP-Originalität & Anti-Schablonen-Regeln
+ * 2. „Chart-vs.-Voice“-Regel (max. 1–2 Ankerzahlen pro Grafik, kein Tabellen-Vorlesen)
+ * 3. Harte Hook-Regel (00:00–00:35, 75–90 Wörter, Branchenkonflikt in den ersten 15 Sek.)
+ * 4. Spannungsbögen & Kontrast-Brücken zwischen den Kapiteln (ohne neue Zahlen)
+ * 5. Striktes Wort- & Längen-Budget (1.550–1.750 Wörter ≈ 12–13 Min) + 1:1 Verdrängungs-Regel
+ * 6. Analysten-am-Tisch-Ton & Wiederholungs-Stopp zwischen Kapiteln
+ * 7. YPP-Originalität & Anti-Schablonen-Regeln & Eleven v4 Prosodie-Regeln
  */
 export const LONGFORM_STORYTELLING_REGELN = `STORYTELLING & PACING RULES (MANDATORY FOR EVERY CHAPTER):
 1. THE "SO WHAT?" RULE PER METRIC (CONSEQUENCE OVER DATA DUMP):
    - NEVER rattle off isolated financial numbers back-to-back like a spreadsheet readout.
-   - Immediately pair every important figure with a crisp, concrete consequence clause translating what it actually means for me as a shareholder (e.g. instead of just "SBC rose to $22B", explain the shareholder impact such as roughly how much of buybacks only offsets dilution, or what a margin shift means for cash per dollar of sales — strictly grounded in the provided facts/sources without inventing new numbers).
-2. TENSION ARCS & CONTRAST BRIDGES BETWEEN CHAPTERS:
-   - End every chapter before the final disclaimer (or open its transition cleanly) with one sharp, curiosity-driven contrast bridge sentence that pulls the viewer directly into the next chapter — WITHOUT introducing any new numbers (e.g. "Those operating margins look untouchable — until you look at the cash required to defend them" leading into Free Cash Flow / CapEx, or "That wide moat creates real pricing power — so does it actually show up in cash conversion?").
-3. STRICT WORD & LENGTH BUDGET (13 TO MAX 14.5 MINUTES | ${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} ENGLISH WORDS TOTAL):
-   - Stay tightly inside the chapter's word target so the full 7-chapter narration totals strictly ${LONGFORM_WORT_BUDGET.gesamtMin} to ${LONGFORM_WORT_BUDGET.gesamtMax} spoken English words (~13 to max 14.5 minutes).
+   - Immediately pair every spoken figure with a crisp "What does this mean for the shareholder?" sentence (cause, consequence, risk, return, or industry reality — strictly grounded in the provided facts/sources without inventing new numbers).
+2. THE "CHART-VS.-VOICE" RULE (FEWER NUMBERS, MORE MEANING):
+   - Viewers ALREADY see the numbers inside the animated chart. State AT MOST 1 to 2 anchor numbers per chart or graphic (the key trend or the sharpest outlier).
+   - NEVER read out all sub-segments, individual historical years, or every historical multiple sequentially.
+   - Example logic: never stop at "the multiple sits below its historical average" — immediately interrogate whether the average was distorted by a boom/low-rate era or reflects a genuine slowdown in growth.
+3. HARD HOOK RULE (00:00–00:35 | 75–90 WORDS):
+   - Compress multi-year historical lookbacks to at most 1–2 crisp sentences.
+   - Name the central, sector-specific investment conflict in the FIRST 15 SECONDS (strong business vs. cyclical risk / patent cliff / valuation trap / AI threat — real opportunity or value trap?).
+4. TENSION ARCS & CONTRAST BRIDGES BETWEEN CHAPTERS:
+   - End every chapter before the final disclaimer (or open its transition cleanly) with one sharp, curiosity-driven contrast bridge sentence that pulls the viewer directly into the next chapter — WITHOUT introducing any new numbers.
+5. ANALYST-AT-THE-TABLE TONE & CROSS-CHAPTER NON-REDUNDANCY:
+   - Write like a seasoned equity analyst explaining a stock to a smart friend across a table — direct, calm, matter-of-fact, zero marketing fluff, zero filler sentences.
+   - Explain any core risk or quirk (such as high SBC dilution, no dividend, or debt load) ONCE cleanly in its main chapter; in later chapters only reference it briefly instead of re-explaining it from scratch.
+6. STRICT WORD & LENGTH BUDGET (12 TO 13 MINUTES | ${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} ENGLISH WORDS TOTAL):
+   - Our cloned ElevenLabs voice speaks calmly with deliberate pauses. Stay tightly inside the chapter's word target so the full 7-chapter narration totals strictly ${LONGFORM_WORT_BUDGET.gesamtMin} to ${LONGFORM_WORT_BUDGET.gesamtMax} spoken English words (~12 to 13 minutes). Cut every filler word.
    - DISPLACEMENT RULE (1-FOR-1): Whenever you add a verified insider insight from SEC 10-Q/10-K filings or Earnings Calls, you MUST delete one generic filler sentence of equal length so analytical depth rises while video runtime stays constant.
+
+${ELEVENLABS_V4_PROSODY_REGELN}
 
 ${YPP_ANTI_SCHABLONEN_REGELN}`
 
@@ -82,7 +266,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'bewertungs_anomalie',
     titel: 'Valuation Anomaly vs. Track Record',
     promptAnweisung:
-      'Open directly with the tension between the multi-year $10,000 compounding result and what investors assume the market is pricing in today — immediately framing a valuation paradox without using the cliché phrase "Imagine investing $10,000".',
+      'In the FIRST 15 SECONDS, state the central sector-specific investment conflict (strong business vs. valuation trap, cyclicality, patent cliff, or AI disruption — real opportunity or value trap?). Compress the $10,000 multi-year return and CAGR to 1–2 punchy sentences (75–90 words total; NEVER use "Imagine investing $10,000").',
     visualFokusHinweis:
       'Emphasize the CAGR badge early right after the starting $10,000 balance, then cut sharply into the historical drawdown pause before comparing against the S&P 500.',
   },
@@ -90,7 +274,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'kapitalallokations_pivot',
     titel: 'Capital Compounding & Reinvestment Reality',
     promptAnweisung:
-      'Open on what a $10,000 stake actually experienced in real ownership terms — spotlighting dividends reinvested vs. price appreciation alone — so the viewer feels how compounding did the heavy lifting (NEVER use the stock phrase "Imagine investing $10,000 into ...").',
+      'In the FIRST 15 SECONDS, frame the sector-specific investment conflict facing shareholders today — opportunity or trap. Compress the $10,000 compounding result (total return / dividends) to 1–2 crisp sentences (75–90 words total; NEVER use "Imagine investing $10,000 into ...").',
     visualFokusHinweis:
       'Highlight price-only vs. total-return compounding first on the split race, save the S&P 500 benchmark race as the midpoint contrast, and punctuate the drawdown pause near the transition.',
   },
@@ -98,7 +282,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'segment_verschiebung',
     titel: 'Business Transformation & Outcome Contrast',
     promptAnweisung:
-      'Open by contrasting how far this business has compounded a $10,000 initial stake relative to the S&P 500 benchmark, hinting at the structural shift that drove those returns before testing whether past winners can repeat (strictly avoid "Imagine investing $10,000").',
+      'In the FIRST 15 SECONDS, hit viewers with the central sector-specific investment tension between what this business earned in the past and the risk threatening it today. Compress the $10,000 vs. S&P 500 comparison to 1–2 tight sentences (75–90 words total; strictly avoid "Imagine investing $10,000").',
     visualFokusHinweis:
       'Pair the S&P 500 split-race comparison early with custom callout badges showing outperformance or lag, then drop into the drawdown check before posing the valuation question.',
   },
@@ -106,7 +290,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'drawdown_realitaetscheck',
     titel: 'Drawdown Pain Before the Reward',
     promptAnweisung:
-      'Lead right into the emotional reality check of holding a $10,000 position through the worst peak-to-trough drop in the window, ALWAYS naming the reached peak dollar value BEFORE stating the trough value it compressed down to (never say "$10,000 compressed down to $64,326" — e.g. "After growing from $10,000 to a peak of over $95,000, the position compressed down to $64,326..."), then contrast that pain with the final reinvested portfolio outcome and CAGR (do NOT start with "Imagine investing $10,000").',
+      'In the FIRST 15 SECONDS, pair the central sector-specific conflict with the gut-check drawdown shareholders survived, ALWAYS naming the reached peak dollar value BEFORE the trough value (never say "$10,000 compressed down to $64,326"). Compress the 10-year $10,000 outcome to 1–2 crisp sentences (75–90 words total; do NOT start with "Imagine investing $10,000").',
     visualFokusHinweis:
       'Trigger the drawdown_pause beat early while narrating the gut-check drop, then rebound visually into the S&P 500 comparison and closing open-loop badge.',
   },
@@ -114,7 +298,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'erwartungs_kontrast',
     titel: 'Expectation Gap & Benchmark Reality',
     promptAnweisung:
-      'Open with a crisp direct claim testing whether a $10,000 stake in this stock actually beat putting the same money into the S&P 500 once dividends and volatility are counted — setting up the core question naturally without boilerplate.',
+      'In the FIRST 15 SECONDS, lead with the central sector-specific investment conflict — real compounder opportunity or value trap — and compress the $10,000 vs. S&P 500 compounding check to 1–2 punchy sentences (75–90 words total; zero boilerplate).',
     visualFokusHinweis:
       'Lead with a benchmark-gap callout badge on split_race_10y, alternate between S&P 500 spread and drawdown check, and end tightly on the valuation open loop.',
   },
@@ -125,7 +309,7 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'kursreaktion_vs_headline',
     titel: 'Market Reaction vs. Surface Numbers',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES with a punchy contrast hook: pair the exact initial after-hours/post-earnings stock move with a sharp twist showing WHY the market reacted that way — planting an open curiosity loop without spoiling Chapter 5 guidance.',
+      'In the FIRST 15 SECONDS, state the central sector-specific earnings conflict behind the initial after-hours/post-earnings stock move — pairing one sharp contrast line against the real catalyst (opportunity or trap?) without spoiling Chapter 5 guidance.',
     visualFokusHinweis:
       'Lead with reaction_hero using a bold reaction callout badge, then order headline metric spotlights starting with whichever metric best explains the price move.',
   },
@@ -133,7 +317,7 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'erwartungs_luecke',
     titel: 'The Expectation Gap Opening',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES with a razor-sharp expectation collision: contrast the consensus bar Wall Street priced in against the surprise gap in reality (one short punchy line + one crisp explanation), avoiding generic "welcome/this quarter" filler.',
+      'In the FIRST 15 SECONDS, collide Wall Street consensus with the single sector-specific surprise gap driving the stock reaction — zero filler, zero "welcome/this quarter" setup.',
     visualFokusHinweis:
       'Spotlight the widest Consensus-vs-Actual surprise metric first before zooming out to reaction_hero and the forensic earnings-quality check.',
   },
@@ -141,7 +325,7 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'qualitaets_check_twist',
     titel: 'Headline vs. Forensic Quality Twist',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES with a detective hook putting the headline Beat/Miss side-by-side with the forensic quality check (FX, one-off tax/other income, or GAAP vs. Non-GAAP gap), making viewers immediately wonder whether the print is truly clean.',
+      'In the FIRST 15 SECONDS, pair the headline Beat/Miss with the sharpest sector-specific quality tension (FX, one-off tax/other income, prepayment boost, or GAAP vs. Non-GAAP gap) so viewers immediately ask whether this print is truly clean.',
     visualFokusHinweis:
       'Move briskly from the top headline comparison into an early forensic quality callout badge before wrapping up on verdict_summary.',
   },
@@ -149,7 +333,7 @@ export const EINSTIEGS_PERSPEKTIVEN_EARNINGS: readonly EinstiegsPerspektive[] = 
     id: 'segment_und_guidance_hebel',
     titel: 'Cash & Signal Paradox First',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES on the real cash or EPS signal behind the stock reaction — pairing one short dramatic contrast line with the concrete fundamental reason investors cared or shrugged — with zero boilerplate phrasing and without spoiling Chapter 5.',
+      'In the FIRST 15 SECONDS, lead with the real cash, margin, or EPS paradox behind the initial stock move — crisp sector-specific conflict, zero boilerplate, and zero Chapter 5 spoiler.',
     visualFokusHinweis:
       'Highlight EPS and Free Cash Flow beats/misses prominently with distinct callout badges instead of defaulting every video to the same top-to-bottom sequence.',
   },
@@ -160,41 +344,41 @@ export const EINSTIEGS_PERSPEKTIVEN_DUEL: readonly EinstiegsPerspektive[] = [
     id: 'compounding_gap',
     titel: 'Compounding Gap vs. Today’s Trade-Off',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES with the sharpest tension contrast between Ticker A and Ticker B (for example, how closely their fundamental earnings growth tracked each other versus how widely their 10-year $10,000 returns diverged through multiple expansion), BEFORE resolving the exact $10,000 ending values and S and P 500 numbers — strictly avoid "Imagine investing $10,000".',
+      'In the FIRST 15 SECONDS, hit viewers with the central sector-specific head-to-head investment conflict between Ticker A and Ticker B (real compounder edge vs. valuation trap, cyclicality, or AI disruption). Compress the 10-year $10,000 results, attribution, and drawdown into 1–2 punchy sentences (85–105 words total; strictly avoid "Imagine investing $10,000").',
     visualFokusHinweis:
-      'Let the 10-year curves race to completion in the first 20 seconds, then spotlight the ending dollar badges, return attribution, worst historical drawdowns, and the closing comparison question.',
+      'Let the 10-year curves race to completion swiftly, then spotlight ending dollar badges, return attribution, worst drawdowns, and the closing comparison question.',
   },
   {
     id: 'multiple_vs_earnings',
     titel: 'Earnings Engine vs. Multiple Expansion',
     promptAnweisung:
-      'Lead the FIRST TWO SENTENCES with the surprise gap between fundamental EPS compounding and valuation multiple expansion across both rivals over the past decade, then resolve the exact $10,000 ending balances and benchmark spread cleanly.',
+      'In the FIRST 15 SECONDS, spotlight the core sector-specific clash between fundamental EPS growth and valuation multiple expansion across both rivals — opportunity or trap? Compress the $10,000 ending balances and benchmark check into 1–2 crisp sentences (85–105 words total; never start with "Imagine investing $10,000").',
     visualFokusHinweis:
-      'Build the 3-line backtest race briskly inside 20 seconds, then transition into return_attribution, drawdown reality check, and the open valuation question.',
+      'Build the 3-line backtest race briskly, then transition into return_attribution, drawdown reality check, and the open valuation question.',
   },
   {
     id: 'moat_clash',
     titel: 'Two Giants, Diverging Economics',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES with a razor-sharp contrast framing why two businesses with comparable scale produced meaningfully different 10-year compounding paths and risk profiles, before unpacking the exact $10,000 figures and worst drawdowns.',
+      'In the FIRST 15 SECONDS, frame the sharpest sector-specific conflict separating why two comparable rivals face completely different risk-reward trade-offs today. Compress the $10,000 outcomes and drawdowns to 1–2 tight sentences (85–105 words total; zero boilerplate).',
     visualFokusHinweis:
-      'Alternate focus after the 20-second chart build-up between Ticker A and Ticker B ending balances, S and P 500 benchmark, drawdown markers, and return attribution.',
+      'Alternate focus after the backtest race between Ticker A and Ticker B ending balances, S&P 500 benchmark, drawdown markers, and return attribution.',
   },
   {
     id: 'capital_efficiency_contrast',
     titel: 'Drawdown Pain & Compounding Efficiency',
     promptAnweisung:
-      'Start the FIRST TWO SENTENCES by framing the tension between multi-year compounding rewards and the gut-check drawdowns shareholders had to survive along the way, then reveal the exact $10,000 outcomes, earnings vs. multiple split, and trough drops.',
+      'In the FIRST 15 SECONDS, pair the central sector-specific head-to-head conflict with the gut-check drawdown shareholders survived, compressing the $10,000 compounding result and attribution split into 1–2 crisp sentences (85–105 words total).',
     visualFokusHinweis:
-      'Complete the 10-year chart build-up inside 20 seconds, then trigger drawdown markers when narrating peak-to-trough pain and keep return attribution visible into the closing question.',
+      'Complete the backtest race briskly, trigger drawdown markers when narrating peak-to-trough pain, and keep return attribution visible into the closing question.',
   },
   {
     id: 'valuation_paradox',
     titel: 'Winner’s Premium vs. Runner-Up Opportunity',
     promptAnweisung:
-      'Open in the FIRST TWO SENTENCES with the paradox between which rival won the past decade and which one demands the steeper valuation today, before walking through the verified $10,000 ending values, S and P 500 benchmark, and attribution split.',
+      'In the FIRST 15 SECONDS, open with the paradox between which rival won the past decade and which faces the steeper valuation or sector risk today. Compress the $10,000 figures, benchmark, and attribution split to 1–2 punchy sentences (85–105 words total).',
     visualFokusHinweis:
-      'Run the 20-second backtest race first, then spotlight CAGR/end values, worst drawdowns, and earnings vs. multiple attribution before the closing question.',
+      'Run the backtest race first, then spotlight CAGR/end values, worst drawdowns, and earnings vs. multiple attribution before the closing question.',
   },
 ] as const
 

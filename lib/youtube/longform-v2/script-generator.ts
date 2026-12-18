@@ -7,10 +7,13 @@
  * - Erzeugt pro Kapitel: Skripttext, synchronisierte Visual-Beats (alle 8–12 s), strukturierte Grafik-Daten
  *   (Value-Flow in Kap. 2, Moat-Begründungen in Kap. 3, Bull/Bear-Punkte in Kap. 7) und den TTS-bereinigten Text.
  */
-import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
+import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_STORYTELLING_REGELN,
+  formatiereBranchenFokusFuerPrompt,
+  waehleBranchenFokus,
   waehleEinstiegsPerspektive,
   waehleVariiertenDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
@@ -81,7 +84,7 @@ async function rufeGeminiJson<T>(opts: {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
       }
-      return JSON.parse(raw) as T
+      return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)
     }
@@ -89,11 +92,11 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Skript-Aufruf fehlgeschlagen: ${letzterFehler}`)
 }
 
-const SYSTEM_PROMPT = `You are a calm, authoritative, institutional-grade equity analyst writing a 13 to max 14.5 minute (1,950–2,150 words) YouTube deep-dive stock analysis in ENGLISH ONLY.
+const SYSTEM_PROMPT = `You are a seasoned, calm, institutional-grade equity analyst explaining a Quality-Compounder stock to a smart friend across a table — writing a tight 12 to 13 minute (1,550–1,750 words) YouTube deep-dive in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / ZERO HALLUCINATION: Every single number, percentage, multiple, dollar figure, date, and score MUST come verbatim from the provided FACT SHEET JSON. Never compute new ratios, never invent estimates, never cite external news not in the JSON.
-2. VOICE & TONE: Calm, lucid, authoritative, conversational ("you"), zero hype, zero management fluff. Short to medium sentences (8–22 words) designed for voice-over narration.
+2. VOICE & TONE ("SO WHAT?" OVER TABLE-READING): Direct, calm, matter-of-fact, zero hype, zero marketing fluff, zero filler sentences. State AT MOST 1–2 anchor numbers per chart and immediately explain what each number means for shareholder risk and return. Never explain the same core risk twice across chapters.
 3. NO INTRO / NO LIKE & SUBSCRIBE / NO DOUBLE CONCLUSION:
    - Never write "Welcome back", "In today's video", "Let's dive in", "Without further ado", "Game changer", "No-brainer", "Buckle up", "At the end of the day", "Delve", "Testament to".
    - NEVER mention "like", "subscribe", "comment below", or "notification bell" anywhere in the spoken script.
@@ -146,9 +149,16 @@ function buildChapterPrompt(
 ): { prompt: string; schema: Record<string, unknown>; allowedVisuals: VisualType[] } {
   const sym = currencySymbol(data.currency)
   const cleanName = bereinigeFirmenname(data.companyName)
+  const branchenFokus = waehleBranchenFokus({
+    sektor: data.sector,
+    branche: data.industry,
+    beschreibung: data.businessSummary,
+  })
   const header = `COMPANY: ${cleanName} (${data.ticker}) | Currency: ${data.currency || 'USD'} | Sector: ${data.sector || 'N/A'} | Industry: ${data.industry || 'N/A'}
 CHAPTER ${spec.nummer} OF 7: ${spec.titel} (${spec.zielZeit})
-TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken words.`
+TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken words.
+
+${formatiereBranchenFokusFuerPrompt(branchenFokus)}`
 
   switch (spec.id) {
     case 'ch01_reality_check': {
@@ -167,11 +177,11 @@ OPENING PERSPECTIVE FOR THIS COMPANY (${perspektive.titel}):
 ${perspektive.promptAnweisung}
 
 INSTRUCTIONS:
-- Start IMMEDIATELY at 00:00 following the Opening Perspective above (no separate intro, no "Welcome back", and DO NOT start with the boilerplate phrase "Imagine investing $10,000 into...").
-- Naturally weave in the ${yrs.toFixed(1)}-year $10,000 total return with dividends reinvested (ch1.stock_end), annual CAGR (ch1.stock_cagr), direct comparison against the S&P 500 (ch1.spy_end, ch1.spy_cagr), and the largest historical peak-to-trough drawdown (ch1.drawdown_pct, ch1.drawdown_peak_usd, ch1.drawdown_usd) as a reality check.
-- PEAK-BEFORE-TROUGH RULE: Whenever stating the trough portfolio dollar value (ch1.drawdown_usd), ALWAYS state the reached peak value (ch1.drawdown_peak_usd) FIRST before describing the drop (e.g., "After growing from $10,000 to a peak of [peak], the position compressed down to [trough]..."). Never say "your original $10,000 position compressed down to $XX,XXX" when the trough is higher than $10,000.
-- End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) tailored to this company that creates an open loop for the rest of the video (and make sure the very last sentence of scriptText IS that question ending with "?").
-- Visual beats (6 to 8 beats, chronological across "split_race_10y" and "drawdown_pause" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
+- HARD HOOK RULE (00:00–00:35, 75–90 words total, ZERO separate intro): In the FIRST 15 SECONDS state the central sector-specific investment conflict (${branchenFokus.hookKonfliktBeispiel} — real opportunity or value trap?). Never start with "Imagine investing $10,000 into..." or "Welcome back".
+- Compress the ${yrs.toFixed(1)}-year $10,000 lookback to 1–2 punchy sentences citing AT MOST 1–2 anchor numbers per beat (ch1.stock_end / ch1.stock_cagr, ch1.spy_end if contrasting vs. S&P 500, and ch1.drawdown_pct if relevant).
+- PEAK-BEFORE-TROUGH RULE: Whenever stating the trough portfolio dollar value (ch1.drawdown_usd), ALWAYS state the reached peak value (ch1.drawdown_peak_usd) FIRST before describing the drop (never say "your original $10,000 position compressed down to $XX,XXX" when the trough exceeds $10,000).
+- End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) tailored to this company (and make sure the very last sentence of scriptText IS that question ending with "?").
+- Visual beats (3 to 4 tight beats, chronological across "split_race_10y" and "drawdown_pause" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
   ${perspektive.visualFokusHinweis}`,
         schema: {
           type: 'object',
@@ -212,17 +222,15 @@ ${factBlock(data, 'ch4.op_margin_ttm')}
 ${factBlock(data, 'ch4.net_margin_ttm')}
 
 INSTRUCTIONS:
-- Explain vividly, in plain everyday English (zero corporate buzzwords), how ${cleanName} actually creates value and gets paid. Never attach share-class suffixes like 'C' or 'B' to ${cleanName}.
-- SINGLE-PASS ANTI-REDUNDANCY RULE: Walk through the main product segments ONCE in descending share order, merging segment name + exact share percentage + crisp explanation into ONE fluid sentence per segment. Never list all percentages first and then explain the segments a second time!
-- Keep product segments and geographic context cleanly separated (never mix product segment shares and geographic region shares in the same sentence).
-- Provide concise geographic revenue context (only cite percentages if present in GEOGRAPHIES DATA; otherwise keep geographic scope qualitative).
+- Explain vividly, in plain everyday English (zero corporate buzzwords, zero dry segment or country checklists), strictly 3 things tailored to ${branchenFokus.label}: (1) where the money comes from, (2) how predictable/resilient it is, and (3) this sector's decisive growth engine (${branchenFokus.kernHebel}). Never attach share-class suffixes like 'C' or 'B' to ${cleanName}.
+- CHART-VS.-VOICE RULE: Viewers see every segment and country slice on screen. Cite AT MOST 1 to 2 anchor share percentages that truly drive the thesis, immediately paired with a crisp "So What?" shareholder sentence. Do NOT recite every minor segment or country sequentially, and never mix product segment shares and geographic shares in the same sentence.
 - Also return valueFlow: exactly 3 crisp nodes for an animated value-creation flow diagram:
   - stage "customer" (short 2–4 word title e.g. "Customer Demand" + concise trigger subtitle, zero repeated phrase)
   - stage "engine" (title: "${cleanName}", subtitle: core value engine)
   - stage "profit" (the margin/cash output, e.g. operating/net margin from facts)
-- Visual beats (8 to 10 beats, chronological, alternating focus):
+- Visual beats (6 to 8 beats, chronological, alternating focus):
   - Start with "value_flow_diagram" focusing sequentially on "customer", "engine", "profit".
-  - Transition to "stacked_segments_geo" focusing on "segments_core", "segments_growth", and finally "geo_split" once you move to geographic regions (with dimOthers: true when highlighting a specific slice).`,
+  - Transition to "stacked_segments_geo" focusing on "segments_core", "segments_growth", and finally "geo_split" once you mention geographic resilience (with dimOthers: true when highlighting a specific slice).`,
         schema: {
           type: 'object',
           properties: {
@@ -274,15 +282,15 @@ FACT SHEET (Chapter 3):
 ${factBlock(data, 'ch3.')}
 
 INSTRUCTIONS:
-- Evaluate all 4 pillars from 1 to 10 in order:
+- Evaluate all 4 pillars from 1 to 10 grounded in ${branchenFokus.label} realities (${branchenFokus.kernHebel}):
   1. Pricing Power (${data.chapter3.pillars[0]?.score}/10)
   2. Barriers to Replication (${data.chapter3.pillars[1]?.score}/10)
   3. Switching Costs (${data.chapter3.pillars[2]?.score}/10)
   4. Market Control / Network Effects (${data.chapter3.pillars[3]?.score}/10)
-- CREDIBILITY RULE: Never inflate scores. Explicitly explain why the weakest pillar (${data.chapter3.weakestPillarId}) did not get a higher score (e.g., regulation, competitive pressure, or technological shifts).
+- EDITORIAL FOCUS & CREDIBILITY: Never inflate scores. Invest the deepest analytical weight in (a) the SINGLE strongest defense line and (b) the SINGLE most vulnerable chink in the armor (${data.chapter3.weakestPillarId} — regulation, competition, cycle, patent cliff, or tech shift); keep unremarkable pillars crisp (1–2 sentences). Do NOT repeat Chapter 2 business mechanics.
 - End with a direct Moat Verdict: "${data.chapter3.verdict} Moat" (${data.chapter3.averageScore}/10).
 - Return pillarDetails: for each of the 4 pillar IDs, a concise 1-line on-screen reason (<= 75 chars) and for the weakest pillar a weaknessNote (<= 75 chars).
-- Visual beats (8 to 10 beats): use visualType "moat_radar_pillars" progressing through focusTarget: "overview" -> "pricing_power" -> "barriers_to_replication" -> "switching_costs" -> "market_control" -> "weakest_callout" -> "verdict" (set dimOthers: true on individual pillar focuses).`,
+- Visual beats (7 to 9 beats): use visualType "moat_radar_pillars" progressing through focusTarget: "overview" -> "pricing_power" -> "barriers_to_replication" -> "switching_costs" -> "market_control" -> "weakest_callout" -> "verdict" (set dimOthers: true on individual pillar focuses).`,
         schema: {
           type: 'object',
           properties: {
@@ -342,12 +350,12 @@ FACT SHEET (Chapter 4):
 ${factBlock(data, 'ch4.')}
 
 INSTRUCTIONS:
-- DO NOT read out individual year-by-year numbers from 2015 to 2026! Focus on the 10-year trend (CAGR), current TTM figures, and 2-year forward estimates across 3 logical blocks weighted dynamically to what actually drives ${cleanName}:
-  - Growth & Cash Conversion: Revenue TTM + 10Y CAGR, Free Cash Flow TTM + 10Y CAGR, FCF Conversion rate, and 2-year consensus revenue estimates (if present). VisualType: "combo_rev_fcf" (focusTargets: "revenue_bars", "fcf_line", "conversion_badge", "estimates_dashed").
-  - Profitability: Operating Margin & Net Margin trajectory over the decade vs TTM. VisualType: "dual_margin_lines" (focusTargets: "operating_margin", "net_margin", "margin_spread").
-  - Capital Efficiency: ROIC vs WACC (= Value Spread in percentage points) combined with CapEx intensity (% of revenue). VisualType: "roic_wacc_spread" (focusTargets: "wacc_baseline", "roic_spread_area", "capex_intensity").
-- ANALYTICAL TRADE-OFF & VARIATION: Include at least one explicit analytical trade-off in this chapter (e.g., contrasting high ROIC or top-line scale against rising CapEx or margin compression using "On one hand... on the other hand...", "While..., the catch is...", or "comes at the expense of..."). Vary custom highlightBadge labels and block emphasis rather than using flat identical pacing.
-- ANTI-MONOTONY: Produce 14 to 18 beats spaced every 25–35 words across the 3 distinct chart types.`,
+- CHART-VS.-VOICE RULE: DO NOT read out individual year-by-year numbers or every line on the chart! State AT MOST 1 to 2 anchor numbers per chart and immediately explain whether accounting earnings arrive as real free cash flow for shareholders across 3 crisp blocks:
+  - Growth & Cash Conversion: key revenue/FCF anchor trend + FCF conversion (is profit turning into cash?). VisualType: "combo_rev_fcf" (focusTargets: "revenue_bars", "fcf_line", "conversion_badge", "estimates_dashed").
+  - Profitability: anchor operating/net margin direction vs. industry reality. VisualType: "dual_margin_lines" (focusTargets: "operating_margin", "net_margin", "margin_spread").
+  - Capital Efficiency: ROIC vs. WACC Value Spread combined with CapEx intensity (% of revenue). VisualType: "roic_wacc_spread" (focusTargets: "wacc_baseline", "roic_spread_area", "capex_intensity").
+- ANALYTICAL TRADE-OFF & NON-REDUNDANCY: Include at least one explicit trade-off ("On one hand... on the other hand...", "While..., the catch is...", or "comes at the expense of..."). Explain any major cash-flow quirk ONCE cleanly here without repeating it in later chapters.
+- ANTI-MONOTONY: Produce 7 to 9 tight beats across the 3 distinct chart types.`,
         schema: {
           type: 'object',
           properties: {
@@ -397,11 +405,12 @@ FACT SHEET (Chapter 5):
 ${factBlock(data, 'ch5.')}
 
 INSTRUCTIONS:
-- Capital Allocation (~115–155 words depending on relevance): Share count trajectory (ch5.share_cagr): buybacks (ch5.buybacks_ttm) vs stock-based compensation dilution (ch5.sbc_ttm). VisualType: "share_count_area" (focusTargets: "share_trend", "buyback_badge", "sbc_vs_buyback").
-- Balance Sheet Check (~75–125 words depending on leverage risk): Total Debt vs Cash, Net Debt / EBITDA (ch5.net_debt_ebitda), and Interest Coverage (ch5.interest_cov). VisualType: "balance_sheet_pill" (focusTargets: "debt_vs_cash", "net_debt_ebitda", "interest_coverage").
-- Ownership Reality Check (~40–50 words, 2 sentences): Institutional vs insider ownership from ch5.inst_pct / ch5.insider_pct and top holders if available. If discussing insider sales at large-cap or Big Tech companies, clarify that routine executive sales are typically pre-scheduled Rule 10b5-1 plans tied to stock-based compensation rather than panic selling. VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
-- Include one sharp analytical trade-off (e.g., gross buybacks vs. net share-count impact after SBC, or reinvestment vs. capital return), vary your highlightBadge phrasing, and end with a unique contrast bridge into valuation (NO boilerplate "Now let's look at valuation").
-- Produce 8 to 10 beats spaced every 25–35 words.`,
+- Keep this chapter tight (${spec.zielWoerterMin}–${spec.zielWoerterMax} words) with ZERO repetition of Chapter 4 Cash Machine arguments. At most 1–2 anchor numbers per chart, each followed by its shareholder "So What?":
+- Capital Allocation: do buybacks genuinely shrink share count (ch5.share_cagr) or merely mask stock-based compensation dilution (ch5.buybacks_ttm vs. ch5.sbc_ttm)? VisualType: "share_count_area" (focusTargets: "share_trend", "buyback_badge", "sbc_vs_buyback").
+- Balance Sheet Check: keep unremarkable/clean debt to 1 crisp sentence; weigh Net Debt / EBITDA (ch5.net_debt_ebitda) and Interest Coverage (ch5.interest_cov) if leverage matters. VisualType: "balance_sheet_pill" (focusTargets: "debt_vs_cash", "net_debt_ebitda", "interest_coverage").
+- Ownership Reality Check (2 crisp sentences): institutional vs. insider ownership (ch5.inst_pct / ch5.insider_pct). When mentioning insider sales at large-cap or Big Tech firms, clarify briefly that routine executive sales are typically pre-scheduled Rule 10b5-1 plans tied to SBC rather than panic. VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
+- Include one sharp analytical trade-off and end with a unique contrast bridge into valuation (NO boilerplate "Now let's look at valuation").
+- Produce 4 to 6 tight beats.`,
         schema: {
           type: 'object',
           properties: {
@@ -442,8 +451,10 @@ FACT SHEET (Chapter 6):
 ${factBlock(data, 'ch6.')}
 
 INSTRUCTIONS:
-- Analyze all 3 selected multiples (${data.chapter6.metrics.map((m) => m.label).join(', ')}) directly against ${data.companyName}'s own 10-year historical average, weighting more time toward whichever multiple best exposes the company's current valuation debate.
-- Explain Free Cash Flow Yield in fresh, clear everyday English (how much cash yield you get per dollar of market value compared to safe bonds or the company's own history) AND include an explicit analytical trade-off weighing valuation discount/premium against growth or CapEx quality.
+- Focus on the 2 to 3 most meaningful multiples for ${branchenFokus.label} (${branchenFokus.bewertungsMultiples}) from the list (${data.chapter6.metrics.map((m) => m.label).join(', ')}).
+- CHART-VS.-VOICE RULE: State AT MOST 1 to 2 anchor numbers per chart (current vs. own 10Y average) — NEVER recite every historical multiple mechanically. Immediately interrogate EVERY multiple: was the 10-year average distorted by a boom/low-rate era, or has fundamental growth genuinely cooled?
+- Core valuation question to answer directly: **What must happen operationally for today's share price to work?**
+- Explain Free Cash Flow Yield in plain English (cash yield per dollar of market value vs. risk-free alternatives/own history) and include one explicit analytical trade-off weighing multiple level against growth or CapEx quality.
 - Visual beats (9 to 11 beats): use visualType "valuation_corridor", varying the beat emphasis and highlightBadge labels across "${mIds[0]}_avg", "${mIds[0]}_pulse", "${mIds[1]}_avg", "${mIds[1]}_pulse", "${mIds[2]}_avg", "${mIds[2]}_pulse", and "corridor_summary".`,
         schema: {
           type: 'object',
@@ -496,13 +507,13 @@ FACT SHEET (Chapter 7):
 ${factBlock(data, 'ch7.')}
 
 INSTRUCTIONS:
-- Structure cleanly in 4 tight beats (NO double conclusion, NO spoken like/subscribe, NO boilerplate outro):
+- Structure cleanly in 4 tight beats (NO double conclusion, NO spoken like/subscribe, NO boilerplate outro, ZERO cross-chapter repetition — briefly reference risks already explained in earlier chapters instead of re-explaining them):
   1. ${splitOrderCue} Ground every argument in the business summary, moat, balance sheet & valuation with one explicit analytical trade-off. VisualType: "bull_bear_split" (focusTargets: ${leadBearFirst ? '"bear_points", "bull_points"' : '"bull_points", "bear_points"'}, "bull_vs_bear_balance").
   2. Present the Quality Scorecard ONCE: Dividend Yield, Dividend Growth, Earnings Growth, Competitive Moat -> Total ${data.chapter7.scorecard.total}/40. VisualType: "scorecard_action_zone" (focusTarget: "scorecard_reveal").
   3. Concrete Buy-Zone logic based on historical multiples: explain at what multiple (${data.chapter7.actionZone.targetMultipleLow}x to ${data.chapter7.actionZone.targetMultipleHigh}x ${data.chapter7.actionZone.anchorMetricLabel}) and price zone (${sym}${data.chapter7.actionZone.targetZoneLow} to ${sym}${data.chapter7.actionZone.targetZoneHigh} vs current ${sym}${data.chapter7.actionZone.currentPrice}) the risk-reward becomes compelling. VisualType: "scorecard_action_zone" (focusTarget: "action_slider").
-  4. Directly resolve the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}") and close on a company-specific final thought + natural varied disclosure matching the disclosure instruction above. VisualType: "scorecard_action_zone" (focusTarget: "final_verdict").
+  4. HONEST, CONTRADICTION-FREE VERDICT: Directly resolve the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}"). If conservative modeling leaves little margin of safety, say so openly (e.g., "First-class business, yet today's price leaves little cushion — compelling around ${sym}${data.chapter7.actionZone.targetZoneHigh}"). Close on a company-specific final thought + natural varied disclosure matching the disclosure instruction above. VisualType: "scorecard_action_zone" (focusTarget: "final_verdict").
 - Also return structured bullPoints (exact 3 items) and bearPoints (exact 3 items) for the Split-Screen Card (crisp title <= 38 chars, detail <= 80 chars).
-- Produce 9 to 11 beats spaced every 25–35 words, using custom company-specific highlightBadge wording.`,
+- Produce 8 to 10 beats spaced every 25–35 words, using custom company-specific highlightBadge wording.`,
         schema: {
           type: 'object',
           properties: {
@@ -540,10 +551,10 @@ function normalisiereBeats(rawBeats: VisualBeat[], allowed: VisualType[], script
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i]!
     const vt = allowed.includes(b.visualType as VisualType) ? (b.visualType as VisualType) : allowed[i % allowed.length]!
-    let anchor = (b.anchorPhrase ?? '').trim()
+    let anchor = bereinigeDisplayText(b.anchorPhrase ?? '')
     if (!anchor || !scriptText.toLowerCase().includes(anchor.toLowerCase())) {
       const s = sentences[Math.min(sentences.length - 1, Math.floor((i / Math.max(1, rawBeats.length)) * sentences.length))] ?? scriptText
-      anchor = s.split(/\s+/).slice(0, 5).join(' ')
+      anchor = bereinigeDisplayText(s.split(/\s+/).slice(0, 5).join(' '))
     }
     const focus = b.focusTarget?.trim() || `beat_${i + 1}`
     const prev = out[out.length - 1]
@@ -615,7 +626,7 @@ export async function generiereVideoPlan(opts: {
     let resp = await rufeGeminiJson<ChapterResp>({ system: SYSTEM_PROMPT, prompt, schema })
 
     // Automatische 1x Längenkorrektur, falls stark außerhalb des Zielkorridors
-    const wc = zaehleWoerter(resp.scriptText)
+    const wc = zaehleWoerter(bereinigeDisplayText(resp.scriptText))
     if (wc < spec.zielWoerterMin * 0.78 || wc > spec.zielWoerterMax * 1.25) {
       const direction = wc < spec.zielWoerterMin ? `EXPAND smoothly to ${spec.zielWoerterMin}–${spec.zielWoerterMax} words` : `TIGHTEN concisely to ${spec.zielWoerterMin}–${spec.zielWoerterMax} words`
       process.stdout.write(`           -> Wortzahl ${wc}, korrigiere (${direction})...\n`)
@@ -651,8 +662,10 @@ export async function generiereVideoPlan(opts: {
       if (resp.bearPoints?.length) data.chapter7.bearPoints = resp.bearPoints.slice(0, 3)
     }
 
-    const scriptText = resp.scriptText.replace(/\s+/g, ' ').trim()
-    const ttsText = formatiereFuerElevenLabs(scriptText)
+    const { display_text: scriptText, tts_text: ttsText } = baueTtsUndDisplayText(resp.scriptText, {
+      ticker: data.ticker,
+      companyName: data.companyName,
+    })
     const beats = normalisiereBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id)
 
     const kapitel: KapitelPlan = {
@@ -662,6 +675,7 @@ export async function generiereVideoPlan(opts: {
       targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
       wordCount: zaehleWoerter(scriptText),
       scriptText,
+      displayText: scriptText,
       ttsText,
       textHash: null,
       audioPath: null,

@@ -24,8 +24,8 @@ import {
 import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
-const DEFAULT_STABILITY = 0.44
-const DEFAULT_SIMILARITY = 0.8
+const DEFAULT_STABILITY = 0.35
+const DEFAULT_SIMILARITY = 0.72
 
 const MPEG1_L3_BITRATE = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 const MPEG_SAMPLE = [44100, 48000, 32000]
