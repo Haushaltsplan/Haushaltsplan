@@ -163,11 +163,36 @@ export type AgentAnalystReview = {
   fazit: string
 }
 
+export type AgentThumbnailEintrag = {
+  variante: 'A' | 'B' | 'C'
+  dateiName: 'thumbnail_A.png' | 'thumbnail_B.png' | 'thumbnail_C.png'
+  storagePfad?: string | null
+  lokalerPfad?: string | null
+  headline: string
+  recommendedTitle: string
+  score: number
+  kurzbeschreibung: string
+  bildQuelle: 'gemini_image' | 'imagen' | 'editorial_backdrop'
+}
+
+export type AgentThumbnailPaketMeta = {
+  erstelltAm: string
+  gewinner: 'A' | 'B' | 'C'
+  gewinnerBegruendung: string
+  abTestZweitVariante: 'A' | 'B' | 'C'
+  abTestBegruendung: string
+  recommendationPath?: string | null
+  recommendationStoragePath?: string | null
+  markdown: string
+  varianten: AgentThumbnailEintrag[]
+}
+
 export type AgentPackagingMeta = {
   titel: string
   titleOptions?: string[]
   pinnedComment?: string
   youtubeChapters?: { timestamp: string; title: string }[]
+  thumbnails?: AgentThumbnailPaketMeta
 }
 
 export type AgentAnalystBericht = {

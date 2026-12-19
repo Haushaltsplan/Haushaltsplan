@@ -7,6 +7,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { ladeEarningsCallZusammenfassung } from '@/lib/portfolio-analyse/earnings-call-server'
 import {
@@ -358,8 +359,7 @@ CRITICAL ANTI-HALLUCINATION RULES:
       .filter(Boolean)
       .join('\n\n')
 
-    const envModels = process.env.LONGFORM_GEMINI_FORENSIC?.split(/[,;\s]+/).filter(Boolean) ?? []
-    const models = [...new Set([...envModels, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
+    const models = pipelineFastModelle('LONGFORM_GEMINI_FORENSIC')
 
     const r = await runCoachCompletion(provider.provider, provider.apiKey, system, [{ role: 'user', content: nutzer }], {
       geminiModels: models,
@@ -371,6 +371,15 @@ CRITICAL ANTI-HALLUCINATION RULES:
       timeoutMs: 90_000,
       maxOutputTokens: 8_192,
     })
+
+    if (r.ok && r.usage) {
+      erfasseGeminiPipelineUsage({
+        schritt: 'SEC/Call Forensik-Extraktion',
+        modell: r.model ?? models[0]!,
+        rolle: 'fast',
+        ...r.usage,
+      })
+    }
 
     if (!r.ok || !r.reply) {
       console.warn('[longform-forensic] Gemini-Aufruf fehlgeschlagen:', r.ok ? 'leere Antwort' : r.hint)

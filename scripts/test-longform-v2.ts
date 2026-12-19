@@ -4,7 +4,7 @@
  * Aufruf: npm run test:longform-v2
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { entdeckeSegmentTextBlockTags } from '@/lib/portfolio-analyse/sec-edgar-dynamic-blocks'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
@@ -116,6 +116,17 @@ import { feder } from '@/remotion/longform/long-motion'
 import { erkenneInstLogoId } from '@/remotion/longform/LongInstLogo'
 import { markenStart, satzZahlen, type ZahlenMarke } from '@/remotion/longform/long-zahlen-satz'
 import { LONGFORM_STANDARD_TEMPO, LONGFORM_STIMME_STANDARD, type LongformProjektZustand } from '@/lib/youtube/longform/longform-types'
+import {
+  DEFAULT_MODEL_DEEP,
+  DEFAULT_MODEL_FAST,
+  erfasseGeminiPipelineUsage,
+  formatiereGeminiUsageLog,
+  leseGeminiPipelineUsageReport,
+  lesePipelineModelConfig,
+  pipelineDeepModelle,
+  pipelineFastModelle,
+  resetGeminiPipelineUsage,
+} from '@/lib/youtube/gemini-pipeline-config'
 import {
   LONGFORM_KAPITEL_WORT_BUDGET,
   LONGFORM_STORYTELLING_REGELN,
@@ -3489,7 +3500,8 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
 
   assert.ok(!criticRaw.includes('pruefeBehauptungen('))
   assert.ok(criticRaw.includes("geminiServiceTier: 'flex'"))
-  assert.ok(criticRaw.includes("gemini-4-hydrogen"))
+  assert.ok(criticRaw.includes('pipelineFastModelle'))
+  assert.ok(!criticRaw.includes('gemini-4-hydrogen'))
   assert.ok(visionCloudRaw.includes('const BATCH_GROESSE = 6'))
   assert.ok(visionCloudRaw.includes("thinkingLevel: 'low'"))
   assert.ok(visionCloudRaw.includes("geminiServiceTier: 'flex'"))
@@ -3690,6 +3702,76 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC cl
   const studioUiRaw = readFileSync(path.join(process.cwd(), 'components', 'youtube', 'longform', 'longform-studio.client.tsx'), 'utf8')
   assert.ok(studioUiRaw.includes('Hook testen (~30s)'))
   assert.ok(studioUiRaw.includes('1.12'))
+})
+
+test('Gemini-Modellconfig: MODEL_FAST=gemini-helium, MODEL_DEEP=gemini-4-carbon, kein Hydrogen & Token-Usage-Log', () => {
+  assert.equal(DEFAULT_MODEL_FAST, 'gemini-helium')
+  assert.equal(DEFAULT_MODEL_DEEP, 'gemini-4-carbon')
+
+  const oldFast = process.env.MODEL_FAST
+  const oldDeep = process.env.MODEL_DEEP
+  delete process.env.MODEL_FAST
+  delete process.env.MODEL_DEEP
+
+  try {
+    const defCfg = lesePipelineModelConfig()
+    assert.equal(defCfg.modelFast, 'gemini-helium')
+    assert.equal(defCfg.modelDeep, 'gemini-4-carbon')
+    assert.equal(pipelineFastModelle()[0], 'gemini-helium')
+    assert.equal(pipelineDeepModelle()[0], 'gemini-4-carbon')
+    assert.ok(!pipelineFastModelle().includes('gemini-4-hydrogen'))
+    assert.ok(!pipelineDeepModelle().includes('gemini-4-hydrogen'))
+
+    process.env.MODEL_FAST = 'custom-fast-model'
+    process.env.MODEL_DEEP = 'custom-deep-model'
+    assert.equal(lesePipelineModelConfig().modelFast, 'custom-fast-model')
+    assert.equal(lesePipelineModelConfig().modelDeep, 'custom-deep-model')
+  } finally {
+    if (oldFast !== undefined) process.env.MODEL_FAST = oldFast
+    else delete process.env.MODEL_FAST
+    if (oldDeep !== undefined) process.env.MODEL_DEEP = oldDeep
+    else delete process.env.MODEL_DEEP
+  }
+
+  // Sicherstellen, dass nirgends unter lib/youtube/ noch gemini-4-hydrogen aktiv steht
+  const collectTsFiles = (dir: string): string[] => {
+    const out: string[] = []
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...collectTsFiles(full))
+      else if (entry.name.endsWith('.ts')) out.push(full)
+    }
+    return out
+  }
+  const ytFiles = collectTsFiles(path.join(process.cwd(), 'lib', 'youtube'))
+  const hydrogenHits = ytFiles.filter((f) => readFileSync(f, 'utf8').includes('gemini-4-hydrogen'))
+  assert.deepEqual(hydrogenHits, [], `Alte Hydrogen-Referenzen gefunden: ${hydrogenHits.join(', ')}`)
+
+  // Token-Usage-Telemetrie prüfen
+  resetGeminiPipelineUsage()
+  erfasseGeminiPipelineUsage({
+    schritt: 'V2 Haupt-Skript',
+    modell: 'gemini-4-carbon',
+    rolle: 'deep',
+    usageMetadata: { promptTokenCount: 4000, candidatesTokenCount: 1800, totalTokenCount: 5800 },
+  })
+  erfasseGeminiPipelineUsage({
+    schritt: 'Thumbnail-Konzepte & SEO-Titel',
+    modell: 'gemini-helium',
+    rolle: 'fast',
+    usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 450, totalTokenCount: 1650 },
+  })
+  const report = leseGeminiPipelineUsageReport()
+  assert.equal(report.eintraege.length, 2)
+  assert.equal(report.gesamtInputTokens, 5200)
+  assert.equal(report.gesamtOutputTokens, 2250)
+  assert.equal(report.gesamtTokens, 7450)
+  const formatted = formatiereGeminiUsageLog(report)
+  assert.ok(formatted.includes('gemini-4-carbon'))
+  assert.ok(formatted.includes('gemini-helium'))
+  assert.ok(formatted.includes('5,200'))
+  assert.ok(formatted.includes('2,250'))
+  resetGeminiPipelineUsage()
 })
 
 process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)

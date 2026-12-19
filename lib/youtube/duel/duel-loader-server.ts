@@ -9,6 +9,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-server'
 import { ladeEarningsCallZusammenfassung } from '@/lib/portfolio-analyse/earnings-call-server'
@@ -394,10 +395,8 @@ STRICT GROUNDING RULES:
     ],
   }
 
-  const envModels = process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean)
-    ?? process.env.LONGFORM_GEMINI_FORENSIC?.split(/[,;\s]+/).filter(Boolean)
-    ?? []
-  const models = [...new Set([...envModels, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
+  const envModels = process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []
+  const models = [...new Set([...envModels, ...pipelineFastModelle('LONGFORM_GEMINI_FORENSIC')])]
 
   const res = await runCoachCompletion(provider.provider, provider.apiKey, system, [{ role: 'user', content: prompt }], {
     geminiModels: models,
@@ -410,6 +409,14 @@ STRICT GROUNDING RULES:
     maxOutputTokens: 8_192,
   })
   if (!res.ok || !res.reply) return null
+  if (res.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'Duel Filing-Extraktion',
+      modell: res.model ?? models[0]!,
+      rolle: 'fast',
+      ...res.usage,
+    })
+  }
   try {
     return parseLlmJsonRobust<GroundedExtractionResult>(res.reply)
   } catch {

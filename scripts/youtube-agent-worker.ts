@@ -60,6 +60,7 @@ import type {
   AgentLongformModell,
   AgentQaBericht,
   AgentQaZeitpunkt,
+  AgentThumbnailPaketMeta,
   AgentVisionQaBericht,
 } from '@/lib/youtube/agent/types'
 import { formatCountdown } from '@/lib/youtube/agent/zeitplan'
@@ -122,6 +123,17 @@ import {
   formatiereRenderSchritt,
   type RenderFortschritt,
 } from '@/lib/youtube/render-progress'
+import {
+  druckeGeminiUsageLog,
+  resetGeminiPipelineUsage,
+} from '@/lib/youtube/gemini-pipeline-config'
+import {
+  extrahiereThumbnailKontextAusDuelPlan,
+  extrahiereThumbnailKontextAusEarningsPlan,
+  extrahiereThumbnailKontextAusLongformZustand,
+} from '@/lib/youtube/thumbnails/thumbnail-context'
+import { erzeugePostProductionThumbnails } from '@/lib/youtube/thumbnails/thumbnail-engine-server'
+import type { ThumbnailKontext } from '@/lib/youtube/thumbnails/thumbnail-types'
 import { youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 
@@ -246,6 +258,89 @@ async function schrittUpdate(id: string | null, schritt: string, fortschritt: nu
   log(`${schritt} (${fortschritt}%)`)
   if (!id) return
   await aktualisiereAgentAuftrag(id, { schritt, fortschritt, ...extra })
+}
+
+async function erstelleUndSpeichereAgentThumbnails(opts: {
+  aid: string | null
+  kontext: ThumbnailKontext
+  mp4Pfad: string
+  extraOutputDir?: string | null
+}): Promise<AgentThumbnailPaketMeta | null> {
+  try {
+    await schrittUpdate(opts.aid, 'Erstelle & bewerte 3 YouTube-Thumbnails (A/B/C)…', 91)
+    const videoSlug = path.parse(opts.mp4Pfad).name
+    const thumbDir = path.join(path.dirname(opts.mp4Pfad), `${videoSlug}-thumbnails`)
+    const paket = await erzeugePostProductionThumbnails({
+      kontext: opts.kontext,
+      outputDir: thumbDir,
+      log: (m) => log(m),
+    })
+
+    // Optional zusätzlich in den Projektordner spiegeln (z. B. Duel / Earnings)
+    if (opts.extraOutputDir && path.resolve(opts.extraOutputDir) !== path.resolve(thumbDir)) {
+      await fs.mkdir(opts.extraOutputDir, { recursive: true }).catch(() => undefined)
+      for (const art of paket.artefakte) {
+        const buf = paket.buffers?.[art.variante]
+        if (buf) await fs.writeFile(path.join(opts.extraOutputDir, art.dateiName), buf).catch(() => undefined)
+      }
+      await fs
+        .writeFile(path.join(opts.extraOutputDir, 'thumbnail_recommendation.md'), paket.empfehlung.markdown, 'utf8')
+        .catch(() => undefined)
+    }
+
+    // Optional in Supabase Storage hochladen (für Vorschau im Agent-Dashboard)
+    const storageByVar = new Map<string, string>()
+    let recStoragePath: string | null = null
+    if (opts.aid && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const { requireOwnerUserId } = await import('@/lib/request-owner')
+        const { ladeHoch, LONGFORM_BUCKET } = await import('@/lib/youtube/longform/longform-db-server')
+        void LONGFORM_BUCKET
+        const owner = requireOwnerUserId()
+        const prefix = `${owner}/agent-thumbnails/${opts.aid}`
+        for (const art of paket.artefakte) {
+          const buf = paket.buffers?.[art.variante]
+          if (!buf) continue
+          const stPath = `${prefix}/${art.dateiName}`
+          await ladeHoch(stPath, buf, art.mimeType)
+          storageByVar.set(art.variante, stPath)
+        }
+        const recPath = `${prefix}/thumbnail_recommendation.md`
+        await ladeHoch(recPath, Buffer.from(paket.empfehlung.markdown, 'utf8'), 'text/markdown; charset=utf-8')
+        recStoragePath = recPath
+      } catch (storageErr) {
+        log(`Thumbnail-Storage-Upload übersprungen: ${storageErr instanceof Error ? storageErr.message : String(storageErr)}`)
+      }
+    }
+
+    return {
+      erstelltAm: paket.erstelltAm,
+      gewinner: paket.empfehlung.gewinner,
+      gewinnerBegruendung: paket.empfehlung.gewinnerBegruendung,
+      abTestZweitVariante: paket.empfehlung.abTestZweitVariante,
+      abTestBegruendung: paket.empfehlung.abTestBegruendung,
+      recommendationPath: paket.recommendationPath,
+      recommendationStoragePath: recStoragePath,
+      markdown: paket.empfehlung.markdown,
+      varianten: paket.artefakte.map((art) => {
+        const bw = paket.empfehlung.bewertungen.find((b) => b.variante === art.variante)
+        return {
+          variante: art.variante,
+          dateiName: art.dateiName,
+          lokalerPfad: art.dateiPfad,
+          storagePfad: storageByVar.get(art.variante) ?? null,
+          headline: art.konzept.headline,
+          recommendedTitle: art.konzept.recommendedTitle,
+          score: bw?.score ?? 0,
+          kurzbeschreibung: bw?.kurzbeschreibung ?? art.konzept.rationale,
+          bildQuelle: art.bildQuelle,
+        }
+      }),
+    }
+  } catch (e) {
+    log(`[WARN] Thumbnail-Erstellung fehlgeschlagen (Pipeline läuft weiter): ${e instanceof Error ? e.message : String(e)}`)
+    return null
+  }
 }
 
 function erstelleRenderProgressHandler(
@@ -673,7 +768,12 @@ async function verarbeiteAktienanalyse(
 
   const finalUrls = await mitUrls(z)
   const titel = baueLongformYoutubeTitel(finalUrls)
-  analystBericht.packaging = { titel }
+  const thumbnails = await erstelleUndSpeichereAgentThumbnails({
+    aid,
+    kontext: extrahiereThumbnailKontextAusLongformZustand(finalUrls, titel, finalUrls.faktenblatt.logoUrl),
+    mp4Pfad: rendered.ziel,
+  })
+  analystBericht.packaging = { titel, ...(thumbnails ? { thumbnails } : {}) }
 
   if (params.skipUpload) {
     if (aid) {
@@ -985,6 +1085,22 @@ async function verarbeiteAktienduell(
       fehlerText: [...qa.content.kritischeFehler, ...qa.audio.kritischeFehler, ...qa.vision.befunde.filter((b) => b.status === 'fehler').map((b) => b.beschreibung)].join(' | '),
     })
     throw new Error(`Duel QA gestoppt (${qa.gesamtStatus}): Upload verhindert.`)
+  }
+
+  const duelThumbs = await erstelleUndSpeichereAgentThumbnails({
+    aid,
+    kontext: extrahiereThumbnailKontextAusDuelPlan(plan),
+    mp4Pfad: rendered.ziel,
+    extraOutputDir: projectDir,
+  })
+  if (duelThumbs) {
+    analystBericht.packaging = {
+      titel: plan.youtubeMeta.title,
+      titleOptions: plan.youtubeMeta.titleOptions,
+      pinnedComment: plan.youtubeMeta.pinnedComment,
+      youtubeChapters: plan.youtubeChapters,
+      thumbnails: duelThumbs,
+    }
   }
 
   if (params.skipUpload) {
@@ -1307,6 +1423,22 @@ async function verarbeiteQuarterlyEarnings(
     throw new Error(`Earnings QA gestoppt (${qa.gesamtStatus}): Upload verhindert.`)
   }
 
+  const earningsThumbs = await erstelleUndSpeichereAgentThumbnails({
+    aid,
+    kontext: extrahiereThumbnailKontextAusEarningsPlan(plan),
+    mp4Pfad: rendered.ziel,
+    extraOutputDir: projectDir,
+  })
+  if (earningsThumbs) {
+    analystBericht.packaging = {
+      titel: plan.youtubeMeta.title,
+      titleOptions: plan.youtubeMeta.titleOptions,
+      pinnedComment: plan.youtubeMeta.pinnedComment,
+      youtubeChapters: plan.youtubeChapters,
+      thumbnails: earningsThumbs,
+    }
+  }
+
   if (params.skipUpload) {
     if (aid) {
       await aktualisiereAgentAuftrag(aid, {
@@ -1391,6 +1523,7 @@ async function bearbeiteAuftrag(auftrag: AgentAuftrag, opts: WorkerOpts) {
     hostname: os.hostname(),
   })
 
+  resetGeminiPipelineUsage()
   try {
     if (claimed.typ === 'aktienduell') {
       const pair = claimed.tickerB
@@ -1446,6 +1579,7 @@ async function bearbeiteAuftrag(auftrag: AgentAuftrag, opts: WorkerOpts) {
       istQaStopp,
     }).catch(() => undefined)
   } finally {
+    druckeGeminiUsageLog(log)
     await aktualisiereWorkerHeartbeat({
       mode: opts.watch ? 'watch' : 'oneshot',
       currentJobId: null,

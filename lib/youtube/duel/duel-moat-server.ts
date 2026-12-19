@@ -6,6 +6,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { calibrateDuelMoatPillars } from '@/lib/youtube/duel/duel-math'
 import type {
@@ -221,11 +222,8 @@ MANDATORY PEER & DUOPOLY CONSISTENCY:
     required: ['peerSimilarity', 'calibrationNote', 'pillarsA', 'pillarsB'],
   }
 
-  const envModels =
-    process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ??
-    process.env.LONGFORM_GEMINI_FORENSIC?.split(/[,;\s]+/).filter(Boolean) ??
-    []
-  const models = [...new Set([...envModels, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
+  const envModels = process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []
+  const models = [...new Set([...envModels, ...pipelineFastModelle('LONGFORM_GEMINI_FORENSIC')])]
 
   let parsed: ComparativeMoatResponse | null = null
   let letzterFehler = 'Vergleichende Moat-Bewertung fehlgeschlagen.'
@@ -256,6 +254,14 @@ MANDATORY PEER & DUOPOLY CONSISTENCY:
       if (!res.ok) {
         letzterFehler = res.hint || 'Vergleichende Moat-Bewertung fehlgeschlagen.'
         continue
+      }
+      if (res.usage) {
+        erfasseGeminiPipelineUsage({
+          schritt: 'Duel Moat-Kalibrierung',
+          modell: res.model ?? models[0]!,
+          rolle: 'fast',
+          ...res.usage,
+        })
       }
       if (!res.reply) {
         letzterFehler = 'Vergleichende Moat-Bewertung lieferte eine leere Antwort.'

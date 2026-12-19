@@ -1,12 +1,17 @@
 /**
  * 7-Kapitel-Skript-Generator für „Head-to-Head Stock Duels“ (`Ticker A` vs. `Ticker B`).
  * - Ziel-Länge: 12–13 Minuten (striktes Wort-Budget: 1.550–1.750 englische Wörter)
- * - Nutzt Gemini Billing-Key (`GEMINI_API_KEY`) mit `gemini-4-argon` (Fallback `gemini-3.1-pro-preview`, `gemini-2.5-pro`)
+ * - Nutzt Gemini Billing-Key (`GEMINI_API_KEY`) zentral über `MODEL_DEEP` (`gemini-4-carbon`)
  * - Strict Grounding, So-What-Regel pro Zahl, Kontrast-Brücken, TTS-Normalisierung & Anti-Monotonie-Beats
  */
 import 'server-only'
 
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
+import {
+  erfasseGeminiPipelineUsage,
+  pipelineDeepModelle,
+  type GeminiUsageMetadataLike,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { aktualisiereDuelBeschreibung, normalizeDuelDirectives } from '@/lib/youtube/duel/duel-math'
 import {
@@ -43,10 +48,12 @@ import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmen
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
 function geminiModelle(): string[] {
-  const env = process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean)
-    ?? process.env.LONGFORM_GEMINI_SCHREIBEN?.split(/[,;\s]+/).filter(Boolean)
-    ?? []
-  return [...new Set([...env, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  return [
+    ...new Set([
+      ...(process.env.DUEL_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
+      ...pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
+    ]),
+  ]
 }
 
 async function rufeGeminiJson<T>(opts: {
@@ -100,12 +107,21 @@ async function rufeGeminiJson<T>(opts: {
         if (res.status === 404 || res.status === 429 || res.status >= 500) continue
         throw new Error(letzterFehler)
       }
-      const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+      const data = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        usageMetadata?: GeminiUsageMetadataLike
+      }
       const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
       if (!raw) {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
       }
+      erfasseGeminiPipelineUsage({
+        schritt: 'Stock-Duel Haupt-Skript',
+        modell,
+        rolle: 'deep',
+        usageMetadata: data.usageMetadata,
+      })
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)

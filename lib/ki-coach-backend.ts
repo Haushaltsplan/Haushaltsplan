@@ -528,6 +528,13 @@ export function formatCoachFehlerHint(hint: string, modelsVersucht = 1): string 
   return hint
 }
 
+export type CoachTokenUsage = {
+  inputTokens: number
+  outputTokens: number
+  thoughtsTokens: number
+  totalTokens: number
+}
+
 type CallGeminiEinModellOptions = {
   jsonResponse?: CoachJsonResponseConfig
   /** Grounding mit Google Search — siehe https://ai.google.dev/gemini-api/docs/google-search */
@@ -543,6 +550,8 @@ type CallGeminiEinModellOptions = {
   thinkingMinimal?: boolean
   /** Erzwingt thinkingLevel (z. B. Retry nach „MINIMAL not supported“). */
   thinkingLevelOverride?: 'minimal' | 'low' | 'medium' | 'high'
+  /** Unterdrückt thinkingConfig (Kompatibilitäts-Retry, falls ein Modell thinkingConfig ablehnt). */
+  disableThinkingConfig?: boolean
   /**
    * Gemini Batch/Flex: ~50 % günstiger, Best-Effort (kann 503 → Retry).
    * Gleiches Modell/Gewichte — nur Preis- und Warteschlangen-Tier.
@@ -585,7 +594,7 @@ async function callGeminiEinModell(
   userMessages: CoachMessage[],
   opts: CallGeminiEinModellOptions,
 ): Promise<
-  | { ok: true; reply: string }
+  | { ok: true; reply: string; usage?: CoachTokenUsage }
   | { ok: false; httpStatus: number; hint: string; apiStatus?: string; quotaOderRateLimit: boolean }
 > {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
@@ -600,12 +609,14 @@ async function callGeminiEinModell(
   if (opts.maxOutputTokens != null && opts.maxOutputTokens > 0) {
     generationConfig.maxOutputTokens = opts.maxOutputTokens
   }
-  if (opts.thinkingLevelOverride) {
-    generationConfig.thinkingConfig = { thinkingLevel: opts.thinkingLevelOverride }
-  } else if (opts.thinkingMinimal || geminiMinimalThinkingNichtUnterstuetzt(model)) {
-    // 3.7+/3.8 ohne thinkingLevel hängt bei JSON-Antworten bis zum Timeout, statt das
-    // leere Tageslimit sofort zu melden. Dann startet der Lite-Fallback nie.
-    generationConfig.thinkingConfig = geminiThinkingConfig(model)
+  if (!opts.disableThinkingConfig) {
+    if (opts.thinkingLevelOverride) {
+      generationConfig.thinkingConfig = { thinkingLevel: opts.thinkingLevelOverride }
+    } else if (opts.thinkingMinimal || geminiMinimalThinkingNichtUnterstuetzt(model)) {
+      // 3.7+/3.8 ohne thinkingLevel hängt bei JSON-Antworten bis zum Timeout, statt das
+      // leere Tageslimit sofort zu melden. Dann startet der Lite-Fallback nie.
+      generationConfig.thinkingConfig = geminiThinkingConfig(model)
+    }
   }
   if (opts.jsonResponse?.schema) {
     generationConfig.responseMimeType = 'application/json'
@@ -659,6 +670,12 @@ async function callGeminiEinModell(
       finishReason?: string
     }>
     promptFeedback?: { blockReason?: string }
+    usageMetadata?: {
+      promptTokenCount?: number
+      candidatesTokenCount?: number
+      thoughtsTokenCount?: number
+      totalTokenCount?: number
+    }
   }
   try {
     data = JSON.parse(raw) as typeof data
@@ -696,7 +713,26 @@ async function callGeminiEinModell(
       quotaOderRateLimit: false,
     }
   }
-  return { ok: true, reply: text }
+  const usageMeta = data.usageMetadata
+  const usage: CoachTokenUsage | undefined = usageMeta
+    ? {
+        inputTokens: Math.max(0, Math.round(Number(usageMeta.promptTokenCount ?? 0) || 0)),
+        outputTokens: Math.max(0, Math.round(Number(usageMeta.candidatesTokenCount ?? 0) || 0)),
+        thoughtsTokens: Math.max(0, Math.round(Number(usageMeta.thoughtsTokenCount ?? 0) || 0)),
+        totalTokens: Math.max(
+          0,
+          Math.round(
+            Number(
+              usageMeta.totalTokenCount ??
+                (Number(usageMeta.promptTokenCount ?? 0) || 0) +
+                  (Number(usageMeta.candidatesTokenCount ?? 0) || 0) +
+                  (Number(usageMeta.thoughtsTokenCount ?? 0) || 0),
+            ) || 0,
+          ),
+        ),
+      }
+    : undefined
+  return { ok: true, reply: text, ...(usage ? { usage } : {}) }
 }
 
 /** Pro-Modelle sind kostenpflichtig → bezahlter Key; Flash/sonstige → Free-Tier-Key (falls gesetzt). */
@@ -723,7 +759,7 @@ async function callGemini(
   forceFreeKey?: boolean,
   totalBudgetMs?: number,
 ): Promise<
-  { ok: true; reply: string; model: string } | { ok: false; status: number; hint: string }
+  { ok: true; reply: string; model: string; usage?: CoachTokenUsage } | { ok: false; status: number; hint: string }
 > {
   const models = modelChain?.length ? modelChain : geminiModelKandidaten()
   if (!models.length) {
@@ -765,18 +801,27 @@ async function callGemini(
     const optsMitTimeout = { ...callOpts, timeoutMs: thisTimeout }
     let r = await callGeminiEinModell(modellKey, model, systemText, userMessages, optsMitTimeout)
 
-    // thinkingLevel=minimal nicht unterstützt (3.7+/3.8/flash-latest) → nur auf low upgraden.
-    // Nie thinkingConfig entfernen: ohne Thinking hängt gemini-3.8-flash oft bis Timeout
-    // und verbrennt das Budget, bevor der Fallback (oft selbst 503) greift.
-    if (!r.ok && r.httpStatus === 400 && callOpts.thinkingMinimal && restMs() > 10_000) {
+    // thinkingLevel/thinkingConfig nicht unterstützt (z. B. gemini-helium oder 3.7+/3.8)
+    if (!r.ok && r.httpStatus === 400 && restMs() > 10_000) {
       const tipp = r.hint.toLowerCase()
-      const thinkingAbgelehnt = tipp.includes('thinking') && tipp.includes('not supported')
-      const schonLow = callOpts.thinkingLevelOverride === 'low'
-      if (thinkingAbgelehnt && !schonLow) {
+      const thinkingAbgelehnt =
+        tipp.includes('thinking') &&
+        (tipp.includes('not supported') || tipp.includes('unknown name') || tipp.includes('invalid'))
+      if (thinkingAbgelehnt && callOpts.thinkingMinimal && callOpts.thinkingLevelOverride !== 'low') {
         console.warn(`[ki-coach] Gemini „${model}“ 400 (thinking) — Retry mit thinkingLevel=low.`)
         r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
           ...callOpts,
           thinkingLevelOverride: 'low',
+          timeoutMs: Math.min(perModelTimeout, restMs()),
+        })
+      }
+      if (!r.ok && r.httpStatus === 400 && /thinking/i.test(r.hint) && !callOpts.disableThinkingConfig && restMs() > 10_000) {
+        console.warn(`[ki-coach] Gemini „${model}“ 400 (thinkingConfig abgelehnt) — Retry ohne thinkingConfig.`)
+        r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
+          ...callOpts,
+          disableThinkingConfig: true,
+          thinkingMinimal: false,
+          thinkingLevelOverride: undefined,
           timeoutMs: Math.min(perModelTimeout, restMs()),
         })
       }
@@ -844,7 +889,7 @@ async function callGemini(
       if (i > 0) {
         console.warn(`[ki-coach] Gemini: automatisch auf Modell „${model}“ gewechselt (${i} vorherige(r) Modell(e): Quota, Rate-Limit, 404, Timeout oder ähnlich).`)
       }
-      return { ok: true, reply: r.reply, model }
+      return { ok: true, reply: r.reply, model, ...(r.usage ? { usage: r.usage } : {}) }
     }
     // Primär-Timeout nicht hinter Fallback-503 „Überlastung“ verstecken.
     // „wird versucht“ nur, wenn der nächste Aufruf auch wirklich startet.
@@ -951,7 +996,7 @@ export async function runCoachCompletion(
   userMessages: CoachMessage[],
   options?: RunCoachCompletionOptions,
 ): Promise<
-  { ok: true; reply: string; model?: string } | { ok: false; status: number; hint: string }
+  { ok: true; reply: string; model?: string; usage?: CoachTokenUsage } | { ok: false; status: number; hint: string }
 > {
   const t = options?.temperature ?? 0.55
   const messages = options?.skipMessageTrim ? userMessages : prepareCoachMessages(userMessages)

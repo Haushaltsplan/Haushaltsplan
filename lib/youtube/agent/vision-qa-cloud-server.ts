@@ -6,6 +6,7 @@ import 'server-only'
 
 import { presignUrl, renderStillOnLambda } from '@remotion/lambda-client'
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachImagePart } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import type {
   AgentQaZeitpunkt,
@@ -65,8 +66,7 @@ function visionFallbackBericht(frames: number, grund: string): AgentVisionQaBeri
 }
 
 function visionModelle(): string[] {
-  const env = process.env.AGENT_VISION_MODELLE?.split(/[,;\s]+/).filter(Boolean) ?? []
-  return [...new Set([...env, 'gemini-4-hydrogen', 'gemini-3.8-flash'])]
+  return pipelineFastModelle('AGENT_VISION_MODELLE')
 }
 
 export async function bewerteGeladeneFrames(opts: {
@@ -153,6 +153,14 @@ Be strict on real visual defects (status "fehler"), use "warnung" only for minor
         if (!res.ok || !res.reply) {
           lastErr = res.ok ? 'Leere Vision-Antwort' : res.hint || 'Vision fehlgeschlagen'
           continue
+        }
+        if (res.usage) {
+          erfasseGeminiPipelineUsage({
+            schritt: 'Vision-QA',
+            modell: res.model ?? visionModelle()[0]!,
+            rolle: 'fast',
+            ...res.usage,
+          })
         }
         parsed = parseLlmJsonRobust(res.reply)
         break

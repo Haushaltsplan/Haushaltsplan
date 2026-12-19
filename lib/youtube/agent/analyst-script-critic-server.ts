@@ -8,6 +8,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import type {
   AgentAnalystDimensionen,
@@ -163,8 +164,7 @@ type RawReview = {
 }
 
 function criticModelle(): string[] {
-  const env = process.env.AGENT_ANALYST_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []
-  return [...new Set([...env, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-4-argon'])]
+  return pipelineFastModelle('AGENT_ANALYST_MODELL')
 }
 
 function clamp100(n: number): number {
@@ -268,6 +268,14 @@ IMPORTANT GROUNDING RULES FOR THIS REVIEW:
       if (!res.ok || !res.reply) {
         letzterGrund = res.ok ? 'Leere KI-Antwort' : res.hint || 'Gemini fehlgeschlagen'
         continue
+      }
+      if (res.usage) {
+        erfasseGeminiPipelineUsage({
+          schritt: 'Script-Critic Review',
+          modell: res.model ?? criticModelle()[0]!,
+          rolle: 'fast',
+          ...res.usage,
+        })
       }
       const parsed = parseLlmJsonRobust<RawReview>(res.reply)
       return {

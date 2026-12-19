@@ -6,6 +6,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { recalculateAndGroundDuel, calibrateDuelMoatPillars } from '@/lib/youtube/duel/duel-math'
 import type { DuelComparisonData } from '@/lib/youtube/duel/duel-types'
@@ -48,11 +49,12 @@ const BRIEFING_SCHEMA = {
 } as const
 
 function geminiModelle(): string[] {
-  const env =
-    process.env.AGENT_BRIEFING_MODELL?.split(/[,;\s]+/).filter(Boolean) ??
-    process.env.AGENT_ANALYST_MODELL?.split(/[,;\s]+/).filter(Boolean) ??
-    []
-  return [...new Set([...env, 'gemini-4-hydrogen', 'gemini-3.8-flash'])]
+  return [
+    ...new Set([
+      ...(process.env.AGENT_BRIEFING_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
+      ...pipelineFastModelle('AGENT_ANALYST_MODELL'),
+    ]),
+  ]
 }
 
 async function generierePreScriptBriefing(opts: {
@@ -97,6 +99,14 @@ Deliver 4 to 6 razor-sharp, actionable analytical directives in concise German:
       maxOutputTokens: 2048,
     })
     if (!res.ok || !res.reply) return []
+    if (res.usage) {
+      erfasseGeminiPipelineUsage({
+        schritt: 'Analyst Briefing',
+        modell: res.model ?? geminiModelle()[0]!,
+        rolle: 'fast',
+        ...res.usage,
+      })
+    }
     const parsed = parseLlmJsonRobust<{ briefing?: string[] }>(res.reply)
     return (parsed.briefing ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 6)
   } catch {

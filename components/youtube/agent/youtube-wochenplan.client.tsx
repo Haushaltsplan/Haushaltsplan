@@ -1131,6 +1131,105 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
 
                 {(qa || ab) && zeigeBericht ? (
                   <div className="space-y-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+                    {ab?.packaging?.thumbnails ? (
+                      <div className="space-y-2 border-b border-[var(--app-border)] pb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[var(--app-text)]">
+                            YouTube-Thumbnails A/B/C · Gewinner: Variante {ab.packaging.thumbnails.gewinner} · A/B-Test: Variante{' '}
+                            {ab.packaging.thumbnails.abTestZweitVariante}
+                          </span>
+                          <button
+                            type="button"
+                            className={LF_KNOPF}
+                            onClick={() =>
+                              void kopiereText(ab.packaging!.thumbnails!.markdown, 'Thumbnail-Empfehlung kopiert')
+                            }
+                          >
+                            Empfehlung (.md) kopieren
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-emerald-200/90">
+                          {ab.packaging.thumbnails.gewinnerBegruendung}
+                        </p>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          {ab.packaging.thumbnails.varianten.map((v) => {
+                            const isWinner = v.variante === ab.packaging!.thumbnails!.gewinner
+                            const isAb = v.variante === ab.packaging!.thumbnails!.abTestZweitVariante
+                            const previewUrl = v.storagePfad
+                              ? `/api/youtube/agent/thumbnail?path=${encodeURIComponent(v.storagePfad)}`
+                              : null
+                            const downloadUrl = v.storagePfad
+                              ? `/api/youtube/agent/thumbnail?path=${encodeURIComponent(v.storagePfad)}&download=1`
+                              : null
+                            return (
+                              <div
+                                key={v.variante}
+                                className={`space-y-1.5 rounded-lg border p-2 ${
+                                  isWinner
+                                    ? 'border-emerald-500/60 bg-emerald-500/5'
+                                    : isAb
+                                      ? 'border-amber-500/40 bg-amber-500/5'
+                                      : 'border-[var(--app-border)] bg-black/20'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1 text-[11px]">
+                                  <span className="font-semibold text-[var(--app-text)]">
+                                    Variante {v.variante} · {v.score}/10
+                                  </span>
+                                  {isWinner ? (
+                                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                      GEWINNER
+                                    </span>
+                                  ) : isAb ? (
+                                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                                      A/B-TEST
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {previewUrl ? (
+                                  <img
+                                    src={previewUrl}
+                                    alt={`Thumbnail Variante ${v.variante}: ${v.headline}`}
+                                    className="aspect-video w-full rounded border border-white/10 object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex aspect-video w-full items-center justify-center rounded border border-white/10 bg-black/40 text-[11px] text-[var(--app-text-muted)]">
+                                    Lokal gespeichert: {v.dateiName}
+                                  </div>
+                                )}
+                                <div className="text-[11px] font-semibold text-[var(--app-text)]">&ldquo;{v.headline}&rdquo;</div>
+                                <div className="text-[10px] text-[var(--app-text-muted)]">
+                                  {v.recommendedTitle}{' '}
+                                  <span className="font-mono text-[10px] text-[var(--app-text)]">
+                                    ({v.recommendedTitle.length} Zeichen)
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    className="text-[10px] text-emerald-300 underline hover:text-emerald-200"
+                                    onClick={() =>
+                                      void kopiereText(v.recommendedTitle, `SEO-Titel ${v.variante} kopiert`)
+                                    }
+                                  >
+                                    Titel kopieren
+                                  </button>
+                                  {downloadUrl ? (
+                                    <a
+                                      href={downloadUrl}
+                                      className="inline-block text-[10px] text-sky-300 underline hover:text-sky-200"
+                                    >
+                                      {v.dateiName} herunterladen
+                                    </a>
+                                  ) : null}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
                     {ab ? (
                       <div className="space-y-2 border-b border-[var(--app-border)] pb-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">

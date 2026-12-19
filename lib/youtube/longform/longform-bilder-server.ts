@@ -7,6 +7,7 @@ import 'server-only'
 
 import { randomUUID } from 'node:crypto'
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { ladeHoch, projektPfad } from '@/lib/youtube/longform/longform-db-server'
 import type { LongformBild, LongformBildKandidat } from '@/lib/youtube/longform/longform-types'
 
@@ -221,7 +222,7 @@ export async function bewerteKandidaten(kandidaten: LongformBildKandidat[], kont
       },
     ],
     {
-      geminiModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+      geminiModels: pipelineFastModelle(),
       geminiForcePaidApiKey: true,
       geminiServiceTier: 'flex',
       skipMessageTrim: true,
@@ -243,6 +244,14 @@ export async function bewerteKandidaten(kandidaten: LongformBildKandidat[], kont
     },
   )
   if (!r.ok) return kandidaten
+  if (r.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'B-Roll Bewertung',
+      modell: r.model ?? pipelineFastModelle()[0]!,
+      rolle: 'fast',
+      ...r.usage,
+    })
+  }
   try {
     const j = JSON.parse(r.reply) as { bewertungen?: { index: number; eignung: number; grund: string }[] }
     const bewertet = mitBild.map((x, i) => {

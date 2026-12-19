@@ -2,11 +2,16 @@
  * 7-Kapitel-Skript-Generator für die High-End 15-Minuten-Aktienanalyse (GEMINI.md).
  *
  * - Nutzt Gemini Billing-Key (`GEMINI_API_KEY`) direkt per REST (kein `server-only`, CLI- & Server-kompatibel).
- * - Modell: `gemini-4-argon` (Fallback `gemini-3.1-pro-preview`, konfigurierbar via `LONGFORM_GEMINI_SCHREIBEN`).
+ * - Modell: zentral über `MODEL_DEEP` (`gemini-4-carbon`, konfigurierbar via `LONGFORM_GEMINI_SCHREIBEN`).
  * - Das LLM rechnet NIEMALS selbst: Alle Kennzahlen kommen hart berechnet aus `FundamentalsPayload`.
  * - Erzeugt pro Kapitel: Skripttext, synchronisierte Visual-Beats (alle 8–12 s), strukturierte Grafik-Daten
  *   (Value-Flow in Kap. 2, Moat-Begründungen in Kap. 3, Bull/Bear-Punkte in Kap. 7) und den TTS-bereinigten Text.
  */
+import {
+  erfasseGeminiPipelineUsage,
+  pipelineDeepModelle,
+  type GeminiUsageMetadataLike,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
@@ -35,8 +40,7 @@ import { pruefeKapitel, zaehleWoerter } from '@/lib/youtube/longform-v2/validato
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
 function geminiModelle(): string[] {
-  const env = process.env.LONGFORM_GEMINI_SCHREIBEN?.split(/[,;\s]+/).filter(Boolean) ?? []
-  return [...new Set([...env, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  return pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN')
 }
 
 async function rufeGeminiJson<T>(opts: {
@@ -78,12 +82,19 @@ async function rufeGeminiJson<T>(opts: {
       }
       const data = (await res.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[]
+        usageMetadata?: GeminiUsageMetadataLike
       }
       const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
       if (!raw) {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
       }
+      erfasseGeminiPipelineUsage({
+        schritt: 'V2 Haupt-Skript',
+        modell,
+        rolle: 'deep',
+        usageMetadata: data.usageMetadata,
+      })
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)

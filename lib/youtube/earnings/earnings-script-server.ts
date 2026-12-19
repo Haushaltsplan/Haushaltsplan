@@ -12,6 +12,11 @@ import {
   berechneEarningsYoutubeChapters,
   resolveEarningsBrandColor,
 } from '@/lib/youtube/earnings/earnings-math'
+import {
+  erfasseGeminiPipelineUsage,
+  pipelineDeepModelle,
+  type GeminiUsageMetadataLike,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import {
@@ -45,10 +50,12 @@ import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmen
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
 function geminiModelle(): string[] {
-  const env = process.env.EARNINGS_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean)
-    ?? process.env.LONGFORM_GEMINI_SCHREIBEN?.split(/[,;\s]+/).filter(Boolean)
-    ?? []
-  return [...new Set([...env, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  return [
+    ...new Set([
+      ...(process.env.EARNINGS_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
+      ...pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
+    ]),
+  ]
 }
 
 async function rufeGeminiJson<T>(opts: {
@@ -102,12 +109,21 @@ async function rufeGeminiJson<T>(opts: {
         if (res.status === 404 || res.status === 429 || res.status >= 500) continue
         throw new Error(letzterFehler)
       }
-      const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+      const data = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        usageMetadata?: GeminiUsageMetadataLike
+      }
       const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
       if (!raw) {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
       }
+      erfasseGeminiPipelineUsage({
+        schritt: 'Quarterly-Earnings Haupt-Skript',
+        modell,
+        rolle: 'deep',
+        usageMetadata: data.usageMetadata,
+      })
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)

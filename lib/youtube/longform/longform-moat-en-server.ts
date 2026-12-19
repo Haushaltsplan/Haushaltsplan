@@ -2,6 +2,7 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import {
   englischOderLeer,
@@ -64,7 +65,7 @@ async function uebersetze(moat: LongformMoat): Promise<Roh | null> {
     required: ['geschaeftsmodell', 'pfeiler', 'zerstoerung'],
   }
   const r = await runCoachCompletion(provider.provider, provider.apiKey, 'You translate moat notes into English. You never add information.', [{ role: 'user', content: nutzer }], {
-    geminiModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+    geminiModels: pipelineFastModelle(),
     geminiForcePaidApiKey: true,
     geminiServiceTier: 'flex',
     jsonResponse: { schema },
@@ -73,6 +74,14 @@ async function uebersetze(moat: LongformMoat): Promise<Roh | null> {
     maxOutputTokens: 8_192,
   })
   if (!r.ok) return null
+  if (r.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'Moat-Übersetzung (EN)',
+      modell: r.model ?? pipelineFastModelle()[0]!,
+      rolle: 'fast',
+      ...r.usage,
+    })
+  }
   try {
     return parseLlmJsonRobust<Roh>(r.reply)
   } catch {
@@ -120,7 +129,7 @@ async function uebersetzeKurzLabels(labels: string[]): Promise<Map<string, strin
       },
     ],
     {
-      geminiModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+      geminiModels: pipelineFastModelle(),
       geminiForcePaidApiKey: true,
       geminiServiceTier: 'flex',
       jsonResponse: {

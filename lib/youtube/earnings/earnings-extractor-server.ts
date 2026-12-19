@@ -17,6 +17,11 @@ import {
   type ParsedEarningsAttachment,
 } from '@/lib/youtube/earnings/earnings-file-parser'
 import { detectExcludeGrossMarginFromNotes, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import {
+  erfasseGeminiPipelineUsage,
+  pipelineDeepModelle,
+  type GeminiUsageMetadataLike,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import type {
   AccountingBasis,
@@ -36,10 +41,12 @@ const MAX_COL2_CHARS = 185_000
 const MAX_COL3_CHARS = 180_000
 
 function geminiModelle(): string[] {
-  const env = process.env.EARNINGS_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean)
-    ?? process.env.LONGFORM_GEMINI_SCHREIBEN?.split(/[,;\s]+/).filter(Boolean)
-    ?? []
-  return [...new Set([...env, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
+  return [
+    ...new Set([
+      ...(process.env.EARNINGS_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
+      ...pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
+    ]),
+  ]
 }
 
 function capTranscriptPreservingQa(raw: string, maxChars: number): string {
@@ -893,8 +900,19 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
         if (res.status === 404 || res.status === 429 || res.status >= 500) continue
         throw new Error(lastError)
       }
-      const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+      const data = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        usageMetadata?: GeminiUsageMetadataLike
+      }
       const txt = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      if (txt) {
+        erfasseGeminiPipelineUsage({
+          schritt: 'Quarterly-Earnings Tiefenanalyse',
+          modell,
+          rolle: 'deep',
+          usageMetadata: data.usageMetadata,
+        })
+      }
       if (!txt) {
         lastError = `${modell} lieferte leere Antwort.`
         continue

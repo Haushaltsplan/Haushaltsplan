@@ -6,6 +6,11 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } from '@/lib/ki-coach-backend'
+import {
+  erfasseGeminiPipelineUsage,
+  pipelineDeepModelle,
+  pipelineFastModelle,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { hookKatalogFuerPrompt } from '@/lib/youtube/longform/longform-abwechslung'
@@ -49,9 +54,9 @@ function kette(envKey: string, standard: string[]): string[] {
 }
 
 const MODELLE = {
-  schreiben: () => kette('LONGFORM_GEMINI_SCHREIBEN', ['gemini-4-argon', 'gemini-3.1-pro-preview']),
-  pruefen: () => kette('LONGFORM_GEMINI_PRUEFEN', ['gemini-4-carbon', 'gemini-4-argon', 'gemini-3.1-pro-preview']),
-  klein: () => kette('LONGFORM_GEMINI_KLEIN', ['gemini-4-hydrogen', 'gemini-3.8-flash']),
+  schreiben: () => pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
+  pruefen: () => pipelineDeepModelle('LONGFORM_GEMINI_PRUEFEN'),
+  klein: () => pipelineFastModelle('LONGFORM_GEMINI_KLEIN'),
 }
 
 type Stufe = 'low' | 'medium' | 'high'
@@ -99,7 +104,21 @@ async function frage<T>(opts: {
       throw new Error(r.hint)
     }
     try {
-      return { daten: parseLlmJsonRobust<T>(r.reply), modell: r.model ?? MODELLE[opts.rolle]()[0]! }
+      const usedModel = r.model ?? MODELLE[opts.rolle]()[0]!
+      if (r.usage) {
+        erfasseGeminiPipelineUsage({
+          schritt:
+            opts.rolle === 'klein'
+              ? 'Longform Satz-Feinschliff'
+              : opts.rolle === 'pruefen'
+                ? 'Longform Behauptungs-Prüfung'
+                : 'Longform Haupt-Skript',
+          modell: usedModel,
+          rolle: opts.rolle === 'klein' ? 'fast' : 'deep',
+          ...r.usage,
+        })
+      }
+      return { daten: parseLlmJsonRobust<T>(r.reply), modell: usedModel }
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : 'Gemini lieferte kein gültiges JSON.'
     }

@@ -18,6 +18,8 @@
  *
  * Optionale Flags:
  *   --hook-test          Nur die ersten ~30 Sekunden (Kapitel 1) über ElevenLabs vertonen & stoppen
+ *   --thumbnails-only    Nur die 3 A/B/C YouTube-Thumbnails + Empfehlung für bestehende `video-plan.json` erstellen
+ *   --skip-thumbnails    Überspringt automatische Thumbnail-Generierung nach dem Render
  *   --tempo=1.12         Sprechtempo-Anpassung (FFmpeg atempo, vor Alignment/Timestamps!)
  *   --stability=0.35     Eleven v4 Stability (0.30–0.42, Standard 0.35)
  *   --similarity=0.72    Eleven v4 Similarity Boost (Standard 0.72)
@@ -41,7 +43,13 @@ import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
 import { pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { ladeLongformVideoAufYoutubeHoch, pruefeDepotPositionCli } from '@/lib/youtube/longform-v2/youtube-cli-upload'
+import {
+  druckeGeminiUsageLog,
+  resetGeminiPipelineUsage,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { findeFfmpegBinaries } from '@/lib/youtube/moat-short-render-server'
+import { extrahiereThumbnailKontextAusV2Plan } from '@/lib/youtube/thumbnails/thumbnail-context'
+import { erzeugePostProductionThumbnails } from '@/lib/youtube/thumbnails/thumbnail-engine-server'
 import { normalisiereMp4StimmeAufLufs } from '@/lib/youtube/voice-loudness-server'
 
 const ROOT = process.cwd()
@@ -56,11 +64,12 @@ function ladeEnvLocal() {
 
 type CliOpts = {
   ticker: string
-  mode: 'draft' | 'auto' | 'hook-test'
+  mode: 'draft' | 'auto' | 'hook-test' | 'thumbnails-only'
   ownedOverride: boolean | null
   appExportPath: string | null
   skipFetch: boolean
   skipUpload: boolean
+  skipThumbnails: boolean
   forceTts: boolean
   allowWarnings: boolean
   tempo?: number
@@ -71,11 +80,12 @@ type CliOpts = {
 
 function parseArgs(argv: string[]): CliOpts {
   const positional: string[] = []
-  let mode: 'draft' | 'auto' | 'hook-test' = 'draft'
+  let mode: 'draft' | 'auto' | 'hook-test' | 'thumbnails-only' = 'draft'
   let ownedOverride: boolean | null = null
   let appExportPath: string | null = null
   let skipFetch = false
   let skipUpload = false
+  let skipThumbnails = false
   let forceTts = false
   let allowWarnings = false
   let tempo: number | undefined
@@ -87,8 +97,10 @@ function parseArgs(argv: string[]): CliOpts {
     if (arg === '--draft') mode = 'draft'
     else if (arg === '--auto') mode = 'auto'
     else if (arg === '--hook-test') mode = 'hook-test'
+    else if (arg === '--thumbnails-only') mode = 'thumbnails-only'
     else if (arg === '--skip-fetch') skipFetch = true
     else if (arg === '--skip-upload') skipUpload = true
+    else if (arg === '--skip-thumbnails') skipThumbnails = true
     else if (arg === '--force-tts') forceTts = true
     else if (arg === '--allow-warnings' || arg === '--force') allowWarnings = true
     else if (arg.startsWith('--tempo=')) {
@@ -117,7 +129,7 @@ function parseArgs(argv: string[]): CliOpts {
   if (!ticker) {
     throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto | --hook-test] [--tempo=1.12] [--stability=0.35] [--app-export=pfad.json]')
   }
-  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, allowWarnings, tempo, stability, similarity, privacy }
+  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, skipThumbnails, forceTts, allowWarnings, tempo, stability, similarity, privacy }
 }
 
 function runCommandAsync(cmd: string, args: string[]): Promise<void> {
@@ -305,6 +317,15 @@ function druckeReport(plan: VideoPlan) {
 
 async function main() {
   ladeEnvLocal()
+  resetGeminiPipelineUsage()
+  try {
+    await runMainPipeline()
+  } finally {
+    druckeGeminiUsageLog()
+  }
+}
+
+async function runMainPipeline() {
   const opts = parseArgs(process.argv.slice(2))
   const projectDir = path.join(ROOT, 'out', 'longform', opts.ticker)
   const fundamentalsPath = path.join(projectDir, 'fundamentals.json')
@@ -316,8 +337,8 @@ async function main() {
 
   let plan: VideoPlan
 
-  // Im --auto oder --hook-test Modus vorhandene (ggf. manuell editierte) video-plan.json wiederverwenden
-  if ((opts.mode === 'auto' || opts.mode === 'hook-test') && existsSync(planPath)) {
+  // Im --auto, --hook-test oder --thumbnails-only Modus vorhandene video-plan.json wiederverwenden
+  if ((opts.mode === 'auto' || opts.mode === 'hook-test' || opts.mode === 'thumbnails-only') && existsSync(planPath)) {
     process.stdout.write(`[1/5] Lade vorhandene Projektdatei: ${planPath}\n`)
     plan = JSON.parse(await fs.readFile(planPath, 'utf8')) as VideoPlan
     if (opts.ownedOverride !== null) plan.owned = opts.ownedOverride
@@ -396,6 +417,13 @@ async function main() {
     return
   }
 
+  if (opts.mode === 'thumbnails-only') {
+    const localLogo = path.join(projectDir, 'logo.png')
+    const kontext = extrahiereThumbnailKontextAusV2Plan(plan, existsSync(localLogo) ? localLogo : plan.logoUrl)
+    await erzeugePostProductionThumbnails({ kontext, outputDir: projectDir })
+    return
+  }
+
   if (opts.mode === 'hook-test') {
     process.stdout.write('\n[HOOK-TEST ~30s] Generiere nur den Anfang von Kapitel 1 über Eleven v4...\n')
     const hookRes = await vertoneHookTestMitCache({
@@ -442,6 +470,19 @@ async function main() {
     process.stdout.write(
       `  -> Clean-Voice LUFS-Normalisierung: ${lufsRes.measuredLufs?.toFixed(1) ?? '?'} LUFS -> -15.0 LUFS (${lufsRes.gainDb >= 0 ? '+' : ''}${lufsRes.gainDb.toFixed(2)} dB)\n`,
     )
+  }
+
+  // 4b. Post-Production Hook: 3 hochoptimierte YouTube-Thumbnails + Gewinner-Empfehlung
+  if (!opts.skipThumbnails) {
+    try {
+      const localLogo = path.join(projectDir, 'logo.png')
+      const kontext = extrahiereThumbnailKontextAusV2Plan(plan, existsSync(localLogo) ? localLogo : plan.logoUrl)
+      await erzeugePostProductionThumbnails({ kontext, outputDir: projectDir })
+    } catch (e) {
+      process.stderr.write(
+        `\n[WARN] Thumbnail-Generierung übersprungen: ${e instanceof Error ? e.message : String(e)}\n`,
+      )
+    }
   }
 
   // 5. Privater YouTube-Upload (YouTube Data API v3)
