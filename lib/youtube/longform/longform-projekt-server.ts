@@ -198,7 +198,7 @@ export async function ladeOderErzeugeQuellenDigest(z: LongformProjektZustand): P
       thinkingLevel: 'low',
       timeoutMs: 45_000,
       geminiTotalBudgetMs: 80_000,
-      maxOutputTokens: 4_096,
+      maxOutputTokens: 8_192,
     },
   )
   if (!r.ok || !r.reply.trim()) {

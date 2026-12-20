@@ -73,7 +73,7 @@ import {
 } from '@/lib/youtube/longform/longform-musik-logik'
 import { LONGFORM_AKTIVE_ABSCHNITTE, berechneQuellenFingerprint } from '@/lib/youtube/longform/longform-types'
 import { brauchtPdfInlineDaten } from '@/lib/youtube/earnings/earnings-file-parser'
-import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
+import { baueFaktenblatt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import {
   baueLongformKapitelTimestamps,
   baueLongformYoutubeBeschreibung,
@@ -4154,6 +4154,87 @@ test('Gemini-Kostenbremse: Quellen-Digest-Fingerprint, keine PDF-Doppel-Tokenisi
   assert.ok(extractorRaw.includes('brauchtPdfInlineDaten'))
   assert.ok(extractorRaw.includes('pipelineFastModelle'))
   assert.ok(extractorRaw.includes("thinkingLevel: 'low'"))
+})
+
+test('Systemische Moat-Kalibrierung: Intakter qualitativer Wide Moat wird durch CapEx-Scorecard nicht auf 6/10 gedrückt', () => {
+  const paket = {
+    ticker: 'CLDC',
+    firmenname: 'CloudScale Corp',
+    symbolYahoo: 'CLDC',
+    sektor: 'Technology',
+    branche: 'Cloud Infrastructure',
+    waehrung: 'USD',
+    beschreibung: 'Cloud infrastructure and logistics platform.',
+    website: 'https://example.com',
+    perioden: [
+      { iso: '2023-12-31', label: '2023', istLtm: false, istNtm: false, istSchaetzung: false },
+      { iso: '2024-12-31', label: '2024', istLtm: false, istNtm: false, istSchaetzung: false },
+      { iso: '2025-12-31', label: '2025', istLtm: false, istNtm: false, istSchaetzung: false },
+    ],
+    zeilen: [
+      { id: 'umsatz', label: 'Revenue', einheit: 'mio', werte: { '2023-12-31': 10000, '2024-12-31': 12000, '2025-12-31': 14500 } },
+      { id: 'brutto_marge', label: 'Gross Margin', einheit: 'pct', werte: { '2023-12-31': 42, '2024-12-31': 46, '2025-12-31': 50 } },
+      { id: 'ebit_marge', label: 'Operating Margin', einheit: 'pct', werte: { '2023-12-31': 8, '2024-12-31': 10, '2025-12-31': 12 } },
+      { id: 'fcf', label: 'FCF', einheit: 'mio', werte: { '2023-12-31': 1200, '2024-12-31': 900, '2025-12-31': 200 } },
+      { id: 'net_income', label: 'Net Income', einheit: 'mio', werte: { '2023-12-31': 1100, '2024-12-31': 1400, '2025-12-31': 2100 } },
+    ],
+    keyMetrics: [
+      { id: 'ltm_brutto', label: 'Gross margin', value: '50.0%', zahl: 50 },
+      { id: 'fcf_conversion', label: 'FCF conversion', value: '9.5%', zahl: 9.5 },
+      { id: 'incremental_roic', label: 'Incremental ROIC', value: '35.0%', zahl: 35 },
+    ],
+  } as unknown as Parameters<typeof baueFaktenblatt>[0]['paket']
+
+  const blatt = baueFaktenblatt({
+    paket,
+    isin: 'US0000000001',
+    exportDatum: '2026-12-20',
+    chart: null,
+    logoUrl: null,
+    imDepot: null,
+    moatKi: {
+      ticker: 'CLDC',
+      isin: 'US0000000001',
+      firmenname: 'CloudScale Corp',
+      stand: '2026-12-20T00:00:00.000Z',
+      score: 8.5,
+      urteil: 'tief',
+      kaufwuerdig: true,
+      kaufHinweis: 'Starkes Wide Moat',
+      geschaeftsmodell: 'Profitable cloud infrastructure paired with capital-intensive logistics.',
+      zerstoerungsszenarien: ['Antitrust breakup'],
+      pfeiler: [
+        { id: 'preissetzungsmacht', score: 7, begruendung: 'Strong cloud pricing.', risiko: 'Retail price pressure.' },
+        { id: 'replikationsbarriere', score: 9, begruendung: 'Custom silicon and robotics.', risiko: 'High CapEx.' },
+        { id: 'wechselkosten', score: 9, begruendung: 'Enterprise data gravity.', risiko: 'Multi-cloud tools.' },
+        { id: 'marktdichte', score: 9, begruendung: 'Leading cloud share.', risiko: 'Regulation.' },
+      ],
+    },
+  })
+
+  assert.ok(blatt.moat, 'moat must exist')
+  assert.equal(blatt.moat!.score, 8.5, `Qualitativer Wide Moat darf nicht gedrückt werden, war: ${blatt.moat!.score}`)
+  assert.equal(blatt.moat!.urteil, 'wide moat')
+  assert.equal(blatt.moat!.pfeiler.find((p) => p.id === 'replikationsbarriere')?.score, 9)
+  assert.equal(blatt.moat!.pfeiler.find((p) => p.id === 'preissetzungsmacht')?.score, 7)
+
+  if (blatt.burggraben) {
+    assert.equal(blatt.burggraben.score, 8.5)
+    const statusBar = blatt.burggraben.balken.find((b) => b.label === 'Moat status')
+    if (statusBar) assert.equal(statusBar.wertText, 'Wide Moat')
+  }
+  const scCol = blatt.scorecard.find((s) => s.titel === 'Moat')
+  if (scCol) assert.equal(scCol.score, 8.5)
+
+  const moatFakt = blatt.fakten.find((f) => f.id === 'moat.score')
+  const scFakt = blatt.fakten.find((f) => f.id === 'sc.burggraben')
+  assert.equal(moatFakt?.wert, 8.5)
+  if (scFakt) assert.equal(scFakt.wert, 8.5)
+
+  const promptRaw = readFileSync(path.join(process.cwd(), 'lib', 'portfolio-analyse', 'moat-ki-prompt.ts'), 'utf8')
+  assert.ok(promptRaw.includes('Multi-Segment / Profit-Engine-Regel'))
+  const projektServerRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-projekt-server.ts'), 'utf8')
+  assert.ok(projektServerRaw.includes('maxOutputTokens: 8_192'))
 })
 
 void runAsyncOriginalityAndAuditTest()

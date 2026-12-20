@@ -60,6 +60,8 @@ Plattform-Zusatz (wenn SaaS/Netzwerk): ${MOAT_CHECK_PLATTFORM_ZUSATZ}
 - 1–4: schwacher oder kein Moat — Commodity, Mode, harte Konkurrenz
 
 Bias: Im Zweifel niedriger scoren. Marketing-Floskeln („Innovation“, „Ökosystem“) ohne strukturellen Beweis zählen nicht.
+- **Multi-Segment / Profit-Engine-Regel:** Bewerte den Burggraben bei Multi-Segment-Unternehmen primär anhand des Gewinn- und Cashflow-Motors (z. B. hochmargige Cloud-, Software-, Plattform- oder Infrastruktur-Segmente), nicht anhand eines volumenstarken, aber niedrigmargigen Handels- oder Hardware-Umsatzanteils.
+- **Skalen- & Automatisierungs-Flywheels:** Berücksichtige nachweisbare, schwer kopierbare physische oder technologische Infrastruktur-Vorteile (z. B. Custom Silicon, Robotik/Automatisierung, globale Logistik- oder Datenschwerkraft), sofern diese in den Fakten belegt sind.
 
 ## kaufwuerdig
 true, wenn Gesamtscore ≥ 7 UND alle Pfeiler ≥ 6 UND mindestens zwei Pfeiler ≥ 7.

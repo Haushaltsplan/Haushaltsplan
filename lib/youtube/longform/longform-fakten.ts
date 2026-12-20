@@ -189,15 +189,27 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
 
   let moat: LongformMoat | null = null
   if (e.moatKi) {
-    const zielScore = burggraben?.score != null && Number.isFinite(burggraben.score) ? burggraben.score : null
     const rohScores = e.moatKi.pfeiler.map((p) => Math.round(p.score))
-    const kalibriert = zielScore != null ? pfeilerAufZielScore(rohScores, zielScore) : rohScores
+    const kiScore = rohScores.length ? gesamtScoreAusPfeilern(rohScores) : e.moatKi.score
+    const pfeilerMind7 = rohScores.filter((s) => s >= 7).length
+    const bewahreQualitativenMoat =
+      rohScores.length > 0 && Number.isFinite(kiScore) && kiScore >= 7 && pfeilerMind7 >= 2
+    const mechanischerScore =
+      burggraben?.score != null && Number.isFinite(burggraben.score) ? burggraben.score : null
+
+    const nutzeMechanischenZielScore =
+      mechanischerScore != null && (!bewahreQualitativenMoat || mechanischerScore > kiScore)
+    const kalibriert = nutzeMechanischenZielScore
+      ? pfeilerAufZielScore(rohScores, mechanischerScore)
+      : rohScores
+    const score = nutzeMechanischenZielScore
+      ? Math.round(mechanischerScore * 10) / 10
+      : Math.round(kiScore * 10) / 10
     const s = {
       stichtag: (e.moatKi.stand || exportTag).slice(0, 10),
-      quelle:
-        zielScore != null
-          ? 'Moat-Check, Gesamtscore = Scorecard-Burggraben; Pfeiler relativ kalibriert'
-          : 'Moat-Check (KI-Bewertung der App)',
+      quelle: nutzeMechanischenZielScore
+        ? 'Moat-Check, Gesamtscore = Scorecard-Burggraben; Pfeiler relativ kalibriert'
+        : 'Moat-Check (KI-Bewertung, qualitativ geschützt bei intaktem Burggraben)',
     }
     const pfeiler = e.moatKi.pfeiler.map((p, i) => ({
       id: p.id,
@@ -206,12 +218,6 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
       begruendung: p.begruendung,
       risiko: p.risiko,
     }))
-    const score =
-      zielScore != null
-        ? Math.round(zielScore * 10) / 10
-        : pfeiler.length
-          ? gesamtScoreAusPfeilern(pfeiler.map((p) => p.score))
-          : e.moatKi.score
     const urteilKey = score >= 7 ? 'tief' : score >= 5 ? 'moderat' : 'schwach'
     moat = {
       pfeiler,
@@ -219,6 +225,22 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
       urteil: URTEIL_EN[urteilKey] ?? urteilKey,
       geschaeftsmodell: moatTextEnglisch(e.moatKi.geschaeftsmodell) ?? e.moatKi.geschaeftsmodell,
       zerstoerung: e.moatKi.zerstoerungsszenarien ?? [],
+    }
+    // Synchronisiere Kapitel 3 ("The moat") und Kapitel 7 ("Scorecard") bei erhaltenem qualitativen Moat
+    if (!nutzeMechanischenZielScore && burggraben && burggraben.score !== score) {
+      const statusTitel = moatStatusTitelAusScore(score)
+      const aktualisierteBalken = burggraben.balken.map((b) =>
+        b.label === 'Moat status'
+          ? { ...b, wertText: statusTitel, position: Math.max(0, Math.min(1, score / 10)) }
+          : b,
+      )
+      burggraben = { ...burggraben, score, balken: aktualisierteBalken }
+      scorecard = scorecard.map((sp) => (sp.titel === 'Moat' ? burggraben! : sp))
+      const scFakt = fakten.find((f) => f.id === 'sc.burggraben')
+      if (scFakt) {
+        scFakt.wert = score
+        scFakt.text = `${score} out of 10`
+      }
     }
     add({ id: 'moat.score', label: 'Moat score (out of 10)', wert: score, text: `${score} out of 10`, einheit: 'score' }, s)
     add({ id: 'moat.urteil', label: 'Moat verdict', wert: null, text: moat.urteil, einheit: 'text' }, s)
