@@ -1301,6 +1301,7 @@ export function LongformStudio() {
             gerendertesBlob={
               filmBlob?.projektId === projekt.id ? { blob: filmBlob.blob, dateiname: filmBlob.dateiname } : null
             }
+            onZustandChange={(neu) => setProjekt((p) => (p ? { ...p, zustand: neu } : p))}
             disabled={laeuft != null}
           />
         </>

@@ -22,16 +22,19 @@ export function LongformYoutubeUpload({
   zustand,
   katalog,
   gerendertesBlob,
+  onZustandChange,
   disabled = false,
 }: {
   projektId: string
   zustand: LongformProjektZustand
   katalog: LongformMusikTrack[]
   gerendertesBlob: { blob: Blob; dateiname: string } | null
+  onZustandChange?: (zustand: LongformProjektZustand) => void
   disabled?: boolean
 }) {
   const [yt, setYt] = useState<YtStatus>({ configured: true, connected: false, channelTitle: null })
   const [ytLaedt, setYtLaedt] = useState(false)
+  const [thumbLaedt, setThumbLaedt] = useState(false)
   const [titel, setTitel] = useState('')
   const [beschreibung, setBeschreibung] = useState('')
   const [eigeneTags, setEigeneTags] = useState<string[]>([])
@@ -112,6 +115,40 @@ export function LongformYoutubeUpload({
       setYt((s) => ({ ...s, connected: false, channelTitle: null }))
     } finally {
       setYtLaedt(false)
+    }
+  }
+
+  async function generiereThumbnails() {
+    setThumbLaedt(true)
+    try {
+      const res = await fetch('/api/youtube/longform/thumbnails', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: projektId }),
+      })
+      const j = (await res.json().catch(() => ({}))) as {
+        ok?: boolean
+        zustand?: LongformProjektZustand
+        fehler?: string
+      }
+      if (!res.ok || !j.ok || !j.zustand) {
+        throw new Error(j.fehler || `Thumbnail-Generierung fehlgeschlagen (HTTP ${res.status}).`)
+      }
+      onZustandChange?.(j.zustand)
+      const pkg = j.zustand.thumbnails
+      if (pkg) {
+        const win = pkg.varianten.find((v) => v.variante === pkg.gewinner)
+        if (win && (!titel.trim() || titel.trim() === baueLongformYoutubeTitel(zustand))) {
+          setTitel(win.recommendedTitle)
+        }
+        toast.success(`3 Thumbnails & SEO-Titel erstellt — Gewinner: Variante ${pkg.gewinner}${win ? ` (${win.score}/10)` : ''}`)
+      } else {
+        toast.success('3 Thumbnails & SEO-Titel erstellt.')
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Thumbnail-Generierung fehlgeschlagen.')
+    } finally {
+      setThumbLaedt(false)
     }
   }
 
@@ -252,6 +289,127 @@ export function LongformYoutubeUpload({
               Lokale MP4 wählen
             </button>
           </div>
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-black/20 p-3 sm:p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div>
+              <div className="text-sm font-medium text-[var(--app-text)]">Thumbnails & SEO-Titel (A/B/C)</div>
+              <p className="text-xs text-[var(--app-text-muted)]">
+                Erstellt 3 unterschiedliche 1280×720-Thumbnails (&lt; 2 MB) inkl. abgestimmter Titel (50–70 Zeichen) und Gewinner-Empfehlung.
+              </p>
+            </div>
+            <button
+              type="button"
+              className={`${zustand.thumbnails ? LF_KNOPF : LF_KNOPF_PRIMAER} ml-auto`}
+              disabled={disabled || uploadLaedt || thumbLaedt}
+              onClick={() => void generiereThumbnails()}
+            >
+              {thumbLaedt
+                ? 'Erstelle 3 Thumbnails…'
+                : zustand.thumbnails
+                  ? 'Neu generieren'
+                  : '3 Thumbnails & SEO-Titel generieren'}
+            </button>
+          </div>
+
+          {zustand.thumbnails ? (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
+                <div>
+                  <strong>Gewinner-Paket: Variante {zustand.thumbnails.gewinner}+{zustand.thumbnails.gewinner}</strong> —{' '}
+                  {zustand.thumbnails.gewinnerBegruendung}
+                </div>
+                <div className="mt-1 text-amber-200">
+                  <strong>A/B-Test Zweit-Variante: {zustand.thumbnails.abTestZweitVariante}+{zustand.thumbnails.abTestZweitVariante}</strong> —{' '}
+                  {zustand.thumbnails.abTestBegruendung}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {zustand.thumbnails.varianten.map((v) => {
+                  const isWinner = v.variante === zustand.thumbnails!.gewinner
+                  const isAb = v.variante === zustand.thumbnails!.abTestZweitVariante
+                  const downloadHref = v.url
+                    ? `${v.url}${v.url.includes('?') ? '&' : '?'}download=${encodeURIComponent(`${zustand.faktenblatt.ticker}-${v.dateiName}`)}`
+                    : null
+                  return (
+                    <div
+                      key={v.variante}
+                      className={`flex flex-col gap-2 rounded-xl border p-2.5 ${
+                        isWinner
+                          ? 'border-emerald-500/60 bg-emerald-500/5'
+                          : isAb
+                            ? 'border-amber-500/40 bg-amber-500/5'
+                            : 'border-[var(--app-border)] bg-black/20'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <span className="font-semibold text-[var(--app-text)]">
+                          Variante {v.variante} · {v.score}/10
+                        </span>
+                        {isWinner ? (
+                          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                            GEWINNER
+                          </span>
+                        ) : isAb ? (
+                          <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                            A/B-TEST
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {v.url ? (
+                        <img
+                          src={v.url}
+                          alt={`Thumbnail Variante ${v.variante}: ${v.headline}`}
+                          className="aspect-video w-full rounded-lg border border-white/10 object-cover"
+                        />
+                      ) : (
+                        <div className="flex aspect-video w-full items-center justify-center rounded-lg border border-dashed border-[var(--app-border)] text-xs text-[var(--app-text-muted)]">
+                          Vorschau lädt…
+                        </div>
+                      )}
+
+                      <div className="space-y-1 text-xs">
+                        <div className="text-[var(--app-text-muted)]">
+                          Thumbnail-Text: <strong className="text-[var(--app-text)]">{v.headline}</strong>
+                        </div>
+                        <div className="text-[var(--app-text-muted)]">
+                          Titel ({v.recommendedTitle.length} Z.):{' '}
+                          <span className="text-[var(--app-text)]">{v.recommendedTitle}</span>
+                        </div>
+                        <p className="text-[11px] leading-snug text-[var(--app-text-muted)]">{v.kurzbeschreibung}</p>
+                      </div>
+
+                      <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          className={`${isWinner ? LF_KNOPF_PRIMAER : LF_KNOPF} flex-1 px-2 py-1 text-xs`}
+                          disabled={uploadLaedt}
+                          onClick={() => {
+                            setTitel(v.recommendedTitle)
+                            toast.success(`Titel ${v.variante} übernommen (${v.recommendedTitle.length} Zeichen).`)
+                          }}
+                        >
+                          Titel übernehmen
+                        </button>
+                        {downloadHref ? (
+                          <a
+                            href={downloadHref}
+                            download={`${zustand.faktenblatt.ticker}-${v.dateiName}`}
+                            className={`${LF_KNOPF} px-2.5 py-1 text-xs`}
+                          >
+                            PNG laden
+                          </a>
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <label className="block text-xs font-medium text-[var(--app-text)]">

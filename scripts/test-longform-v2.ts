@@ -4268,6 +4268,23 @@ test('Lambda-Download-Fix: SigV4 Attachment-URL, format=json API & alle 3 Studio
   }
 })
 
+test('Longform-Studio Thumbnails & SEO-Titel Integration: API-Route & Upload-Panel verdrahtet', () => {
+  const apiRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'longform', 'thumbnails', 'route.ts'), 'utf8')
+  assert.ok(apiRaw.includes('erzeugePostProductionThumbnails'))
+  assert.ok(apiRaw.includes('extrahiereThumbnailKontextAusLongformZustand'))
+  assert.ok(apiRaw.includes('speichereProjekt'))
+  const uploadRaw = readFileSync(
+    path.join(process.cwd(), 'components', 'youtube', 'longform', 'longform-youtube-upload.client.tsx'),
+    'utf8',
+  )
+  assert.ok(uploadRaw.includes('/api/youtube/longform/thumbnails'))
+  assert.ok(uploadRaw.includes('Titel übernehmen'))
+  assert.ok(uploadRaw.includes('PNG laden'))
+  const dbRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-db-server.ts'), 'utf8')
+  assert.ok(dbRaw.includes("'thumbnails'"))
+  assert.ok(dbRaw.includes('recommendationPfad'))
+})
+
 void runAsyncOriginalityAndAuditTest()
   .then(() => {
     passed += 1
