@@ -24,6 +24,8 @@ export type ThumbnailVisualCue =
   | 'up_breakout'
   | 'gauge_arc'
 
+export type ThumbnailLayout = 'hero_right' | 'split_vs' | 'bottom_monument'
+
 export type ThumbnailModus = 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings'
 
 export type ThumbnailKontext = {
@@ -55,6 +57,11 @@ export type ThumbnailKonzept = {
   /** Ein einziger starker Hex-Akzent (Signal-Grün, Warn-Rot, Gold/Gelb oder Cyan). */
   accentColor: string
   visualCue: ThumbnailVisualCue
+  /** Layout-Archetyp für echte visuelle Abwechslung zwischen Variante A, B und C. */
+  layout?: ThumbnailLayout
+  /** Optionale Kontrast-Labels für das 50/50 Rot-vs-Grün Split-Layout (z. B. `-$42B` vs `+39%`). */
+  splitLeft?: string | null
+  splitRight?: string | null
   /** Reiner Hintergrund-Bildprompt (STRICTLY NO TEXT / NO LETTERS / NO NUMBERS). */
   imagePrompt: string
   /** Passend ergänzender YouTube-Videotitel für diese Variante. */

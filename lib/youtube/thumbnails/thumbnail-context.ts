@@ -24,6 +24,7 @@ const DANGLING_END_WORDS = new Set(['the', 'a', 'an', 'of', 'at', 'to', 'for', '
 
 function bereinigeFirmennameFuerTitel(raw: string, fallbackTicker: string): string {
   const cleaned = raw
+    .replace(/\.(?:com|io|ai|org|net|co)\b/gi, '')
     .replace(/\b(?:Class\s+[A-Z]|Series\s+[A-Z])\b/gi, '')
     .replace(/[,\s]+(?:Inc\.?|Incorporated|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.|S\.A\.|SE|AG|Holdings?|Group|Company|Co\.?)\s*$/i, '')
     .replace(/\s+/g, ' ')

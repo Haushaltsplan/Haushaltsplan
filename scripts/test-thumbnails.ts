@@ -10,7 +10,12 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { rendereThumbnailBild } from '@/lib/youtube/thumbnails/thumbnail-compositor'
+import {
+  badgeTextColor,
+  rendereThumbnailBild,
+  resolveThumbnailLayout,
+  zeilenFarbe,
+} from '@/lib/youtube/thumbnails/thumbnail-compositor'
 import {
   baueFallbackKonzepte,
   baueSeoTitelPraefix,
@@ -255,6 +260,45 @@ async function run() {
       pruefeSeoTitelRegeln('ServiceNow Stock Analysis: The CEO Secret Revealed', nowKontext, 'TRAP?').ok,
       false,
     )
+  })
+
+  await test('Pro-Design-Upgrades: 3 Layouts, semantische Warnfarbe, Badge-Kontrast & Anti-Watermark-Edge-Crop', async () => {
+    const kontext = extrahiereThumbnailKontextAusV2Plan(DEFAULT_VIDEO_PLAN)
+    const [kA, kB, kC] = baueFallbackKonzepte(kontext)
+
+    // 1. Drei echte Layout-Archetypen bei AI-Hintergrund (Fallback bleibt hero_right für Safe-Zone)
+    assert.equal(resolveThumbnailLayout(kA, true), 'hero_right')
+    assert.equal(resolveThumbnailLayout(kB, true), 'split_vs')
+    assert.equal(resolveThumbnailLayout(kC, true), 'bottom_monument')
+    assert.equal(resolveThumbnailLayout(kB, false), 'hero_right')
+
+    // 2. Semantische Warnfarbe (TRAP? niemals grün!) & relativer Badge-Kontrast
+    assert.equal(zeilenFarbe('TRAP?', 1, 2, '#22C55E'), '#FF3B30')
+    assert.equal(zeilenFarbe('GIFT OR', 0, 2, '#22C55E'), '#FFFFFF')
+    assert.equal(badgeTextColor('#EF4444'), '#FFFFFF')
+    assert.equal(badgeTextColor('#22C55E'), '#05070B')
+    assert.equal(badgeTextColor('#FACC15'), '#05070B')
+
+    // 3. Alle 3 Layouts rendern mit echtem Raster-Hintergrund exakt 1280×720 < 2 MB (Edge-Crop aktiv)
+    const fakeAiBg = await sharp({
+      create: { width: 1408, height: 768, channels: 3, background: { r: 18, g: 48, b: 92 } },
+    })
+      .png()
+      .toBuffer()
+    for (const konzept of [kA, kB, kC]) {
+      const res = await rendereThumbnailBild({ kontext, konzept, backgroundBuffer: fakeAiBg })
+      assert.equal(res.breite, 1280)
+      assert.equal(res.hoehe, 720)
+      assert.ok(res.bytes < THUMBNAIL_MAX_BYTES)
+    }
+
+    // 4. Auto-Verfeinerungs-Loop existiert in der Engine
+    const engineRaw = await fs.readFile(
+      path.join(process.cwd(), 'lib', 'youtube', 'thumbnails', 'thumbnail-engine-server.ts'),
+      'utf8',
+    )
+    assert.ok(engineRaw.includes('verfeinereSchwacheKonzepte'))
+    assert.ok(engineRaw.includes('GIANT 350–390 px'))
   })
 
   process.stdout.write(`\nAlle ${passed} Thumbnail-Engine-Tests erfolgreich bestanden!\n`)

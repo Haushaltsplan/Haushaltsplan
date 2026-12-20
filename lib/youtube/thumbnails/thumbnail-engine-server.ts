@@ -34,6 +34,7 @@ import {
   type ThumbnailEmpfehlung,
   type ThumbnailKontext,
   type ThumbnailKonzept,
+  type ThumbnailLayout,
   type ThumbnailPaketErgebnis,
   type ThumbnailPsychologie,
   type ThumbnailVarianteId,
@@ -153,7 +154,13 @@ const KONZEPT_SCHEMA = {
           variante: { type: 'string', enum: ['A', 'B', 'C'] },
           headline: { type: 'string' },
           subBadge: { type: 'string' },
+          splitLeft: { type: 'string' },
+          splitRight: { type: 'string' },
           accentColor: { type: 'string' },
+          layout: {
+            type: 'string',
+            enum: ['hero_right', 'split_vs', 'bottom_monument'],
+          },
           visualCue: {
             type: 'string',
             enum: ['crash_arrow', 'split_question', 'verdict_bar', 'up_breakout', 'gauge_arc'],
@@ -240,27 +247,45 @@ export async function entwerfeThumbnailKonzepteMitGemini(
   if (!leseGeminiKey()) return fallbacks
 
   const seoPrefix = baueSeoTitelPraefix(kontext)
-  const system = `You are a world-class YouTube Packaging & Small-Channel SEO Strategist specializing in high-retention English finance & stock-analysis channels (Clean Dark Mode aesthetic).
-Design EXACTLY 3 psychologically distinct Title + Thumbnail pairs (A+A, B+B, C+C) in structured JSON:
-- Pair A+A (konflikt_schmerz / Loss Aversion):
-  * Thumbnail A: Focus on the biggest risk, crash, drawdown, or trap. High red/dark contrast (#EF4444). visualCue "crash_arrow". headline 2–3 words max (e.g., "DEAD MONEY?", "AI TRAP?", "-49% CRASH").
-  * Title A: Names the biggest risk, pain point, or trap directly (e.g., "${seoPrefix}The Risk Nobody Talks About Today").
-- Pair B+B (neugier_luecke / Curiosity Gap):
-  * Thumbnail B: Focus on the valuation puzzle or hard question. Gold (#F59E0B) or cyan (#38BDF8) accent. visualCue "split_question". headline 2–4 words max (e.g., "GIFT OR TRAP?", "STILL A BUY?", "OVERPRICED?").
-  * Title B: Poses the central decision question between quality and valuation/disruption (e.g., "${seoPrefix}Gift or Trap at Today's Price?").
-- Pair C+C (kuehnes_urteil / Authority Clean Quality-Look):
-  * Thumbnail C: Institutional dark anthracite + signal green (#10B981) or warm gold (#EAB308). visualCue "verdict_bar" or "gauge_arc" (or "up_breakout" for bullish catalyst). headline 2–4 words max (e.g., "7/10 MOAT", "TOO LATE?", "FAIR PRICE?").
-  * Title C: Sober, data-driven quality judgment for long-term investors (e.g., "${seoPrefix}Great Business, Brutal Valuation?").
+  const system = `You are a top 0.1% viral YouTube Finance Packaging Strategist designing thumbnails that STOP SCROLLING in 0.1 seconds on a 168x94 px mobile feed!
 
-STRICT RULES:
-1. MANDATORY SMALL-CHANNEL SEO PREFIX: Every recommendedTitle MUST start EXACTLY verbatim with "${seoPrefix}".
-2. STRICT TITLE LENGTH: Every recommendedTitle MUST be strictly ${THUMBNAIL_TITEL_MIN_ZEICHEN} to MAX ${THUMBNAIL_TITEL_MAX_ZEICHEN} characters total (including "${seoPrefix}") so smartphones never truncate it with "...".
-3. TITLE ≠ THUMBNAIL TEXT: The thumbnail headline MUST NOT repeat the recommendedTitle 1:1 — they must complement each other.
-4. NO VAGUE INSIDER PHRASES / NO JARGON / NO CLICKBAIT LIES: Never use vague CEO hints, Wall Street jargon (no "EBITDA bridge", "WACC spread"), or promises the 30-second Hook and Verdict don't honestly deliver.
-5. All headlines & recommendedTitle must be punchy, natural ENGLISH (max 4 words for headline).
-6. rationale must be 1 concise German sentence explaining the CTR psychology.
-7. subBadge: optional 1–2 word/number anchor pill (e.g. "-49.6%", "7/10 MOAT", "Q4 2025", "77 VS 77").
-8. imagePrompt: English prompt for a dark atmospheric 16:9 studio backdrop with uncluttered negative space on the left third and completely dark/empty bottom-right corner. STRICTLY ZERO TEXT, ZERO LETTERS, ZERO NUMBERS, ZERO LOGOS, ZERO WATERMARKS, ZERO CHARTS WITH LABELS.`
+CRITICAL: OUR COMPOSITOR AUTOMATICALLY DRAWS:
+- A **GIANT 350–390 px razor-sharp Company Logo medallion** (right side on A & C; dead center on B!)
+- Bold **glowing red/green chart arrows** and crisp **50/50 Red-vs-Green split lighting**
+- Massive **130–155 px outlined headlines** and high-contrast anchor badges!
+
+THEREFORE, YOUR \`imagePrompt\` MUST BE:
+- **PURE, LUMINOUS, HIGH-CONTRAST ABSTRACT STUDIO LIGHTING / ATMOSPHERIC ENERGY BACKDROPS** (vivid radial spotlights, volumetric rays, rich color depth, crisp bokeh particles).
+- **STRICTLY FORBIDDEN:** NO vehicles, NO delivery vans, NO trucks, NO cars, NO cardboard boxes, NO castles, NO buildings, NO robots, NO people, NO silhouettes, NO coins, NO text, NO letters, NO numbers, NO logos, NO watermarks! (Physical objects clutter the thumbnail and fight with our GIANT company logo!)
+
+Design EXACTLY 3 radically distinct packages:
+- Pair A+A (layout: "hero_right" | Red Shock / Loss Aversion):
+  * Backdrop: Intense crimson-red and warm amber volumetric spotlight rays bursting from the right side against deep obsidian dark-navy atmosphere, glowing red bokeh sparks.
+  * accentColor: "#EF4444". visualCue: "crash_arrow".
+  * headline: 2 huge shock words (e.g. "CASH BURN?", "BIG RISK?", "AI GAMBLE?").
+  * subBadge: exact risk number with unit (e.g. "-$42.4B FCF").
+  * Title A: Sharp risk question complementing (never repeating!) the headline (e.g. "${seoPrefix}Is This $220B AI Bet Too Risky?").
+- Pair B+B (layout: "split_vs" | 50/50 Red-vs-Green Tension Split — Center Giant Logo!):
+  * Backdrop: Dramatic vibrant dual-tone studio light cloud — blazing electric red glow on the left fading into luminous emerald green light on the right, clean smooth atmosphere, ZERO objects.
+  * accentColor: "#22C55E". visualCue: "split_question".
+  * splitLeft: SHORT 4–8 char bearish shock metric on the red half (e.g. "-$42B", "BURN?", "HIGH RISK").
+  * splitRight: SHORT 4–8 char bullish power metric on the green half (e.g. "+39% AWS", "+690%", "BUY?").
+  * headline: 2–3 ultra-short decision words along the bottom (e.g. "BUY OR TRAP?", "GIFT OR TRAP?", "WORTH IT?").
+  * subBadge: crisp 1–2 word label (optional).
+  * Title B: Crisp central decision question (e.g. "${seoPrefix}Still a Buy After the AI Spend?").
+- Pair C+C (layout: "bottom_monument" | Gold & Emerald Bullish Spotlight):
+  * Backdrop: Vivid emerald-green and warm gold volumetric rays exploding upward and right across a sleek deep royal-midnight background, luminous golden bokeh dust.
+  * accentColor: "#22C55E". visualCue: "up_breakout".
+  * headline: 2 huge punchy curiosity words (e.g. "STILL CHEAP?", "NEXT 2X?", "TOO LATE?", "UNSTOPPABLE?").
+  * subBadge: clear moat/growth badge with unit (e.g. "+39% AWS" or "8.5/10 MOAT").
+  * Title C: Strong hook that does NOT repeat the words in headline or subBadge (e.g. "${seoPrefix}What Wall Street Misses Here").
+
+STRICT SEO & ZERO-DUPLICATION RULES:
+1. Every recommendedTitle MUST start EXACTLY verbatim with "${seoPrefix}".
+2. Length: strictly ${THUMBNAIL_TITEL_MIN_ZEICHEN}–${THUMBNAIL_TITEL_MAX_ZEICHEN} characters total.
+3. ZERO REPETITION between headline, subBadge, and recommendedTitle (e.g., never put "MOAT" or "CHEAP" in both thumbnail and title!).
+4. ZERO metric mismatches (never pair a historical drawdown % with "CAPEX"!).
+5. Punchy natural ENGLISH for headline/subBadge/splitLeft/splitRight/recommendedTitle; 1 crisp GERMAN sentence for rationale.`
 
   const prompt = JSON.stringify({
     mode: kontext.modus,
@@ -287,8 +312,11 @@ STRICT RULES:
         variante?: string
         headline?: string
         subBadge?: string
+        splitLeft?: string
+        splitRight?: string
         accentColor?: string
         visualCue?: string
+        layout?: string
         imagePrompt?: string
         recommendedTitle?: string
         rationale?: string
@@ -298,7 +326,7 @@ STRICT RULES:
       system,
       parts: [{ text: prompt }],
       schema: KONZEPT_SCHEMA,
-      temperature: 0.72,
+      temperature: 0.85,
     })
 
     const out = fallbacks.map((fb) => {
@@ -319,13 +347,22 @@ STRICT RULES:
       const cue = ALLOWED_CUES.has(hit.visualCue as ThumbnailVisualCue)
         ? (hit.visualCue as ThumbnailVisualCue)
         : fb.visualCue
+      const defaultLayout: ThumbnailLayout =
+        fb.variante === 'B' ? 'split_vs' : fb.variante === 'C' ? 'bottom_monument' : 'hero_right'
+      const layout: ThumbnailLayout =
+        hit.layout === 'hero_right' || hit.layout === 'split_vs' || hit.layout === 'bottom_monument'
+          ? hit.layout
+          : defaultLayout
       return {
         variante: fb.variante,
         psychologie: PSYCHOLOGIE_BY_VAR[fb.variante],
         headline,
         subBadge: (hit.subBadge ?? '').trim().slice(0, 18) || fb.subBadge,
+        splitLeft: (hit.splitLeft ?? '').trim().slice(0, 10) || fb.splitLeft || null,
+        splitRight: (hit.splitRight ?? '').trim().slice(0, 10) || fb.splitRight || null,
         accentColor: validHexOrFallback(hit.accentColor, fb.accentColor),
         visualCue: cue,
+        layout,
         imagePrompt: (hit.imagePrompt ?? '').trim() || fb.imagePrompt,
         recommendedTitle: recTitle,
         rationale: (hit.rationale ?? '').trim() || fb.rationale,
@@ -345,7 +382,7 @@ export async function generiereHintergrundBildMitGemini(
   const apiKey = leseGeminiKey()
   if (!apiKey) return null
 
-  const cleanPrompt = `${imagePrompt.replace(/[. ]+$/, '')}. Ultra-clean dark cinematic editorial studio lighting, wide 16:9 composition, uncluttered dark left third reserved for typography, empty dark bottom-right corner. STRICTLY NO TEXT, NO LETTERS, NO NUMBERS, NO WORDS, NO LOGOS, NO WATERMARKS, NO LABELS, NO TABLES.`
+  const cleanPrompt = `${imagePrompt.replace(/[. ]+$/, '')}. Pure luminous abstract studio lighting backdrop with vivid volumetric rays and smooth atmospheric bokeh depth, 16:9 widescreen. STRICTLY ZERO PHYSICAL OBJECTS, ZERO VEHICLES, ZERO TRUCKS, ZERO BUILDINGS, ZERO ROBOTS, ZERO PEOPLE, ZERO TEXT, NO LETTERS, NO NUMBERS, NO WORDS, NO WATERMARKS, NO LOGOS.`
 
   // 2a. Native Gemini Image Generation
   for (const modell of nativeImageModelle()) {
@@ -599,6 +636,77 @@ export function druckeThumbnailZusammenfassung(
  * Konzepte (Gemini) -> Textfreie Bilder (Gemini/Imagen + Studio-Fallback) -> Sharp Compositing ->
  * Multimodale Bewertung -> Export in `outputDir` (`thumbnail_A/B/C.png` + `thumbnail_recommendation.md`).
  */
+const DEFECT_RE = /bildfehler|rückwärts|rueckwaerts|bergab|artefakt|verschwimmt|rauschen|unleserlich|kryptisch|wasserzeichen|zu unruhig|überladen|ueberladen/i
+
+async function verfeinereSchwacheKonzepte(
+  kontext: ThumbnailKontext,
+  schwache: { konzept: ThumbnailKonzept; kritik: string }[],
+): Promise<Map<ThumbnailVarianteId, ThumbnailKonzept>> {
+  const updated = new Map<ThumbnailVarianteId, ThumbnailKonzept>()
+  if (!schwache.length || !leseGeminiKey()) return updated
+  const seoPrefix = baueSeoTitelPraefix(kontext)
+  try {
+    const raw = await rufeGeminiJson<{
+      konzepte?: {
+        variante?: string
+        headline?: string
+        subBadge?: string
+        splitLeft?: string
+        splitRight?: string
+        accentColor?: string
+        visualCue?: string
+        layout?: string
+        imagePrompt?: string
+        recommendedTitle?: string
+        rationale?: string
+      }[]
+    }>({
+      schritt: 'Thumbnail-Auto-Verfeinerung',
+      system: `You are fixing specific weak YouTube thumbnails flagged by our brutal CTR design critic.
+Fix EVERY single issue named in the critique!
+- Keep our clean GIANT-LOGO + pure luminous studio-light backdrop style (NO vehicles, NO buildings, NO castles, NO physical objects, NO text/watermarks inside imagePrompt!).
+- Eliminate ANY repetition between headline, subBadge, splitLeft/splitRight, and recommendedTitle.
+- Keep recommendedTitle starting EXACTLY with "${seoPrefix}" and ${THUMBNAIL_TITEL_MIN_ZEICHEN}–${THUMBNAIL_TITEL_MAX_ZEICHEN} chars total.
+- Make headlines ultra-short (2 words max ideally), punchy, curiosity-driven!`,
+      parts: [{ text: JSON.stringify({ company: kontext.companyName, ticker: kontext.ticker, items: schwache }) }],
+      schema: KONZEPT_SCHEMA,
+      temperature: 0.78,
+    })
+    for (const item of schwache) {
+      const hit = raw.konzepte?.find((k) => k.variante === item.konzept.variante)
+      if (!hit) continue
+      const fbSuffix = item.konzept.recommendedTitle.startsWith(seoPrefix)
+        ? item.konzept.recommendedTitle.slice(seoPrefix.length)
+        : item.konzept.recommendedTitle
+      const headline = normalisiereThumbnailHeadline(
+        (hit.headline ?? '').trim() || item.konzept.headline,
+        hit.recommendedTitle ?? item.konzept.recommendedTitle,
+        item.konzept.headline,
+      )
+      const recTitle = normalisiereSeoYoutubeTitel(
+        hit.recommendedTitle ?? item.konzept.recommendedTitle,
+        kontext,
+        headline,
+        fbSuffix,
+      )
+      updated.set(item.konzept.variante, {
+        ...item.konzept,
+        headline,
+        subBadge: (hit.subBadge ?? '').trim().slice(0, 18) || item.konzept.subBadge,
+        splitLeft: (hit.splitLeft ?? '').trim().slice(0, 10) || item.konzept.splitLeft,
+        splitRight: (hit.splitRight ?? '').trim().slice(0, 10) || item.konzept.splitRight,
+        accentColor: validHexOrFallback(hit.accentColor, item.konzept.accentColor),
+        imagePrompt: (hit.imagePrompt ?? '').trim() || item.konzept.imagePrompt,
+        recommendedTitle: recTitle,
+        rationale: (hit.rationale ?? '').trim() || item.konzept.rationale,
+      })
+    }
+  } catch {
+    /* Behalte bisherige Konzepte bei transientem Fehler */
+  }
+  return updated
+}
+
 export async function erzeugePostProductionThumbnails(opts: {
   kontext: ThumbnailKontext
   outputDir?: string | null
@@ -649,7 +757,51 @@ export async function erzeugePostProductionThumbnails(opts: {
     })
   }
 
-  const empfehlung = await bewerteThumbnailsMitGemini(opts.kontext, artefakte, buffers)
+  let empfehlung = await bewerteThumbnailsMitGemini(opts.kontext, artefakte, buffers)
+
+  // Automatische 1-Pass-Qualitätskorrektur: schwache Varianten (<8.0 oder Bildfehler) gezielt neu rendern!
+  if (!opts.skipImageGen && leseGeminiKey()) {
+    const schwache = empfehlung.bewertungen
+      .filter((b) => b.score < 8.0 || DEFECT_RE.test(`${b.risiko} ${b.kurzbeschreibung}`))
+      .map((b) => ({
+        konzept: artefakte.find((a) => a.variante === b.variante)?.konzept,
+        kritik: `Score ${b.score}/10. Risiko/Kritik: ${b.risiko}`,
+      }))
+      .filter((x): x is { konzept: ThumbnailKonzept; kritik: string } => Boolean(x.konzept))
+
+    if (schwache.length > 0) {
+      log(`[THUMBNAILS] Auto-Optimierung für schwache Variante(n): ${schwache.map((s) => s.konzept.variante).join(', ')}...`)
+      const refinedMap = await verfeinereSchwacheKonzepte(opts.kontext, schwache)
+      if (refinedMap.size > 0) {
+        await Promise.all(
+          [...refinedMap.entries()].map(async ([varId, newKonzept]) => {
+            const bg = await generiereHintergrundBildMitGemini(newKonzept.imagePrompt)
+            const rendered = await rendereThumbnailBild({
+              kontext: opts.kontext,
+              konzept: newKonzept,
+              backgroundBuffer: bg?.buffer ?? null,
+            })
+            const idx = artefakte.findIndex((a) => a.variante === varId)
+            if (idx < 0) return
+            const prev = artefakte[idx]!
+            if (opts.outputDir && prev.dateiPfad) {
+              await fs.writeFile(prev.dateiPfad, rendered.buffer)
+            }
+            buffers[varId] = rendered.buffer
+            artefakte[idx] = {
+              ...prev,
+              bytes: rendered.bytes,
+              mimeType: rendered.mimeType,
+              bildQuelle: bg?.source ?? prev.bildQuelle,
+              konzept: newKonzept,
+            }
+          }),
+        )
+        empfehlung = await bewerteThumbnailsMitGemini(opts.kontext, artefakte, buffers)
+      }
+    }
+  }
+
   let recommendationPath: string | null = null
   if (opts.outputDir) {
     recommendationPath = path.join(opts.outputDir, 'thumbnail_recommendation.md')
