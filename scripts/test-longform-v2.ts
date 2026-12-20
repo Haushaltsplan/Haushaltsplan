@@ -74,6 +74,7 @@ import {
 import { LONGFORM_AKTIVE_ABSCHNITTE, berechneQuellenFingerprint } from '@/lib/youtube/longform/longform-types'
 import { brauchtPdfInlineDaten } from '@/lib/youtube/earnings/earnings-file-parser'
 import { baueFaktenblatt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
+import { signiereS3DownloadUrl } from '@/lib/youtube/remotion-lambda-server'
 import {
   baueLongformKapitelTimestamps,
   baueLongformYoutubeBeschreibung,
@@ -4235,6 +4236,36 @@ test('Systemische Moat-Kalibrierung: Intakter qualitativer Wide Moat wird durch 
   assert.ok(promptRaw.includes('Multi-Segment / Profit-Engine-Regel'))
   const projektServerRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-projekt-server.ts'), 'utf8')
   assert.ok(projektServerRaw.includes('maxOutputTokens: 8_192'))
+})
+
+test('Lambda-Download-Fix: SigV4 Attachment-URL, format=json API & alle 3 Studios ohne CORS/401-Falle', () => {
+  const signed = signiereS3DownloadUrl({
+    region: 'eu-north-1',
+    bucketName: 'test-bucket',
+    objectKey: 'renders/abc123/AMZN-LF.mp4',
+    accessKeyId: 'AKIAEXAMPLE',
+    secretAccessKey: 'SECRETEXAMPLE',
+    dateiname: '../AMZN LF!.mp4',
+    expiresInSeconds: 3600,
+    now: new Date('2026-12-20T18:00:00.000Z'),
+  })
+  assert.ok(signed.startsWith('https://test-bucket.s3.eu-north-1.amazonaws.com/renders/abc123/AMZN-LF.mp4?'))
+  assert.ok(signed.includes('X-Amz-Algorithm=AWS4-HMAC-SHA256'))
+  assert.ok(signed.includes('X-Amz-Signature='))
+  assert.ok(signed.includes('response-content-type=video%2Fmp4'))
+  assert.ok(signed.includes('response-content-disposition=attachment%3B%20filename%3D%22AMZN_LF_.mp4%22'))
+
+  const routeRaw = readFileSync(path.join(process.cwd(), 'app', 'api', 'youtube', 'render', 'route.ts'), 'utf8')
+  assert.ok(routeRaw.includes("format === 'json'"))
+  for (const rel of [
+    ['components', 'youtube', 'longform', 'longform-studio.client.tsx'],
+    ['components', 'youtube', 'duel', 'duel-studio.client.tsx'],
+    ['components', 'youtube', 'earnings', 'earnings-studio.client.tsx'],
+  ]) {
+    const raw = readFileSync(path.join(process.cwd(), ...rel), 'utf8')
+    assert.ok(raw.includes('&download=1&format=json'), `${rel.join('/')} muss format=json nutzen`)
+    assert.ok(!raw.includes("a.target = '_blank'"), `${rel.join('/')} darf keinen unauthentifizierten _blank-Download nutzen`)
+  }
 })
 
 void runAsyncOriginalityAndAuditTest()

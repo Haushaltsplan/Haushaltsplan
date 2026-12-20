@@ -48,10 +48,14 @@ export async function GET(req: Request) {
   }
 
   if (parseLambdaRenderToken(dateiname)) {
+    const format = url.searchParams.get('format')
     const out = await jsonMitOwner(req, async () => {
       try {
         if (download) {
-          const { url: dlUrl } = await holeLambdaDownloadUrl(dateiname)
+          const { url: dlUrl, dateiname: saubererName } = await holeLambdaDownloadUrl(dateiname)
+          if (format === 'json') {
+            return NextResponse.json({ ok: true, url: dlUrl, dateiname: saubererName })
+          }
           return NextResponse.redirect(dlUrl, 302)
         }
         const stand = await leseLambdaRenderStatus(dateiname)

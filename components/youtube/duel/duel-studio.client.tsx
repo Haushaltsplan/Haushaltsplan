@@ -266,6 +266,7 @@ export function DuelStudio() {
     phase?: string
     dateiname?: string
     blob?: Blob
+    downloadUrl?: string
   }>({ running: false, prozent: 0 })
 
   // YouTube Upload
@@ -984,17 +985,57 @@ export function DuelStudio() {
       }
 
       const dateiname = j.dateiname
+      let pollFehler = 0
       for (;;) {
         await new Promise((r) => setTimeout(r, 2000))
-        const stRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(dateiname)}`, { cache: 'no-store' })
-        const st = (await stRes.json()) as {
+        let stRes: Response
+        try {
+          stRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(dateiname)}`, { cache: 'no-store' })
+        } catch (netErr) {
+          pollFehler += 1
+          if (pollFehler >= 5) throw netErr
+          continue
+        }
+        const st = (await stRes.json().catch(() => ({}))) as {
           status?: 'laeuft' | 'fertig' | 'fehler'
           prozent?: number
           phase?: string
           fehler?: string
         }
         if (st.status === 'fehler') throw new Error(st.fehler || 'Remotion Render fehlgeschlagen.')
+        if (!stRes.ok) {
+          pollFehler += 1
+          if (pollFehler >= 5) throw new Error(st.fehler || `Render-Status fehlgeschlagen (HTTP ${stRes.status}).`)
+          continue
+        }
+        pollFehler = 0
         if (st.status === 'fertig') {
+          if (dateiname.startsWith('LAMBDA--')) {
+            const dlJsonRes = await fetch(
+              `/api/youtube/render?datei=${encodeURIComponent(dateiname)}&download=1&format=json`,
+              { cache: 'no-store' },
+            )
+            const dlJson = (await dlJsonRes.json().catch(() => ({}))) as {
+              ok?: boolean
+              url?: string
+              dateiname?: string
+              fehler?: string
+            }
+            if (!dlJsonRes.ok || !dlJson.ok || !dlJson.url) {
+              throw new Error(dlJson.fehler || 'Download-Link für fertige MP4 konnte nicht erstellt werden.')
+            }
+            const cleanName = dlJson.dateiname || `${plan.tickerA}VS${plan.tickerB}-DL.mp4`
+            const a = document.createElement('a')
+            a.href = dlJson.url
+            a.download = cleanName
+            a.style.display = 'none'
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            setRenderStatus({ running: false, prozent: 100, dateiname: cleanName, downloadUrl: dlJson.url })
+            toast.success(`${cleanName} fertig gerendert und Download gestartet!`)
+            return
+          }
           const dlRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(dateiname)}&download=1`)
           if (!dlRes.ok) throw new Error('Fertige MP4 konnte nicht geladen werden.')
           const blob = await dlRes.blob()
@@ -1051,13 +1092,25 @@ export function DuelStudio() {
   }
 
   function downloadMp4() {
-    if (!renderStatus.blob) return
-    const url = URL.createObjectURL(renderStatus.blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = renderStatus.dateiname || `${plan?.tickerA ?? 'A'}VS${plan?.tickerB ?? 'B'}-DL.mp4`
-    a.click()
-    URL.revokeObjectURL(url)
+    const fileName = renderStatus.dateiname || `${plan?.tickerA ?? 'A'}VS${plan?.tickerB ?? 'B'}-DL.mp4`
+    if (renderStatus.blob) {
+      const url = URL.createObjectURL(renderStatus.blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = fileName
+      a.click()
+      URL.revokeObjectURL(url)
+      return
+    }
+    if (renderStatus.downloadUrl) {
+      const a = document.createElement('a')
+      a.href = renderStatus.downloadUrl
+      a.download = fileName
+      a.style.display = 'none'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+    }
   }
 
   function downloadMetaTxt() {
@@ -2293,7 +2346,7 @@ export function DuelStudio() {
               )}
 
               <div className="flex flex-wrap gap-2">
-                {renderStatus.blob && (
+                {(renderStatus.blob || renderStatus.downloadUrl) && (
                   <button type="button" onClick={downloadMp4} className={LF_KNOPF_PRIMAER}>
                     Gesamt-MP4 herunterladen
                   </button>

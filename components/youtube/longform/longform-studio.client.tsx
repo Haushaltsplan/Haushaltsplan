@@ -147,6 +147,12 @@ export function LongformStudio() {
   const [renderId, setRenderId] = useState<LongformAbschnittId | null>(null)
   const [dirty, setDirty] = useState(false)
   const [filmBlob, setFilmBlob] = useState<{ projektId: string; blob: Blob; dateiname: string } | null>(null)
+  const [cloudDownload, setCloudDownload] = useState<{
+    projektId: string
+    url: string
+    dateiname: string
+    token: string
+  } | null>(null)
   const uploadZiel = useRef<LongformAbschnittId | null>(null)
   const dateiEingabe = useRef<HTMLInputElement>(null)
 
@@ -388,6 +394,36 @@ export function LongformStudio() {
     URL.revokeObjectURL(url)
   }
 
+  const starteDirektDownload = (url: string, name: string) => {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.style.display = 'none'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+  }
+
+  const ladeCloudVideoErneut = async () => {
+    if (!cloudDownload || !projekt || cloudDownload.projektId !== projekt.id) return
+    try {
+      const res = await fetch(
+        `/api/youtube/render?datei=${encodeURIComponent(cloudDownload.token)}&download=1&format=json`,
+        { cache: 'no-store' },
+      )
+      const j = (await res.json().catch(() => ({}))) as { ok?: boolean; url?: string; dateiname?: string; fehler?: string }
+      if (!res.ok || !j.ok || !j.url) {
+        throw new Error(j.fehler || `Download-Link konnte nicht erstellt werden (HTTP ${res.status}).`)
+      }
+      const cleanName = j.dateiname || cloudDownload.dateiname
+      setCloudDownload({ ...cloudDownload, url: j.url, dateiname: cleanName })
+      starteDirektDownload(j.url, cleanName)
+      toast.success(`${cleanName} wird heruntergeladen.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Download fehlgeschlagen.')
+    }
+  }
+
   /** Nur dieses Kapitel. Stimme und Bilder bleiben, es wird nichts neu geschrieben. */
   const ladeKapitelHerunter = (abschnittId: LongformAbschnittId) =>
     aktion('render', async () => {
@@ -505,10 +541,19 @@ export function LongformStudio() {
           throw new Error(startJson.fehler || 'Cloud-/Server-Render konnte nicht gestartet werden.')
         }
         const renderToken = startJson.dateiname
+        let pollFehler = 0
         for (;;) {
-          const stRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(renderToken)}`, {
-            cache: 'no-store',
-          })
+          let stRes: Response
+          try {
+            stRes = await fetch(`/api/youtube/render?datei=${encodeURIComponent(renderToken)}`, {
+              cache: 'no-store',
+            })
+          } catch (netErr) {
+            pollFehler += 1
+            if (pollFehler >= 5) throw netErr
+            await new Promise((r) => setTimeout(r, 2500))
+            continue
+          }
           const st = (await stRes.json().catch(() => ({}))) as {
             status?: 'laeuft' | 'fertig' | 'fehler'
             prozent?: number
@@ -517,6 +562,15 @@ export function LongformStudio() {
           if (st.status === 'fehler') {
             throw new Error(st.fehler || 'Cloud-/Server-Render fehlgeschlagen.')
           }
+          if (!stRes.ok) {
+            pollFehler += 1
+            if (pollFehler >= 5) {
+              throw new Error(st.fehler || `Render-Status fehlgeschlagen (HTTP ${stRes.status}).`)
+            }
+            await new Promise((r) => setTimeout(r, 2500))
+            continue
+          }
+          pollFehler = 0
           if (typeof st.prozent === 'number' && Number.isFinite(st.prozent)) {
             setRenderProzent(Math.max(0, Math.min(99, Math.round(st.prozent))))
           }
@@ -524,25 +578,36 @@ export function LongformStudio() {
           await new Promise((r) => setTimeout(r, 2500))
         }
 
-        const dlUrl = `/api/youtube/render?datei=${encodeURIComponent(renderToken)}&download=1`
-        try {
-          const dlRes = await fetch(dlUrl)
-          if (!dlRes.ok) throw new Error(`Download fehlgeschlagen (HTTP ${dlRes.status}).`)
-          const blob = await dlRes.blob()
-          speichereDatei(blob, dateiname)
-          setFilmBlob({ projektId: projekt.id, blob, dateiname })
+        if (renderToken.startsWith('LAMBDA--')) {
+          const dlJsonRes = await fetch(
+            `/api/youtube/render?datei=${encodeURIComponent(renderToken)}&download=1&format=json`,
+            { cache: 'no-store' },
+          )
+          const dlJson = (await dlJsonRes.json().catch(() => ({}))) as {
+            ok?: boolean
+            url?: string
+            dateiname?: string
+            fehler?: string
+          }
+          if (!dlJsonRes.ok || !dlJson.ok || !dlJson.url) {
+            throw new Error(dlJson.fehler || `Download-Link konnte nicht erstellt werden (HTTP ${dlJsonRes.status}).`)
+          }
+          const cleanName = dlJson.dateiname || dateiname
+          setCloudDownload({ projektId: projekt.id, url: dlJson.url, dateiname: cleanName, token: renderToken })
+          starteDirektDownload(dlJson.url, cleanName)
           setRenderProzent(100)
-          toast.success(`${dateiname} heruntergeladen — bereit für den direkten YouTube-Upload.`)
-        } catch {
-          const a = document.createElement('a')
-          a.href = dlUrl
-          a.download = dateiname
-          a.target = '_blank'
-          a.rel = 'noreferrer'
-          a.click()
-          setRenderProzent(100)
-          toast.success(`${dateiname} wird heruntergeladen.`)
+          toast.success(`${cleanName} ist fertig und wird heruntergeladen (Button bleibt darunter bereit).`)
+          return
         }
+
+        const dlUrl = `/api/youtube/render?datei=${encodeURIComponent(renderToken)}&download=1`
+        const dlRes = await fetch(dlUrl)
+        if (!dlRes.ok) throw new Error(`Download fehlgeschlagen (HTTP ${dlRes.status}).`)
+        const blob = await dlRes.blob()
+        speichereDatei(blob, dateiname)
+        setFilmBlob({ projektId: projekt.id, blob, dateiname })
+        setRenderProzent(100)
+        toast.success(`${dateiname} heruntergeladen — bereit für den direkten YouTube-Upload.`)
         return
       }
 
@@ -1210,6 +1275,20 @@ export function LongformStudio() {
             {(laeuft === 'render' || laeuft === 'film') && renderProzent != null ? (
               <div className="h-2 overflow-hidden rounded-full bg-[var(--app-surface-muted)]">
                 <div className="h-full bg-red-600 transition-[width]" style={{ width: `${renderProzent}%` }} />
+              </div>
+            ) : null}
+            {cloudDownload?.projektId === projekt.id ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm">
+                <span className="text-emerald-200">
+                  Fertiges Cloud-Video bereit: <strong>{cloudDownload.dateiname}</strong>
+                </span>
+                <button
+                  type="button"
+                  className={LF_KNOPF_PRIMAER}
+                  onClick={() => void ladeCloudVideoErneut()}
+                >
+                  {cloudDownload.dateiname} erneut herunterladen
+                </button>
               </div>
             ) : null}
             {vorschauProps ? <LongformVorschau props={vorschauProps} /> : null}

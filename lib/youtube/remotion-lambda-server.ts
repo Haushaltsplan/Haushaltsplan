@@ -2,6 +2,7 @@
  * Cloud-Rendering über Remotion Lambda (AWS) für schnelle 15-Minuten-Videos (~1–2 Min statt >90 Min lokal).
  * Nutzt ausschließlich `@remotion/lambda-client` (kein Bundler/Chromium), damit es auch auf Vercel Serverless läuft.
  */
+import { createHash, createHmac } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -169,6 +170,91 @@ function mapProgress(progress: RenderProgress, fallbackStartMs: number): RenderF
   }
 }
 
+function awsUriEncode(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
+function hmacSha256(key: string | Buffer, data: string): Buffer {
+  return createHmac('sha256', key).update(data, 'utf8').digest()
+}
+
+function sha256Hex(data: string): string {
+  return createHash('sha256').update(data, 'utf8').digest('hex')
+}
+
+function sanitizeDownloadFilename(name: string): string {
+  const base = path.basename(String(name || 'video.mp4')).replace(/[^A-Za-z0-9._-]/g, '_')
+  const cleaned = base.replace(/^_+/, '') || 'video.mp4'
+  return cleaned.toLowerCase().endsWith('.mp4') ? cleaned : `${cleaned}.mp4`
+}
+
+/**
+ * Erzeugt eine AWS4-HMAC-SHA256 signierte S3-Download-URL mit erzwungenem
+ * `Content-Disposition: attachment` und `Content-Type: video/mp4` (ohne zusätzliche AWS-SDK-Abhängigkeit).
+ */
+export function signiereS3DownloadUrl(opts: {
+  region: string
+  bucketName: string
+  objectKey: string
+  accessKeyId: string
+  secretAccessKey: string
+  dateiname: string
+  expiresInSeconds?: number
+  now?: Date
+}): string {
+  const region = opts.region.trim()
+  const bucket = opts.bucketName.trim()
+  const key = opts.objectKey.replace(/^\/+/, '')
+  const safeName = sanitizeDownloadFilename(opts.dateiname)
+  const expires = Math.max(60, Math.min(7 * 86400, Math.round(opts.expiresInSeconds ?? 3600)))
+  const now = opts.now ?? new Date()
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '')
+  const dateStamp = amzDate.slice(0, 8)
+  const host = `${bucket}.s3.${region}.amazonaws.com`
+  const canonicalUri = `/${key.split('/').map(awsUriEncode).join('/')}`
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`
+
+  const params: Array<[string, string]> = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${opts.accessKeyId}/${credentialScope}`],
+    ['X-Amz-Date', amzDate],
+    ['X-Amz-Expires', String(expires)],
+    ['X-Amz-SignedHeaders', 'host'],
+    ['response-content-disposition', `attachment; filename="${safeName}"`],
+    ['response-content-type', 'video/mp4'],
+  ]
+  const canonicalQuery = params
+    .map(([k, v]) => [awsUriEncode(k), awsUriEncode(v)] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&')
+
+  const canonicalHeaders = `host:${host}\n`
+  const canonicalRequest = [
+    'GET',
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    'host',
+    'UNSIGNED-PAYLOAD',
+  ].join('\n')
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n')
+
+  const kDate = hmacSha256(`AWS4${opts.secretAccessKey}`, dateStamp)
+  const kRegion = hmacSha256(kDate, region)
+  const kService = hmacSha256(kRegion, 's3')
+  const kSigning = hmacSha256(kService, 'aws4_request')
+  const signature = createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex')
+
+  return `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`
+}
+
 async function rufeLambdaRenderAuf(
   cfg: RemotionLambdaConfig,
   opts: { composition: string; props: Record<string, unknown>; outName: string },
@@ -185,6 +271,7 @@ async function rufeLambdaRenderAuf(
     x264Preset: 'veryfast',
     privacy: 'private',
     outName: opts.outName,
+    downloadBehavior: { type: 'download', fileName: sanitizeDownloadFilename(opts.outName) },
     maxRetries: 2,
     timeoutInMilliseconds: 900_000,
     concurrencyPerLambda: cfg.concurrencyPerLambda,
@@ -254,13 +341,16 @@ export async function holeLambdaDownloadUrl(token: string): Promise<{ url: strin
   if (!progress.done || !progress.outKey) {
     throw new Error('Render ist noch nicht abgeschlossen.')
   }
-  const url = await presignUrl({
+  const url = signiereS3DownloadUrl({
     region: cfg.region,
     bucketName: progress.outBucket || parsed.bucketName,
     objectKey: progress.outKey,
+    accessKeyId: cfg.accessKeyId,
+    secretAccessKey: cfg.secretAccessKey,
+    dateiname: parsed.dateiname,
     expiresInSeconds: 3600,
   })
-  return { url, dateiname: parsed.dateiname }
+  return { url, dateiname: sanitizeDownloadFilename(parsed.dateiname) }
 }
 
 async function ladePresignedDateiHerunter(url: string, zielPfad: string): Promise<void> {
