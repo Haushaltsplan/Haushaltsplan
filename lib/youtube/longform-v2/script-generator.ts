@@ -13,19 +13,22 @@ import {
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
+import { baueDeterministischesDeepResearch } from '@/lib/youtube/longform-v2/deep-research'
 import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { HOOK_VARIANT_META, loeseMarkenAkzentFarbe } from '@/lib/youtube/longform-v2/video-history'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
   LONGFORM_STORYTELLING_REGELN,
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
-  waehleEinstiegsPerspektive,
   waehleVariiertenDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import {
   KAPITEL_SPECS,
   type BullBearItem,
+  type DeepResearchBrief,
   type FundamentalsPayload,
+  type HookVariant,
   type KapitelId,
   type KapitelPlan,
   type KapitelSpec,
@@ -57,23 +60,36 @@ async function rufeGeminiJson<T>(opts: {
 
   for (const modell of modelle) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
-    const body = {
-      systemInstruction: { parts: [{ text: opts.system }] },
-      contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
-      generationConfig: {
-        temperature: 0.45,
-        maxOutputTokens: opts.maxTokens ?? 12_000,
-        responseMimeType: 'application/json',
-        responseSchema: opts.schema,
-      },
+    const baseGenConfig: Record<string, unknown> = {
+      maxOutputTokens: opts.maxTokens ?? 12_000,
+      thinkingConfig: { thinkingLevel: 'low' },
+      responseMimeType: 'application/json',
+      responseSchema: opts.schema,
     }
-    try {
-      const res = await fetch(url, {
+    const send = (includeThinking: boolean) =>
+      fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(150_000),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: opts.system }] },
+          contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
+          generationConfig: includeThinking
+            ? baseGenConfig
+            : Object.fromEntries(Object.entries(baseGenConfig).filter(([k]) => k !== 'thinkingConfig')),
+        }),
+        signal: AbortSignal.timeout(80_000),
       })
+    try {
+      let res = await send(true)
+      if (!res.ok && res.status === 400) {
+        const txt400 = await res.text()
+        if (/thinking/i.test(txt400)) {
+          res = await send(false)
+        } else {
+          letzterFehler = `${modell} HTTP 400: ${txt400.slice(0, 260)}`
+          throw new Error(letzterFehler)
+        }
+      }
       if (!res.ok) {
         const txt = await res.text()
         letzterFehler = `${modell} HTTP ${res.status}: ${txt.slice(0, 260)}`
@@ -81,10 +97,14 @@ async function rufeGeminiJson<T>(opts: {
         throw new Error(letzterFehler)
       }
       const data = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
         usageMetadata?: GeminiUsageMetadataLike
       }
-      const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      const raw = data.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim()
       if (!raw) {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
@@ -106,12 +126,21 @@ async function rufeGeminiJson<T>(opts: {
 const SYSTEM_PROMPT = `You are a seasoned, calm, institutional-grade equity analyst explaining a Quality-Compounder stock to a smart friend across a table — writing a tight 12 to 13 minute (1,550–1,750 words) YouTube deep-dive in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
-1. ZERO MATH / ZERO HALLUCINATION: Every single number, percentage, multiple, dollar figure, date, and score MUST come verbatim from the provided FACT SHEET JSON. Never compute new ratios, never invent estimates, never cite external news not in the JSON.
+1. ZERO MATH / ZERO HALLUCINATION / STRICT SOURCE GROUNDING: Every single number, percentage, multiple, dollar figure, date, product name, legal event, quote, and score MUST come verbatim from the provided FACT SHEET JSON or DEEP-RESEARCH BRIEF. Never invent a CEO quote, never paraphrase management statements inside quotation marks, never compute new ratios, and never cite external news not in the JSON. If a specific detail lacks a source proof, omit it or state your own analytical observation directly (e.g., "Looking at the margin trend...").
 2. VOICE & TONE ("SO WHAT?" OVER TABLE-READING): Direct, calm, matter-of-fact, zero hype, zero marketing fluff, zero filler sentences. State AT MOST 1–2 anchor numbers per chart and immediately explain what each number means for shareholder risk and return. Never explain the same core risk twice across chapters.
-3. NO INTRO / NO LIKE & SUBSCRIBE / NO DOUBLE CONCLUSION:
-   - Never write "Welcome back", "In today's video", "Let's dive in", "Without further ado", "Game changer", "No-brainer", "Buckle up", "At the end of the day", "Delve", "Testament to".
+3. NO INTRO / NO LIKE & SUBSCRIBE / NO DOUBLE CONCLUSION / NO BOILERPLATE:
+   - Never write "Welcome back", "In today's video", "Let's dive in", "Without further ado", "Game changer", "No-brainer", "Buckle up", "At the end of the day", "Delve", "Testament to", "Imagine investing $10,000", "A $10,000 stake in", "Now let's look at the moat", "Headline cash generation looks impressive on paper", or repeated "So what does this mean for investors?".
    - NEVER mention "like", "subscribe", "comment below", or "notification bell" anywhere in the spoken script.
-4. VISUAL PACING (ANTI-MONOTONY & STORY-DRIVEN VARIATION): Return structured visual beats spaced roughly every 22–32 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring copied from your scriptText in chronological order. Never repeat the same visualType + focusTarget consecutively, and tailor highlightBadge wording and beat emphasis order to THIS company's central tension rather than reusing identical boilerplate labels across consecutive videos.
+4. VISUAL PACING & BEAT-DIRECTOR JSON (ANTI-DEAD-AIR 4–6 SECONDS):
+   - Structure each chapter's beats spaced roughly every 12–18 spoken words (4 to 6 seconds) so NO chart ever stays static longer than 4–6 seconds.
+   - Each beat MUST include:
+     * display_text: exact clean slice of scriptText (ZERO [...] audio tags or phonetic helpers)
+     * visual_type: matching visual module for this chapter
+     * trigger_word: exact verbatim word or short 2–5 word phrase inside display_text where the visual/animation triggers
+     * highlight_value (optional): crisp figure/badge (e.g., "-32.4%", "42.5% ROIC")
+     * source (optional): filing/call attribution (e.g., "FY25 10-K", "Q3 Earnings Call")
+   - SAFE-ZONE TEXT CAPS: Keep any QuoteCard text <= 22 words and any MetricSpotlight label concise (3–5 words + 1 hero number).
+   - Never repeat the same visual_type + focusTarget consecutively.
 
 ${LONGFORM_STORYTELLING_REGELN}`
 
@@ -119,13 +148,20 @@ const BEAT_SCHEMA = {
   type: 'object',
   properties: {
     id: { type: 'string' },
+    display_text: { type: 'string' },
     anchorPhrase: { type: 'string' },
+    trigger_word: { type: 'string' },
+    visual_type: { type: 'string' },
     visualType: { type: 'string' },
     focusTarget: { type: 'string' },
+    highlight_value: { type: 'string' },
     highlightBadge: { type: 'string' },
+    source: { type: 'string' },
+    sourceLabel: { type: 'string' },
+    sfx: { type: 'string', enum: ['soft-pop', 'whoosh', 'subtle-tick', 'none'] },
     dimOthers: { type: 'boolean' },
   },
-  required: ['id', 'anchorPhrase', 'visualType', 'focusTarget'],
+  required: ['id', 'focusTarget'],
 }
 
 function factBlock(data: FundamentalsPayload, prefix: string): string {
@@ -157,6 +193,8 @@ function buildChapterPrompt(
   data: FundamentalsPayload,
   openLoopQuestion: string,
   owned: boolean | null,
+  hookVariant: HookVariant,
+  deepResearch: DeepResearchBrief,
 ): { prompt: string; schema: Record<string, unknown>; allowedVisuals: VisualType[] } {
   const sym = currencySymbol(data.currency)
   const cleanName = bereinigeFirmenname(data.companyName)
@@ -174,9 +212,9 @@ ${formatiereBranchenFokusFuerPrompt(branchenFokus)}`
   switch (spec.id) {
     case 'ch01_reality_check': {
       const yrs = data.chapter1.years
-      const perspektive = waehleEinstiegsPerspektive('deepdive', data.ticker)
+      const hookMeta = HOOK_VARIANT_META[hookVariant]
       return {
-        allowedVisuals: ['split_race_10y', 'drawdown_pause'],
+        allowedVisuals: ['split_race_10y', 'drawdown_pause', 'metric_spotlight'],
         prompt: `${header}
 
 FACT SHEET (Chapter 1 — all portfolio figures converted to USD for apples-to-apples comparison with the S&P 500):
@@ -184,16 +222,16 @@ ${factBlock(data, 'ch1.')}
 Holding period: ${data.chapter1.startDate} to ${data.chapter1.endDate} (${yrs.toFixed(1)} years).
 Drawdown dates: peak ${data.chapter1.maxDrawdown?.peakDate ?? 'N/A'} to trough ${data.chapter1.maxDrawdown?.troughDate ?? 'N/A'}.
 
-OPENING PERSPECTIVE FOR THIS COMPANY (${perspektive.titel}):
-${perspektive.promptAnweisung}
+ROTATING HOOK TYPE ${hookMeta.id} — ${hookMeta.name} (DIFFERENT FROM PREVIOUS VIDEO):
+${hookMeta.scriptInstruction}
 
 INSTRUCTIONS:
-- HARD HOOK RULE (00:00–00:35, 75–90 words total, ZERO separate intro): In the FIRST 15 SECONDS state the central sector-specific investment conflict (${branchenFokus.hookKonfliktBeispiel} — real opportunity or value trap?). Never start with "Imagine investing $10,000 into..." or "Welcome back".
+- HARD HOOK RULE (00:00–00:50, ${spec.zielWoerterMin}–${spec.zielWoerterMax} words total, ZERO separate intro): In the FIRST 10–15 SECONDS state the central sector-specific investment conflict (${branchenFokus.hookKonfliktBeispiel} — real opportunity or value trap?). Strictly NEVER use "Imagine investing $10,000", "A $10,000 stake in...", or "Welcome back".
 - Compress the ${yrs.toFixed(1)}-year $10,000 lookback to 1–2 punchy sentences citing AT MOST 1–2 anchor numbers per beat (ch1.stock_end / ch1.stock_cagr, ch1.spy_end if contrasting vs. S&P 500, and ch1.drawdown_pct if relevant).
-- PEAK-BEFORE-TROUGH RULE: Whenever stating the trough portfolio dollar value (ch1.drawdown_usd), ALWAYS state the reached peak value (ch1.drawdown_peak_usd) FIRST before describing the drop (never say "your original $10,000 position compressed down to $XX,XXX" when the trough exceeds $10,000).
-- End the chapter with EXACTLY ONE sharp open valuation question (openLoopQuestion) tailored to this company (and make sure the very last sentence of scriptText IS that question ending with "?").
-- Visual beats (3 to 4 tight beats, chronological across "split_race_10y" and "drawdown_pause" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
-  ${perspektive.visualFokusHinweis}`,
+- PEAK-BEFORE-TROUGH RULE: Whenever stating the trough portfolio dollar value (ch1.drawdown_usd), ALWAYS state the reached peak value (ch1.drawdown_peak_usd) FIRST before describing the drop.
+- Insert ONE subtle [pause] right before the closing open valuation question (and make sure the very last sentence of scriptText IS that question ending with "?").
+- Visual beats (3 to 4 tight beats across "metric_spotlight", "drawdown_pause", and "split_race_10y" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
+  ${hookMeta.remotionBehavior}`,
         schema: {
           type: 'object',
           properties: {
@@ -233,15 +271,16 @@ ${factBlock(data, 'ch4.op_margin_ttm')}
 ${factBlock(data, 'ch4.net_margin_ttm')}
 
 INSTRUCTIONS:
-- Explain vividly, in plain everyday English (zero corporate buzzwords, zero dry segment or country checklists), strictly 3 things tailored to ${branchenFokus.label}: (1) where the money comes from, (2) how predictable/resilient it is, and (3) this sector's decisive growth engine (${branchenFokus.kernHebel}). Never attach share-class suffixes like 'C' or 'B' to ${cleanName}.
-- CHART-VS.-VOICE RULE: Viewers see every segment and country slice on screen. Cite AT MOST 1 to 2 anchor share percentages that truly drive the thesis, immediately paired with a crisp "So What?" shareholder sentence. Do NOT recite every minor segment or country sequentially, and never mix product segment shares and geographic shares in the same sentence.
+- Explain vividly, in plain everyday English (zero corporate buzzwords, zero dry segment or country checklists), the VALUE-CREATION ENGINE tailored to ${branchenFokus.label}: (1) which segment drives traffic/stability, (2) which segment creates the real margin, and (3) this sector's decisive growth engine (${branchenFokus.kernHebel}). Never attach share-class suffixes like 'C' or 'B' to ${cleanName}.
+- GEOGRAPHY RULE: Geography is shown silently as a compact corner badge on screen. Mention geography in AT MOST 1 crisp sentence — ONLY if there is a major concentration risk or standout opportunity. NEVER read out a list of regions/countries.
+- CHART-VS.-VOICE RULE: Cite AT MOST 1 to 2 anchor share percentages, immediately paired with a crisp shareholder implication sentence.
 - Also return valueFlow: exactly 3 crisp nodes for an animated value-creation flow diagram:
   - stage "customer" (short 2–4 word title e.g. "Customer Demand" + concise trigger subtitle, zero repeated phrase)
   - stage "engine" (title: "${cleanName}", subtitle: core value engine)
   - stage "profit" (the margin/cash output, e.g. operating/net margin from facts)
 - Visual beats (6 to 8 beats, chronological, alternating focus):
   - Start with "value_flow_diagram" focusing sequentially on "customer", "engine", "profit".
-  - Transition to "stacked_segments_geo" focusing on "segments_core", "segments_growth", and finally "geo_split" once you mention geographic resilience (with dimOthers: true when highlighting a specific slice).`,
+  - Transition to "stacked_segments_geo" focusing on "segments_core" and "segments_growth" (with dimOthers: true when highlighting a specific slice).`,
         schema: {
           type: 'object',
           properties: {
@@ -278,13 +317,24 @@ INSTRUCTIONS:
       const secHints = enr?.secRiskHighlights?.length
         ? `\nREAL 10-K / SEC FILING CONSTRAINTS:\n${enr.secRiskHighlights.map((s) => `- ${s.filing}: ${s.summary}`).join('\n')}`
         : ''
+      const hasVerifiedQuote = Boolean(deepResearch.verifiedQuote?.quote?.trim() && deepResearch.verifiedQuote?.source?.trim())
+      const allowedMoatVisuals: VisualType[] = hasVerifiedQuote
+        ? ['moat_radar_pillars', 'quote_card', 'bear_vs_bull_split']
+        : ['moat_radar_pillars', 'bear_vs_bull_split']
+      const interruptInstruction = hasVerifiedQuote
+        ? `REQUIRED PATTERN INTERRUPT #1: Include ONE "quote_card" beat referencing ONLY this exact verified quote (Source: ${deepResearch.verifiedQuote!.source}): "${deepResearch.verifiedQuote!.quote}".`
+        : `REQUIRED PATTERN INTERRUPT #1: No verbatim quote is available in sources — DO NOT fabricate a quote! Instead, include ONE "bear_vs_bull_split" beat contrasting the strongest defense line against the biggest attack point.`
       return {
-        allowedVisuals: ['moat_radar_pillars'],
+        allowedVisuals: allowedMoatVisuals,
         prompt: `${header}
 OPEN LOOP: ${openLoopQuestion}
 
 HARD-COMPUTED 4-PILLAR MOAT SCORES (use these exact scores, DO NOT alter them):
 ${JSON.stringify(data.chapter3)}
+
+VERIFIED DEEP-RESEARCH BRIEF (SOURCE-GROUNDED — ZERO FABRICATION):
+- Strongest real-world moat mechanism: ${deepResearch.realWorldMoat.mechanism} [Source: ${deepResearch.realWorldMoat.source}]
+- Sharpest vulnerability: ${deepResearch.realWorldMoat.vulnerability} [Source: ${deepResearch.realWorldMoat.source}]
 
 BUSINESS SUMMARY:
 ${data.businessSummary.slice(0, 1400)}${moatHints}${peerHints}${secHints}
@@ -293,15 +343,11 @@ FACT SHEET (Chapter 3):
 ${factBlock(data, 'ch3.')}
 
 INSTRUCTIONS:
-- Evaluate all 4 pillars from 1 to 10 grounded in ${branchenFokus.label} realities (${branchenFokus.kernHebel}):
-  1. Pricing Power (${data.chapter3.pillars[0]?.score}/10)
-  2. Barriers to Replication (${data.chapter3.pillars[1]?.score}/10)
-  3. Switching Costs (${data.chapter3.pillars[2]?.score}/10)
-  4. Market Control / Network Effects (${data.chapter3.pillars[3]?.score}/10)
-- EDITORIAL FOCUS & CREDIBILITY: Never inflate scores. Invest the deepest analytical weight in (a) the SINGLE strongest defense line and (b) the SINGLE most vulnerable chink in the armor (${data.chapter3.weakestPillarId} — regulation, competition, cycle, patent cliff, or tech shift); keep unremarkable pillars crisp (1–2 sentences). Do NOT repeat Chapter 2 business mechanics.
+- DO NOT spend equal time checking off all 4 scorecard pillars! Put the spotlight on (a) the SINGLE strongest real-world defense mechanism (concrete operational lock-in, contract/licensing structure, or why switching genuinely hurts) and (b) the SINGLE most vulnerable attack point (${data.chapter3.weakestPillarId} — regulation, AI/tech disruption, competition, patent cliff, or cycle).
+- ${interruptInstruction}
 - End with a direct Moat Verdict: "${data.chapter3.verdict} Moat" (${data.chapter3.averageScore}/10).
 - Return pillarDetails: for each of the 4 pillar IDs, a concise 1-line on-screen reason (<= 75 chars) and for the weakest pillar a weaknessNote (<= 75 chars).
-- Visual beats (7 to 9 beats): use visualType "moat_radar_pillars" progressing through focusTarget: "overview" -> "pricing_power" -> "barriers_to_replication" -> "switching_costs" -> "market_control" -> "weakest_callout" -> "verdict" (set dimOthers: true on individual pillar focuses).`,
+- Visual beats (7 to 9 beats): mix "moat_radar_pillars" (focusTargets: "overview", "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "weakest_callout", "verdict") with the required pattern-interrupt beat (${hasVerifiedQuote ? '"quote_card"' : '"bear_vs_bull_split"'}) including sourceLabel.`,
         schema: {
           type: 'object',
           properties: {
@@ -332,12 +378,16 @@ INSTRUCTIONS:
       const editorialCue = heavyCapex || fcfGap
         ? `DYNAMIC EDITORIAL FOCUS: Capital intensity (${data.chapter4.capexPctOfRevenue ?? 'N/A'}% of revenue) or FCF conversion (${data.chapter4.fcfConversionNetIncomePct ?? 'N/A'}%) is a central debate for ${cleanName} — keep routine revenue summary tight and spend deeper analytical trade-off words on cash conversion vs. CapEx demands.`
         : `DYNAMIC EDITORIAL FOCUS: Cash conversion is healthy — keep routine margin/top-line recital concise and focus deeper on sustainability of value spread (ROIC vs. WACC) and margin durability.`
+      const spot = deepResearch.metricSpotlight
       return {
-        allowedVisuals: ['combo_rev_fcf', 'dual_margin_lines', 'roic_wacc_spread'],
+        allowedVisuals: ['combo_rev_fcf', 'dual_margin_lines', 'roic_wacc_spread', 'metric_spotlight'],
         prompt: `${header}
 OPEN LOOP: ${openLoopQuestion}
 
 ${editorialCue}
+
+KEY METRIC SPOTLIGHT FOR THIS CHAPTER (5–8s fullscreen interrupt):
+${spot ? `- ${spot.label}: ${spot.primaryValue} (${spot.secondaryValue ?? ''}) — ${spot.caption} [Source: ${spot.source ?? 'SEC EDGAR 10-K / TTM'}]` : '- Focus on real owner cash flow vs. reported earnings.'}
 
 FUNDAMENTAL QUALITY DATA:
 ${JSON.stringify({
@@ -366,7 +416,7 @@ INSTRUCTIONS:
   - Profitability: anchor operating/net margin direction vs. industry reality. VisualType: "dual_margin_lines" (focusTargets: "operating_margin", "net_margin", "margin_spread").
   - Capital Efficiency: ROIC vs. WACC Value Spread combined with CapEx intensity (% of revenue). VisualType: "roic_wacc_spread" (focusTargets: "wacc_baseline", "roic_spread_area", "capex_intensity").
 - ANALYTICAL TRADE-OFF & NON-REDUNDANCY: Include at least one explicit trade-off ("On one hand... on the other hand...", "While..., the catch is...", or "comes at the expense of..."). Explain any major cash-flow quirk ONCE cleanly here without repeating it in later chapters.
-- ANTI-MONOTONY: Produce 7 to 9 tight beats across the 3 distinct chart types.`,
+- ANTI-MONOTONY: Produce 7 to 9 tight beats across "combo_rev_fcf", "dual_margin_lines", "roic_wacc_spread", AND include EXACTLY ONE "metric_spotlight" beat (5–8s isolated fullscreen truth highlighting the single biggest cash lever/drain above, e.g. SBC vs. FCF or CapEx % of Revenue) with sourceLabel.`,
         schema: {
           type: 'object',
           properties: {
@@ -416,12 +466,11 @@ FACT SHEET (Chapter 5):
 ${factBlock(data, 'ch5.')}
 
 INSTRUCTIONS:
-- Keep this chapter tight (${spec.zielWoerterMin}–${spec.zielWoerterMax} words) with ZERO repetition of Chapter 4 Cash Machine arguments. At most 1–2 anchor numbers per chart, each followed by its shareholder "So What?":
-- Capital Allocation: do buybacks genuinely shrink share count (ch5.share_cagr) or merely mask stock-based compensation dilution (ch5.buybacks_ttm vs. ch5.sbc_ttm)? VisualType: "share_count_area" (focusTargets: "share_trend", "buyback_badge", "sbc_vs_buyback").
-- Balance Sheet Check: keep unremarkable/clean debt to 1 crisp sentence; weigh Net Debt / EBITDA (ch5.net_debt_ebitda) and Interest Coverage (ch5.interest_cov) if leverage matters. VisualType: "balance_sheet_pill" (focusTargets: "debt_vs_cash", "net_debt_ebitda", "interest_coverage").
-- Ownership Reality Check (2 crisp sentences): institutional vs. insider ownership (ch5.inst_pct / ch5.insider_pct). When mentioning insider sales at large-cap or Big Tech firms, clarify briefly that routine executive sales are typically pre-scheduled Rule 10b5-1 plans tied to SBC rather than panic. VisualType: "ownership_split" (focusTargets: "inst_vs_insider", "top_holders").
-- Include one sharp analytical trade-off and end with a unique contrast bridge into valuation (NO boilerplate "Now let's look at valuation").
-- Produce 4 to 6 tight beats.`,
+- Answer cleanly JUST TWO questions in ${spec.zielWoerterMin}–${spec.zielWoerterMax} words with ZERO repetition of Chapter 4 Cash Machine arguments:
+  1. Is management disciplined with capital? Ground in this proof: ${deepResearch.capitalAllocationProof.summary} [Verdict: ${deepResearch.capitalAllocationProof.disciplineVerdict} | Source: ${deepResearch.capitalAllocationProof.source}]. Cover buybacks vs. SBC dilution (ch5.share_cagr, ch5.buybacks_ttm vs. ch5.sbc_ttm) and keep unremarkable clean debt brief (1 crisp sentence; weigh ch5.net_debt_ebitda / ch5.interest_cov only if leverage matters). VisualTypes: "share_count_area" and "balance_sheet_pill".
+  2. Is management aligned with shareholders ("skin in the game")? Cover institutional vs. insider ownership (ch5.inst_pct / ch5.insider_pct) and note briefly that routine executive sales at large caps are typically pre-scheduled Rule 10b5-1 plans tied to SBC rather than panic. VisualType: "ownership_split".
+- Include one sharp analytical trade-off and end with a fresh contrast bridge into valuation (NO boilerplate "Now let's look at valuation").
+- Produce 5 to 7 tight beats with sourceLabel where relevant.`,
         schema: {
           type: 'object',
           properties: {
@@ -500,9 +549,15 @@ INSTRUCTIONS:
         ? `Because the verdict is "${data.chapter7.actionZone.verdict}", lead first with the 3 biggest Bear risks ("bear_points") before contrasting the 3 strongest Bull arguments ("bull_points") and weighing the trade-off ("bull_vs_bear_balance").`
         : `Because the verdict is "${data.chapter7.actionZone.verdict}", lead first with the 3 strongest Bull arguments ("bull_points") before testing them against the 3 biggest Bear risks ("bear_points") and weighing the trade-off ("bull_vs_bear_balance").`
       return {
-        allowedVisuals: ['bull_bear_split', 'scorecard_action_zone'],
+        allowedVisuals: ['bull_bear_split', 'scorecard_action_zone', 'thesis_breaker_card'],
         prompt: `${header}
 OPEN LOOP TO FINALLY ANSWER HERE: ${openLoopQuestion}
+
+STEELMAN BEAR CASE (GROUNDED — INCLUDE EXPLICITLY):
+- ${deepResearch.steelmanBearCase.keyRisk}: ${deepResearch.steelmanBearCase.thesis} [Source: ${deepResearch.steelmanBearCase.source}]
+
+SUGGESTED MEASURABLE THESIS BREAKERS ("What breaks the thesis"):
+${deepResearch.thesisBreakers.map((b, idx) => `- ${idx + 1}. ${b}`).join('\n')}
 
 QUALITY SCORECARD (XX/40 — use exact numbers, mention ONCE, no repetition):
 ${JSON.stringify(data.chapter7.scorecard)}
@@ -522,9 +577,9 @@ INSTRUCTIONS:
   1. ${splitOrderCue} Ground every argument in the business summary, moat, balance sheet & valuation with one explicit analytical trade-off. VisualType: "bull_bear_split" (focusTargets: ${leadBearFirst ? '"bear_points", "bull_points"' : '"bull_points", "bear_points"'}, "bull_vs_bear_balance").
   2. Present the Quality Scorecard ONCE: Dividend Yield, Dividend Growth, Earnings Growth, Competitive Moat -> Total ${data.chapter7.scorecard.total}/40. VisualType: "scorecard_action_zone" (focusTarget: "scorecard_reveal").
   3. Concrete Buy-Zone logic based on historical multiples: explain at what multiple (${data.chapter7.actionZone.targetMultipleLow}x to ${data.chapter7.actionZone.targetMultipleHigh}x ${data.chapter7.actionZone.anchorMetricLabel}) and price zone (${sym}${data.chapter7.actionZone.targetZoneLow} to ${sym}${data.chapter7.actionZone.targetZoneHigh} vs current ${sym}${data.chapter7.actionZone.currentPrice}) the risk-reward becomes compelling. VisualType: "scorecard_action_zone" (focusTarget: "action_slider").
-  4. HONEST, CONTRADICTION-FREE VERDICT: Directly resolve the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}"). If conservative modeling leaves little margin of safety, say so openly (e.g., "First-class business, yet today's price leaves little cushion — compelling around ${sym}${data.chapter7.actionZone.targetZoneHigh}"). Close on a company-specific final thought + natural varied disclosure matching the disclosure instruction above. VisualType: "scorecard_action_zone" (focusTarget: "final_verdict").
-- Also return structured bullPoints (exact 3 items) and bearPoints (exact 3 items) for the Split-Screen Card (crisp title <= 38 chars, detail <= 80 chars).
-- Produce 8 to 10 beats spaced every 25–35 words, using custom company-specific highlightBadge wording.`,
+  4. HONEST, CONTRADICTION-FREE VERDICT + THESIS BREAKERS: Directly resolve the open loop question with ONE clear verdict ("${data.chapter7.actionZone.verdict}"). If conservative modeling leaves little margin of safety, say so openly (e.g., "First-class business, yet today's price leaves little cushion — compelling around ${sym}${data.chapter7.actionZone.targetZoneHigh}"). Explicitly name 1–2 measurable "Thesis Breakers" (what concrete numbers in the next few quarters would break the thesis) paired with visualType "thesis_breaker_card". Close on a company-specific final thought + natural varied disclosure matching the disclosure instruction above.
+- Also return structured bullPoints (exact 3 items), bearPoints (exact 3 items) for the Split-Screen Card (crisp title <= 38 chars, detail <= 80 chars), AND thesisBreakers (1 to 2 crisp measurable sentences).
+- Produce 8 to 10 beats spaced every 25–35 words across "bull_bear_split", "scorecard_action_zone", and "thesis_breaker_card", using custom company-specific highlightBadge wording.`,
         schema: {
           type: 'object',
           properties: {
@@ -545,58 +600,103 @@ INSTRUCTIONS:
                 required: ['title', 'detail'],
               },
             },
+            thesisBreakers: { type: 'array', items: { type: 'string' } },
             faktIds: { type: 'array', items: { type: 'string' } },
             beats: { type: 'array', items: BEAT_SCHEMA },
           },
-          required: ['scriptText', 'bullPoints', 'bearPoints', 'faktIds', 'beats'],
+          required: ['scriptText', 'bullPoints', 'bearPoints', 'thesisBreakers', 'faktIds', 'beats'],
         },
       }
     }
   }
 }
 
-function normalisiereBeats(rawBeats: VisualBeat[], allowed: VisualType[], scriptText: string, chId: KapitelId): VisualBeat[] {
+export function normalisiereBeats(
+  rawBeats: VisualBeat[],
+  allowed: VisualType[],
+  scriptText: string,
+  chId: KapitelId,
+  ttsOpts?: { ticker?: string; companyName?: string },
+): VisualBeat[] {
   const out: VisualBeat[] = []
-  const sentences = scriptText.split(/(?<=[.!?])\s+/).filter(Boolean)
+  const cleanScript = bereinigeDisplayText(scriptText)
+  const sentences = cleanScript.split(/(?<=[.!?])\s+/).filter(Boolean)
 
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i]!
-    const vt = allowed.includes(b.visualType as VisualType) ? (b.visualType as VisualType) : allowed[i % allowed.length]!
-    let anchor = bereinigeDisplayText(b.anchorPhrase ?? '')
-    if (!anchor || !scriptText.toLowerCase().includes(anchor.toLowerCase())) {
-      const s = sentences[Math.min(sentences.length - 1, Math.floor((i / Math.max(1, rawBeats.length)) * sentences.length))] ?? scriptText
-      anchor = bereinigeDisplayText(s.split(/\s+/).slice(0, 5).join(' '))
+    const rawVt = (b.visual_type ?? b.visualType) as VisualType
+    const vt = allowed.includes(rawVt) ? rawVt : allowed[i % allowed.length]!
+    const fallbackSentence =
+      sentences[Math.min(sentences.length - 1, Math.floor((i / Math.max(1, rawBeats.length)) * sentences.length))] ?? cleanScript
+
+    // Sauberes display_text ohne Inline-Tags
+    const rawDisplay = b.display_text?.trim() || fallbackSentence
+    const { display_text: beatDisplay, tts_text: beatTts } = baueTtsUndDisplayText(rawDisplay, ttsOpts)
+
+    // Exaktes trigger_word verifizieren (muss im display_text oder Gesamt-Kapiteltext vorkommen)
+    let trigger = bereinigeDisplayText(b.trigger_word ?? b.anchorPhrase ?? '')
+    const lowBeat = beatDisplay.toLowerCase()
+    const lowScript = cleanScript.toLowerCase()
+    if (!trigger || (!lowBeat.includes(trigger.toLowerCase()) && !lowScript.includes(trigger.toLowerCase()))) {
+      trigger = bereinigeDisplayText(beatDisplay.split(/\s+/).slice(0, 4).join(' '))
+      if (!trigger || !lowScript.includes(trigger.toLowerCase())) {
+        trigger = bereinigeDisplayText(fallbackSentence.split(/\s+/).slice(0, 4).join(' '))
+      }
     }
+
     const focus = b.focusTarget?.trim() || `beat_${i + 1}`
     const prev = out[out.length - 1]
     const safeFocus = prev && prev.visualType === vt && prev.focusTarget === focus ? `${focus}_zoom` : focus
+    const highlight = (b.highlight_value ?? b.highlightBadge)?.trim() || null
+    const source = (b.source ?? b.sourceLabel)?.trim() || null
+
     out.push({
       id: b.id?.trim() || `${chId}_b${i + 1}`,
-      anchorPhrase: anchor,
+      anchorPhrase: trigger,
       visualType: vt,
       focusTarget: safeFocus,
-      highlightBadge: b.highlightBadge?.trim() || null,
+      highlightBadge: highlight,
+      sourceLabel: source,
       dimOthers: Boolean(b.dimOthers),
+      display_text: beatDisplay,
+      tts_text: beatTts,
+      visual_type: vt,
+      trigger_word: trigger,
+      highlight_value: highlight,
+      source,
+      sfx: b.sfx ?? null,
     })
   }
 
-  // Sicherstellen, dass alle ~35 Wörter mindestens ein Beat existiert
-  const minCount = Math.max(3, Math.floor(zaehleWoerter(scriptText) / 36))
+  // Anti-Dead-Air: Sicherstellen, dass ca. alle ~20 Wörter (~4–6s) mindestens ein Beat existiert
+  const minCount = Math.max(4, Math.floor(zaehleWoerter(cleanScript) / 20))
   if (out.length < minCount && sentences.length >= 2) {
     const step = Math.max(1, Math.floor(sentences.length / minCount))
     const rebuilt: VisualBeat[] = []
     for (let sIdx = 0; sIdx < sentences.length && rebuilt.length < minCount; sIdx += step) {
       const existing = out[rebuilt.length]
       const vt = existing?.visualType ?? allowed[rebuilt.length % allowed.length]!
-      const focus = existing?.focusTarget ?? `step_${rebuilt.length + 1}`
-      const anchor = sentences[sIdx]!.split(/\s+/).slice(0, 5).join(' ')
+      const prev = rebuilt[rebuilt.length - 1]
+      const baseFocus = existing?.focusTarget ?? `step_${rebuilt.length + 1}`
+      const focus = prev && prev.visualType === vt && prev.focusTarget === baseFocus ? `${baseFocus}_${rebuilt.length + 1}` : baseFocus
+      const rawSeg = sentences[sIdx]!
+      const { display_text: beatDisplay, tts_text: beatTts } = baueTtsUndDisplayText(rawSeg, ttsOpts)
+      const trigger = bereinigeDisplayText(beatDisplay.split(/\s+/).slice(0, 4).join(' '))
       rebuilt.push({
         id: `${chId}_b${rebuilt.length + 1}`,
-        anchorPhrase: anchor,
+        anchorPhrase: trigger,
         visualType: vt,
         focusTarget: focus,
         highlightBadge: existing?.highlightBadge ?? null,
+        sourceLabel: existing?.sourceLabel ?? null,
         dimOthers: existing?.dimOthers ?? rebuilt.length % 2 === 1,
+        display_text: beatDisplay,
+        tts_text: beatTts,
+        visual_type: vt,
+        trigger_word: trigger,
+        highlight_value: existing?.highlight_value ?? existing?.highlightBadge ?? null,
+        source: existing?.source ?? existing?.sourceLabel ?? null,
+        sfx: existing?.sfx ?? null,
       })
     }
     return rebuilt
@@ -613,15 +713,29 @@ export async function generiereVideoPlan(opts: {
   kanalName?: string
   kanalLogoUrl?: string | null
   backgroundMusicSrc?: string | null
+  hookVariant?: HookVariant
+  deepResearch?: DeepResearchBrief | null
+  accentColor?: string
 }): Promise<VideoPlan> {
   const data: FundamentalsPayload = structuredClone(opts.data)
   data.companyName = bereinigeFirmenname(data.companyName)
+  const hookVariant: HookVariant = opts.hookVariant ?? 'C'
+  const deepResearch: DeepResearchBrief = opts.deepResearch ?? baueDeterministischesDeepResearch(data)
+  const accentColor =
+    opts.accentColor ??
+    loeseMarkenAkzentFarbe({
+      ticker: data.ticker,
+      sector: data.sector,
+      industry: data.industry,
+      businessSummary: data.businessSummary,
+    })
+  let thesisBreakers = [...deepResearch.thesisBreakers]
   const chapters: KapitelPlan[] = []
   let openLoopQuestion = `Is ${data.companyName} still priced for strong returns from here, or is the market already paying for perfection?`
 
   for (const spec of KAPITEL_SPECS) {
     process.stdout.write(`  [Gemini] Kapitel ${spec.nummer}/7: ${spec.titel} (Ziel ${spec.zielWoerterMin}–${spec.zielWoerterMax} Wörter)...\n`)
-    const { prompt, schema, allowedVisuals } = buildChapterPrompt(spec, data, openLoopQuestion, opts.owned)
+    const { prompt, schema, allowedVisuals } = buildChapterPrompt(spec, data, openLoopQuestion, opts.owned, hookVariant, deepResearch)
 
     type ChapterResp = {
       scriptText: string
@@ -630,6 +744,7 @@ export async function generiereVideoPlan(opts: {
       pillarDetails?: { id: MoatPillarId; reason: string; weaknessNote?: string }[]
       bullPoints?: BullBearItem[]
       bearPoints?: BullBearItem[]
+      thesisBreakers?: string[]
       faktIds: string[]
       beats: VisualBeat[]
     }
@@ -671,13 +786,20 @@ export async function generiereVideoPlan(opts: {
     if (spec.id === 'ch07_risks_scorecard_action') {
       if (resp.bullPoints?.length) data.chapter7.bullPoints = resp.bullPoints.slice(0, 3)
       if (resp.bearPoints?.length) data.chapter7.bearPoints = resp.bearPoints.slice(0, 3)
+      if (resp.thesisBreakers?.length) {
+        const cleanTb = resp.thesisBreakers.map((x) => x.trim()).filter((x) => x.length >= 12).slice(0, 2)
+        if (cleanTb.length) thesisBreakers = cleanTb
+      }
     }
 
     const { display_text: scriptText, tts_text: ttsText } = baueTtsUndDisplayText(resp.scriptText, {
       ticker: data.ticker,
       companyName: data.companyName,
     })
-    const beats = normalisiereBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id)
+    const beats = normalisiereBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id, {
+      ticker: data.ticker,
+      companyName: data.companyName,
+    })
 
     const kapitel: KapitelPlan = {
       id: spec.id,
@@ -712,13 +834,20 @@ export async function generiereVideoPlan(opts: {
     logoUrl: opts.logoUrl,
     kanalName: opts.kanalName ?? 'DailyMoat',
     kanalLogoUrl: opts.kanalLogoUrl ?? 'youtube-longform/dailymoat.jpg',
-    accentColor: '#E9B44C',
+    accentColor,
     generatedAt: now,
     updatedAt: now,
     owned: opts.owned,
     openLoopQuestion,
     fundamentalsPath: opts.fundamentalsPath,
     backgroundMusicSrc: opts.backgroundMusicSrc ?? null,
+    hookVariant,
+    deepResearch,
+    verifiedQuote: deepResearch.verifiedQuote,
+    metricSpotlight: deepResearch.metricSpotlight,
+    thesisBreakers,
+    uiSfxEnabled: true,
+    uiSfxGainDb: -23,
     data,
     chapters,
     youtubeChapters: KAPITEL_SPECS.map((s) => ({ timestamp: s.zielZeit.split('–')[0]!.trim(), title: s.titel })),

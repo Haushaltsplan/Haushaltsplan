@@ -5,6 +5,8 @@
  * - Anti-Monotonie: Aktiver Fokus bei 100 %, inaktive Knoten/Balken auf 30 % Deckkraft gedimmt.
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { SourceBadge } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform, antiDeadAirSubFocus } from '../motion-safe'
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
 import {
   aktiverGeoIndexAusWoertern,
@@ -155,6 +157,7 @@ export function Ch02BusinessModel({
 
   const hasSegments = d.segments.length > 0 || d.geographies.length > 0
   const showStacked = hasSegments && (beat?.visualType === 'stacked_segments_geo' || (!beat && frame > durationInFrames * 0.5))
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
 
   const flow: ValueFlowStep[] =
     d.valueFlow && d.valueFlow.length >= 3
@@ -168,17 +171,48 @@ export function Ch02BusinessModel({
   if (!showStacked) {
     // --- TEIL A: ANIMIERTES WERTSCHÖPFUNGS-FLUSSDIAGRAMM ---
     const focus = beat?.focusTarget ?? 'customer'
-    const activeStageIdx = focus.includes('profit') ? 2 : focus.includes('engine') ? 1 : 0
+    const activeStageIdx = focus.includes('profit')
+      ? 2
+      : focus.includes('engine')
+        ? 1
+        : focus.includes('customer')
+          ? 0
+          : antiDeadAirSubFocus(frame, beat?.localFrom ?? 0, 3)
     const arrowProgress1 = interpolate(frame, [10, 36], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
     const arrowProgress2 = interpolate(frame, [28, 54], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
     const dashFlow = -(frame * 1.6)
 
     return (
-      <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'space-between' }}>
+      <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 36}px`, justifyContent: 'space-between', transform: drift }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>VALUE CREATION ENGINE</div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
-            How {firma} Turns Activity Into Profit
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 28 }}>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
+              How {firma} Turns Activity Into Profit
+            </div>
+            {d.geographies.length > 0 && (
+              <div
+                style={{
+                  background: LONG_PANEL,
+                  border: `1px solid ${mitAlpha(accent, 0.3)}`,
+                  borderRadius: 16,
+                  padding: '12px 18px',
+                  minWidth: 260,
+                  marginTop: 8,
+                }}
+              >
+                <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.8, color: LONG_MUTED, marginBottom: 6 }}>
+                  GEO FOOTPRINT
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontFamily: LONG_MONO, fontSize: 14, color: LONG_TEXT }}>
+                  {d.geographies.slice(0, 3).map((g) => (
+                    <span key={g.name}>
+                      {g.name} <strong style={{ color: accent }}>{g.sharePct.toFixed(0)}%</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -296,18 +330,20 @@ export function Ch02BusinessModel({
             </div>
           ))}
         </div>
+        <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? 'FY 10-K Segment Filing'} accent={accent} />
       </AbsoluteFill>
     )
   }
 
-  // --- TEIL B: HORIZONTALER STACKED-BAR-CHART FÜR SEGMENTE & REGIONEN ---
+  // --- TEIL B: HORIZONTALER STACKED-BAR-CHART FÜR SEGMENTE (GEO ALS KOMPAKTES RAND-BADGE) ---
   const segBeatStart = beats.find((b) => b.visualType === 'stacked_segments_geo')?.localFrom ?? 0
-  const barProgress = spring({ frame: Math.max(0, frame - segBeatStart), fps, config: { damping: 18, mass: 0.9 } })
+  const barProgress = spring({ frame: Math.max(0, frame - segBeatStart), fps, config: SMOOTH_SPRING_CONFIG })
   const focusStr = (beat?.focusTarget ?? '').toLowerCase()
   const geoBeat = beats.find(
     (b) => b.visualType === 'stacked_segments_geo' && ((b.focusTarget ?? '').toLowerCase().includes('geo') || GEO_V2_CUE_RE.test(b.anchorPhrase)),
   )
   const isGeoFocus =
+    d.segments.length === 0 &&
     d.geographies.length > 0 &&
     (geoBeat != null ? frame >= geoBeat.localFrom : focusStr.includes('geo') || GEO_V2_CUE_RE.test(beat?.anchorPhrase ?? ''))
   const isGrowthFocus = focusStr.includes('growth')
@@ -370,14 +406,39 @@ export function Ch02BusinessModel({
   })
 
   return (
-    <AbsoluteFill style={{ padding: '100px 100px 72px', justifyContent: 'center' }}>
-      <div style={{ marginBottom: 42 }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
-          REVENUE MIX & PRODUCT SEGMENTS
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 28}px`, justifyContent: 'center', transform: drift }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 28, marginBottom: 42 }}>
+        <div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
+            REVENUE MIX & PRODUCT SEGMENTS
+          </div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 8 }}>
+            Core Engine vs. High-Margin Growth Drivers
+          </div>
         </div>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 8 }}>
-          Core Engine vs. High-Margin Growth Drivers
-        </div>
+        {d.geographies.length > 0 && (
+          <div
+            style={{
+              background: LONG_PANEL,
+              border: `1px solid ${mitAlpha(accent, 0.35)}`,
+              borderRadius: 16,
+              padding: '14px 20px',
+              minWidth: 280,
+            }}
+          >
+            <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: LONG_MUTED, marginBottom: 8 }}>
+              GEOGRAPHIC FOOTPRINT
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {d.geographies.slice(0, 3).map((g) => (
+                <div key={g.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 18, fontFamily: LONG_MONO, fontSize: 15 }}>
+                  <span style={{ color: LONG_MUTED }}>{g.name}</span>
+                  <span style={{ color: LONG_TEXT, fontWeight: 700 }}>{g.sharePct.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <StackedBarRow
@@ -387,6 +448,7 @@ export function Ch02BusinessModel({
         dimmed={false}
         highlightIdx={wordSegIdx}
       />
+      <SourceBadge source={beat?.sourceLabel || 'FY 10-K Segment Filing'} accent={accent} />
     </AbsoluteFill>
   )
 }

@@ -78,6 +78,19 @@ export function lesePipelineModelConfig(): { modelFast: string; modelDeep: strin
   return { modelFast, modelDeep }
 }
 
+/**
+ * Zentrale Flex-Tier-Steuerung: Flex spart ~50%, darf aber bei Überlastung niemals Minuten hängen.
+ * - `GEMINI_DISABLE_FLEX=1` schaltet Flex komplett ab.
+ * - `GEMINI_FLEX_TIMEOUT_MS` begrenzt den Flex-Versuch (15–90 s, Standard 35 s), danach sofortiger Fallback auf Standard-Tier.
+ */
+export function leseGeminiFlexConfig(): { flexDeaktiviert: boolean; flexTimeoutMs: number } {
+  const rawDisable = (process.env.GEMINI_DISABLE_FLEX ?? '').trim().toLowerCase()
+  const flexDeaktiviert = rawDisable === '1' || rawDisable === 'true'
+  const rawMs = Number(process.env.GEMINI_FLEX_TIMEOUT_MS ?? '')
+  const flexTimeoutMs = Number.isFinite(rawMs) && rawMs > 0 ? Math.min(90_000, Math.max(15_000, Math.round(rawMs))) : 35_000
+  return { flexDeaktiviert, flexTimeoutMs }
+}
+
 /** Modellkette für schnelle, strukturierte Hilfsschritte (`MODEL_FAST=gemini-helium`). */
 export function pipelineFastModelle(extraEnvKey?: string): string[] {
   const { modelFast } = lesePipelineModelConfig()
@@ -87,7 +100,7 @@ export function pipelineFastModelle(extraEnvKey?: string): string[] {
 /** Modellkette für komplexe Tiefenanalysen & Haupt-Skripte (`MODEL_DEEP=gemini-4-carbon`). */
 export function pipelineDeepModelle(extraEnvKey?: string): string[] {
   const { modelDeep } = lesePipelineModelConfig()
-  return [...new Set([...splitEnvList(extraEnvKey), modelDeep, 'gemini-4-argon', 'gemini-3.1-pro-preview'])]
+  return [...new Set([...splitEnvList(extraEnvKey), modelDeep, 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])]
 }
 
 const usageLog: GeminiUsageEintrag[] = []
@@ -195,8 +208,32 @@ function fmtTok(n: number): string {
   return n.toLocaleString('en-US')
 }
 
+/**
+ * Grobe EUR-Kostenschätzung (USD->EUR ~0.92) für Transparenz im Token-Log.
+ * Berücksichtigt Fast- vs. Deep-Modelltarife inkl. Input, Output & Thinking-Tokens.
+ */
+export function schaetzeGeminiKostenEur(report: GeminiPipelineUsageReport): number {
+  const EUR_PER_USD = 0.92
+  let usd = 0
+  for (const e of report.eintraege) {
+    const low = e.modell.toLowerCase()
+    const isDeep =
+      e.rolle === 'deep' ||
+      low.includes('carbon') ||
+      low.includes('argon') ||
+      low.includes('pro')
+    // Konservative Richtwerte pro 1M Tokens (Input / Output+Thinking)
+    const inRate = isDeep ? 2.5 : 0.3
+    const outRate = isDeep ? 15.0 : 2.5
+    usd += (e.inputTokens / 1_000_000) * inRate
+    usd += ((e.outputTokens + e.thoughtsTokens) / 1_000_000) * outRate
+  }
+  return Math.round(usd * EUR_PER_USD * 1000) / 1000
+}
+
 export function formatiereGeminiUsageLog(report: GeminiPipelineUsageReport = leseGeminiPipelineUsageReport()): string {
   if (!report.eintraege.length) return ''
+  const estEur = schaetzeGeminiKostenEur(report)
   const lines: string[] = [
     '',
     '================ GEMINI MODELL- & TOKEN-REPORT ================',
@@ -215,6 +252,7 @@ export function formatiereGeminiUsageLog(report: GeminiPipelineUsageReport = les
   lines.push(
     `  GESAMT (${report.eintraege.length} Aufrufe): In ${fmtTok(report.gesamtInputTokens)} | Out ${fmtTok(report.gesamtOutputTokens)} | Total ${fmtTok(report.gesamtTokens)} Tokens`,
   )
+  lines.push(`  Geschätzte API-Kosten: ~€${estEur.toFixed(2)} (Richtwert vor Flex-Rabatt)`)
   lines.push('===============================================================')
   return lines.join('\n')
 }

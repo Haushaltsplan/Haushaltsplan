@@ -1,6 +1,8 @@
 /** Neues Projekt: Export lesen, Lücken automatisch schließen, Faktenblatt bauen. */
 import 'server-only'
 
+import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } from '@/lib/ki-coach-backend'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { generiereMoatKiBewertung, ladeMoatKiCache } from '@/lib/portfolio-analyse/moat-ki-server'
@@ -20,6 +22,7 @@ import type { LongformDokument } from '@/lib/youtube/longform/longform-skript-se
 import {
   LONGFORM_STANDARD_TEMPO,
   LONGFORM_STIMME_STANDARD,
+  berechneQuellenFingerprint,
   type LongformProjekt,
   type LongformProjektZustand,
   type LongformQuelle,
@@ -140,6 +143,84 @@ export async function speichereQuelle(projektId: string, zustand: LongformProjek
   const neu: LongformProjektZustand = { ...zustand, quellen: [...zustand.quellen, { id, name: datei.name, art, pfad, mime }] }
   await speichereProjekt(projektId, neu)
   return neu
+}
+
+/**
+ * Erstellt EINMALIG einen kompakten, quellenbelegten Forschungs-Digest (max. 12.000 Zeichen ≈ ~3.000 Tokens)
+ * aus hochgeladenen PDFs/Bildern/Texten über `MODEL_FAST` (`gemini-helium`).
+ * Spart 85–95% der Gemini-API-Kosten, weil niemals erneut 18 MB Roh-PDFs pro Kapitel gesendet werden.
+ */
+export async function ladeOderErzeugeQuellenDigest(z: LongformProjektZustand): Promise<LongformProjektZustand> {
+  if (!z.quellen.length) return z
+  const fp = berechneQuellenFingerprint(z.quellen)
+  if (z.quellenDigest?.fingerprint === fp && z.quellenDigest.text.trim()) {
+    return z
+  }
+
+  const dokumente = await ladeDokumente(z)
+  if (!dokumente.length) return z
+
+  const nurText = dokumente.every((d) => d.mime.startsWith('text/'))
+  if (nurText) {
+    const joined = dokumente
+      .map((d) => `[Source: ${d.name}]\n${Buffer.from(d.base64, 'base64').toString('utf8').slice(0, 6_000)}`)
+      .join('\n\n')
+      .slice(0, 12_000)
+    return {
+      ...z,
+      quellenDigest: { fingerprint: fp, text: joined, erstelltAm: new Date().toISOString() },
+    }
+  }
+
+  const provider = resolveCoachProviderFromMode('gemini')
+  if (!provider || provider.provider !== 'gemini') return z
+
+  const msg: CoachMessage = {
+    role: 'user',
+    content: [
+      `Distill all attached source documents for ${z.faktenblatt.firmenname} (${z.faktenblatt.ticker}) into ONE compact, strictly source-grounded English research digest (max 10,000 characters).`,
+      'Preserve: (1) core business mechanics & growth drivers, (2) concrete moat evidence & switching costs, (3) key risks/headwinds & regulatory/competitive pressures, (4) capital allocation & cash-flow notes, and (5) up to 4 exact verbatim quotes in double quotes.',
+      'Tag every bullet with [Source: filename]. NEVER invent facts, numbers, or quotes.',
+    ].join('\n'),
+    images: dokumente.map((d) => ({ mimeType: d.mime, base64: d.base64 })),
+  }
+
+  const r = await runCoachCompletion(
+    provider.provider,
+    provider.apiKey,
+    'You are an institutional research analyst creating a concise, strictly verbatim-grounded source digest in ENGLISH ONLY.',
+    [msg],
+    {
+      geminiModels: pipelineFastModelle(),
+      geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
+      skipMessageTrim: true,
+      thinkingLevel: 'low',
+      timeoutMs: 45_000,
+      geminiTotalBudgetMs: 80_000,
+      maxOutputTokens: 4_096,
+    },
+  )
+  if (!r.ok || !r.reply.trim()) {
+    console.warn(`[longform] Quellen-Digest fehlgeschlagen (${r.ok ? 'leer' : r.hint}) — nutze kompakten Dateinamen-Hinweis.`)
+    return z
+  }
+  if (r.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'Longform Quellen-Digest (einmalig)',
+      modell: r.model ?? pipelineFastModelle()[0]!,
+      rolle: 'fast',
+      ...r.usage,
+    })
+  }
+  return {
+    ...z,
+    quellenDigest: {
+      fingerprint: fp,
+      text: r.reply.trim().slice(0, 12_000),
+      erstelltAm: new Date().toISOString(),
+    },
+  }
 }
 
 /** PDFs, Bilder und Texte als Gemini-Anhang. Insgesamt höchstens ~18 MB. */

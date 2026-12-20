@@ -1,4 +1,5 @@
 /** Gemeinsame KI-Aufrufe (Gemini/OpenAI) für Finanz-Coach und Rezept-Coach. */
+import { leseGeminiFlexConfig } from '@/lib/youtube/gemini-pipeline-config'
 
 export const COACH_MAX_MESSAGES = 24
 export const COACH_MAX_CONTENT = 8000
@@ -777,6 +778,11 @@ async function callGemini(
   let lastHttp = 502
   let versucht = 0
   const perModelTimeout = callOpts.timeoutMs ?? 90_000
+  const flexCfg = leseGeminiFlexConfig()
+  const useFlex = callOpts.geminiServiceTier === 'flex' && !flexCfg.flexDeaktiviert
+  const effectiveCallOpts: CallGeminiEinModellOptions = useFlex
+    ? callOpts
+    : { ...callOpts, geminiServiceTier: undefined }
   const started = Date.now()
   const deadline = started + (totalBudgetMs ?? perModelTimeout)
   const restMs = () => deadline - Date.now()
@@ -792,13 +798,17 @@ async function callGemini(
     versucht += 1
     // Nächstes Modell braucht noch ein eigenes Fenster. Sonst frisst der Primär-Timeout das Budget
     // und die Meldung „Fallback wird versucht“ geht raus, ohne dass der Fallback startet.
-    const reserve = models[i + 1] ? 40_000 : 0
+    const reserve = models[i + 1] ? 30_000 : 0
     // 3.1-Flash-Lite nicht 90s hängen lassen: das Zeitlimit ist dann die einzige Meldung,
     // obwohl 3.5-Flash-Lite oft schon in wenigen Sekunden fertig wäre.
     const deckel = geminiHaengtBeiLast(model) && models[i + 1] ? 18_000 : perModelTimeout
-    const thisTimeout = Math.min(perModelTimeout, deckel, Math.max(12_000, remaining - reserve))
+    let thisTimeout = Math.min(perModelTimeout, deckel, Math.max(12_000, remaining - reserve))
+    // Flex-Tier schnell abbrechen (Standard 35 s), damit bei Warteschlangen-Stau sofort Standard-Tier einspringt.
+    if (useFlex) {
+      thisTimeout = Math.min(thisTimeout, flexCfg.flexTimeoutMs)
+    }
     const modellKey = geminiKeyFuerModell(model, apiKey, { forcePaid: forcePaidKey, forceFree: forceFreeKey })
-    const optsMitTimeout = { ...callOpts, timeoutMs: thisTimeout }
+    const optsMitTimeout = { ...effectiveCallOpts, timeoutMs: thisTimeout }
     let r = await callGeminiEinModell(modellKey, model, systemText, userMessages, optsMitTimeout)
 
     // thinkingLevel/thinkingConfig nicht unterstützt (z. B. gemini-helium oder 3.7+/3.8)
@@ -810,7 +820,7 @@ async function callGemini(
       if (thinkingAbgelehnt && callOpts.thinkingMinimal && callOpts.thinkingLevelOverride !== 'low') {
         console.warn(`[ki-coach] Gemini „${model}“ 400 (thinking) — Retry mit thinkingLevel=low.`)
         r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
-          ...callOpts,
+          ...effectiveCallOpts,
           thinkingLevelOverride: 'low',
           timeoutMs: Math.min(perModelTimeout, restMs()),
         })
@@ -818,7 +828,7 @@ async function callGemini(
       if (!r.ok && r.httpStatus === 400 && /thinking/i.test(r.hint) && !callOpts.disableThinkingConfig && restMs() > 10_000) {
         console.warn(`[ki-coach] Gemini „${model}“ 400 (thinkingConfig abgelehnt) — Retry ohne thinkingConfig.`)
         r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
-          ...callOpts,
+          ...effectiveCallOpts,
           disableThinkingConfig: true,
           thinkingMinimal: false,
           thinkingLevelOverride: undefined,
@@ -827,18 +837,22 @@ async function callGemini(
       }
     }
 
+    // Flex-Tier Fast-Fail -> sofortiger Fallback auf Standard-Tier beim selben Modell (400 flex / Timeout 504 / 503 / 429)
     if (
       !r.ok &&
-      r.httpStatus === 400 &&
-      callOpts.geminiServiceTier === 'flex' &&
-      /service_tier|flex/i.test(r.hint) &&
-      restMs() > 10_000
+      useFlex &&
+      klassifiziereGeminiLimit(r.hint) !== 'per_day' &&
+      restMs() > 10_000 &&
+      ((r.httpStatus === 400 && /service_tier|flex/i.test(r.hint)) ||
+        r.httpStatus === 504 ||
+        r.httpStatus === 503 ||
+        r.httpStatus === 429)
     ) {
-      console.warn(`[ki-coach] Gemini „${model}“ 400 (service_tier=flex) — Retry im Standard-Tier.`)
+      console.warn(`[ki-coach] Gemini „${model}“ Flex (${r.httpStatus}) — sofortiger Fallback auf Standard-Tier.`)
       r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
-        ...callOpts,
+        ...effectiveCallOpts,
         geminiServiceTier: undefined,
-        timeoutMs: Math.min(perModelTimeout, restMs()),
+        timeoutMs: Math.min(perModelTimeout, Math.max(15_000, restMs() - reserve)),
       })
     }
 

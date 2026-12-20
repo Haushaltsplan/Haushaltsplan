@@ -14,6 +14,7 @@ import {
 } from '@/lib/youtube/earnings/earnings-math'
 import {
   erfasseGeminiPipelineUsage,
+  leseGeminiFlexConfig,
   pipelineDeepModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
@@ -67,53 +68,109 @@ async function rufeGeminiJson<T>(opts: {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '').trim()
   if (!apiKey) throw new Error('GEMINI_API_KEY fehlt in .env.local.')
 
+  const flexCfg = leseGeminiFlexConfig()
+  const standardTimeoutMs = 75_000
   let letzterFehler = 'Unbekannter Gemini-Fehler'
+
   for (const modell of geminiModelle()) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
-    try {
-      const payload = {
+    const baseGenConfig: Record<string, unknown> = {
+      maxOutputTokens: opts.maxTokens ?? 16_384,
+      thinkingConfig: { thinkingLevel: 'low' },
+      responseMimeType: 'application/json',
+      responseSchema: opts.schema,
+    }
+    const buildPayload = (useFlex: boolean, includeThinking: boolean): Record<string, unknown> => {
+      const genConfig = includeThinking
+        ? baseGenConfig
+        : Object.fromEntries(Object.entries(baseGenConfig).filter(([k]) => k !== 'thinkingConfig'))
+      const p: Record<string, unknown> = {
         systemInstruction: { parts: [{ text: opts.system }] },
         contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
-        generationConfig: {
-          temperature: 0.52,
-          maxOutputTokens: opts.maxTokens ?? 16_384,
-          responseMimeType: 'application/json',
-          responseSchema: opts.schema,
-        },
-        service_tier: 'flex',
+        generationConfig: genConfig,
+        ...(useFlex ? { service_tier: 'flex' } : {}),
       }
-      let res = await fetch(url, {
+      return p
+    }
+    const runAttempt = async (useFlex: boolean, includeThinking: boolean, timeoutMs: number) =>
+      fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(140_000),
+        body: JSON.stringify(buildPayload(useFlex, includeThinking)),
+        signal: AbortSignal.timeout(timeoutMs),
       })
-      if (!res.ok && res.status === 400) {
-        const txt400 = await res.text()
-        if (/service_tier|flex/i.test(txt400)) {
-          const { service_tier: _drop, ...standardPayload } = payload
-          res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(standardPayload),
-            signal: AbortSignal.timeout(140_000),
-          })
-        } else {
-          letzterFehler = `${modell} HTTP 400: ${txt400.slice(0, 260)}`
-          throw new Error(letzterFehler)
+
+    let useFlex = !flexCfg.flexDeaktiviert
+    let includeThinking = true
+    let res: Response | null = null
+
+    try {
+      res = await runAttempt(useFlex, includeThinking, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+    } catch (e) {
+      if (useFlex) {
+        console.warn(`[earnings-script] ${modell} Flex-Timeout/Netzwerkfehler — sofortiger Fallback auf Standard-Tier.`)
+        useFlex = false
+        try {
+          res = await runAttempt(false, includeThinking, standardTimeoutMs)
+        } catch (e2) {
+          letzterFehler = e2 instanceof Error ? e2.message : String(e2)
+          continue
+        }
+      } else {
+        letzterFehler = e instanceof Error ? e.message : String(e)
+        continue
+      }
+    }
+
+    if (res && !res.ok) {
+      let errText = await res.text()
+      if (res.status === 400 && includeThinking && /thinking/i.test(errText)) {
+        includeThinking = false
+        try {
+          res = await runAttempt(useFlex, false, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+          if (!res.ok) errText = await res.text()
+        } catch (e2) {
+          letzterFehler = e2 instanceof Error ? e2.message : String(e2)
+          continue
         }
       }
-      if (!res.ok) {
-        const txt = await res.text()
-        letzterFehler = `${modell} HTTP ${res.status}: ${txt.slice(0, 260)}`
+      if (
+        res &&
+        !res.ok &&
+        useFlex &&
+        ((res.status === 400 && /service_tier|flex/i.test(errText)) ||
+          res.status === 429 ||
+          res.status === 503 ||
+          res.status === 504)
+      ) {
+        console.warn(`[earnings-script] ${modell} Flex HTTP ${res.status} — sofortiger Fallback auf Standard-Tier.`)
+        useFlex = false
+        try {
+          res = await runAttempt(false, includeThinking, standardTimeoutMs)
+          if (!res.ok) errText = await res.text()
+        } catch (e2) {
+          letzterFehler = e2 instanceof Error ? e2.message : String(e2)
+          continue
+        }
+      }
+      if (res && !res.ok) {
+        letzterFehler = `${modell} HTTP ${res.status}: ${errText.slice(0, 260)}`
         if (res.status === 404 || res.status === 429 || res.status >= 500) continue
         throw new Error(letzterFehler)
       }
+    }
+
+    if (!res) continue
+    try {
       const data = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
         usageMetadata?: GeminiUsageMetadataLike
       }
-      const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      const raw = data.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim()
       if (!raw) {
         letzterFehler = `${modell} lieferte leere Antwort.`
         continue
@@ -127,6 +184,33 @@ async function rufeGeminiJson<T>(opts: {
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {
       letzterFehler = e instanceof Error ? e.message : String(e)
+      if (useFlex) {
+        try {
+          const retryRes = await runAttempt(false, includeThinking, standardTimeoutMs)
+          if (retryRes.ok) {
+            const retryData = (await retryRes.json()) as {
+              candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
+              usageMetadata?: GeminiUsageMetadataLike
+            }
+            const retryRaw = retryData.candidates?.[0]?.content?.parts
+              ?.filter((p) => !p.thought)
+              .map((p) => p.text ?? '')
+              .join('')
+              .trim()
+            if (retryRaw) {
+              erfasseGeminiPipelineUsage({
+                schritt: 'Quarterly-Earnings Haupt-Skript',
+                modell,
+                rolle: 'deep',
+                usageMetadata: retryData.usageMetadata,
+              })
+              return parseLlmJsonRobust<T>(retryRaw)
+            }
+          }
+        } catch (e2) {
+          letzterFehler = e2 instanceof Error ? e2.message : String(e2)
+        }
+      }
     }
   }
   throw new Error(`Gemini Earnings-Skript fehlgeschlagen: ${letzterFehler}`)

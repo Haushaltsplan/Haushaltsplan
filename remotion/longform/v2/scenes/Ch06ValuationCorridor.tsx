@@ -7,6 +7,8 @@
  *     * Aktueller Punkt pulsiert mit dynamischem Tag (z. B. "-17% vs. 10Y Avg")
  */
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { SourceBadge } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform } from '../motion-safe'
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
 import type { ValuationMetricSeries, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
@@ -24,8 +26,8 @@ import {
 
 const X0 = 170
 const X1 = 1720
-const Y0 = 310
-const Y1 = 870
+const Y0 = 300
+const Y1 = 842 // Sicher oberhalb der 132px-Caption-Safe-Zone (1080 - 132 = 948)
 
 function fmtMetric(v: number | null, unit: 'x' | 'pct'): string {
   if (v == null) return '—'
@@ -58,7 +60,8 @@ export function Ch06ValuationCorridor({
   if (!active) return null
 
   const switchFrame = beats.find((b) => (b.focusTarget ?? '').includes(active.id))?.localFrom ?? 0
-  const grow = spring({ frame: Math.max(0, frame - switchFrame), fps, config: { damping: 18, mass: 0.85 } })
+  const grow = spring({ frame: Math.max(0, frame - switchFrame), fps, config: SMOOTH_SPRING_CONFIG })
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
 
   const pts = active.series
   const n = pts.length
@@ -94,7 +97,7 @@ export function Ch06ValuationCorridor({
   const bottomZoneColor = active.higherIsCheaper ? LONG_ROT : LONG_GRUEN
 
   return (
-    <AbsoluteFill style={{ padding: '84px 96px 64px' }}>
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 24}px`, transform: drift }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
@@ -202,6 +205,7 @@ export function Ch06ValuationCorridor({
           </text>
         </g>
       </svg>
+      <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? '10Y Historical Multiples & TTM Data'} accent={accent} />
     </AbsoluteFill>
   )
 }

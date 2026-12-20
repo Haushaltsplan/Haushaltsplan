@@ -5,6 +5,8 @@
  * - Schwächste Säule mit ehrlicher Begründung + direktes Moat-Fazit (Wide / Narrow / None)
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { BearVsBullSplit, QuoteCard, SourceBadge } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform, antiDeadAirSubFocus } from '../motion-safe'
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
 import { moatUrteilAusScore } from '../../../../lib/youtube/longform/longform-sync'
 import type { MoatPillarId, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
@@ -45,8 +47,47 @@ export function Ch03EconomicMoat({
   const { beat, index: beatIdx } = activeBeatAt(beats, frame)
 
   const focus = beat?.focusTarget ?? 'overview'
-  const isVerdict = focus === 'verdict' || frame >= durationInFrames - 90
+  const isPatternInterrupt = beat?.visualType === 'quote_card' || beat?.visualType === 'bear_vs_bull_split'
+  const isVerdict = focus === 'verdict' || (!beats.length && !isPatternInterrupt && frame >= durationInFrames - 90)
   const isWeakestCallout = focus === 'weakest_callout'
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
+
+  // Musterunterbrechung #1: Verifizierte QuoteCard (NUR mit belegtem Zitat & Quelle) oder BearVsBullSplit
+  if (beat?.visualType === 'quote_card' && plan.verifiedQuote?.quote?.trim() && plan.verifiedQuote?.source?.trim()) {
+    return (
+      <QuoteCard
+        quote={plan.verifiedQuote.quote}
+        speaker={plan.verifiedQuote.speaker}
+        source={plan.verifiedQuote.source}
+        accent={accent}
+        frame={Math.max(0, frame - beat.localFrom)}
+        durationInFrames={Math.max(90, beat.localTo - beat.localFrom)}
+        fps={fps}
+      />
+    )
+  }
+
+  if (isPatternInterrupt) {
+    const strongest = [...d.pillars].sort((a, b) => b.score - a.score)[0]
+    const weakest = d.pillars.find((p) => p.id === d.weakestPillarId) ?? [...d.pillars].sort((a, b) => a.score - b.score)[0]
+    const drMoat = plan.deepResearch?.realWorldMoat
+    return (
+      <BearVsBullSplit
+        eyebrow="PATTERN INTERRUPT · MOAT STRESS TEST"
+        title="Strongest Defense vs. Biggest Attack Point"
+        bullLabel={`STRONGEST PILLAR · ${strongest?.score ?? d.averageScore}/10`}
+        bullTitle={strongest?.label || 'Core Franchise Defense'}
+        bullDetail={drMoat?.mechanism || strongest?.reason || 'Durable competitive positioning supporting high capital returns.'}
+        bearLabel={`MOST VULNERABLE · ${weakest?.score ?? '—'}/10`}
+        bearTitle={weakest?.label || 'Key Vulnerability'}
+        bearDetail={drMoat?.vulnerability || weakest?.weaknessNote || weakest?.reason || 'Structural risk requiring ongoing monitoring.'}
+        source={beat?.source ?? beat?.sourceLabel ?? drMoat?.source ?? 'SEC 10-K & Fundamental Analysis'}
+        accent={accent}
+        frame={Math.max(0, frame - (beat?.localFrom ?? 0))}
+        fps={fps}
+      />
+    )
+  }
   const highestOrderIdx = beats.reduce((best, b) => {
     if (b.localFrom > frame) return best
     const id = PILLAR_ORDER.findIndex((pid) => (b.focusTarget ?? '').includes(pid))
@@ -69,7 +110,7 @@ export function Ch03EconomicMoat({
     ? d.weakestPillarId
     : rawOrderIdx >= 0
       ? PILLAR_ORDER[Math.max(highestOrderIdx, rawOrderIdx)]!
-      : null
+      : PILLAR_ORDER[antiDeadAirSubFocus(frame, beat?.localFrom ?? 0, 4)]!
 
   const cx = 395
   const cy = 540
@@ -99,13 +140,13 @@ export function Ch03EconomicMoat({
   const verdictSpring = spring({
     frame: Math.max(0, frame - (beats.find((b) => b.focusTarget === 'verdict')?.localFrom ?? durationInFrames - 90)),
     fps,
-    config: { damping: 14, mass: 0.7 },
+    config: SMOOTH_SPRING_CONFIG,
   })
 
   const focusedPillar = d.pillars.find((p) => p.id === activePillarId) ?? d.pillars[d.pillars.length - 1]
 
   return (
-    <AbsoluteFill style={{ padding: '92px 96px 68px' }}>
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 28}px`, transform: drift }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>4-PILLAR ECONOMIC MOAT</div>
@@ -299,6 +340,7 @@ export function Ch03EconomicMoat({
           </div>
         )}
       </div>
+      <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? plan.deepResearch?.realWorldMoat?.source ?? 'SEC 10-K & Fundamental Analysis'} accent={accent} />
     </AbsoluteFill>
   )
 }

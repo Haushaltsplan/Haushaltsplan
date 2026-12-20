@@ -469,6 +469,20 @@ export type LongformVarianten = {
   kameraSeed: number
 }
 
+export type LongformQuellenDigest = {
+  fingerprint: string
+  text: string
+  erstelltAm: string
+}
+
+/** Deterministischer Fingerprint über alle hochgeladenen Projekt-Quellen (client- & CLI-sicher). */
+export function berechneQuellenFingerprint(quellen: LongformQuelle[]): string {
+  return [...quellen]
+    .map((q) => `${q.id}:${q.pfad}:${q.mime}`)
+    .sort()
+    .join('|')
+}
+
 export type LongformProjektZustand = {
   version: 1
   thema: string
@@ -476,6 +490,8 @@ export type LongformProjektZustand = {
   hookHinweis?: string
   faktenblatt: LongformFaktenblatt
   quellen: LongformQuelle[]
+  /** Einmalig mit MODEL_FAST (gemini-helium) verdichteter Quellen-Digest (~3k Tokens), damit niemals wiederholt 18 MB Roh-PDFs gesendet werden. */
+  quellenDigest?: LongformQuellenDigest | null
   hooks: LongformHookVorschlag[] | null
   gewaehlterHook: number | null
   skript: LongformSkript | null

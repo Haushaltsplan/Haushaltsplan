@@ -1,7 +1,10 @@
 /**
- * Timeline-Berechnung für das 7-Kapitel High-End Format (GEMINI.md).
+ * Timeline-Berechnung für das 7-Kapitel High-End Format (Single Source of Truth).
  * - Startet exakt bei Frame 0 mit Kapitel 1 (kein Intro, kein künstlicher Hook).
- * - Mappt VisualBeats über ElevenLabs Word-Timings auf exakte lokale Frames (8–12s Pacing).
+ * - Löst jeden VisualBeat vorwärts-chronologisch über `trigger_word` (bzw. `anchorPhrase`)
+ *   EXAKT aus den post-`atempo` ElevenLabs Word-Timestamps auf — niemals über pauschale Prozentwerte,
+ *   sobald `wordTimings` vorhanden sind.
+ * - Ordnet jedem Beat einen optionalen dezenten UI-SFX-Cue zu (`soft-pop` / `whoosh` / `subtle-tick`).
  * - Berechnet den Frame für die stumme, dezente Bauchbinde bei ca. 06:30 (390 Sek.).
  */
 import {
@@ -11,14 +14,22 @@ import {
   type KapitelPlan,
   type VideoPlan,
   type VisualBeat,
+  type VisualType,
 } from '../../../lib/youtube/longform-v2/types'
 import { bereinigeDisplayText, formatiereFuerElevenLabs } from '../../../lib/youtube/longform-v2/tts-sanitizer'
+import type { UiSfxKind } from '../../../lib/youtube/longform-v2/ui-sfx'
 
 export type TimedBeat = VisualBeat & {
   /** Lokaler Startframe innerhalb des Kapitels. */
   localFrom: number
   /** Lokaler Endframe innerhalb des Kapitels. */
   localTo: number
+  /** Tatsächlich aufgelöstes Trigger-Wort / Anker-Phrase. */
+  triggerWordResolved: string
+  /** Woher der Trigger-Frame stammt (Single Source of Truth = 'word_timings'). */
+  alignmentSource: 'word_timings' | 'text_offset' | 'fallback'
+  /** Optionaler einzelner dezenter UI-SFX-Cue (-26..-20 dB). */
+  sfxType: UiSfxKind | null
 }
 
 export type TimedChapter = {
@@ -28,6 +39,7 @@ export type TimedChapter = {
   from: number
   durationInFrames: number
   audioPath: string | null
+  wordTimings: KapitelPlan['wordTimings']
   beats: TimedBeat[]
 }
 
@@ -42,6 +54,12 @@ const GAP_FRAMES = Math.round((CHAPTER_GAP_MS / 1000) * HIGHEND_FPS)
 const OUTRO_TAIL_FRAMES = 15
 const BANNER_TARGET_SEC = 390 // 06:30
 const BANNER_DURATION_FRAMES = 150 // 5 Sekunden
+const MIN_BEAT_GAP_TIMED = 18 // 0,6 s bei echten Word-Timestamps
+const MIN_BEAT_GAP_EST = 45 // 1,5 s in der Draft-Vorschau ohne Audio
+
+const STOPWORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'over', 'your', 'our', 'are', 'was', 'has', 'have', 'not', 'but', 'its'])
+const SHOCK_VISUALS = new Set<VisualType>(['metric_spotlight', 'drawdown_pause', 'quote_card', 'thesis_breaker_card'])
+const SHOCK_VALUE_RE = /[%$€£]|(?:\d+(?:\.\d+)?\s*(?:x|pp|b|m)\b)/i
 
 function normWord(w: string): string {
   return w.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -58,7 +76,8 @@ function matchPhraseInTimings(
   timings: KapitelPlan['wordTimings'],
   phrase: string,
   totalFrames: number,
-): number | null {
+  minWordIdx: number,
+): { frame: number; wordIdx: number } | null {
   const words = bereinigeDisplayText(phrase)
     .split(/\s+/)
     .map(normWord)
@@ -67,60 +86,150 @@ function matchPhraseInTimings(
   if (!words.length || !timings.length) return null
   const first = words[0]!
   const second = words[1]
-  for (let i = 0; i < timings.length; i++) {
+  const startScan = Math.max(0, Math.min(timings.length - 1, minWordIdx))
+
+  // 1) Exakte Sequenz (vorwärts ab minWordIdx)
+  for (let i = startScan; i < timings.length; i++) {
     const w0 = normWord(timings[i]!.text)
     if (!w0 || (!w0.startsWith(first) && !first.startsWith(w0))) continue
     if (second) {
       const w1 = normWord(timings[i + 1]?.text ?? '')
-      if (w1 && !w1.startsWith(second) && !second.startsWith(w1)) continue
+      if (!w1 || (!w1.startsWith(second) && !second.startsWith(w1))) continue
     }
     const f = Math.round((timings[i]!.startMs / 1000) * HIGHEND_FPS)
-    return Math.max(0, Math.min(totalFrames - 15, f))
+    return { frame: Math.max(0, Math.min(totalFrames - 12, f)), wordIdx: i }
   }
+
+  // 2) Fallback: stärkstes einzelnes Nicht-Stopword-Token vorwärts ab minWordIdx
+  const keyToken = words.find((w) => w.length >= 3 && !STOPWORDS.has(w))
+  if (keyToken) {
+    for (let i = startScan; i < timings.length; i++) {
+      const wi = normWord(timings[i]!.text)
+      if (!wi) continue
+      if (wi === keyToken || (wi.length >= 4 && (wi.startsWith(keyToken) || keyToken.startsWith(wi)))) {
+        const f = Math.round((timings[i]!.startMs / 1000) * HIGHEND_FPS)
+        return { frame: Math.max(0, Math.min(totalFrames - 12, f)), wordIdx: i }
+      }
+    }
+  }
+
   return null
 }
 
-function findAnchorFrame(ch: KapitelPlan, anchorPhrase: string, totalFrames: number, fallbackRatio: number): number {
-  const cleanAnchor = bereinigeDisplayText(anchorPhrase)
-  const direct = matchPhraseInTimings(ch.wordTimings, cleanAnchor, totalFrames)
-  if (direct != null) return direct
+function findAnchorFrame(
+  ch: KapitelPlan,
+  trigger: string,
+  totalFrames: number,
+  fallbackRatio: number,
+  minWordIdx: number,
+): { frame: number; wordIdx: number; source: 'word_timings' | 'text_offset' | 'fallback' } {
+  const cleanAnchor = bereinigeDisplayText(trigger)
 
-  // Phonetischer Fallback (z. B. "EV/EBITDA" -> "E V to E-bit-dah", "GAAP" -> "gap")
-  const phoneticAnchor = bereinigeDisplayText(formatiereFuerElevenLabs(cleanAnchor, { preserveAudioTags: false }))
-  if (phoneticAnchor && phoneticAnchor !== cleanAnchor) {
-    const phoneticHit = matchPhraseInTimings(ch.wordTimings, phoneticAnchor, totalFrames)
-    if (phoneticHit != null) return phoneticHit
+  if (ch.wordTimings.length > 0 && cleanAnchor) {
+    const direct = matchPhraseInTimings(ch.wordTimings, cleanAnchor, totalFrames, minWordIdx)
+    if (direct) return { frame: direct.frame, wordIdx: direct.wordIdx, source: 'word_timings' }
+
+    // Phonetischer Match (z. B. "EV/EBITDA" -> "E V to E-bit-dah", "GAAP" -> "gap")
+    const phoneticAnchor = bereinigeDisplayText(formatiereFuerElevenLabs(cleanAnchor, { preserveAudioTags: false }))
+    if (phoneticAnchor && phoneticAnchor !== cleanAnchor) {
+      const phoneticHit = matchPhraseInTimings(ch.wordTimings, phoneticAnchor, totalFrames, minWordIdx)
+      if (phoneticHit) return { frame: phoneticHit.frame, wordIdx: phoneticHit.wordIdx, source: 'word_timings' }
+    }
   }
 
-  // Fallback über Text-Position (z. B. in der Draft-Vorschau ohne Audio)
-  const lowText = bereinigeDisplayText(ch.scriptText).toLowerCase()
+  // Fallback über Text-Position (z. B. Draft-Vorschau ohne Audio-Timestamps)
+  const lowText = bereinigeDisplayText(ch.displayText ?? ch.scriptText).toLowerCase()
   const idx = cleanAnchor.trim() ? lowText.indexOf(cleanAnchor.trim().toLowerCase()) : -1
   if (idx >= 0 && lowText.length > 0) {
-    return Math.max(0, Math.min(totalFrames - 15, Math.round((idx / lowText.length) * totalFrames)))
+    return {
+      frame: Math.max(0, Math.min(totalFrames - 12, Math.round((idx / lowText.length) * totalFrames))),
+      wordIdx: minWordIdx,
+      source: 'text_offset',
+    }
   }
 
-  return Math.max(0, Math.min(totalFrames - 15, Math.round(fallbackRatio * totalFrames)))
+  return {
+    frame: Math.max(0, Math.min(totalFrames - 12, Math.round(fallbackRatio * totalFrames))),
+    wordIdx: minWordIdx,
+    source: 'fallback',
+  }
+}
+
+function waehleUiSfxFuerBeat(beat: VisualBeat, prev: VisualBeat | null, index: number, isFirstChapter: boolean): UiSfxKind | null {
+  if (beat.sfx === 'none') return null
+  if (beat.sfx === 'soft-pop' || beat.sfx === 'whoosh' || beat.sfx === 'subtle-tick') return beat.sfx
+  const vt = beat.visual_type ?? beat.visualType
+  const hv = beat.highlight_value ?? beat.highlightBadge ?? ''
+  if (index === 0 && isFirstChapter && !SHOCK_VISUALS.has(vt)) return null
+  if (SHOCK_VISUALS.has(vt) || SHOCK_VALUE_RE.test(hv)) return 'soft-pop'
+  if (prev && vt !== (prev.visual_type ?? prev.visualType)) return 'whoosh'
+  if (prev && (beat.focusTarget ?? '') !== (prev.focusTarget ?? '')) return 'subtle-tick'
+  return null
 }
 
 export function resolveChapterBeats(ch: KapitelPlan, totalFrames: number): TimedBeat[] {
   if (!ch.beats.length) return []
-  const rawStarts = ch.beats.map((b, i) =>
-    i === 0 ? 0 : findAnchorFrame(ch, b.anchorPhrase, totalFrames, i / ch.beats.length),
-  )
+  const hasRealTimings = ch.wordTimings.length > 0
+  const minGap = hasRealTimings ? MIN_BEAT_GAP_TIMED : MIN_BEAT_GAP_EST
 
-  // Streng monoton halten (mindestens 1,5s pro Beat)
-  const starts: number[] = []
-  for (let i = 0; i < rawStarts.length; i++) {
-    const prev = starts[i - 1] ?? -45
-    const s = i === 0 ? 0 : Math.max(prev + 45, rawStarts[i]!)
-    starts.push(Math.min(totalFrames - 15, s))
+  let wordCursor = 0
+  const raw: { frame: number; source: 'word_timings' | 'text_offset' | 'fallback'; trigger: string }[] = []
+
+  for (let i = 0; i < ch.beats.length; i++) {
+    const b = ch.beats[i]!
+    const trigger = (b.trigger_word || b.anchorPhrase || '').trim()
+    if (i === 0) {
+      raw.push({
+        frame: 0,
+        source: hasRealTimings ? 'word_timings' : 'text_offset',
+        trigger,
+      })
+      continue
+    }
+    const found = findAnchorFrame(ch, trigger, totalFrames, i / ch.beats.length, wordCursor)
+    if (found.source === 'word_timings') {
+      wordCursor = Math.min(ch.wordTimings.length - 1, found.wordIdx + 1)
+    }
+    raw.push({ frame: found.frame, source: found.source, trigger })
   }
 
+  // Streng monoton halten (bei echten Timestamps enger 0,6s-Mindestabstand)
+  const starts: number[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const prev = starts[i - 1] ?? -minGap
+    const s = i === 0 ? 0 : Math.max(prev + minGap, raw[i]!.frame)
+    starts.push(Math.min(totalFrames - 12, s))
+  }
+
+  const isFirstChapter = ch.nummer === 1
   return ch.beats.map((b, i) => ({
     ...b,
+    visualType: b.visual_type ?? b.visualType,
+    highlightBadge: b.highlight_value ?? b.highlightBadge ?? null,
+    sourceLabel: b.source ?? b.sourceLabel ?? null,
     localFrom: starts[i]!,
     localTo: i < starts.length - 1 ? starts[i + 1]! : totalFrames,
+    triggerWordResolved: raw[i]!.trigger,
+    alignmentSource: raw[i]!.source,
+    sfxType: waehleUiSfxFuerBeat(b, i > 0 ? ch.beats[i - 1]! : null, i, isFirstChapter),
   }))
+}
+
+export function pruefeMaxStaticGap(
+  beats: TimedBeat[],
+  maxGapSeconds = 6,
+  fps = HIGHEND_FPS,
+): { maxGapSeconds: number; violations: { beatId: string; durationSec: number }[] } {
+  let maxSec = 0
+  const violations: { beatId: string; durationSec: number }[] = []
+  for (const b of beats) {
+    const sec = Math.max(0, (b.localTo - b.localFrom) / fps)
+    if (sec > maxSec) maxSec = sec
+    if (sec > maxGapSeconds) {
+      violations.push({ beatId: b.id, durationSec: Math.round(sec * 10) / 10 })
+    }
+  }
+  return { maxGapSeconds: Math.round(maxSec * 10) / 10, violations }
 }
 
 export function computeHighEndTimeline(plan: VideoPlan): HighEndTimeline {
@@ -138,6 +247,7 @@ export function computeHighEndTimeline(plan: VideoPlan): HighEndTimeline {
       from: cursor,
       durationInFrames: durFrames,
       audioPath: ch.audioPath,
+      wordTimings: ch.wordTimings,
       beats,
     })
     cursor += durFrames + GAP_FRAMES

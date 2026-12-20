@@ -30,13 +30,13 @@ export type KapitelSpec = {
 }
 
 export const KAPITEL_SPECS: readonly KapitelSpec[] = [
-  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 00:35', zielWoerterMin: 75, zielWoerterMax: 90 },
-  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '00:35 – 02:10', zielWoerterMin: 210, zielWoerterMax: 230 },
-  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '02:10 – 04:15', zielWoerterMin: 265, zielWoerterMax: 290 },
-  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '04:15 – 06:00', zielWoerterMin: 220, zielWoerterMax: 250 },
-  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '06:00 – 07:15', zielWoerterMin: 135, zielWoerterMax: 160 },
-  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '07:15 – 09:50', zielWoerterMin: 330, zielWoerterMax: 360 },
-  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '09:50 – 12:30', zielWoerterMin: 275, zielWoerterMax: 300 },
+  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 00:50', zielWoerterMin: 75, zielWoerterMax: 90 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '00:50 – 02:25', zielWoerterMin: 205, zielWoerterMax: 230 },
+  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '02:25 – 04:25', zielWoerterMin: 250, zielWoerterMax: 280 },
+  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '04:25 – 06:25', zielWoerterMin: 250, zielWoerterMax: 280 },
+  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '06:25 – 08:00', zielWoerterMin: 190, zielWoerterMax: 220 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '08:00 – 10:30', zielWoerterMin: 300, zielWoerterMax: 340 },
+  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '10:30 – 12:30', zielWoerterMin: 250, zielWoerterMax: 290 },
 ] as const
 
 export type VisualType =
@@ -45,15 +45,21 @@ export type VisualType =
   | 'value_flow_diagram'
   | 'stacked_segments_geo'
   | 'moat_radar_pillars'
+  | 'quote_card'
+  | 'bear_vs_bull_split'
   | 'combo_rev_fcf'
   | 'dual_margin_lines'
   | 'roic_wacc_spread'
+  | 'metric_spotlight'
   | 'share_count_area'
   | 'balance_sheet_pill'
   | 'ownership_split'
   | 'valuation_corridor'
   | 'bull_bear_split'
   | 'scorecard_action_zone'
+  | 'thesis_breaker_card'
+
+export type UiSfxCue = 'soft-pop' | 'whoosh' | 'subtle-tick' | 'none'
 
 export type VisualBeat = {
   id: string
@@ -64,8 +70,67 @@ export type VisualBeat = {
   focusTarget?: string | null
   /** Optionaler Callout-Badge, der zum Beat aufleuchtet. */
   highlightBadge?: string | null
+  /** Optionaler dezenter Quellenhinweis im Display-Layer (z. B. "FY25 10-K", "Q3 Earnings Call"). */
+  sourceLabel?: string | null
   /** Dimmt nicht-fokussierte Elemente auf 30 % Deckkraft. */
   dimOthers?: boolean
+  /** Strukturierte Beat-Director-Felder (Single Source of Truth für Remotion & TTS). */
+  display_text?: string
+  tts_text?: string
+  visual_type?: VisualType
+  trigger_word?: string
+  highlight_value?: string | null
+  source?: string | null
+  sfx?: UiSfxCue | null
+}
+
+export type HookVariant = 'A' | 'B' | 'C'
+
+export type GroundedSourceFact = {
+  claim: string
+  source: string
+  category: 'moat' | 'bear' | 'capital' | 'metric' | 'quote'
+}
+
+export type VerifiedQuote = {
+  quote: string
+  speaker?: string | null
+  source: string
+}
+
+export type MetricSpotlightData = {
+  label: string
+  primaryValue: string
+  secondaryLabel?: string | null
+  secondaryValue?: string | null
+  caption: string
+  source?: string | null
+  tone?: 'accent' | 'green' | 'red'
+}
+
+export type DeepResearchBrief = {
+  ticker: string
+  generatedAt: string
+  realWorldMoat: {
+    mechanism: string
+    vulnerability: string
+    source: string
+  }
+  steelmanBearCase: {
+    thesis: string
+    keyRisk: string
+    source: string
+  }
+  capitalAllocationProof: {
+    summary: string
+    disciplineVerdict: 'disciplined' | 'mixed' | 'concerning'
+    source: string
+  }
+  verifiedQuote: VerifiedQuote | null
+  metricSpotlight: MetricSpotlightData | null
+  thesisBreakers: string[]
+  sourceFacts: GroundedSourceFact[]
+  usedLlm: boolean
 }
 
 export type WordTiming = {
@@ -341,6 +406,8 @@ export type KapitelPlan = {
   textHash: string | null
   /** Relativer Pfad zur gecachten MP3 (z. B. audio/ch01-<hash>.mp3) oder HTTP-URL beim Remotion-Render. */
   audioPath: string | null
+  /** Relativer Pfad zur post-atempo Single-Source-of-Truth Alignment-JSON (z. B. audio/ch01-<hash>.alignment.json). */
+  alignmentPath?: string | null
   durationMs: number | null
   /** Wenn Audio bereits per FFmpeg `atempo` vor den Timestamps beschleunigt wurde (z. B. 1.12). */
   tempoApplied?: number
@@ -365,6 +432,22 @@ export type VideoPlan = {
   fundamentalsPath: string
   /** Optionales ruhiges Instrumental-Bett (Relativpfad in public/, z. B. youtube-music/long/long-nachdenklich-1.mp3). */
   backgroundMusicSrc?: string | null
+  /** Rotierender Hook-Typ (A = Risk/Pain, B = Valuation Paradox, C = Industry Disruption) aus video_history.json. */
+  hookVariant?: HookVariant
+  /** Verifizierter Deep-Research-Brief mit Quell-Tags (Zero Fabrication). */
+  deepResearch?: DeepResearchBrief | null
+  /** Verifiziertes wörtliches Zitat inkl. Quelle (nur wenn belegt, sonst null). */
+  verifiedQuote?: VerifiedQuote | null
+  /** Hervorgehobene Einzelkennzahl für das 5–8s MetricSpotlight in Kap. 4 (oder Hook Typ B). */
+  metricSpotlight?: MetricSpotlightData | null
+  /** 1–2 messbare Kennzahlen, die die Investment-These widerlegen ("What breaks the thesis"). */
+  thesisBreakers?: string[]
+  /** Optionale sehr dezente UI-Soundeffekte (-26 bis -20 dB) bei Szenenwechseln & Schockzahlen (Standard: true). */
+  uiSfxEnabled?: boolean
+  /** Zielpegel für UI-Soundeffekte in dB (geklemmt auf -26..-20 dB, Standard: -23 dB). */
+  uiSfxGainDb?: number
+  /** Optionale untere Caption-Leiste in der reservierten 132px-Safe-Zone (Standard: false). */
+  showCaptions?: boolean
   data: FundamentalsPayload
   chapters: KapitelPlan[]
   youtubeChapters: { timestamp: string; title: string }[]

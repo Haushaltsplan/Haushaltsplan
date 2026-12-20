@@ -12,6 +12,7 @@
 import 'server-only'
 
 import {
+  brauchtPdfInlineDaten,
   parseEarningsFile,
   type EarningsUploadedFile,
   type ParsedEarningsAttachment,
@@ -19,7 +20,8 @@ import {
 import { detectExcludeGrossMarginFromNotes, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
 import {
   erfasseGeminiPipelineUsage,
-  pipelineDeepModelle,
+  leseGeminiFlexConfig,
+  pipelineFastModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
@@ -36,15 +38,17 @@ import type {
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 const MAX_INLINE_BYTES = 14 * 1024 * 1024
-const MAX_COL1_CHARS = 95_000
-const MAX_COL2_CHARS = 185_000
-const MAX_COL3_CHARS = 180_000
+// Strikt unter dem 200k-Token-2x-Langkontext-Tarif bleiben (~155k Zeichen ≈ ~38k Tokens)
+const MAX_COL1_CHARS = 35_000
+const MAX_COL2_CHARS = 75_000
+const MAX_COL3_CHARS = 45_000
 
 function geminiModelle(): string[] {
   return [
     ...new Set([
+      ...(process.env.EARNINGS_EXTRACTOR_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
       ...(process.env.EARNINGS_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
-      ...pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
+      ...pipelineFastModelle(),
     ]),
   ]
 }
@@ -770,7 +774,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
   const parts: Record<string, unknown>[] = []
   let inlineBytes = 0
   for (const att of [...parsedCol1, ...parsedCol2, ...parsedCol3]) {
-    if (!att.inlineData) continue
+    if (!brauchtPdfInlineDaten(att) || !att.inlineData) continue
     if (inlineBytes + att.inlineData.byteLength <= MAX_INLINE_BYTES) {
       const colLabel =
         att.column === 'estimates'
@@ -822,7 +826,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
   }
   if (col2FileText) col2Section.push(col2FileText)
   if (col2FreeText) {
-    col2Section.push(`Pasted Results / Earnings Call Text:\n${capTranscriptPreservingQa(col2FreeText, 120_000)}`)
+    col2Section.push(`Pasted Results / Earnings Call Text:\n${capTranscriptPreservingQa(col2FreeText, MAX_COL2_CHARS)}`)
   }
   if (col2Section.length) {
     parts.push({ text: `=== COLUMN 2: QUARTERLY RESULTS, PRESENTATION & EARNINGS CALL ===\n${col2Section.join('\n\n')}` })
@@ -835,7 +839,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
   }
   if (col3FileText) col3Section.push(col3FileText)
   if (col3FreeText) {
-    col3Section.push(`Pasted Prior-Quarter Reports / Transcripts:\n${capTranscriptPreservingQa(col3FreeText, 120_000)}`)
+    col3Section.push(`Pasted Prior-Quarter Reports / Transcripts:\n${capTranscriptPreservingQa(col3FreeText, MAX_COL3_CHARS)}`)
   }
   if (col3Section.length) {
     parts.push({
@@ -859,57 +863,109 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
 
   let raw: RawGeminiExtraction | null = null
   let lastError = 'Unbekannter Gemini-Fehler'
+  const flexCfg = leseGeminiFlexConfig()
+  const standardTimeoutMs = 75_000
+
   for (const modell of geminiModelle()) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
-    try {
-      const payload = {
-        systemInstruction: { parts: [{ text: EXTRACTOR_SYSTEM }] },
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.12,
-          maxOutputTokens: 24_000,
-          responseMimeType: 'application/json',
-          responseSchema: EXTRACTION_SCHEMA,
-        },
-        service_tier: 'flex',
-      }
-      let res = await fetch(url, {
+    const baseGenConfig: Record<string, unknown> = {
+      maxOutputTokens: 16_384,
+      thinkingConfig: { thinkingLevel: 'low' },
+      responseMimeType: 'application/json',
+      responseSchema: EXTRACTION_SCHEMA,
+    }
+    const buildPayload = (useFlex: boolean, includeThinking: boolean): Record<string, unknown> => ({
+      systemInstruction: { parts: [{ text: EXTRACTOR_SYSTEM }] },
+      contents: [{ role: 'user', parts }],
+      generationConfig: includeThinking
+        ? baseGenConfig
+        : Object.fromEntries(Object.entries(baseGenConfig).filter(([k]) => k !== 'thinkingConfig')),
+      ...(useFlex ? { service_tier: 'flex' } : {}),
+    })
+    const runAttempt = (useFlex: boolean, includeThinking: boolean, timeoutMs: number) =>
+      fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(160_000),
+        body: JSON.stringify(buildPayload(useFlex, includeThinking)),
+        signal: AbortSignal.timeout(timeoutMs),
       })
-      if (!res.ok && res.status === 400) {
-        const txt400 = await res.text()
-        if (/service_tier|flex/i.test(txt400)) {
-          const { service_tier: _drop, ...standardPayload } = payload
-          res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(standardPayload),
-            signal: AbortSignal.timeout(160_000),
-          })
-        } else {
-          lastError = `${modell} HTTP 400: ${txt400.slice(0, 260)}`
-          throw new Error(lastError)
+
+    let useFlex = !flexCfg.flexDeaktiviert
+    let includeThinking = true
+    let res: Response | null = null
+
+    try {
+      res = await runAttempt(useFlex, includeThinking, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+    } catch (e) {
+      if (useFlex) {
+        console.warn(`[earnings-extractor] ${modell} Flex-Timeout — sofortiger Fallback auf Standard-Tier.`)
+        useFlex = false
+        try {
+          res = await runAttempt(false, includeThinking, standardTimeoutMs)
+        } catch (e2) {
+          lastError = e2 instanceof Error ? e2.message : String(e2)
+          continue
+        }
+      } else {
+        lastError = e instanceof Error ? e.message : String(e)
+        continue
+      }
+    }
+
+    if (res && !res.ok) {
+      let errText = await res.text()
+      if (res.status === 400 && includeThinking && /thinking/i.test(errText)) {
+        includeThinking = false
+        try {
+          res = await runAttempt(useFlex, false, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+          if (!res.ok) errText = await res.text()
+        } catch (e2) {
+          lastError = e2 instanceof Error ? e2.message : String(e2)
+          continue
         }
       }
-      if (!res.ok) {
-        const txt = await res.text()
-        lastError = `${modell} HTTP ${res.status}: ${txt.slice(0, 260)}`
+      if (
+        res &&
+        !res.ok &&
+        useFlex &&
+        ((res.status === 400 && /service_tier|flex/i.test(errText)) ||
+          res.status === 429 ||
+          res.status === 503 ||
+          res.status === 504)
+      ) {
+        console.warn(`[earnings-extractor] ${modell} Flex HTTP ${res.status} — sofortiger Fallback auf Standard-Tier.`)
+        useFlex = false
+        try {
+          res = await runAttempt(false, includeThinking, standardTimeoutMs)
+          if (!res.ok) errText = await res.text()
+        } catch (e2) {
+          lastError = e2 instanceof Error ? e2.message : String(e2)
+          continue
+        }
+      }
+      if (res && !res.ok) {
+        lastError = `${modell} HTTP ${res.status}: ${errText.slice(0, 260)}`
         if (res.status === 404 || res.status === 429 || res.status >= 500) continue
         throw new Error(lastError)
       }
+    }
+
+    if (!res) continue
+    try {
       const data = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
         usageMetadata?: GeminiUsageMetadataLike
       }
-      const txt = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      const txt = data.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim()
       if (txt) {
         erfasseGeminiPipelineUsage({
-          schritt: 'Quarterly-Earnings Tiefenanalyse',
+          schritt: 'Quarterly-Earnings Extraktion',
           modell,
-          rolle: 'deep',
+          rolle: 'fast',
           usageMetadata: data.usageMetadata,
         })
       }

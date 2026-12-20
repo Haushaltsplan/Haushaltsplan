@@ -6,6 +6,8 @@
  *           klarem Fazit (BUY / HOLD – WAIT FOR PULLBACK / PASS) & dezenter Offenlegung.
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { SourceBadge, ThesisBreakerCard } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform } from '../motion-safe'
 import { activeBeatAt, fmtSharePrice, type TimedBeat } from '../timeline-v2'
 import type { BullBearItem, VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
@@ -39,7 +41,39 @@ export function Ch07RisksScorecardAction({
   const focus = beat?.focusTarget ?? ''
 
   const showScorecardAction =
-    beat?.visualType === 'scorecard_action_zone' || (!beat && frame >= durationInFrames * 0.42)
+    beat?.visualType === 'scorecard_action_zone' || (!beats.length && frame >= durationInFrames * 0.42)
+  const showThesisBreaker = beat?.visualType === 'thesis_breaker_card'
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
+
+  // =========================================================================
+  // MUSTERUNTERBRECHUNG #2: THESIS-BREAKER-CARD (ABSCHLUSS)
+  // =========================================================================
+  if (showThesisBreaker) {
+    const az = d.actionZone
+    const verdictColor = az.verdict === 'BUY' ? LONG_GRUEN : az.verdict === 'PASS' ? LONG_ROT : accent
+    const breakers = plan.thesisBreakers?.length
+      ? plan.thesisBreakers
+      : plan.deepResearch?.thesisBreakers?.length
+        ? plan.deepResearch.thesisBreakers
+        : [
+            'Operating margin deterioration across two consecutive quarters without stabilization.',
+            'Structural weakening in cash conversion or capital return discipline below cost of capital.',
+          ]
+    const zoneText = `${fmtSharePrice(Math.round(az.targetZoneLow), ccy, 0)} – ${fmtSharePrice(Math.round(az.targetZoneHigh), ccy, 0)}`
+    return (
+      <ThesisBreakerCard
+        companyName={plan.companyName}
+        verdict={az.verdict}
+        verdictColor={verdictColor}
+        targetZoneText={zoneText}
+        breakers={breakers}
+        source={beat?.source ?? beat?.sourceLabel ?? plan.deepResearch?.steelmanBearCase?.source ?? 'SEC 10-K & Valuation Model'}
+        accent={accent}
+        frame={Math.max(0, frame - (beat?.localFrom ?? 0))}
+        fps={fps}
+      />
+    )
+  }
 
   // =========================================================================
   // TEIL A: SPLIT-SCREEN BULL VS. BEAR CARD
@@ -64,7 +98,7 @@ export function Ch07RisksScorecardAction({
     const dimBull = focus.includes('bear_points')
 
     return (
-      <AbsoluteFill style={{ padding: '88px 96px 68px' }}>
+      <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 24}px`, transform: drift }}>
         <div style={{ marginBottom: 36 }}>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>RISK / REWARD BALANCE</div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 58, color: LONG_TEXT, marginTop: 6 }}>
@@ -193,6 +227,7 @@ export function Ch07RisksScorecardAction({
             </div>
           </div>
         </div>
+        <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? plan.deepResearch?.steelmanBearCase?.source ?? 'SEC 10-K & Risk Factors'} accent={accent} />
       </AbsoluteFill>
     )
   }
@@ -202,7 +237,7 @@ export function Ch07RisksScorecardAction({
   // =========================================================================
   const actionStart = beats.find((b) => b.visualType === 'scorecard_action_zone')?.localFrom ?? Math.round(durationInFrames * 0.42)
   const localF = Math.max(0, frame - actionStart)
-  const grow = spring({ frame: localF, fps, config: { damping: 17, mass: 0.85 } })
+  const grow = spring({ frame: localF, fps, config: SMOOTH_SPRING_CONFIG })
 
   const az = d.actionZone
   const sc = d.scorecard
@@ -226,7 +261,7 @@ export function Ch07RisksScorecardAction({
         : 'Disclosure: Informational & educational analysis only. Not financial advice.'
 
   return (
-    <AbsoluteFill style={{ padding: '82px 96px 56px', justifyContent: 'space-between' }}>
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 18}px`, justifyContent: 'space-between', transform: drift }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>FINAL VERDICT & BUY ZONE</div>
@@ -347,8 +382,13 @@ export function Ch07RisksScorecardAction({
             </div>
           </div>
 
-          {/* Visueller Preis-Schieberegler */}
-          <div style={{ position: 'relative', height: 150, marginTop: 28 }}>
+          {/* Visueller Preis-Schieberegler (BUY / WATCH / EXPENSIVE) */}
+          <div style={{ position: 'relative', height: 158, marginTop: 28 }}>
+            <div style={{ position: 'absolute', left: 0, right: 0, top: 38, display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.8 }}>
+              <span style={{ color: LONG_GRUEN }}>BUY</span>
+              <span style={{ color: accent }}>WATCH</span>
+              <span style={{ color: LONG_ROT }}>EXPENSIVE</span>
+            </div>
             {/* Track */}
             <div
               style={{
@@ -453,6 +493,7 @@ export function Ch07RisksScorecardAction({
         <span>{disclosureText}</span>
         <span>{(plan.kanalName || 'DailyMoat').toUpperCase()}</span>
       </div>
+      <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? 'Valuation Model & 10Y Historical Multiples'} accent={accent} />
     </AbsoluteFill>
   )
 }

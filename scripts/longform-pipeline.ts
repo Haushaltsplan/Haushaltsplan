@@ -38,10 +38,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { ladeAutoAppExportFuerTicker, reichereFundamentalsMitAppDatenAn } from '@/lib/youtube/longform-v2/app-data-bridge'
 import { pruefeDatenQualitaetV2 } from '@/lib/youtube/longform-v2/data-quality-gate'
+import { fuehreDeepResearchCheckAus } from '@/lib/youtube/longform-v2/deep-research'
 import { vertoneHookTestMitCache, vertoneVideoPlanMitCache } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { fuehrePreUploadAuditAus } from '@/lib/youtube/longform-v2/quality-audit-server'
 import { generiereVideoPlan } from '@/lib/youtube/longform-v2/script-generator'
 import type { FundamentalsPayload, VideoPlan } from '@/lib/youtube/longform-v2/types'
 import { pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
+import {
+  leseVideoHistory,
+  loeseMarkenAkzentFarbe,
+  speichereVideoHistoryEintrag,
+  waehleRotierendenHookTyp,
+} from '@/lib/youtube/longform-v2/video-history'
 import { ladeLongformVideoAufYoutubeHoch, pruefeDepotPositionCli } from '@/lib/youtube/longform-v2/youtube-cli-upload'
 import {
   druckeGeminiUsageLog,
@@ -72,6 +80,8 @@ type CliOpts = {
   skipThumbnails: boolean
   forceTts: boolean
   allowWarnings: boolean
+  noSfx: boolean
+  captions: boolean
   tempo?: number
   stability?: number
   similarity?: number
@@ -88,6 +98,8 @@ function parseArgs(argv: string[]): CliOpts {
   let skipThumbnails = false
   let forceTts = false
   let allowWarnings = false
+  let noSfx = false
+  let captions = false
   let tempo: number | undefined
   let stability: number | undefined
   let similarity: number | undefined
@@ -102,6 +114,8 @@ function parseArgs(argv: string[]): CliOpts {
     else if (arg === '--skip-upload') skipUpload = true
     else if (arg === '--skip-thumbnails') skipThumbnails = true
     else if (arg === '--force-tts') forceTts = true
+    else if (arg === '--no-sfx') noSfx = true
+    else if (arg === '--captions') captions = true
     else if (arg === '--allow-warnings' || arg === '--force') allowWarnings = true
     else if (arg.startsWith('--tempo=')) {
       const n = Number(arg.slice('--tempo='.length))
@@ -129,7 +143,7 @@ function parseArgs(argv: string[]): CliOpts {
   if (!ticker) {
     throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto | --hook-test] [--tempo=1.12] [--stability=0.35] [--app-export=pfad.json]')
   }
-  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, skipThumbnails, forceTts, allowWarnings, tempo, stability, similarity, privacy }
+  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, skipThumbnails, forceTts, allowWarnings, noSfx, captions, tempo, stability, similarity, privacy }
 }
 
 function runCommandAsync(cmd: string, args: string[]): Promise<void> {
@@ -394,21 +408,62 @@ async function runMainPipeline() {
       loeseFirmenLogoAuf(opts.ticker, fundamentals.website, projectDir),
     ])
 
+    // 1b. Anti-Template Hook-Rotation (video_history.json), Marken-Akzentfarbe & Deep-Research-Check (gemini-4-carbon)
+    const history = await leseVideoHistory()
+    const hookVariant = waehleRotierendenHookTyp(history, fundamentals.ticker)
+    const accentColor = loeseMarkenAkzentFarbe({
+      ticker: fundamentals.ticker,
+      sector: fundamentals.sector,
+      industry: fundamentals.industry,
+      businessSummary: fundamentals.businessSummary,
+    })
+    process.stdout.write(`\n[1b/5] Deep-Research-Check (gemini-4-carbon, Zero Fabrication) für ${fundamentals.companyName}...\n`)
+    const deepResearch = await fuehreDeepResearchCheckAus(fundamentals)
+    process.stdout.write(
+      `       -> Hook-Typ: ${hookVariant} | Akzent: ${accentColor} | Zitat: ${deepResearch.verifiedQuote ? `belegt (${deepResearch.verifiedQuote.source})` : 'keines (strict fallback: null)'} | Thesis-Breaker: ${deepResearch.thesisBreakers.length}\n`,
+    )
+
     // 2. 7-Kapitel-Skript-Schleife (Gemini Billing Key) — 100 % Clean Voice ohne Hintergrundmusik
-    process.stdout.write(`\n[2/5] Generiere 7-Kapitel-Skript (Ziel 2.100–2.300 Wörter) für ${fundamentals.companyName}...\n`)
+    process.stdout.write(`\n[2/5] Generiere 7-Kapitel-Skript (Ziel 1.550–1.750 Wörter, ~11–13 Min.) für ${fundamentals.companyName}...\n`)
     plan = await generiereVideoPlan({
       data: fundamentals,
       fundamentalsPath: path.relative(ROOT, fundamentalsPath).replace(/\\/g, '/'),
       logoUrl,
       owned,
       backgroundMusicSrc: null,
+      hookVariant,
+      deepResearch,
+      accentColor,
     })
 
     await fs.writeFile(planPath, JSON.stringify(plan, null, 2), 'utf8')
+    await speichereVideoHistoryEintrag({
+      ticker: plan.ticker,
+      companyName: plan.companyName,
+      hookType: hookVariant,
+      accentColor: plan.accentColor,
+      generatedAt: plan.generatedAt,
+      verdict: plan.data.chapter7.actionZone.verdict,
+      wordCount: plan.chapters.reduce((s, c) => s + c.wordCount, 0),
+    })
     process.stdout.write(`\nGespeichert: ${planPath}\n`)
   }
 
   druckeReport(plan)
+
+  // Pre-Upload Quality Audit (`quality_audit.md`) — sowohl nach --draft als auch vor Upload in --auto
+  if (opts.mode === 'draft' || opts.mode === 'auto') {
+    process.stdout.write('\n[AUDIT] Starte Pre-Upload Quality Audit (gemini-helium + deterministisches Gate)...\n')
+    const audit = await fuehrePreUploadAuditAus({ plan, projectDir })
+    process.stdout.write(
+      `        -> QUALITY AUDIT: ${audit.status} | Wörter: ${audit.deterministic.totalWords} | Hook: ${audit.deterministic.hookVariant ?? 'N/A'} (vorher: ${audit.deterministic.previousHookType ?? 'keiner'}) | Report: ${audit.markdownPath}\n`,
+    )
+    if (opts.mode === 'auto' && audit.status === 'FAIL' && !opts.allowWarnings) {
+      throw new Error(
+        `Pre-Upload Quality Audit FAIL für ${opts.ticker}. Details & betroffene Zeilen in ${audit.markdownPath} (mit --allow-warnings erzwingbar).`,
+      )
+    }
+  }
 
   if (opts.mode === 'draft') {
     process.stdout.write(`\n[DRAFT FERTIG] Prüfe und editiere bei Bedarf:\n  ${planPath}\n`)
@@ -463,7 +518,13 @@ async function runMainPipeline() {
   process.stdout.write(`  -> YouTube-Kapitel-Beschreibung gespeichert: ${descPath}\n`)
 
   // 4. Remotion CLI Render + Clean-Voice LUFS Normalisierung (-15.0 LUFS)
-  plan = { ...plan, backgroundMusicSrc: null }
+  plan = {
+    ...plan,
+    backgroundMusicSrc: null,
+    uiSfxEnabled: !opts.noSfx,
+    uiSfxGainDb: plan.uiSfxGainDb ?? -23,
+    showCaptions: opts.captions ? true : plan.showCaptions,
+  }
   await rendereMitRemotionCli(plan, projectDir, outMp4)
   const lufsRes = await normalisiereMp4StimmeAufLufs(outMp4, { ffmpegBin: findeFfmpegBinaries().ffmpeg })
   if (lufsRes.applied) {

@@ -55,7 +55,7 @@ function kette(envKey: string, standard: string[]): string[] {
 
 const MODELLE = {
   schreiben: () => pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
-  pruefen: () => pipelineDeepModelle('LONGFORM_GEMINI_PRUEFEN'),
+  pruefen: () => pipelineFastModelle('LONGFORM_GEMINI_PRUEFEN'),
   klein: () => pipelineFastModelle('LONGFORM_GEMINI_KLEIN'),
 }
 
@@ -69,12 +69,20 @@ async function frage<T>(opts: {
   schema: Record<string, unknown>
   denkstufe: Stufe
   maxTokens?: number
+  timeoutMs?: number
+  totalBudgetMs?: number
+  maxVersuche?: number
 }): Promise<{ daten: T; modell: string }> {
   const provider = resolveCoachProviderFromMode('gemini')
   if (!provider || provider.provider !== 'gemini') throw new Error('GEMINI_API_KEY fehlt (Long-Form nutzt den Billing-Key).')
 
+  const isFast = opts.rolle === 'pruefen' || opts.rolle === 'klein'
+  const timeoutMs = opts.timeoutMs ?? (isFast ? 35_000 : 75_000)
+  const totalBudgetMs = opts.totalBudgetMs ?? (isFast ? 60_000 : 145_000)
+  const maxVersuche = opts.maxVersuche ?? (isFast ? 1 : 2)
+
   let letzterFehler = 'Unbekannter Gemini-Fehler'
-  for (let versuch = 1; versuch <= 2; versuch++) {
+  for (let versuch = 1; versuch <= maxVersuche; versuch++) {
     const text =
       versuch === 1
         ? opts.nutzer
@@ -84,7 +92,7 @@ async function frage<T>(opts: {
       content: text,
       ...(opts.dokumente?.length ? { images: opts.dokumente.map((d) => ({ mimeType: d.mime, base64: d.base64 })) } : {}),
     }
-    const thinkingLevel = versuch === 2 && opts.denkstufe === 'high' ? 'medium' : opts.denkstufe
+    const thinkingLevel: Stufe = versuch >= 2 ? 'low' : opts.denkstufe
     const r = await runCoachCompletion(provider.provider, provider.apiKey, opts.system, [nachricht], {
       geminiModels: MODELLE[opts.rolle](),
       geminiForcePaidApiKey: true,
@@ -92,13 +100,13 @@ async function frage<T>(opts: {
       jsonResponse: { schema: opts.schema },
       skipMessageTrim: true,
       thinkingLevel,
-      timeoutMs: 120_000,
-      geminiTotalBudgetMs: 240_000,
-      maxOutputTokens: opts.maxTokens ?? 32_768,
+      timeoutMs,
+      geminiTotalBudgetMs: totalBudgetMs,
+      maxOutputTokens: opts.maxTokens ?? (isFast ? 8_192 : 16_384),
     })
     if (!r.ok) {
       letzterFehler = r.hint
-      if (versuch === 1 && /429|500|502|503|504|timeout|aborted|fetch|network|quota|rate/i.test(r.hint)) {
+      if (versuch < maxVersuche && /429|500|502|503|504|timeout|aborted|zeitlimit|zeitbudget|fetch|network|quota|rate|abgeschnitten/i.test(r.hint)) {
         continue
       }
       throw new Error(r.hint)
@@ -114,7 +122,7 @@ async function frage<T>(opts: {
                 ? 'Longform Behauptungs-Prüfung'
                 : 'Longform Haupt-Skript',
           modell: usedModel,
-          rolle: opts.rolle === 'klein' ? 'fast' : 'deep',
+          rolle: opts.rolle === 'schreiben' ? 'deep' : 'fast',
           ...r.usage,
         })
       }
@@ -218,7 +226,7 @@ function moatFuerKapitel(fb: LongformFaktenblatt, abschnitt?: LongformAbschnittI
     .join('\n')}\nWhat could break it: ${m.zerstoerung.join(' | ')}`
 }
 
-function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: LongformAbschnittId }): string {
+function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: LongformAbschnittId; quellenDigest?: string | null }): string {
   const abschnitt = opt?.abschnitt
   const nurMoat = abschnitt === 'burggraben'
   const mitBeschreibung = abschnitt == null || abschnitt === 'hook' || abschnitt === 'geschaeft'
@@ -251,6 +259,9 @@ function kontext(fb: LongformFaktenblatt, thema: string, opt?: { abschnitt?: Lon
           renditeSpanne5J: fb.renditeSpanne5J ?? berechneRenditeSpanne5J(fb),
           fallbackGuardrails: baueDeterministischeGuardrails(fb),
         })
+      : '',
+    opt?.quellenDigest?.trim() && (!abschnitt || kapitelMitDokumenten(abschnitt))
+      ? `UPLOADED SOURCE DOCUMENTS DIGEST (ground qualitative claims & quotes strictly here — never invent outside this digest):\n${opt.quellenDigest.trim().slice(0, 12_000)}`
       : '',
     `FACT SHEET (id | label | allowed text | date):\n${faktenFuerPrompt(blatt)}`,
   ]
@@ -417,7 +428,7 @@ export async function erzeugeLeitfrage(opts: {
 }): Promise<LongformHookVorschlag> {
   const fb = opts.zustand.faktenblatt
   const nutzer = [
-    kontext(fb, opts.zustand.thema, { abschnitt: 'chart10k' }),
+    kontext(fb, opts.zustand.thema, { abschnitt: 'chart10k', quellenDigest: opts.zustand.quellenDigest?.text }),
     opts.fruehereLeitfragen.length
       ? `GUIDING QUESTIONS OF RECENT VIDEOS (do not reuse their angle or wording):\n${opts.fruehereLeitfragen.map((q) => `- ${q}`).join('\n')}`
       : '',
@@ -438,13 +449,13 @@ export async function erzeugeLeitfrage(opts: {
     required: ['typ', 'leitfrage', 'begruendung'],
   }
   const { daten } = await frage<{ typ: LongformHookTyp; leitfrage: string; begruendung: string }>({
-    rolle: 'schreiben',
+    rolle: 'klein',
     system: STIL,
     nutzer,
-    dokumente: opts.dokumente,
+    dokumente: opts.zustand.quellenDigest?.text ? [] : opts.dokumente,
     schema,
-    denkstufe: opts.zustand.denkstufe ?? 'medium',
-    maxTokens: 2_048,
+    denkstufe: 'low',
+    maxTokens: 1_536,
   })
   const leitfrage = daten.leitfrage?.trim()
   if (!leitfrage) throw new Error('Gemini hat keine Leitfrage geliefert.')
@@ -718,8 +729,9 @@ export async function erzeugeSkript(opts: {
   const z = opts.zustand
   const fb = z.faktenblatt
   const nur = opts.nur ?? 'chart10k'
+  const hasDigest = Boolean(z.quellenDigest?.text?.trim())
   const nutzer = [
-    kontext(fb, z.thema, { abschnitt: nur }),
+    kontext(fb, z.thema, { abschnitt: nur, quellenDigest: z.quellenDigest?.text }),
     `GUIDING QUESTION (type ${opts.hook.typ}, answered only in the final chapter — do not answer it here):\n${opts.hook.leitfrage}`,
     opts.hook.saetze.length
       ? `REFERENCE OPENING LINES (photo hook is not rendered; keep the angle only if useful):\n${opts.hook.saetze.map((s) => `- ${s.text} [${s.faktIds.join(', ')}]`).join('\n')}`
@@ -737,14 +749,15 @@ kernphrasen: 5 to 10 distinctive phrases from your script (for repetition checks
     properties: { abschnitte: { type: 'array', items: abschnittSchema(nur) }, kernphrasen: { type: 'array', items: { type: 'string' } } },
     required: ['abschnitte', 'kernphrasen'],
   }
+  const effectiveThinking: Stufe = z.denkstufe === 'high' ? 'medium' : z.denkstufe ?? 'low'
   const { daten } = await frage<{ abschnitte: { id: LongformAbschnittId; saetze: SatzRoh[] }[]; kernphrasen: string[] }>({
     rolle: 'schreiben',
     system: STIL,
     nutzer,
-    dokumente: kapitelMitDokumenten(nur) ? opts.dokumente : [],
+    dokumente: !hasDigest && kapitelMitDokumenten(nur) ? opts.dokumente : [],
     schema,
-    denkstufe: z.denkstufe,
-    maxTokens: 12_000,
+    denkstufe: effectiveThinking,
+    maxTokens: 6_144,
   })
   const abschnitte: LongformAbschnitt[] = [nur].map((id) => {
     const roh = daten.abschnitte?.find((a) => a.id === id)
@@ -1108,8 +1121,12 @@ export async function pruefeBehauptungen(opts: {
   nur?: LongformAbschnittId
 }): Promise<Record<string, string>> {
   const saetze = opts.skript.abschnitte.filter((a) => !opts.nur || a.id === opts.nur).flatMap((a) => a.saetze)
+  const hasDigest = Boolean(opts.zustand.quellenDigest?.text?.trim())
   const nutzer = [
-    kontext(opts.zustand.faktenblatt, opts.zustand.thema, opts.nur ? { abschnitt: opts.nur } : undefined),
+    kontext(opts.zustand.faktenblatt, opts.zustand.thema, {
+      ...(opts.nur ? { abschnitt: opts.nur } : {}),
+      quellenDigest: opts.zustand.quellenDigest?.text,
+    }),
     `SCRIPT SENTENCES (id: text):\n${saetze.map((s) => `${s.id}: ${s.text}`).join('\n')}`,
     `TASK: You are a strict fact checker. List every sentence that states something the sources above (fact sheet, description, moat check, scorecard, attached documents) do not support, or that overstates them. Ignore style and opinions clearly framed as opinion. Numbers that appear in the fact sheet are fine. Write each problem as one short German sentence for the creator. Return an empty list if everything is supported.`,
   ].join('\n\n')
@@ -1124,10 +1141,10 @@ export async function pruefeBehauptungen(opts: {
     rolle: 'pruefen',
     system: 'You verify scripts against sources. You never add information.',
     nutzer,
-    dokumente: opts.nur && !kapitelMitDokumenten(opts.nur) ? [] : opts.dokumente,
+    dokumente: hasDigest || (opts.nur && !kapitelMitDokumenten(opts.nur)) ? [] : opts.dokumente,
     schema,
     denkstufe: 'low',
-    maxTokens: opts.nur ? 4_096 : 8_000,
+    maxTokens: opts.nur ? 2_048 : 4_096,
   })
   const out: Record<string, string> = {}
   for (const p of daten.probleme ?? []) if (p.satzId && p.problem) out[p.satzId] = p.problem
@@ -1152,8 +1169,9 @@ export async function ueberarbeite(opts: {
   const aktuell = abschnitt.saetze
     .map((s) => `${s.id === opts.satzId ? '>>> ' : ''}${s.text} [scene ${s.visual.szene}${s.visual.fokus ? ` / ${s.visual.fokus}` : ''}; facts ${s.faktIds.join(', ')}]`)
     .join('\n')
+  const hasDigest = Boolean(opts.zustand.quellenDigest?.text?.trim())
   const nutzer = [
-    kontext(fb, opts.zustand.thema, { abschnitt: opts.abschnittId }),
+    kontext(fb, opts.zustand.thema, { abschnitt: opts.abschnittId, quellenDigest: opts.zustand.quellenDigest?.text }),
     `GUIDING QUESTION: ${opts.skript.leitfrage}`,
     `CURRENT SECTION "${abschnitt.titel}" (${abschnittAuftrag(opts.abschnittId, fb)}):\n${aktuell}`,
     ziel
@@ -1165,10 +1183,10 @@ export async function ueberarbeite(opts: {
     rolle: ziel ? 'klein' : 'schreiben',
     system: STIL,
     nutzer,
-    dokumente: ziel || !kapitelMitDokumenten(opts.abschnittId) ? [] : opts.dokumente,
+    dokumente: hasDigest || ziel || !kapitelMitDokumenten(opts.abschnittId) ? [] : opts.dokumente,
     schema,
     denkstufe: 'low',
-    maxTokens: ziel ? 4_096 : 12_000,
+    maxTokens: ziel ? 2_048 : 6_144,
   })
   const neu = (daten.saetze ?? []).filter((s) => s.text?.trim()).map((s) => satzAusRoh(s, opts.abschnittId, fb))
   const fertig = opts.abschnittId === 'burggraben' ? ohneGeschaeftImMoat(neu) : opts.abschnittId === 'fazit' ? korrigiereFazitSzenen(neu) : neu

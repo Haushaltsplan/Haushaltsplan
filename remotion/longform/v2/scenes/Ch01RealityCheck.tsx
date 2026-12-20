@@ -7,6 +7,8 @@
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { MetricSpotlight, SourceBadge } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform } from '../motion-safe'
 import { activeBeatAt, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
@@ -33,7 +35,7 @@ import {
 const X0 = 140
 const X1 = 1760
 const Y0 = 266
-const Y1_BASE = 984
+const Y1_BASE = 888 // Sicher oberhalb der 132px-Caption-Safe-Zone (1080 - 132 = 948)
 const DRAWDOWN_PAUSE_FRAMES = 15 // 0,5s Pause bei 30 FPS
 
 function fmtUsdLive(v: number): string {
@@ -53,11 +55,20 @@ export function Ch01RealityCheck({
   const { fps } = useVideoConfig()
   const d = plan.data.chapter1
   const accent = plan.accentColor || '#E9B44C'
+  const hookVariant = plan.hookVariant ?? 'C'
   const { beat } = activeBeatAt(beats, frame)
 
   const pts = d.points
   const n = pts.length
 
+  // Typ B (Valuation Paradox): Ruhiger MetricSpotlight-Einstieg (über trigger_word gesteuert)
+  const hasBeats = beats.length > 0
+  const showHookSpotlight =
+    hookVariant === 'B' &&
+    (beat?.visualType === 'metric_spotlight' || (!hasBeats && frame < Math.round(4.5 * fps)))
+  const dd = d.maxDrawdown
+
+  // Hooks & early drawdown zoom calculation
   const baseGeo = useMemo(() => {
     if (n < 2) return null
     const vals = pts.flatMap((p) => [p.stockUsd, p.spyUsd].filter((v): v is number => v != null && v > 0))
@@ -76,13 +87,15 @@ export function Ch01RealityCheck({
     Math.round(20 * fps),
     Math.max(Math.round(8 * fps), Math.round(durationInFrames * 0.35)),
   )
-  const dd = d.maxDrawdown
   const ddFraction = dd && n > 1 ? Math.max(0.12, Math.min(0.82, dd.troughIndex / (n - 1))) : 0.45
   const pauseStart = Math.round(raceEndFrame * ddFraction)
   const pauseEnd = pauseStart + DRAWDOWN_PAUSE_FRAMES
 
+  // Typ A (Risk/Pain): Sofortiger Drawdown-Fokus ab Frame 0
   let progress: number
-  if (frame <= pauseStart) {
+  if (hookVariant === 'A' && frame < Math.round(3.5 * fps)) {
+    progress = ddFraction
+  } else if (frame <= pauseStart) {
     progress = interpolate(frame, [0, Math.max(1, pauseStart)], [0, ddFraction], {
       extrapolateLeft: 'clamp',
       extrapolateRight: 'clamp',
@@ -112,16 +125,23 @@ export function Ch01RealityCheck({
   const axisStartYear = pts[0]?.date?.slice(0, 4) || d.startDate.slice(0, 4)
   const axisEndYear = pts[n - 1]?.date?.slice(0, 4) || d.endDate.slice(0, 4)
   const raceFinished = frame >= raceEndFrame
-  const inDrawdownFocus = (frame >= pauseStart - 6 && frame <= pauseEnd + 75) || beat?.visualType === 'drawdown_pause'
-  const showOpenLoop = beat?.focusTarget === 'open_loop' || frame >= durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2))
+  const inDrawdownFocus =
+    beat?.visualType === 'drawdown_pause' ||
+    (!hasBeats &&
+      ((hookVariant === 'A' && frame < Math.round(4.5 * fps)) || (frame >= pauseStart - 6 && frame <= pauseEnd + 75)))
+  const showOpenLoop =
+    beat?.focusTarget === 'open_loop' ||
+    (!hasBeats && (hookVariant === 'C' || frame >= durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2))))
   const spyHighlighted = beat?.focusTarget === 'spy_compare'
   const pulse = 0.5 + 0.5 * Math.sin(frame * 0.18)
 
+  const openLoopStart = beats.find((b) => b.focusTarget === 'open_loop')?.localFrom ?? (durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2)))
   const openLoopSpring = spring({
-    frame: Math.max(0, frame - (durationInFrames - Math.min(180, Math.round(durationInFrames * 0.2)))),
+    frame: Math.max(0, frame - openLoopStart),
     fps,
-    config: { damping: 16, mass: 0.8 },
+    config: SMOOTH_SPRING_CONFIG,
   })
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
 
   // Dynamische Chart-Unterkante: nutzt den gesamten Raum bis unten und macht für die Abschlussfrage sauber Platz
   const y1 = Y1_BASE - 160 * (showOpenLoop ? openLoopSpring : 0)
@@ -163,8 +183,30 @@ export function Ch01RealityCheck({
     return `${stockPath} L ${endX} ${y1} L ${X0} ${y1} Z`
   }, [geo, stockPath, curIdxFloat, y1])
 
+  if (showHookSpotlight) {
+    const primaryVal = dd ? `${dd.pct.toFixed(1)}%` : d.stockCagrPct != null ? `${d.stockCagrPct.toFixed(1)}%` : fmtUsdLive(d.stockEndUsd)
+    const spotlightLabel = dd ? `MAX 10-YEAR DRAWDOWN · ${dd.troughDate.slice(0, 4)}` : '10-YEAR ANNUALIZED RETURN (CAGR)'
+    const secondaryVal = `${fmtUsdLive(10000)} → ${fmtUsdLive(d.stockEndUsd)}`
+    return (
+      <MetricSpotlight
+        eyebrow={`HOOK · VALUATION PARADOX · ${plan.ticker}`}
+        label={spotlightLabel}
+        primaryValue={primaryVal}
+        secondaryLabel="10Y TOTAL VALUE"
+        secondaryValue={secondaryVal}
+        caption={plan.openLoopQuestion}
+        source={beat?.source ?? beat?.sourceLabel ?? '10Y Market Data & S&P 500 Total Return'}
+        accent={accent}
+        tone={dd ? 'red' : 'accent'}
+        frame={Math.max(0, frame - (beat?.localFrom ?? 0))}
+        durationInFrames={Math.max(90, (beat?.localTo ?? 150) - (beat?.localFrom ?? 0))}
+        fps={fps}
+      />
+    )
+  }
+
   return (
-    <AbsoluteFill style={{ padding: '64px 100px 36px' }}>
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom}px`, transform: drift }}>
       {/* Live Portfolio Counter oben links ($10,000 -> $XX,XXX) */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div
@@ -427,9 +469,9 @@ export function Ch01RealityCheck({
         <div
           style={{
             position: 'absolute',
-            left: 140,
-            right: 140,
-            bottom: 36,
+            left: SAFE_ZONE.marginX,
+            right: SAFE_ZONE.marginX,
+            bottom: SAFE_ZONE.captionReserveBottom + 18,
             background: 'rgba(12, 12, 14, 0.94)',
             border: `1.5px solid ${mitAlpha(accent, 0.65)}`,
             borderRadius: 20,
@@ -459,6 +501,7 @@ export function Ch01RealityCheck({
           </div>
         </div>
       )}
+      <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? '10Y Market Data & S&P 500 Total Return'} accent={accent} />
     </AbsoluteFill>
   )
 }

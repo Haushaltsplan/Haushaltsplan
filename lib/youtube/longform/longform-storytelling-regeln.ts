@@ -14,12 +14,12 @@ export const LONGFORM_WORT_BUDGET = {
 
 export const LONGFORM_KAPITEL_WORT_BUDGET = {
   chart10k: [75, 90],
-  geschaeft: [210, 230],
-  burggraben: [265, 290],
-  zahlen: [220, 250],
-  inhaber: [135, 160],
-  bewertung: [330, 360],
-  fazit: [275, 300],
+  geschaeft: [205, 230],
+  burggraben: [250, 280],
+  zahlen: [250, 280],
+  inhaber: [190, 220],
+  bewertung: [300, 340],
+  fazit: [250, 290],
 } as const satisfies Record<
   'chart10k' | 'geschaeft' | 'burggraben' | 'zahlen' | 'inhaber' | 'bewertung' | 'fazit',
   readonly [number, number]
@@ -192,7 +192,8 @@ export function formatiereBranchenFokusFuerPrompt(fokus: BranchenFokus): string 
 export const YPP_ANTI_SCHABLONEN_REGELN = `YPP ORIGINALITY & ANTI-TEMPLATE RULES (MANDATORY ACROSS ALL VIDEOS):
 1. ZERO BOILERPLATE POLICY:
    - NEVER reuse identical template sentences for openings, chapter transitions, valuation verdicts, or spoken closing disclaimers across multiple videos.
-   - Vary sentence rhythm, opening perspective (e.g., valuation anomaly, capital allocation pivot, segment/margin shift, drawdown reality check, expectation gap), and closing takeaway uniquely to fit THIS specific company.
+   - BANNED PHRASES (strictly forbidden): "Imagine investing $10,000", "A $10,000 stake in...", "Now let's look at the moat", "Headline cash generation looks impressive on paper", "Moving on to the next...", and repeated "So what does this mean for investors?".
+   - Vary sentence rhythm, opening perspective (risk/pain entry, valuation paradox, or industry disruption), and closing takeaway uniquely to fit THIS specific company.
    - Phrase any spoken ownership disclosure and educational disclaimer naturally in fresh words tailored to the video's conclusion — never paste a rigid copy-paste disclaimer line at the end.
 2. DYNAMIC EDITORIAL WEIGHTING & ANALYTICAL TRADE-OFFS:
    - Adapt narrative depth dynamically to THIS company's real story instead of reading a rigid checklist: keep unremarkable areas (such as clean/negligible debt or routine capital allocation) brief (1–2 crisp sentences) and reinvest those saved words into what is actually controversial or decisive for this stock (margin inflection, regulatory risk, moat erosion, CapEx cycle, FX distortion, or valuation disconnect).
@@ -479,6 +480,18 @@ export const YPP_BOILERPLATE_MUSTER: readonly { muster: RegExp; hinweis: string 
   {
     muster: /\bimagine investing \$10,000 into\b/i,
     hinweis: 'Schablonen-Einstieg ("Imagine investing $10,000 into...") erkannt — bitte Einstiegs-Perspektive variieren.',
+  },
+  {
+    muster: /\ba\s+\$?10,000\s+stake\s+in\b/i,
+    hinweis: 'Schablonen-Einstieg ("A $10,000 stake in...") erkannt — bitte Einstieg variieren.',
+  },
+  {
+    muster: /\bheadline\s+cash\s+generation\s+looks\s+impressive\s+on\s+paper\b/i,
+    hinweis: 'Boilerplate-Übergang ("Headline cash generation looks impressive on paper") erkannt — bitte eigenständig formulieren.',
+  },
+  {
+    muster: /\bso\s+what\s+does\s+this\s+mean\s+for\s+investors\?/i,
+    hinweis: 'Wiederholte Floskel ("So what does this mean for investors?") erkannt — bitte direkt inhaltlich auflösen.',
   },
   {
     muster: /\bthis (?:analysis|breakdown|video) is for educational purposes only and is not financial advice\b/i,

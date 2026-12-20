@@ -25,7 +25,91 @@ import {
   formatiereFuerElevenLabs,
   pruefeTtsSanity,
 } from '@/lib/youtube/longform-v2/tts-sanitizer'
-import { CHAPTER_GAP_MS, type KapitelPlan, type VideoPlan, type WordTiming } from '@/lib/youtube/longform-v2/types'
+import { CHAPTER_GAP_MS, HIGHEND_FPS, type KapitelId, type KapitelPlan, type VideoPlan, type WordTiming } from '@/lib/youtube/longform-v2/types'
+
+export type KapitelAlignmentWord = {
+  index: number
+  word: string
+  startMs: number
+  endMs: number
+  startFrame: number
+  endFrame: number
+}
+
+export type KapitelAlignmentArtefakt = {
+  schemaVersion: 1
+  kapitelId: KapitelId
+  audioPath: string
+  durationMs: number
+  tempoApplied: number
+  fps: number
+  words: KapitelAlignmentWord[]
+}
+
+/**
+ * Erzeugt das Single-Source-of-Truth Word-Alignment-Artefakt NACH einer eventuellen `atempo`-Beschleunigung.
+ * Alle Zeiten sind streng monoton und in [0, durationMs] geklemmt.
+ */
+export function baueKapitelAlignmentArtefakt(opts: {
+  kapitelId: KapitelId
+  audioPath: string
+  durationMs: number
+  tempoApplied?: number
+  wordTimings: WordTiming[]
+  fps?: number
+}): KapitelAlignmentArtefakt {
+  const fps = opts.fps ?? HIGHEND_FPS
+  const durMs = Math.max(1, Math.round(opts.durationMs))
+  let prevEnd = 0
+  const words: KapitelAlignmentWord[] = []
+  for (let i = 0; i < opts.wordTimings.length; i++) {
+    const w = opts.wordTimings[i]!
+    const text = (w.text ?? '').trim()
+    if (!text) continue
+    const startMs = Math.max(prevEnd, Math.min(durMs, Math.round(w.startMs)))
+    const endMs = Math.max(startMs, Math.min(durMs, Math.round(w.endMs)))
+    prevEnd = endMs
+    const startFrame = Math.max(0, Math.round((startMs / 1000) * fps))
+    const endFrame = Math.max(startFrame, Math.round((endMs / 1000) * fps))
+    words.push({
+      index: words.length,
+      word: text,
+      startMs,
+      endMs,
+      startFrame,
+      endFrame,
+    })
+  }
+  return {
+    schemaVersion: 1,
+    kapitelId: opts.kapitelId,
+    audioPath: opts.audioPath,
+    durationMs: durMs,
+    tempoApplied: opts.tempoApplied ?? 1,
+    fps,
+    words,
+  }
+}
+
+/**
+ * Dynamische ElevenLabs-v4-Stability pro Kapitel:
+ * - Hook (Ch1), Moat-Spannung (Ch3) und Risiken/Fazit (Ch7) -> 0.32 (ausdrucksstark, 0.30–0.34)
+ * - Sachliche Zahlen-Kapitel (Ch2, Ch4, Ch5, Ch6) -> 0.40 (ruhig, stabil, souverän)
+ * Ein explizites CLI-Override (`--stability=...`) überschreibt beide Werte (geklemmt auf 0.30–0.42).
+ */
+export function kapitelStabilityV4(kapitelId: KapitelId, override?: number): number {
+  if (override != null && Number.isFinite(override)) {
+    return klemmeV4Stability(override, DEFAULT_STABILITY)
+  }
+  if (
+    kapitelId === 'ch01_reality_check' ||
+    kapitelId === 'ch03_economic_moat' ||
+    kapitelId === 'ch07_risks_scorecard_action'
+  ) {
+    return 0.32
+  }
+  return 0.4
+}
 import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 
 const MPEG1_L3_BITRATE = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
@@ -191,7 +275,6 @@ export async function vertoneVideoPlanMitCache(opts: {
     throw new Error('ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt in .env.local.')
   }
   const modelId = elevenLabsModell()
-  const stability = klemmeV4Stability(opts.stability ?? DEFAULT_STABILITY, DEFAULT_STABILITY)
   const similarity = opts.similarity ?? DEFAULT_SIMILARITY
   const tempo = opts.tempo && Number.isFinite(opts.tempo) && opts.tempo > 1.005 ? Math.round(opts.tempo * 100) / 100 : 1
   const cloneStrength = await pruefePvcVoiceKompatibilitaet(voiceId, apiKey)
@@ -219,9 +302,12 @@ export async function vertoneVideoPlanMitCache(opts: {
       ]
     }
 
-    const hash = berechneKapitelHash({ ttsText: ch.ttsText, voiceId, modelId, stability, similarity, tempo })
+    const chStability = kapitelStabilityV4(ch.id, opts.stability)
+    const hash = berechneKapitelHash({ ttsText: ch.ttsText, voiceId, modelId, stability: chStability, similarity, tempo })
     const relAudio = `audio/ch0${ch.nummer}-${hash}.mp3`
+    const relAlignment = `audio/ch0${ch.nummer}-${hash}.alignment.json`
     const absAudio = path.join(opts.projectDir, relAudio)
+    const absAlignment = path.join(opts.projectDir, relAlignment)
 
     const cacheHit =
       !opts.force &&
@@ -233,12 +319,23 @@ export async function vertoneVideoPlanMitCache(opts: {
       existsSync(absAudio)
 
     if (cacheHit) {
+      if (!ch.alignmentPath || !existsSync(absAlignment)) {
+        const art = baueKapitelAlignmentArtefakt({
+          kapitelId: ch.id,
+          audioPath: relAudio,
+          durationMs: ch.durationMs!,
+          tempoApplied: ch.tempoApplied,
+          wordTimings: ch.wordTimings,
+        })
+        await fs.writeFile(absAlignment, JSON.stringify(art, null, 2), 'utf8')
+        ch.alignmentPath = relAlignment
+      }
       reused += 1
-      process.stdout.write(`  [Cache HIT]  Kapitel ${ch.nummer} (${ch.titel}) -> ${relAudio} (${(ch.durationMs! / 1000).toFixed(1)}s)\n`)
+      process.stdout.write(`  [Cache HIT]  Kapitel ${ch.nummer} (${ch.titel}) -> ${relAudio} (${(ch.durationMs! / 1000).toFixed(1)}s, stab=${chStability.toFixed(2)})\n`)
       continue
     }
 
-    process.stdout.write(`  [ElevenLabs] Kapitel ${ch.nummer} (${ch.titel}) [${ch.ttsText.length} Zeichen]...\n`)
+    process.stdout.write(`  [ElevenLabs] Kapitel ${ch.nummer} (${ch.titel}) [${ch.ttsText.length} Zeichen, stab=${chStability.toFixed(2)}]...\n`)
     const chunks = teileInTtsChunks(ch.ttsText)
     const buffers: Buffer[] = []
     const allWords: WordTiming[] = []
@@ -255,7 +352,7 @@ export async function vertoneVideoPlanMitCache(opts: {
         apiKey,
         voiceId,
         modelId,
-        stability,
+        stability: chStability,
         similarity,
         cloneStrength,
       })
@@ -288,12 +385,21 @@ export async function vertoneVideoPlanMitCache(opts: {
     }
 
     await fs.writeFile(absAudio, finalMp3)
+    const alignmentArtefakt = baueKapitelAlignmentArtefakt({
+      kapitelId: ch.id,
+      audioPath: relAudio,
+      durationMs: finalDurationMs,
+      tempoApplied,
+      wordTimings: finalWords,
+    })
+    await fs.writeFile(absAlignment, JSON.stringify(alignmentArtefakt, null, 2), 'utf8')
 
     ch.textHash = hash
     ch.audioPath = relAudio
+    ch.alignmentPath = relAlignment
     ch.durationMs = finalDurationMs
     ch.tempoApplied = tempoApplied
-    ch.wordTimings = finalWords
+    ch.wordTimings = alignmentArtefakt.words.map((w) => ({ text: w.word, startMs: w.startMs, endMs: w.endMs }))
     generated += 1
     process.stdout.write(
       `               -> gespeichert: ${relAudio} (${(finalDurationMs / 1000).toFixed(1)}s, ${finalWords.length} Wörter${tempoApplied ? `, ${tempoApplied}× atempo` : ''})\n`,
@@ -341,7 +447,7 @@ export async function vertoneHookTestMitCache(opts: {
   if (!ch1) throw new Error('Kein Kapitel 1 für den Hook-Test vorhanden.')
 
   const modelId = elevenLabsModell()
-  const stability = klemmeV4Stability(opts.stability ?? DEFAULT_STABILITY, DEFAULT_STABILITY)
+  const stability = kapitelStabilityV4('ch01_reality_check', opts.stability)
   const similarity = opts.similarity ?? DEFAULT_SIMILARITY
   const tempo = opts.tempo && Number.isFinite(opts.tempo) && opts.tempo > 1.005 ? Math.round(opts.tempo * 100) / 100 : 1
   const cloneStrength = await pruefePvcVoiceKompatibilitaet(voiceId, apiKey)

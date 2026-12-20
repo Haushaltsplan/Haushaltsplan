@@ -4,8 +4,24 @@
  * Aufruf: npm run test:longform-v2
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import {
+  baueDeterministischesDeepResearch,
+  istZitatInQuellenBelegt,
+  verifiziereDeepResearchGrounding,
+} from '@/lib/youtube/longform-v2/deep-research'
+import {
+  fuehrePreUploadAuditAus,
+  pruefeQualitaetsAuditDeterministisch,
+} from '@/lib/youtube/longform-v2/quality-audit-server'
+import {
+  leseVideoHistory,
+  loeseMarkenAkzentFarbe,
+  speichereVideoHistoryEintrag,
+  waehleRotierendenHookTyp,
+} from '@/lib/youtube/longform-v2/video-history'
 import { entdeckeSegmentTextBlockTags } from '@/lib/portfolio-analyse/sec-edgar-dynamic-blocks'
 import { tickerKandidaten } from '@/lib/youtube/longform-v2/app-data-bridge'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
@@ -36,7 +52,7 @@ import {
   pruefeDatenQualitaetV2,
   waehleVerifizierteSegmente,
 } from '@/lib/youtube/longform-v2/data-quality-gate'
-import { berechneYoutubeKapitelTimestamps, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
+import { berechneYoutubeKapitelTimestamps, baueKapitelAlignmentArtefakt, kapitelStabilityV4, teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
 import {
   ABSCHNITT_STIMMUNG,
   LONGFORM_MUSIK_FALLBACK,
@@ -55,7 +71,8 @@ import {
   offeneMusikAbschnitte,
   waehleNaechstenMusikAbschnitt,
 } from '@/lib/youtube/longform/longform-musik-logik'
-import { LONGFORM_AKTIVE_ABSCHNITTE } from '@/lib/youtube/longform/longform-types'
+import { LONGFORM_AKTIVE_ABSCHNITTE, berechneQuellenFingerprint } from '@/lib/youtube/longform/longform-types'
+import { brauchtPdfInlineDaten } from '@/lib/youtube/earnings/earnings-file-parser'
 import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
 import {
   baueLongformKapitelTimestamps,
@@ -121,11 +138,13 @@ import {
   DEFAULT_MODEL_FAST,
   erfasseGeminiPipelineUsage,
   formatiereGeminiUsageLog,
+  leseGeminiFlexConfig,
   leseGeminiPipelineUsageReport,
   lesePipelineModelConfig,
   pipelineDeepModelle,
   pipelineFastModelle,
   resetGeminiPipelineUsage,
+  schaetzeGeminiKostenEur,
 } from '@/lib/youtube/gemini-pipeline-config'
 import {
   LONGFORM_KAPITEL_WORT_BUDGET,
@@ -168,7 +187,18 @@ import {
 import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
 import { pruefeAntiMonotonie, pruefeVideoPlan } from '@/lib/youtube/longform-v2/validator'
 import { DEFAULT_VIDEO_PLAN } from '@/remotion/longform/v2/demo-plan'
-import { computeHighEndTimeline, fmtMoneyM, fmtSharePrice } from '@/remotion/longform/v2/timeline-v2'
+import { normalisiereBeats } from '@/lib/youtube/longform-v2/script-generator'
+import { dbZuLinear, erzeugeUiSfxDataUri, erzeugeUiSfxWavBuffer, uiSfxVolumenFuerTyp } from '@/lib/youtube/longform-v2/ui-sfx'
+import {
+  SAFE_ZONE,
+  antiDeadAirCameraTransform,
+  antiDeadAirSubFocus,
+  berechneQuoteFontSize,
+  berechneSpotlightValueFontSize,
+  formatiereSpotlightLabel,
+  kuerzeQuoteText,
+} from '@/remotion/longform/v2/motion-safe'
+import { computeHighEndTimeline, fmtMoneyM, fmtSharePrice, pruefeMaxStaticGap, resolveChapterBeats } from '@/remotion/longform/v2/timeline-v2'
 
 let passed = 0
 function test(name: string, fn: () => void) {
@@ -3774,4 +3804,365 @@ test('Gemini-Modellconfig: MODEL_FAST=gemini-helium, MODEL_DEEP=gemini-4-carbon,
   resetGeminiPipelineUsage()
 })
 
-process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
+async function runAsyncOriginalityAndAuditTest() {
+  // 1. Kapitel-Wortbudgets prüfen (exakt im 1.550–1.750 Zielkorridor zentriert)
+  const vals = Object.values(LONGFORM_KAPITEL_WORT_BUDGET)
+  const sumMin = vals.reduce((s, [lo]) => s + lo, 0)
+  const sumMax = vals.reduce((s, [, hi]) => s + hi, 0)
+  assert.equal(sumMin, 1520)
+  assert.equal(sumMax, 1730)
+  assert.ok((sumMin + sumMax) / 2 >= 1550 && (sumMin + sumMax) / 2 <= 1750)
+  assert.equal(KAPITEL_SPECS[0]!.zielWoerterMin, 75)
+  assert.equal(KAPITEL_SPECS[4]!.zielWoerterMin, 190)
+  assert.equal(KAPITEL_SPECS[6]!.zielWoerterMax, 290)
+
+  // 2. Zero-Fabrication Quote-Grounding
+  const data = structuredClone(DEFAULT_VIDEO_PLAN.data)
+  data.enrichment = {
+    sourcesUsed: ['Q3 2026 Earnings Call'],
+    peers: [],
+    earningsCallHighlights: [
+      {
+        quarter: 'Q3 2026',
+        summary: 'Management emphasized discipline: "We will prioritize free cash flow per share over short-term headline growth."',
+      },
+    ],
+    secRiskHighlights: [],
+    beatMissSummary: null,
+    capitalAllocationNotes: null,
+    moatKiNotes: null,
+  }
+  const realQuote = 'We will prioritize free cash flow per share over short-term headline growth.'
+  const fakeQuote = 'Our competitors have completely surrendered and we own ninety percent of the planet.'
+  assert.equal(istZitatInQuellenBelegt(realQuote, data.enrichment.earningsCallHighlights[0]!.summary), true)
+  assert.equal(istZitatInQuellenBelegt(fakeQuote, data.enrichment.earningsCallHighlights[0]!.summary), false)
+
+  const baseBrief = baueDeterministischesDeepResearch(data)
+  assert.equal(baseBrief.verifiedQuote?.quote, realQuote)
+  const stripped = verifiziereDeepResearchGrounding(
+    {
+      ...baseBrief,
+      verifiedQuote: { quote: fakeQuote, speaker: 'CEO', source: 'Q3 2026 Earnings Call' },
+    },
+    data,
+  )
+  assert.equal(stripped.verifiedQuote, null, 'Erfundenes Zitat muss zwingend auf null gesetzt werden')
+
+  // 3. video_history.json Hook-Rotation (zwei aufeinanderfolgende Videos nie identisch)
+  const tmpHistDir = path.join(os.tmpdir(), `ag-hist-test-${Date.now()}`)
+  const tmpHistPath = path.join(tmpHistDir, 'video_history.json')
+  try {
+    const firstHook = waehleRotierendenHookTyp({ schemaVersion: 1, entries: [] }, 'MSFT')
+    await speichereVideoHistoryEintrag(
+      {
+        ticker: 'MSFT',
+        companyName: 'Microsoft',
+        hookType: firstHook,
+        accentColor: loeseMarkenAkzentFarbe({ ticker: 'MSFT', sector: 'Technology', industry: 'Software' }),
+        generatedAt: '2026-12-19T12:00:00.000Z',
+      },
+      tmpHistPath,
+    )
+    const loaded = await leseVideoHistory(tmpHistPath)
+    assert.equal(loaded.entries.length, 1)
+    const secondHookSameTicker = waehleRotierendenHookTyp(loaded, 'MSFT')
+    assert.notEqual(secondHookSameTicker, firstHook, 'Hook-Typ darf sich nicht direkt wiederholen')
+
+    // Deduplizierung am selben Tag für denselben Ticker
+    await speichereVideoHistoryEintrag(
+      {
+        ticker: 'MSFT',
+        companyName: 'Microsoft',
+        hookType: firstHook,
+        accentColor: '#38BDF8',
+        generatedAt: '2026-12-19T14:00:00.000Z',
+      },
+      tmpHistPath,
+    )
+    assert.equal((await leseVideoHistory(tmpHistPath)).entries.length, 1)
+
+    // 4. Erweiterte Anti-Template-Blacklist
+    const badText = 'A $10,000 stake in Acme grew steadily. Now let\'s look at the moat. Headline cash generation looks impressive on paper. So what does this mean for investors?'
+    const yppRes = pruefeYppAntiSchablonen(badText)
+    assert.ok(yppRes.boilerplateTreffer.length >= 4, `Erwartet >= 4 Blacklist-Treffer, erhalten: ${JSON.stringify(yppRes.boilerplateTreffer)}`)
+
+    // 5. Marken-/Branchen-Akzentfarbe (valides Hex, Dark-Mode-tauglich)
+    for (const sample of [
+      { ticker: 'NOW', sector: 'Technology', industry: 'Software' },
+      { ticker: 'ISRG', sector: 'Healthcare', industry: 'Medical Devices' },
+      { ticker: 'MA', sector: 'Financial Services', industry: 'Credit Services' },
+      { ticker: 'XOM', sector: 'Energy', industry: 'Oil & Gas' },
+    ]) {
+      const hex = loeseMarkenAkzentFarbe(sample)
+      assert.match(hex, /^#[0-9A-F]{6}$/i, `Ungültige Akzentfarbe für ${sample.ticker}: ${hex}`)
+    }
+
+    // 6. Dynamische ElevenLabs-v4-Stability pro Kapitel
+    assert.equal(kapitelStabilityV4('ch01_reality_check'), 0.32)
+    assert.equal(kapitelStabilityV4('ch03_economic_moat'), 0.32)
+    assert.equal(kapitelStabilityV4('ch07_risks_scorecard_action'), 0.32)
+    assert.equal(kapitelStabilityV4('ch02_business_model'), 0.4)
+    assert.equal(kapitelStabilityV4('ch04_cash_machine'), 0.4)
+    assert.equal(kapitelStabilityV4('ch05_capital_allocation'), 0.4)
+    assert.equal(kapitelStabilityV4('ch06_valuation_corridor'), 0.4)
+    assert.equal(kapitelStabilityV4('ch01_reality_check', 0.37), 0.37)
+    assert.equal(kapitelStabilityV4('ch04_cash_machine', 0.1), 0.3)
+
+    // 7. Pre-Upload Quality Audit (`quality_audit.md`) — FAIL & PASS Cases
+    const badPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+    badPlan.hookVariant = firstHook
+    badPlan.verifiedQuote = { quote: fakeQuote, speaker: 'CEO', source: 'Q3 2026 Earnings Call' }
+    badPlan.chapters[0]!.scriptText = 'A $10,000 stake in Acme made money while the trade-off remained sharp.'
+    badPlan.chapters[0]!.displayText = badPlan.chapters[0]!.scriptText
+    const detBad = pruefeQualitaetsAuditDeterministisch({ plan: badPlan, previousHookType: firstHook })
+    assert.equal(detBad.hookRotationOk, false)
+    assert.ok(detBad.boilerplateHits.length >= 1)
+    assert.ok(detBad.factFindings.some((f) => f.severity === 'FAIL'))
+
+    const reportBad = await fuehrePreUploadAuditAus({
+      plan: badPlan,
+      projectDir: tmpHistDir,
+      historyPath: tmpHistPath,
+      skipLlm: true,
+    })
+    assert.equal(reportBad.status, 'FAIL')
+    assert.equal(existsSync(reportBad.markdownPath), true)
+    const md = readFileSync(reportBad.markdownPath, 'utf8')
+    assert.ok(md.includes('Pre-Upload Quality Audit'))
+    assert.ok(md.includes('FAIL'))
+  } finally {
+    rmSync(tmpHistDir, { recursive: true, force: true })
+  }
+}
+
+test('Sync-, Beat-Director-, Anti-Dead-Air-, UI-SFX- & Safe-Zone-Regeln', () => {
+  // 1. Post-atempo Single-Source-of-Truth Alignment Artefakt (monoton & geklemmt)
+  const art = baueKapitelAlignmentArtefakt({
+    kapitelId: 'ch04_cash_machine',
+    audioPath: 'audio/ch04-abc.mp3',
+    durationMs: 6000,
+    tempoApplied: 1.12,
+    wordTimings: [
+      { text: 'Revenue', startMs: 0, endMs: 500 },
+      { text: 'margin', startMs: 450, endMs: 1100 }, // leicht überlappend -> wird streng monoton
+      { text: 'climbs', startMs: 1500, endMs: 2000 },
+      { text: 'while', startMs: 2600, endMs: 2900 },
+      { text: 'margin', startMs: 3600, endMs: 4100 },
+      { text: 'peaks', startMs: 4200, endMs: 9999 }, // > durationMs -> wird geklemmt
+    ],
+  })
+  assert.equal(art.schemaVersion, 1)
+  assert.equal(art.tempoApplied, 1.12)
+  assert.equal(art.words[1]!.startMs, 500)
+  assert.equal(art.words[5]!.endMs, 6000)
+  assert.equal(art.words[4]!.startFrame, Math.round((3600 / 1000) * 30))
+
+  // 2. Exaktes trigger_word Alignment inkl. vorwärts-chronologischem Match bei wiederholten Wörtern & Phonetik
+  const chSync = structuredClone(DEFAULT_VIDEO_PLAN.chapters[3]!)
+  chSync.durationMs = 6000
+  chSync.wordTimings = [
+    { text: 'Revenue', startMs: 0, endMs: 400 },
+    { text: 'margin', startMs: 600, endMs: 1000 },
+    { text: 'climbs', startMs: 1400, endMs: 1800 },
+    { text: 'while', startMs: 2400, endMs: 2700 },
+    { text: 'E-bit-dah', startMs: 2800, endMs: 3200 },
+    { text: 'margin', startMs: 4000, endMs: 4400 },
+  ]
+  chSync.beats = [
+    { id: 's1', anchorPhrase: 'Revenue', trigger_word: 'Revenue', visualType: 'combo_rev_fcf', visual_type: 'combo_rev_fcf', focusTarget: 'rev' },
+    { id: 's2', anchorPhrase: 'margin', trigger_word: 'margin', visualType: 'dual_margin_lines', visual_type: 'dual_margin_lines', focusTarget: 'm1' },
+    { id: 's3', anchorPhrase: 'EBITDA', trigger_word: 'EBITDA', visualType: 'metric_spotlight', visual_type: 'metric_spotlight', focusTarget: 'ebitda', highlight_value: '42.5%' },
+    { id: 's4', anchorPhrase: 'margin', trigger_word: 'margin', visualType: 'roic_wacc_spread', visual_type: 'roic_wacc_spread', focusTarget: 'm2' },
+  ]
+  const resolved = resolveChapterBeats(chSync, 180)
+  assert.equal(resolved[1]!.alignmentSource, 'word_timings')
+  assert.equal(resolved[1]!.localFrom, Math.round((600 / 1000) * 30))
+  assert.equal(resolved[2]!.alignmentSource, 'word_timings')
+  assert.equal(resolved[2]!.localFrom, Math.round((2800 / 1000) * 30))
+  assert.equal(resolved[2]!.sfxType, 'soft-pop')
+  assert.equal(resolved[3]!.alignmentSource, 'word_timings')
+  assert.equal(resolved[3]!.localFrom, Math.round((4000 / 1000) * 30), 'Zweites "margin" muss vorwärts bei 4000ms matchen')
+  assert.equal(resolved[3]!.sfxType, 'whoosh')
+
+  // 3. Strukturierte Beat-Director JSON-Normalisierung
+  const rawScript = 'Revenue surged strongly. [calm, measured] EBITDA hit $1.9B under GAAP. Cash stayed resilient. Valuation looks balanced today.'
+  const normBeats = normalisiereBeats(
+    [
+      {
+        id: 'b1',
+        anchorPhrase: 'Revenue surged',
+        trigger_word: 'Revenue surged',
+        display_text: '[curious] Revenue surged strongly.',
+        visualType: 'combo_rev_fcf',
+        visual_type: 'combo_rev_fcf',
+        focusTarget: 'rev',
+        highlight_value: '+14%',
+        source: 'FY25 10-K',
+      },
+      {
+        id: 'b2',
+        anchorPhrase: 'EBITDA hit',
+        trigger_word: 'EBITDA hit',
+        display_text: 'EBITDA hit $1.9B under GAAP.',
+        visualType: 'metric_spotlight',
+        visual_type: 'metric_spotlight',
+        focusTarget: 'ebitda',
+        highlight_value: '$1.9B',
+        source: 'Q3 Earnings Call',
+      },
+    ],
+    ['combo_rev_fcf', 'metric_spotlight'],
+    rawScript,
+    'ch04_cash_machine',
+    { ticker: 'NOW', companyName: 'ServiceNow' },
+  )
+  assert.ok(!/\[|\]/.test(normBeats[0]!.display_text ?? ''), 'display_text darf keine Tags enthalten')
+  assert.ok((normBeats[1]!.tts_text ?? '').includes('E-bit-dah'), normBeats[1]!.tts_text)
+  assert.equal(normBeats[1]!.source, 'Q3 Earnings Call')
+  assert.equal(normBeats[1]!.highlight_value, '$1.9B')
+
+  // 4. Anti-Dead-Air Motion, Static-Gap-Prüfung & Prozedurale UI-SFX (-26..-20 dB)
+  const drift = antiDeadAirCameraTransform(75, 0, 150)
+  assert.ok(drift.includes('scale(') && drift.includes('translateY('), drift)
+  assert.equal(antiDeadAirSubFocus(0, 0, 4, 135), 0)
+  assert.equal(antiDeadAirSubFocus(135, 0, 4, 135), 1)
+  assert.equal(antiDeadAirSubFocus(270, 0, 4, 135), 2)
+
+  const gapFail = pruefeMaxStaticGap([
+    { ...resolved[0]!, localFrom: 0, localTo: 240 }, // 8.0s > 6s
+  ])
+  assert.equal(gapFail.violations.length, 1)
+  const gapOk = pruefeMaxStaticGap(resolved, 6)
+  assert.equal(gapOk.violations.length, 0)
+
+  for (const kind of ['soft-pop', 'whoosh', 'subtle-tick'] as const) {
+    const wav = erzeugeUiSfxWavBuffer(kind)
+    assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF')
+    assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE')
+    assert.ok(erzeugeUiSfxDataUri(kind).startsWith('data:audio/wav;base64,'))
+    const vol = uiSfxVolumenFuerTyp(kind)
+    assert.ok(vol >= 0.049 && vol <= 0.101, `UI SFX Volumen außerhalb -26..-20 dB: ${vol}`)
+  }
+  assert.ok(Math.abs(dbZuLinear(-99) - Math.pow(10, -26 / 20)) < 1e-6)
+  assert.ok(Math.abs(dbZuLinear(0) - Math.pow(10, -20 / 20)) < 1e-6)
+
+  // 5. Safe Zones & Layout-sicheres Text-Clamping
+  assert.ok(SAFE_ZONE.marginX >= 80)
+  assert.ok(SAFE_ZONE.marginTop >= 80)
+  assert.ok(SAFE_ZONE.captionReserveBottom >= 120)
+  const longQuote = Array.from({ length: 30 }, (_, i) => `word${i + 1}`).join(' ')
+  const clampedQ = kuerzeQuoteText(longQuote, 22)
+  assert.ok(clampedQ.split(/\s+/).length <= 22, clampedQ)
+  assert.ok(berechneQuoteFontSize('Short crisp line here.') > berechneQuoteFontSize(clampedQ))
+  assert.equal(formatiereSpotlightLabel('One Two Three Four Five Six Seven', 5).split(' ').length, 5)
+  assert.ok(berechneSpotlightValueFontSize('42.5%') > berechneSpotlightValueFontSize('$123,456,789.00'))
+})
+
+test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, Fast-Critic, thinkingLevel=low & Deep-Fallback', () => {
+  const oldDisable = process.env.GEMINI_DISABLE_FLEX
+  const oldMs = process.env.GEMINI_FLEX_TIMEOUT_MS
+  delete process.env.GEMINI_DISABLE_FLEX
+  delete process.env.GEMINI_FLEX_TIMEOUT_MS
+  try {
+    const defFlex = leseGeminiFlexConfig()
+    assert.equal(defFlex.flexDeaktiviert, false)
+    assert.equal(defFlex.flexTimeoutMs, 35_000)
+
+    process.env.GEMINI_DISABLE_FLEX = '1'
+    process.env.GEMINI_FLEX_TIMEOUT_MS = '25000'
+    const customFlex = leseGeminiFlexConfig()
+    assert.equal(customFlex.flexDeaktiviert, true)
+    assert.equal(customFlex.flexTimeoutMs, 25_000)
+  } finally {
+    if (oldDisable !== undefined) process.env.GEMINI_DISABLE_FLEX = oldDisable
+    else delete process.env.GEMINI_DISABLE_FLEX
+    if (oldMs !== undefined) process.env.GEMINI_FLEX_TIMEOUT_MS = oldMs
+    else delete process.env.GEMINI_FLEX_TIMEOUT_MS
+  }
+
+  const deepChain = pipelineDeepModelle()
+  assert.equal(deepChain[0], 'gemini-4-carbon')
+  assert.ok(deepChain.includes('gemini-2.5-pro'), 'Last-Resort Fallback gemini-2.5-pro muss enthalten sein')
+
+  const coachRaw = readFileSync(path.join(process.cwd(), 'lib', 'ki-coach-backend.ts'), 'utf8')
+  assert.ok(coachRaw.includes('leseGeminiFlexConfig'))
+  assert.ok(coachRaw.includes('sofortiger Fallback auf Standard-Tier'))
+
+  const skriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-skript-server.ts'), 'utf8')
+  assert.ok(skriptRaw.includes("pruefen: () => pipelineFastModelle('LONGFORM_GEMINI_PRUEFEN')"))
+
+  for (const rel of [
+    ['lib', 'youtube', 'duel', 'duel-script-server.ts'],
+    ['lib', 'youtube', 'earnings', 'earnings-script-server.ts'],
+    ['lib', 'youtube', 'longform-v2', 'script-generator.ts'],
+  ]) {
+    const src = readFileSync(path.join(process.cwd(), ...rel), 'utf8')
+    assert.ok(src.includes("thinkingLevel: 'low'"), `${rel.join('/')} muss thinkingLevel: 'low' setzen`)
+  }
+})
+
+test('Gemini-Kostenbremse: Quellen-Digest-Fingerprint, keine PDF-Doppel-Tokenisierung, EUR-Kostenlog & Fast-Routing', () => {
+  // 1. Deterministischer Quellen-Fingerprint
+  const fp1 = berechneQuellenFingerprint([
+    { id: 'q2', name: 'b.pdf', art: 'pdf', pfad: 'p/b.pdf', mime: 'application/pdf' },
+    { id: 'q1', name: 'a.pdf', art: 'pdf', pfad: 'p/a.pdf', mime: 'application/pdf' },
+  ])
+  const fp2 = berechneQuellenFingerprint([
+    { id: 'q1', name: 'a.pdf', art: 'pdf', pfad: 'p/a.pdf', mime: 'application/pdf' },
+    { id: 'q2', name: 'b.pdf', art: 'pdf', pfad: 'p/b.pdf', mime: 'application/pdf' },
+  ])
+  const fp3 = berechneQuellenFingerprint([
+    { id: 'q1', name: 'a.pdf', art: 'pdf', pfad: 'p/a.pdf', mime: 'application/pdf' },
+  ])
+  assert.equal(fp1, fp2)
+  assert.notEqual(fp1, fp3)
+
+  // 2. Keine PDF-Doppel-Tokenisierung bei bereits extrahierten Text-PDFs
+  assert.equal(brauchtPdfInlineDaten({ sourceKind: 'pdf', text: 'A'.repeat(1200), inlineData: { byteLength: 5000 } }), false)
+  assert.equal(brauchtPdfInlineDaten({ sourceKind: 'pdf', text: 'scan only', inlineData: { byteLength: 5000 } }), true)
+  assert.equal(brauchtPdfInlineDaten({ sourceKind: 'screenshot', text: '', inlineData: { byteLength: 5000 } }), true)
+  assert.equal(brauchtPdfInlineDaten({ sourceKind: 'pdf', text: '', inlineData: null }), false)
+
+  // 3. EUR-Kostenschätzung & Anzeige im Usage-Log
+  resetGeminiPipelineUsage()
+  erfasseGeminiPipelineUsage({
+    schritt: 'Fast',
+    modell: 'gemini-helium',
+    rolle: 'fast',
+    usageMetadata: { promptTokenCount: 20_000, candidatesTokenCount: 2_000, thoughtsTokenCount: 500 },
+  })
+  const fastReport = leseGeminiPipelineUsageReport()
+  const fastEur = schaetzeGeminiKostenEur(fastReport)
+  assert.ok(fastEur > 0 && fastEur < 0.05, `Erwartet günstige Fast-Kosten (<€0.05), erhalten: €${fastEur}`)
+  const logText = formatiereGeminiUsageLog(fastReport)
+  assert.ok(logText.includes('Geschätzte API-Kosten: ~€'))
+
+  erfasseGeminiPipelineUsage({
+    schritt: 'Deep',
+    modell: 'gemini-4-carbon',
+    rolle: 'deep',
+    usageMetadata: { promptTokenCount: 200_000, candidatesTokenCount: 10_000, thoughtsTokenCount: 5_000 },
+  })
+  assert.ok(schaetzeGeminiKostenEur(leseGeminiPipelineUsageReport()) > fastEur * 10)
+  resetGeminiPipelineUsage()
+
+  // 4. Wiring-Checks in Longform & Earnings-Extractor
+  const skriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-skript-server.ts'), 'utf8')
+  assert.ok(skriptRaw.includes('quellenDigest'))
+  assert.ok(skriptRaw.includes("rolle: 'klein'"))
+  const extractorRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'earnings', 'earnings-extractor-server.ts'), 'utf8')
+  assert.ok(extractorRaw.includes('brauchtPdfInlineDaten'))
+  assert.ok(extractorRaw.includes('pipelineFastModelle'))
+  assert.ok(extractorRaw.includes("thinkingLevel: 'low'"))
+})
+
+void runAsyncOriginalityAndAuditTest()
+  .then(() => {
+    passed += 1
+    process.stdout.write('  [PASS] Originalitäts-, Tiefen- & Anti-Halluzinations-System: Grounding, Hook-Rotation, Blacklist, Accent, Dynamic v4 Stability & Pre-Upload Audit\n')
+    process.stdout.write(`\nAlle ${passed} Tests erfolgreich bestanden!\n`)
+  })
+  .catch((err) => {
+    process.stderr.write(`\n[FAIL] Originalitäts-/Audit-Test: ${err instanceof Error ? err.stack || err.message : String(err)}\n`)
+    process.exit(1)
+  })

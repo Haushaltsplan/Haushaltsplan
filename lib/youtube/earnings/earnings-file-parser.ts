@@ -410,3 +410,20 @@ export async function parseEarningsFile(
     text: rawText,
   }
 }
+
+/**
+ * Verhindert teure Doppel-Tokenisierung in Gemini:
+ * - Screenshots benötigen immer `inlineData`.
+ * - PDFs werden NUR als `inlineData` angehängt, wenn zu wenig Text (< 800 Zeichen) extrahiert wurde (Scan-PDF).
+ *   Text-PDFs werden ausschließlich als Text übergeben -> spart ~80-90% Input-Tokens & vermeidet >200k-Tier!
+ */
+export function brauchtPdfInlineDaten(att: {
+  sourceKind: string
+  text: string
+  inlineData?: { byteLength: number } | null
+}): boolean {
+  if (!att.inlineData) return false
+  if (att.sourceKind === 'screenshot') return true
+  if (att.sourceKind === 'pdf') return att.text.trim().length < 800
+  return true
+}

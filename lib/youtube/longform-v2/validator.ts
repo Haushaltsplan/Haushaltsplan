@@ -66,22 +66,25 @@ export type ValidationReport = {
 export function pruefeAntiMonotonie(beats: VisualBeat[], scriptText: string): string[] {
   const issues: string[] = []
   const words = zaehleWoerter(scriptText)
-  const minBeats = Math.max(2, Math.floor(words / 38))
+  // Anti-Dead-Air: ~4–6 Sekunden pro Beat (bei ~145–155 WPM ca. alle 12–22 Wörter)
+  const minBeats = Math.max(2, Math.floor(words / 22))
   if (beats.length < minBeats) {
-    issues.push(`Zu wenige visuelle Beats (${beats.length}, empfohlen >= ${minBeats} für 8–12s Pacing bei ${words} Wörtern).`)
+    issues.push(`Zu wenige visuelle Beats (${beats.length}, empfohlen >= ${minBeats} für 4–6s Anti-Dead-Air-Pacing bei ${words} Wörtern).`)
   }
 
   const lowScript = scriptText.toLowerCase()
   for (let i = 0; i < beats.length; i++) {
     const b = beats[i]!
-    const anchor = b.anchorPhrase.trim().toLowerCase()
+    const anchor = (b.trigger_word || b.anchorPhrase || '').trim().toLowerCase()
     if (!anchor || !lowScript.includes(anchor)) {
-      issues.push(`Beat "${b.id}": anchorPhrase "${b.anchorPhrase}" wurde im Kapiteltext nicht exakt gefunden.`)
+      issues.push(`Beat "${b.id}": trigger_word/anchorPhrase "${b.trigger_word || b.anchorPhrase}" wurde im Kapiteltext nicht exakt gefunden.`)
     }
     if (i > 0) {
       const prev = beats[i - 1]!
-      if (prev.visualType === b.visualType && (prev.focusTarget ?? '') === (b.focusTarget ?? '')) {
-        issues.push(`Anti-Monotonie: Beat "${prev.id}" und "${b.id}" nutzen identischen visualType (${b.visualType}) ohne Fokus-Wechsel.`)
+      const prevVt = prev.visual_type ?? prev.visualType
+      const curVt = b.visual_type ?? b.visualType
+      if (prevVt === curVt && (prev.focusTarget ?? '') === (b.focusTarget ?? '')) {
+        issues.push(`Anti-Monotonie: Beat "${prev.id}" und "${b.id}" nutzen identischen visualType (${curVt}) ohne Fokus-Wechsel.`)
       }
     }
   }
@@ -165,6 +168,30 @@ export function pruefeVideoPlan(plan: VideoPlan): ValidationReport {
 
   const ypp = pruefeYppAntiSchablonen(plan.chapters.map((c) => c.scriptText).join(' '))
   warnings.push(...ypp.warnings)
+
+  const distinctVisuals = new Set<string>()
+  for (const ch of plan.chapters) {
+    for (const b of ch.beats) distinctVisuals.add(b.visualType)
+  }
+  if (distinctVisuals.size < 3) {
+    warnings.push(
+      `Visuelle Varianz niedrig: nur ${distinctVisuals.size} verschiedene visualType-Werte (empfohlen >= 3 inkl. Musterunterbrechungen).`,
+    )
+  }
+
+  // Safe-Zone Text-Längen prüfen (QuoteCard <= 22 Wörter, MetricSpotlight Label <= 5 Wörter)
+  if (plan.verifiedQuote?.quote) {
+    const qWords = zaehleWoerter(plan.verifiedQuote.quote)
+    if (qWords > 22) {
+      warnings.push(`QuoteCard-Text hat ${qWords} Wörter (empfohlen <= 22 Wörter — wird in Remotion sicher gekürzt).`)
+    }
+  }
+  if (plan.metricSpotlight?.label) {
+    const lWords = zaehleWoerter(plan.metricSpotlight.label)
+    if (lWords > 5) {
+      warnings.push(`MetricSpotlight-Label hat ${lWords} Wörter (empfohlen 3–5 Wörter — wird in Remotion sicher gekürzt).`)
+    }
+  }
 
   const estimatedMinutes = Math.round((totalWords / 132) * 10) / 10
   return {

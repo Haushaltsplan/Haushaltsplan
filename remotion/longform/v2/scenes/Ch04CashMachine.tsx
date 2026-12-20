@@ -6,6 +6,8 @@
  *   - Chart C: Value-Spread-Flächendiagramm (WACC rote Basislinie, Fläche darüber bis ROIC leuchtend grün) + CapEx-Pill
  */
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { MetricSpotlight, SourceBadge } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform } from '../motion-safe'
 import { activeBeatAt, fmtMoneyM, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
@@ -24,7 +26,7 @@ import {
 const X0 = 170
 const X1 = 1750
 const Y0 = 280
-const Y1 = 880
+const Y1 = 842 // Sicher oberhalb der 132px-Caption-Safe-Zone (1080 - 132 = 948)
 
 export function Ch04CashMachine({
   plan,
@@ -48,8 +50,48 @@ export function Ch04CashMachine({
 
   const typeStart = beats.find((b) => b.visualType === activeType)?.localFrom ?? 0
   const localF = Math.max(0, frame - typeStart)
-  const grow = spring({ frame: localF + 2, fps, config: { damping: 18, mass: 0.85 } })
+  const grow = spring({ frame: localF + 2, fps, config: SMOOTH_SPRING_CONFIG })
   const focus = beat?.focusTarget ?? ''
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
+
+  // =========================================================================
+  // MUSTERUNTERBRECHUNG: METRIC SPOTLIGHT (5–8s isolierte Wahrheit)
+  // =========================================================================
+  if (activeType === 'metric_spotlight') {
+    const spot = plan.metricSpotlight ?? plan.deepResearch?.metricSpotlight
+    const sbc = plan.data.chapter5.sbcTtmUsdM
+    const fcf = d.fcfTtmUsdM
+    const fallbackLabel =
+      d.capexPctOfRevenue != null && d.capexPctOfRevenue >= 8
+        ? 'CAPEX INTENSITY (% OF REVENUE)'
+        : fcf != null && fcf > 0 && sbc != null && sbc > 0
+          ? 'SBC AS % OF FREE CASH FLOW'
+          : 'ROIC VS. WACC VALUE SPREAD'
+    const fallbackPrimary =
+      d.capexPctOfRevenue != null && d.capexPctOfRevenue >= 8
+        ? `${d.capexPctOfRevenue.toFixed(1)}%`
+        : fcf != null && fcf > 0 && sbc != null && sbc > 0
+          ? `${((sbc / fcf) * 100).toFixed(1)}%`
+          : d.valueSpreadPp != null
+            ? `${d.valueSpreadPp > 0 ? '+' : ''}${d.valueSpreadPp.toFixed(1)} pp`
+            : `${d.fcfConversionNetIncomePct?.toFixed(0) ?? '—'}%`
+    return (
+      <MetricSpotlight
+        eyebrow="CASH TRUTH · SPOTLIGHT"
+        label={spot?.label || fallbackLabel}
+        primaryValue={spot?.primaryValue || fallbackPrimary}
+        secondaryLabel={spot?.secondaryLabel || 'FCF MARGIN TTM'}
+        secondaryValue={spot?.secondaryValue || (d.fcfMarginTtmPct != null ? `${d.fcfMarginTtmPct.toFixed(1)}%` : null)}
+        caption={spot?.caption || 'True owner cash flow determines what shareholders actually keep.'}
+        source={beat?.source ?? beat?.sourceLabel ?? spot?.source ?? 'SEC EDGAR 10-K / TTM'}
+        accent={accent}
+        tone={spot?.tone || (d.valueSpreadPp != null && d.valueSpreadPp > 0 ? 'green' : 'accent')}
+        frame={localF}
+        durationInFrames={Math.max(90, (beat?.localTo ?? 150) - (beat?.localFrom ?? 0))}
+        fps={fps}
+      />
+    )
+  }
 
   // =========================================================================
   // CHART A: UMSATZ-BALKEN + FREE-CASHFLOW-LINIE (SCHÄTZJAHRE GESTRICHELT)
@@ -84,7 +126,7 @@ export function Ch04CashMachine({
     const focusFcf = focus.includes('fcf') || focus.includes('conversion')
 
     return (
-      <AbsoluteFill style={{ padding: '88px 100px 64px' }}>
+      <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 24}px`, transform: drift }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
@@ -230,7 +272,7 @@ export function Ch04CashMachine({
     const dimNet = focus.includes('operating_margin') && !focus.includes('spread')
 
     return (
-      <AbsoluteFill style={{ padding: '88px 100px 64px' }}>
+      <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 24}px`, transform: drift }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>PROFITABILITY TRAJECTORY</div>
@@ -308,7 +350,7 @@ export function Ch04CashMachine({
       : ''
 
   return (
-    <AbsoluteFill style={{ padding: '88px 100px 64px' }}>
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 24}px`, transform: drift }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: LONG_GRUEN }}>
@@ -378,6 +420,7 @@ export function Ch04CashMachine({
           </g>
         ))}
       </svg>
+      <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? 'SEC EDGAR 10-K / TTM'} accent={accent} />
     </AbsoluteFill>
   )
 }

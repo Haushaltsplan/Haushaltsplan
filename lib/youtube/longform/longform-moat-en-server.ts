@@ -70,7 +70,8 @@ async function uebersetze(moat: LongformMoat): Promise<Roh | null> {
     geminiServiceTier: 'flex',
     jsonResponse: { schema },
     thinkingLevel: 'low',
-    timeoutMs: 60_000,
+    timeoutMs: 35_000,
+    geminiTotalBudgetMs: 65_000,
     maxOutputTokens: 8_192,
   })
   if (!r.ok) return null

@@ -5,6 +5,8 @@
  * - 2-Satz-Faktencheck zur Eigentümerstruktur (Institutionelle vs. Insider)
  */
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { SourceBadge } from '../components/PatternInterrupts'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG, antiDeadAirCameraTransform } from '../motion-safe'
 import { activeBeatAt, fmtMoneyM, type TimedBeat } from '../timeline-v2'
 import type { VideoPlan } from '../../../../lib/youtube/longform-v2/types'
 import {
@@ -41,7 +43,8 @@ export function Ch05CapitalAllocation({
     beat?.visualType ??
     (frame < durationInFrames * 0.45 ? 'share_count_area' : frame < durationInFrames * 0.8 ? 'balance_sheet_pill' : 'ownership_split')
 
-  const grow = spring({ frame: frame + 2, fps, config: { damping: 18, mass: 0.8 } })
+  const grow = spring({ frame: frame + 2, fps, config: SMOOTH_SPRING_CONFIG })
+  const drift = antiDeadAirCameraTransform(frame, beat?.localFrom ?? 0, beat?.localTo ?? durationInFrames)
 
   // Share Count Area Chart Koordinaten (linke große Karte)
   const pts = d.shareCountSeries
@@ -49,7 +52,7 @@ export function Ch05CapitalAllocation({
   const sx0 = 150
   const sx1 = 1040
   const sy0 = 330
-  const sy1 = 760
+  const sy1 = 710
   const vals = pts.map((p) => p.sharesM)
   const sMax = Math.max(...vals, 10) * 1.08
   const sMin = Math.min(...vals, sMax) * 0.86
@@ -65,7 +68,10 @@ export function Ch05CapitalAllocation({
     d.shareCountCagrPct != null ? `${d.shareCountCagrPct > 0 ? '+' : ''}${d.shareCountCagrPct.toFixed(1)}% / yr` : 'Flat'
 
   const ndColor = d.netDebtStatus === 'green' ? LONG_GRUEN : d.netDebtStatus === 'red' ? LONG_ROT : accent
-  const ndLabel = d.netDebtStatus === 'green' ? 'FORTRESS' : d.netDebtStatus === 'red' ? 'HIGH LEVERAGE' : 'MODERATE'
+  const ndLabel = d.netDebtUsdM <= 0 ? 'NET CASH' : d.netDebtStatus === 'green' ? 'FORTRESS' : d.netDebtStatus === 'red' ? 'HIGH LEVERAGE' : 'MODERATE'
+  const instPct = Math.max(0, Math.min(100, d.ownership.institutionalPct ?? 0))
+  const insiderPct = Math.max(0, Math.min(100 - instPct, d.ownership.insiderPct ?? 0))
+  const publicPct = Math.max(0, 100 - instPct - insiderPct)
 
   const maxDebtCash = Math.max(d.totalDebtUsdM, d.cashUsdM, 1)
   const dimShares = focusType !== 'share_count_area'
@@ -73,7 +79,7 @@ export function Ch05CapitalAllocation({
   const dimOwner = focusType !== 'ownership_split'
 
   return (
-    <AbsoluteFill style={{ padding: '86px 96px 64px' }}>
+    <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom + 24}px`, transform: drift }}>
       <div style={{ marginBottom: 28 }}>
         <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: accent }}>
           CAPITAL ALLOCATION · BALANCE SHEET · OWNERSHIP
@@ -88,9 +94,9 @@ export function Ch05CapitalAllocation({
         style={{
           position: 'absolute',
           left: 96,
-          top: 235,
+          top: 225,
           width: 1000,
-          height: 750,
+          height: 690,
           background: LONG_PANEL,
           border: `1.5px solid ${dimShares ? 'rgba(243,241,236,0.08)' : mitAlpha(shareColor, 0.55)}`,
           borderRadius: 24,
@@ -175,7 +181,7 @@ export function Ch05CapitalAllocation({
         style={{
           position: 'absolute',
           right: 96,
-          top: 235,
+          top: 225,
           width: 690,
           background: LONG_PANEL,
           border: `1.5px solid ${dimBalance ? 'rgba(243,241,236,0.08)' : mitAlpha(ndColor, 0.6)}`,
@@ -247,50 +253,64 @@ export function Ch05CapitalAllocation({
         </div>
       </div>
 
-      {/* RECHTS UNTEN: Kompakter Eigentümer-Faktencheck */}
+      {/* RECHTS UNTEN: Skin-in-the-Game Eigentümer-Struktur (Donut / Progress-Bar) */}
       <div
         style={{
           position: 'absolute',
           right: 96,
-          top: 640,
+          top: 612,
           width: 690,
-          height: 345,
+          height: 304,
           background: LONG_PANEL,
           border: `1.5px solid ${dimOwner ? 'rgba(243,241,236,0.08)' : mitAlpha(accent, 0.55)}`,
           borderRadius: 24,
-          padding: '26px 32px',
+          padding: '24px 32px',
           opacity: dimOwner ? 0.32 : 1,
           transition: 'opacity 0.25s',
         }}
       >
-        <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: LONG_MUTED, marginBottom: 18 }}>
-          OWNERSHIP STRUCTURE (INSTITUTIONAL VS. INSIDER)
+        <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2, color: LONG_MUTED, marginBottom: 14 }}>
+          SKIN IN THE GAME · OWNERSHIP SPLIT
         </div>
 
-        <div style={{ display: 'flex', gap: 20, marginBottom: 22 }}>
-          <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '14px 20px' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>INSTITUTIONAL</div>
-            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: '#7FB3FF', marginTop: 2 }}>
+        {/* Horizontale Stacked Progress-Bar */}
+        <div style={{ display: 'flex', height: 26, borderRadius: 13, overflow: 'hidden', background: 'rgba(243,241,236,0.06)', marginBottom: 18 }}>
+          <div style={{ width: `${instPct * grow}%`, height: '100%', background: '#7FB3FF' }} />
+          <div style={{ width: `${insiderPct * grow}%`, height: '100%', background: accent }} />
+          <div style={{ width: `${publicPct * grow}%`, height: '100%', background: 'rgba(243,241,236,0.18)' }} />
+        </div>
+
+        <div style={{ display: 'flex', gap: 16, marginBottom: 18 }}>
+          <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '12px 18px' }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: '#7FB3FF' }}>INSTITUTIONAL</div>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: '#7FB3FF', marginTop: 2 }}>
               {d.ownership.institutionalPct != null ? `${d.ownership.institutionalPct.toFixed(1)}%` : '—'}
             </div>
           </div>
-          <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '14px 20px' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>INSIDERS</div>
-            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: accent, marginTop: 2 }}>
+          <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '12px 18px' }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: accent }}>INSIDERS</div>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: accent, marginTop: 2 }}>
               {d.ownership.insiderPct != null ? `${d.ownership.insiderPct.toFixed(1)}%` : '—'}
+            </div>
+          </div>
+          <div style={{ flex: 1, background: 'rgba(243,241,236,0.04)', borderRadius: 14, padding: '12px 18px' }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>PUBLIC FLOAT</div>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: LONG_TEXT, marginTop: 2 }}>
+              {d.ownership.institutionalPct != null ? `${publicPct.toFixed(1)}%` : '—'}
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {d.ownership.topInstitutions.slice(0, 3).map((h) => (
-            <div key={h.name} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT }}>
+            <div key={h.name} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_SANS, fontSize: 18, color: LONG_TEXT }}>
               <span style={{ color: LONG_MUTED }}>{h.name}</span>
               <span style={{ fontFamily: LONG_MONO, fontWeight: 700 }}>{h.pct != null ? `${h.pct.toFixed(1)}%` : ''}</span>
             </div>
           ))}
         </div>
       </div>
+      <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? plan.deepResearch?.capitalAllocationProof?.source ?? 'SEC 10-K & Proxy Filing'} accent={accent} />
     </AbsoluteFill>
   )
 }

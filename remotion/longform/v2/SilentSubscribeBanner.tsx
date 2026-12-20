@@ -5,6 +5,7 @@
 import { AbsoluteFill, Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import { oeffentlichSrc } from '../long-bausteine'
 import { LONG_MONO, LONG_SANS, LONG_TEXT, mitAlpha } from '../long-look'
+import { SAFE_ZONE, SMOOTH_SPRING_CONFIG } from './motion-safe'
 
 export function SilentSubscribeBanner({
   durationInFrames,
@@ -20,7 +21,7 @@ export function SilentSubscribeBanner({
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
 
-  const enter = spring({ frame, fps, config: { damping: 18, mass: 0.7 } })
+  const enter = spring({ frame, fps, config: SMOOTH_SPRING_CONFIG })
   const exit = interpolate(frame, [durationInFrames - 18, durationInFrames], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
@@ -37,8 +38,8 @@ export function SilentSubscribeBanner({
       <div
         style={{
           position: 'absolute',
-          right: 56,
-          bottom: 44,
+          right: SAFE_ZONE.marginX,
+          bottom: SAFE_ZONE.sourceBadgeBottom,
           transform: `translateY(${translateY}px)`,
           opacity,
           display: 'flex',

@@ -10,8 +10,10 @@ import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
 import type { VideoPlan } from '../../lib/youtube/longform-v2/types'
 import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
+import { erzeugeUiSfxDataUri, uiSfxVolumenFuerTyp } from '../../lib/youtube/longform-v2/ui-sfx'
 import { Hintergrund } from './long-bausteine'
 import { LONG_MONO, LONG_MUTED, LONG_SANS, LONG_TEXT, mitAlpha } from './long-look'
+import { SAFE_ZONE } from './v2/motion-safe'
 import { Ch01RealityCheck } from './v2/scenes/Ch01RealityCheck'
 import { Ch02BusinessModel } from './v2/scenes/Ch02BusinessModel'
 import { Ch03EconomicMoat } from './v2/scenes/Ch03EconomicMoat'
@@ -114,8 +116,73 @@ function TopStatusBar({
   )
 }
 
+function CaptionsLane({
+  wordTimings,
+  accent,
+}: {
+  wordTimings: VideoPlan['chapters'][number]['wordTimings']
+  accent: string
+}) {
+  const frame = useCurrentFrame()
+  const nowMs = (frame / 30) * 1000
+  if (!wordTimings.length) return null
+  const activeIdx = wordTimings.findIndex((w) => nowMs >= w.startMs && nowMs <= w.endMs)
+  const nearIdx =
+    activeIdx >= 0
+      ? activeIdx
+      : wordTimings.reduce((best, w, i) => (w.startMs <= nowMs ? i : best), 0)
+  const chunkSize = 7
+  const chunkStart = Math.floor(Math.max(0, nearIdx) / chunkSize) * chunkSize
+  const slice = wordTimings.slice(chunkStart, chunkStart + chunkSize)
+  if (!slice.length) return null
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: SAFE_ZONE.marginX,
+        right: SAFE_ZONE.marginX,
+        bottom: 24,
+        height: 92,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        pointerEvents: 'none',
+      }}
+    >
+      <div
+        style={{
+          display: 'inline-flex',
+          flexWrap: 'wrap',
+          justifyContent: 'center',
+          gap: '4px 12px',
+          padding: '12px 24px',
+          borderRadius: 14,
+          background: 'rgba(12, 12, 14, 0.86)',
+          border: '1px solid rgba(243, 241, 236, 0.10)',
+          fontFamily: LONG_SANS,
+          fontWeight: 700,
+          fontSize: 30,
+          lineHeight: 1.2,
+          color: LONG_TEXT,
+        }}
+      >
+        {slice.map((w, idx) => {
+          const isCurrent = chunkStart + idx === nearIdx
+          return (
+            <span key={`${chunkStart + idx}-${w.startMs}`} style={{ color: isCurrent ? accent : LONG_TEXT }}>
+              {w.text}
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
   const timeline = useMemo(() => computeHighEndTimeline(plan), [plan])
+  const sfxEnabled = plan.uiSfxEnabled !== false
 
   return (
     <AbsoluteFill style={{ background: '#0C0C0E' }}>
@@ -128,6 +195,21 @@ export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <ChapterScene plan={plan} chapter={ch} />
             {audioUrl && <Audio src={audioUrl} volume={1} />}
+            {plan.showCaptions && (
+              <CaptionsLane wordTimings={ch.wordTimings} accent={plan.accentColor || '#E9B44C'} />
+            )}
+            {/* Dezente, optionale UI-Soundeffekte (-26 bis -20 dB) exakt auf Trigger-Timestamps */}
+            {sfxEnabled &&
+              ch.beats.map((b) =>
+                b.sfxType ? (
+                  <Sequence key={`sfx-${b.id}`} from={b.localFrom} durationInFrames={9}>
+                    <Audio
+                      src={erzeugeUiSfxDataUri(b.sfxType)}
+                      volume={uiSfxVolumenFuerTyp(b.sfxType, plan.uiSfxGainDb)}
+                    />
+                  </Sequence>
+                ) : null,
+              )}
           </Sequence>
         )
       })}

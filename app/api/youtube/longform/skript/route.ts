@@ -9,7 +9,7 @@ import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import { ladeProjekt, ladeVerlauf, mitUrls, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { fuegeMusikStueckeZusammen } from '@/lib/youtube/longform/longform-musik-logik'
-import { ergaenzeKapitelAusExport, erneuereChart10k, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
+import { ergaenzeKapitelAusExport, erneuereChart10k, ladeDokumente, ladeOderErzeugeQuellenDigest } from '@/lib/youtube/longform/longform-projekt-server'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { erzeugeLeitfrage, erzeugeSkript, haengeLikeAnMoat, haengeSchlussAn, kapitelMitDokumenten, logosFuerKonkurrenten, pruefeBehauptungen, setzeFazit, ueberarbeite } from '@/lib/youtube/longform/longform-skript-server'
@@ -76,10 +76,11 @@ export async function POST(req: Request) {
         case 'hooks': {
           const faktenblatt = await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt)
           z = { ...z, faktenblatt }
+          if (z.quellen.length) z = await ladeOderErzeugeQuellenDigest(z)
           const hook = await erzeugeLeitfrage({
             zustand: z,
             fruehereLeitfragen: verlauf.map((v) => v.leitfrage).filter((x): x is string => Boolean(x)),
-            dokumente: await ladeDokumente(z),
+            dokumente: z.quellenDigest?.text ? [] : await ladeDokumente(z),
           })
           const skript: LongformSkript = {
             leitfrage: hook.leitfrage,
@@ -111,9 +112,14 @@ export async function POST(req: Request) {
           const hook = idx != null ? z.hooks?.[idx] : null
           if (!hook) return { ok: false as const, fehler: 'Bitte zuerst eine Leitfrage erzeugen.' }
           z = await ergaenzeKapitelAusExport(id, z)
-          z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+          if (abschnittId === 'geschaeft' || abschnittId === 'burggraben' || abschnittId === 'fazit') {
+            z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+          }
           const kontext = { faktenblatt: z.faktenblatt, frueher }
-          const dokumente = kapitelMitDokumenten(abschnittId) ? await ladeDokumente(z) : []
+          if (z.quellen.length && kapitelMitDokumenten(abschnittId)) {
+            z = await ladeOderErzeugeQuellenDigest(z)
+          }
+          const dokumente = !z.quellenDigest?.text && kapitelMitDokumenten(abschnittId) ? await ladeDokumente(z) : []
           const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
           const stueck = teil.abschnitte[0]
           if (!stueck?.saetze.length) return { ok: false as const, fehler: 'Das Kapitel ist leer.' }
@@ -137,29 +143,39 @@ export async function POST(req: Request) {
           break
         }
         case 'pruefen': {
-          if (!z.skript) return { ok: false as const, fehler: 'Noch kein Skript.' }
-          let skript = pruefeSkript(z.skript, ctx)
-          const probleme = await pruefeBehauptungen({ zustand: z, skript, dokumente: await ladeDokumente(z) })
+          const baseSkript = z.skript
+          if (!baseSkript) return { ok: false as const, fehler: 'Noch kein Skript.' }
+          if (z.quellen.length) z = await ladeOderErzeugeQuellenDigest(z)
+          let skript = pruefeSkript(baseSkript, ctx)
+          const probleme = await pruefeBehauptungen({
+            zustand: z,
+            skript,
+            dokumente: z.quellenDigest?.text ? [] : await ladeDokumente(z),
+          })
           skript = mitBehauptungen(skript, probleme)
           z = { ...z, skript }
           break
         }
         case 'chat': {
-          if (!z.skript) return { ok: false as const, fehler: 'Noch kein Skript.' }
+          const baseSkript = z.skript
+          if (!baseSkript) return { ok: false as const, fehler: 'Noch kein Skript.' }
           const abschnittId = String(body.abschnittId) as LongformAbschnittId
           if (!(LONGFORM_ABSCHNITTE as readonly string[]).includes(abschnittId)) return { ok: false as const, fehler: 'Unbekannter Abschnitt.' }
           const satzId = typeof body.satzId === 'string' && body.satzId ? body.satzId : null
           const anweisung = String(body.anweisung ?? '').trim()
           if (anweisung.length < 3) return { ok: false as const, fehler: 'Anweisung fehlt.' }
+          if (!satzId && z.quellen.length && kapitelMitDokumenten(abschnittId)) {
+            z = await ladeOderErzeugeQuellenDigest(z)
+          }
           const neu = await ueberarbeite({
             zustand: z,
-            skript: z.skript,
+            skript: baseSkript,
             abschnittId,
             satzId,
             anweisung,
-            dokumente: satzId || !kapitelMitDokumenten(abschnittId) ? [] : await ladeDokumente(z),
+            dokumente: z.quellenDigest?.text || satzId || !kapitelMitDokumenten(abschnittId) ? [] : await ladeDokumente(z),
           })
-          const abschnitte = z.skript.abschnitte.map((a) => {
+          const abschnitte = baseSkript.abschnitte.map((a) => {
             if (a.id !== abschnittId) return a
             if (!satzId) return { ...a, saetze: neu }
             const i = a.saetze.findIndex((s) => s.id === satzId)
@@ -167,7 +183,7 @@ export async function POST(req: Request) {
           })
           haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
           await logosFuerKonkurrenten(abschnitte)
-          z = aufraeumen({ ...z, skript: pruefeSkript({ ...z.skript, abschnitte }, ctx) })
+          z = aufraeumen({ ...z, skript: pruefeSkript({ ...baseSkript, abschnitte }, ctx) })
           break
         }
         default:
