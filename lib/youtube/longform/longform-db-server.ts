@@ -148,20 +148,10 @@ function ohneLaufzeitUrls(z: LongformProjektZustand): LongformProjektZustand {
   const musikStuecke = z.musikStuecke
     ? Object.fromEntries(Object.entries(z.musikStuecke).flatMap(([k, v]) => (v ? [[k, { pfad: v.pfad, fp: v.fp }]] : [])))
     : undefined
-  const thumbnails = z.thumbnails
-    ? {
-        ...(({ recommendationUrl: _ru, ...rest }) => rest)(z.thumbnails),
-        varianten: z.thumbnails.varianten.map(({ url: _u, ...v }) => v),
-      }
-    : z.thumbnails
-  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien, musikStuecke, thumbnails }
+  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien, musikStuecke }
 }
 
-export function projektPfad(
-  projektId: string,
-  ordner: 'stimme' | 'quellen' | 'bilder' | 'export' | 'logos' | 'musik' | 'thumbnails',
-  datei: string,
-): string {
+export function projektPfad(projektId: string, ordner: 'stimme' | 'quellen' | 'bilder' | 'export' | 'logos' | 'musik', datei: string): string {
   const owner = requireOwnerUserId()
   return `${owner}/${projektId}/${ordner}/${datei}`
 }
@@ -218,8 +208,6 @@ export async function mitUrls(z: LongformProjektZustand): Promise<LongformProjek
     ...Object.values(z.konkurrentLogos ?? {}).map((l) => l.pfad),
     ...Object.values(z.kapitelDateien ?? {}).flatMap((d) => (d ? [d.pfad] : [])),
     ...Object.values(z.musikStuecke ?? {}).flatMap((d) => (d ? [d.pfad] : [])),
-    ...(z.thumbnails?.varianten.map((v) => v.pfad) ?? []),
-    ...(z.thumbnails?.recommendationPfad ? [z.thumbnails.recommendationPfad] : []),
   ]
   const urls = await signiereUrls(pfade)
   const saetze = Object.fromEntries(
@@ -239,14 +227,7 @@ export async function mitUrls(z: LongformProjektZustand): Promise<LongformProjek
         Object.entries(z.musikStuecke).map(([k, d]) => [k, d ? { ...d, url: urls[d.pfad] } : d]),
       )
     : undefined
-  const thumbnails = z.thumbnails
-    ? {
-        ...z.thumbnails,
-        recommendationUrl: z.thumbnails.recommendationPfad ? urls[z.thumbnails.recommendationPfad] : undefined,
-        varianten: z.thumbnails.varianten.map((v) => ({ ...v, url: urls[v.pfad] })),
-      }
-    : z.thumbnails
-  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien, musikStuecke, thumbnails }
+  return { ...z, stimme: { ...z.stimme, saetze }, bilder, konkurrentLogos, kapitelDateien, musikStuecke }
 }
 
 /** Upload-Link für eine Kapitel-MP4. Gilt zwei Stunden, ohne die Datei durch die Server-Route zu schicken. */

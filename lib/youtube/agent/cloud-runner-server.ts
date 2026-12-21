@@ -46,7 +46,6 @@ import type {
   AgentAuftrag,
   AgentContentQaBericht,
   AgentQaZeitpunkt,
-  AgentThumbnailPaketMeta,
   AgentVisionQaBericht,
 } from '@/lib/youtube/agent/types'
 import { pruefeCompositionVorabVisuellAufLambda } from '@/lib/youtube/agent/vision-qa-cloud-server'
@@ -113,13 +112,6 @@ import {
   formatiereGeminiUsageLog,
   resetGeminiPipelineUsage,
 } from '@/lib/youtube/gemini-pipeline-config'
-import {
-  extrahiereThumbnailKontextAusDuelPlan,
-  extrahiereThumbnailKontextAusEarningsPlan,
-  extrahiereThumbnailKontextAusLongformZustand,
-} from '@/lib/youtube/thumbnails/thumbnail-context'
-import { erzeugePostProductionThumbnails } from '@/lib/youtube/thumbnails/thumbnail-engine-server'
-import type { ThumbnailKontext } from '@/lib/youtube/thumbnails/thumbnail-types'
 import { youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 
 export type CloudAgentPhase =
@@ -1422,82 +1414,6 @@ async function phaseRenderPolling(
 async function phaseUploadUndAbschluss(owner: string, auftrag: AgentAuftrag, cp: CloudCheckpoint): Promise<CloudCheckpoint> {
   if (!cp.lambdaToken || !cp.youtubeMeta) {
     throw new Error('Unvollständiger Cloud-Checkpoint für den YouTube-Upload.')
-  }
-
-  await schritt(auftrag.id, 'Erstelle & bewerte 3 YouTube-Thumbnails (A/B/C)…', 91)
-  let thumbnailsMeta: AgentThumbnailPaketMeta | null = null
-  try {
-    let thumbKontext: ThumbnailKontext | null = null
-    if (cp.modell === 'aktienduell' && cp.duelPlan) {
-      thumbKontext = extrahiereThumbnailKontextAusDuelPlan(cp.duelPlan)
-    } else if (cp.modell === 'quarterly_earnings' && cp.earningsPlan) {
-      thumbKontext = extrahiereThumbnailKontextAusEarningsPlan(cp.earningsPlan)
-    } else if (cp.projektId) {
-      const proj = await ladeProjekt(cp.projektId)
-      if (proj) {
-        thumbKontext = extrahiereThumbnailKontextAusLongformZustand(
-          proj.zustand,
-          cp.youtubeMeta.title,
-          proj.zustand.faktenblatt.logoUrl,
-        )
-      }
-    }
-
-    if (thumbKontext) {
-      const paket = await erzeugePostProductionThumbnails({
-        kontext: thumbKontext,
-        outputDir: null,
-        log: () => undefined,
-      })
-      const prefix = `${owner}/agent-thumbnails/${auftrag.id}`
-      const storageByVar = new Map<string, string>()
-      for (const art of paket.artefakte) {
-        const buf = paket.buffers?.[art.variante]
-        if (!buf) continue
-        const stPath = `${prefix}/${art.dateiName}`
-        await ladeHoch(stPath, buf, art.mimeType)
-        storageByVar.set(art.variante, stPath)
-      }
-      const recStoragePath = `${prefix}/thumbnail_recommendation.md`
-      await ladeHoch(recStoragePath, Buffer.from(paket.empfehlung.markdown, 'utf8'), 'text/markdown; charset=utf-8')
-      thumbnailsMeta = {
-        erstelltAm: paket.erstelltAm,
-        gewinner: paket.empfehlung.gewinner,
-        gewinnerBegruendung: paket.empfehlung.gewinnerBegruendung,
-        abTestZweitVariante: paket.empfehlung.abTestZweitVariante,
-        abTestBegruendung: paket.empfehlung.abTestBegruendung,
-        recommendationStoragePath: recStoragePath,
-        markdown: paket.empfehlung.markdown,
-        varianten: paket.artefakte.map((art) => {
-          const bw = paket.empfehlung.bewertungen.find((b) => b.variante === art.variante)
-          return {
-            variante: art.variante,
-            dateiName: art.dateiName,
-            storagePfad: storageByVar.get(art.variante) ?? null,
-            headline: art.konzept.headline,
-            recommendedTitle: art.konzept.recommendedTitle,
-            score: bw?.score ?? 0,
-            kurzbeschreibung: bw?.kurzbeschreibung ?? art.konzept.rationale,
-            bildQuelle: art.bildQuelle,
-          }
-        }),
-      }
-    }
-  } catch (thumbErr) {
-    console.warn('[CloudAgent] Thumbnail-Erstellung übersprungen:', thumbErr instanceof Error ? thumbErr.message : String(thumbErr))
-  }
-
-  if (cp.analystBericht && thumbnailsMeta) {
-    cp.analystBericht = {
-      ...cp.analystBericht,
-      packaging: {
-        titel: cp.analystBericht.packaging?.titel ?? cp.youtubeMeta.title,
-        titleOptions: cp.analystBericht.packaging?.titleOptions,
-        pinnedComment: cp.analystBericht.packaging?.pinnedComment,
-        youtubeChapters: cp.analystBericht.packaging?.youtubeChapters,
-        thumbnails: thumbnailsMeta,
-      },
-    }
   }
 
   await schritt(auftrag.id, 'Hole fertige MP4 von AWS S3 & streame auf YouTube…', 92)

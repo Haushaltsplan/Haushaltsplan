@@ -56,8 +56,6 @@ import {
   resetGeminiPipelineUsage,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { findeFfmpegBinaries } from '@/lib/youtube/moat-short-render-server'
-import { extrahiereThumbnailKontextAusV2Plan } from '@/lib/youtube/thumbnails/thumbnail-context'
-import { erzeugePostProductionThumbnails } from '@/lib/youtube/thumbnails/thumbnail-engine-server'
 import { normalisiereMp4StimmeAufLufs } from '@/lib/youtube/voice-loudness-server'
 
 const ROOT = process.cwd()
@@ -72,12 +70,11 @@ function ladeEnvLocal() {
 
 type CliOpts = {
   ticker: string
-  mode: 'draft' | 'auto' | 'hook-test' | 'thumbnails-only'
+  mode: 'draft' | 'auto' | 'hook-test'
   ownedOverride: boolean | null
   appExportPath: string | null
   skipFetch: boolean
   skipUpload: boolean
-  skipThumbnails: boolean
   forceTts: boolean
   allowWarnings: boolean
   noSfx: boolean
@@ -90,12 +87,11 @@ type CliOpts = {
 
 function parseArgs(argv: string[]): CliOpts {
   const positional: string[] = []
-  let mode: 'draft' | 'auto' | 'hook-test' | 'thumbnails-only' = 'draft'
+  let mode: 'draft' | 'auto' | 'hook-test' = 'draft'
   let ownedOverride: boolean | null = null
   let appExportPath: string | null = null
   let skipFetch = false
   let skipUpload = false
-  let skipThumbnails = false
   let forceTts = false
   let allowWarnings = false
   let noSfx = false
@@ -109,10 +105,8 @@ function parseArgs(argv: string[]): CliOpts {
     if (arg === '--draft') mode = 'draft'
     else if (arg === '--auto') mode = 'auto'
     else if (arg === '--hook-test') mode = 'hook-test'
-    else if (arg === '--thumbnails-only') mode = 'thumbnails-only'
     else if (arg === '--skip-fetch') skipFetch = true
     else if (arg === '--skip-upload') skipUpload = true
-    else if (arg === '--skip-thumbnails') skipThumbnails = true
     else if (arg === '--force-tts') forceTts = true
     else if (arg === '--no-sfx') noSfx = true
     else if (arg === '--captions') captions = true
@@ -143,7 +137,7 @@ function parseArgs(argv: string[]): CliOpts {
   if (!ticker) {
     throw new Error('Verwendung: npm run youtube:longform -- <TICKER> [--draft | --auto | --hook-test] [--tempo=1.12] [--stability=0.35] [--app-export=pfad.json]')
   }
-  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, skipThumbnails, forceTts, allowWarnings, noSfx, captions, tempo, stability, similarity, privacy }
+  return { ticker, mode, ownedOverride, appExportPath, skipFetch, skipUpload, forceTts, allowWarnings, noSfx, captions, tempo, stability, similarity, privacy }
 }
 
 function runCommandAsync(cmd: string, args: string[]): Promise<void> {
@@ -472,13 +466,6 @@ async function runMainPipeline() {
     return
   }
 
-  if (opts.mode === 'thumbnails-only') {
-    const localLogo = path.join(projectDir, 'logo.png')
-    const kontext = extrahiereThumbnailKontextAusV2Plan(plan, existsSync(localLogo) ? localLogo : plan.logoUrl)
-    await erzeugePostProductionThumbnails({ kontext, outputDir: projectDir })
-    return
-  }
-
   if (opts.mode === 'hook-test') {
     process.stdout.write('\n[HOOK-TEST ~30s] Generiere nur den Anfang von Kapitel 1 über Eleven v4...\n')
     const hookRes = await vertoneHookTestMitCache({
@@ -531,19 +518,6 @@ async function runMainPipeline() {
     process.stdout.write(
       `  -> Clean-Voice LUFS-Normalisierung: ${lufsRes.measuredLufs?.toFixed(1) ?? '?'} LUFS -> -15.0 LUFS (${lufsRes.gainDb >= 0 ? '+' : ''}${lufsRes.gainDb.toFixed(2)} dB)\n`,
     )
-  }
-
-  // 4b. Post-Production Hook: 3 hochoptimierte YouTube-Thumbnails + Gewinner-Empfehlung
-  if (!opts.skipThumbnails) {
-    try {
-      const localLogo = path.join(projectDir, 'logo.png')
-      const kontext = extrahiereThumbnailKontextAusV2Plan(plan, existsSync(localLogo) ? localLogo : plan.logoUrl)
-      await erzeugePostProductionThumbnails({ kontext, outputDir: projectDir })
-    } catch (e) {
-      process.stderr.write(
-        `\n[WARN] Thumbnail-Generierung übersprungen: ${e instanceof Error ? e.message : String(e)}\n`,
-      )
-    }
   }
 
   // 5. Privater YouTube-Upload (YouTube Data API v3)

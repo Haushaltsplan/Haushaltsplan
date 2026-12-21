@@ -48,7 +48,7 @@ function logosMitNachreichung(visual: LongformVisual, manuell: LongformProjektZu
   return out
 }
 
-import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
 
 /** Bereits mit `atempo` vorab beschleunigte Takes nicht doppelt skalieren; nur 1.0x Takes auf `tempo` skalieren. */
 function mitTempo<

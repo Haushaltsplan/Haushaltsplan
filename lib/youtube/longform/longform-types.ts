@@ -517,41 +517,6 @@ export type LongformProjektZustand = {
   wiedergabeTempo?: 1 | 1.1 | 1.12
   /** Fertige Kapitel-MP4s. Der Schlussfilm setzt nur diese Dateien aneinander. */
   kapitelDateien?: Partial<Record<LongformAbschnittId, LongformKapitelDatei>>
-  /** Generierte A/B/C YouTube-Thumbnails & SEO-Titel inkl. Gewinner-Empfehlung. */
-  thumbnails?: LongformThumbnailsPaket | null
-}
-
-export type LongformThumbnailVariante = {
-  variante: 'A' | 'B' | 'C'
-  dateiName: 'thumbnail_A.png' | 'thumbnail_B.png' | 'thumbnail_C.png'
-  pfad: string
-  url?: string
-  bytes: number
-  headline: string
-  subBadge?: string | null
-  accentColor: string
-  recommendedTitle: string
-  score: number
-  ctrPotenzial: number
-  mobileLesbarkeit: number
-  feedKontrast: number
-  hookPassung: number
-  kurzbeschreibung: string
-  staerken: string
-  risiko: string
-  bildQuelle: string
-}
-
-export type LongformThumbnailsPaket = {
-  erstelltAm: string
-  gewinner: 'A' | 'B' | 'C'
-  gewinnerBegruendung: string
-  abTestZweitVariante: 'A' | 'B' | 'C'
-  abTestBegruendung: string
-  recommendationPfad?: string | null
-  recommendationUrl?: string
-  markdown: string
-  varianten: LongformThumbnailVariante[]
 }
 
 /** Dauerhafter Standard für Longform-Exporte (Agent & neue Studio-Projekte). Takes bleiben 1.0 bzw. atempo-vorberechnet. */

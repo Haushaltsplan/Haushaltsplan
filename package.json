@@ -12,7 +12,6 @@
     "test:longform-v2": "tsx scripts/test-longform-v2.ts",
     "test:earnings": "tsx scripts/test-earnings-mode.ts",
     "test:duel": "tsx scripts/test-duel-mode.ts",
-    "test:thumbnails": "tsx scripts/test-thumbnails.ts",
     "remotion:studio": "remotion studio",
     "build": "next build",
     "start": "next start",

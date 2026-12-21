@@ -7,6 +7,9 @@
 import { createHash } from 'node:crypto'
 import { entferneSsmlTags } from '@/lib/youtube/elevenlabs-modell'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
+
+export { bereinigeDisplayText }
 
 export type TtsSanityIssue = {
   token: string
@@ -39,24 +42,6 @@ const ALLOWED_TAG_MAP = new Map<string, ElevenLabsV4AudioTag>(
 function normAudioTagName(inner: string): ElevenLabsV4AudioTag | null {
   const key = inner.trim().toLowerCase().replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ')
   return ALLOWED_TAG_MAP.get(key) ?? null
-}
-
-/**
- * Entfernt ALLE `[...]`-Audio-Tags und `<...>`-SSML-Tags restlos.
- * Ergibt den sauberen `display_text` für Remotion-Visuals, Captions, Untertitel & Prüfer.
- */
-export function bereinigeDisplayText(raw: string): string {
-  if (!raw) return ''
-  const ohneSsml = entferneSsmlTags(raw)
-  const ohneTags = ohneSsml.replace(/\[[^\]]{1,48}\]/g, ' ')
-  return bereinigeDoppelteArtikel(
-    ohneTags
-      .replace(/\r?\n+/g, ' ')
-      .replace(/\s+([,.;:!?])/g, '$1')
-      .replace(/([—–])\s+([,.;:!?])/g, '$2')
-      .replace(/\s{2,}/g, ' ')
-      .trim(),
-  )
 }
 
 /**
