@@ -70,7 +70,7 @@ import {
 
 const CACHE_MS = 24 * 60 * 60 * 1000
 /** Parser-Version — bei Extraktions-Fixes erhöhen (invalidiert Server- + Cloud-Cache). */
-export const SEC_SEGMENT_HISTORIE_CACHE_VERSION = 36
+export const SEC_SEGMENT_HISTORIE_CACHE_VERSION = 37
 const CACHE_VERSION = SEC_SEGMENT_HISTORIE_CACHE_VERSION
 /** Ziel: mindestens 12 Geschäftsjahre Segmentdaten. */
 const ZIEL_JAHRE = 12
@@ -417,6 +417,18 @@ async function bauePaketAusZustand(
     geo = bereinigeHistorieGegenJahresumsatz(geo, umsatzProJahr, sammleGeoQuellen(kategorien))
     geo = repariereInkohaerenteSegmentJahre(interpoliereJahresluecken(geo))
   }
+  // Auch Detail-Kategorien mit Umsatz-Metrik gegen Konzernumsatz bereinigen (entfernt CapEx-/1000×-Artefakte)
+  const kategorienBereinigt =
+    umsatzProJahr.size > 0
+      ? kategorien
+          .map((k) => {
+            if (k.metrik !== 'umsatz') return k
+            const clean = bereinigeHistorieGegenJahresumsatz(k.historie, umsatzProJahr, [])
+            if (!clean || clean.jahre.length < 2) return null
+            return { ...k, historie: clean }
+          })
+          .filter((k): k is SecSegmentHistorieKategorie => k != null)
+      : kategorien
 
   if (produkt) produkt = ergaenzeSegmentHistorieMitMargen(produkt, oiJahrEintraege)
   if (geo) geo = ergaenzeSegmentHistorieMitMargen(geo, oiJahrEintraege)
@@ -467,7 +479,7 @@ async function bauePaketAusZustand(
   return {
     produkt,
     geo,
-    kategorien,
+    kategorien: kategorienBereinigt,
     zusatz,
     backlog,
     kennzahlen,
@@ -1233,16 +1245,27 @@ function extrahiereMitarbeiterAusText(text: string): number | null {
 
 function extrahiereKundenKonzentration(text: string): { name: string | null; anteilPct: number } | null {
   const fenster = text.slice(0, 400_000)
+  const istNegiert = (idx: number, treffer: string) => {
+    const kontext = fenster.slice(Math.max(0, idx - 25), idx) + ' ' + treffer
+    return /\b(?:no|none|neither|not)\s+(?:individual|single|one|customer)\b/i.test(kontext)
+  }
+  const istNichtKunde = (name: string) =>
+    /^(the|our|we|a|an|one|each|no|none|neither|state|federal|local|individual|total|tax)\b/i.test(name) ||
+    /\b(?:jurisdiction|tax|taxes|state|federal|county|district|segment|region|product|service|revenue|sales|debt|lease|share|shares|stock|employees?)\b/i.test(
+      name,
+    )
+
   let best: { name: string | null; anteilPct: number } | null = null
 
+  // Bewusst OHNE "no" — "No individual customer accounted for 10%" heißt KEINE Konzentration!
   const patterns: RegExp[] = [
-    /(?:no|one|a single)\s+(?:individual\s+)?customer\s+(?:accounted\s+for|represented)\s+(?:more\s+than\s+)?(\d{1,2}(?:\.\d+)?)\s*%/i,
-    /(\d{1,2}(?:\.\d+)?)\s*%\s+of\s+(?:our\s+)?(?:total\s+)?(?:net\s+)?revenu[e]?[^.]{0,50}(?:from|to|by)\s+(?:a\s+)?(?:single\s+)?customer/i,
+    /(?:one|a single)\s+(?:individual\s+)?customer\s+(?:accounted\s+for|represented)\s+(?:approximately\s+|more\s+than\s+)?(\d{1,2}(?:\.\d+)?)\s*%/i,
+    /(\d{1,2}(?:\.\d+)?)\s*%\s+of\s+(?:our\s+)?(?:total\s+)?(?:net\s+)?revenu[e]?s?[^.]{0,50}(?:from|to|by)\s+(?:a\s+)?(?:single\s+)?customer/i,
     /largest\s+customer[^.]{0,40}(\d{1,2}(?:\.\d+)?)\s*%/i,
   ]
   for (const re of patterns) {
-    const m = fenster.match(re)
-    if (m?.[1]) {
+    const m = re.exec(fenster)
+    if (m?.[1] && !istNegiert(m.index, m[0])) {
       const pct = parseFloat(m[1])
       if (pct > 0 && pct <= 80) {
         best = { name: null, anteilPct: Math.round(pct * 10) / 10 }
@@ -1251,12 +1274,15 @@ function extrahiereKundenKonzentration(text: string): { name: string | null; ant
     }
   }
 
-  const named =
-    /([A-Z][A-Za-z0-9&.\- ]{2,35}?)\s+(?:accounted\s+for|represented)\s+(?:approximately\s+)?(\d{1,2}(?:\.\d+)?)\s*%/i.exec(fenster)
-  if (named?.[2]) {
-    const name = named[1]?.trim().replace(/\s+/g, ' ') ?? null
-    const pct = parseFloat(named[2])
-    if (pct >= 5 && pct <= 80 && name && !/^(the|our|we|a|an|one|each)\b/i.test(name)) {
+  // Benannter Kunde: keine Satzgrenze (.) im Namen + Umsatz-/Kunden-Kontext nach % + Negation ausschließen
+  const namedRe =
+    /([A-Z][A-Za-z0-9&\- ]{2,35}?)\s+(?:accounted\s+for|represented)\s+(?:approximately\s+)?(\d{1,2}(?:\.\d+)?)\s*%\s+of\s+(?:our\s+)?(?:total\s+)?(?:net\s+|consolidated\s+)?(?:revenue|revenues|net sales|sales)/gi
+  let named: RegExpExecArray | null
+  while ((named = namedRe.exec(fenster)) !== null) {
+    if (istNegiert(named.index, named[0])) continue
+    const name = named[1]?.trim().replace(/\s+/g, ' ') ?? ''
+    const pct = parseFloat(named[2]!)
+    if (pct >= 5 && pct <= 80 && name && !istNichtKunde(name)) {
       if (!best || pct > best.anteilPct) best = { name, anteilPct: Math.round(pct * 10) / 10 }
     }
   }

@@ -10,10 +10,31 @@ import {
 } from '@/lib/portfolio-analyse/sec-edgar-segment-extraktion'
 import { merkeBesserenUmsatz } from '@/lib/portfolio-analyse/sec-umsatz-netto'
 
-type Ctx = { dims: Record<string, string>; endYear?: number }
+type Ctx = {
+  dims: Record<string, string>
+  endYear?: number
+  startDate?: string
+  endDate?: string
+  days: number | null
+  isAnnual: boolean
+  isQuarter: boolean
+}
 
 const REVENUE_TAGS =
   /^(RevenueFromContractWithCustomer(?:Excluding|Including)AssessedTax|Revenues|SalesRevenueNet|SalesRevenueServicesNet|Revenue|PremiumsWrittenGross)$/i
+
+const OPERATING_INCOME_TAGS =
+  /^(OperatingIncomeLoss|SegmentOperatingIncomeLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|GrossProfit)$/i
+
+function operatingIncomeTagPrio(tag: string): number {
+  const t = tag.toLowerCase()
+  if (t === 'operatingincomeloss') return 5
+  if (t === 'segmentoperatingincomeloss') return 4
+  if (t === 'incomelossfromcontinuingoperationsbeforeincometaxesextraordinaryitemsnoncontrollinginterest') return 3
+  if (t === 'incomelossfromcontinuingoperationsbeforeincometaxesdomestic') return 2
+  if (t === 'grossprofit') return 1
+  return 0
+}
 
 const PCT_TAGS = /^PercentageOfRevenue/i
 
@@ -26,16 +47,25 @@ const MEMBER_LABELS: Record<string, string> = {
   Premium: 'Premium',
   LTLServiceRevenue: 'LTL services',
   OtherServiceRevenue: 'Other services',
+  EasementandSundry: 'Easements and sundry',
+  OilAndGasRoyalties: 'Oil and gas royalties',
+  WaterSalesAndRoyalties: 'Water sales and royalties',
+  ProducedWaterRoyalties: 'Produced water royalties',
+  LandSales: 'Land sales',
 }
 
 const SKIP_MEMBERS =
-  /^(ReportableSegment|CargoAndFreight|ProductAndServiceOther|Consolidated|Elimination|Parent|Total|AllOther)$/i
+  /^(ReportableSegment|CargoAndFreight|ProductAndServiceOther|Consolidated|Elimination|IntersegmentElimination|Corporate|CorporateAndEliminations|AllOther|ReconcilingItems|Parent|Total)$/i
 
 function memberLabel(raw: string): string {
-  const key = raw.replace(/^[^:]+:/, '').replace(/Member$/i, '')
+  const key = raw
+    .replace(/^[^:]+:/, '')
+    .replace(/SegmentMember$/i, '')
+    .replace(/Member$/i, '')
   if (MEMBER_LABELS[key]) return MEMBER_LABELS[key]!
   return key
     .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([a-z])and\s/g, '$1 and ')
     .replace(/InsuranceProductLine$/i, '')
     .replace(/ProductLine$/i, '')
     .trim()
@@ -49,22 +79,41 @@ function parseContexts(html: string): Map<string, Ctx> {
       const axis = em[1]!.split(':').pop()!
       dims[axis] = em[2]!.replace(/^[^:]+:/, '')
     }
-    const end = m[2].match(/<xbrli:endDate>(\d{4})/)?.[1]
-    const instant = m[2].match(/<xbrli:instant>(\d{4})/)?.[1]
-    const y = parseInt(end ?? instant ?? '0', 10)
-    out.set(m[1]!, { dims, endYear: y > 2000 ? y : undefined })
+    const startFull = m[2].match(/<xbrli:startDate>(\d{4}-\d{2}-\d{2})/)?.[1]
+    const endFull = m[2].match(/<xbrli:endDate>(\d{4}-\d{2}-\d{2})/)?.[1]
+    const instantFull = m[2].match(/<xbrli:instant>(\d{4}-\d{2}-\d{2})/)?.[1]
+    const days =
+      startFull && endFull ? (Date.parse(endFull) - Date.parse(startFull)) / 86_400_000 : null
+    const isAnnual = days != null && days >= 330 && days <= 400
+    const isQuarter = days != null && days >= 75 && days <= 105
+    const endYearStr = (endFull ?? instantFull ?? '').slice(0, 4)
+    const y = parseInt(endYearStr || '0', 10)
+    out.set(m[1]!, {
+      dims,
+      endYear: y > 2000 ? y : undefined,
+      startDate: startFull,
+      endDate: endFull,
+      days,
+      isAnnual,
+      isQuarter,
+    })
   }
   return out
 }
 
 function scaledVal(attrs: string, raw: string): number {
   const scale = parseInt(attrs.match(/scale="(-?\d+)"/)?.[1] ?? '0', 10)
-  const n = parseFloat(raw.replace(/<[^>]+>/g, '').replace(/,/g, '').replace(/\(([^)]+)\)/, '-$1'))
+  const signAttrNeg = /\bsign\s*=\s*["']-["']/i.test(attrs)
+  const cleaned = raw.replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').trim()
+  const parenNeg = /^\s*\([^)]+\)\s*$/.test(cleaned)
+  const numStr = cleaned.replace(/[$,()\s]/g, '').replace(/[−–—]/g, '-')
+  const n = parseFloat(numStr)
   if (!Number.isFinite(n)) return NaN
-  return n * 10 ** scale
+  const signed = signAttrNeg || parenNeg ? -Math.abs(n) : n
+  return signed * 10 ** scale
 }
 
-type Fact = { tag: string; val: number; geo?: string; prod?: string; year: number }
+type Fact = { tag: string; val: number; geo?: string; prod?: string; bizSeg?: string; year: number }
 
 function parseFacts(html: string, contexts: Map<string, Ctx>): Fact[] {
   const facts: Fact[] = []
@@ -76,22 +125,45 @@ function parseFacts(html: string, contexts: Map<string, Ctx>): Fact[] {
     const ctx = contexts.get(m[2]!)
     if (!ctx?.endYear) continue
     const tag = m[4]!.replace(/^[^:]+:/, '')
-    if (!REVENUE_TAGS.test(tag) && !PCT_TAGS.test(tag)) continue
+    const isRev = REVENUE_TAGS.test(tag)
+    const isPct = PCT_TAGS.test(tag)
+    if (!isRev && !isPct) continue
+    // Umsatz-Facts nur aus echten Jahreskontexten (330–400 Tage), keine 90d/180d/270d-Zwischenwerte
+    if (isRev && !ctx.isAnnual) continue
     const val = scaledVal(attrs, m[6]!)
     if (!Number.isFinite(val) || val <= 0) continue
 
-    const geo = Object.entries(ctx.dims).find(([k]) => /Geographical|Geographic|Country/i.test(k))
-    const prod = Object.entries(ctx.dims).find(([k]) => /Product|Service|Commodity|LineOfBusiness/i.test(k))
-    if (!geo && !prod) {
-      if (REVENUE_TAGS.test(tag)) {
-        facts.push({ tag, val, year: ctx.endYear })
+    const dimEntries = Object.entries(ctx.dims)
+    if (dimEntries.length === 0) {
+      if (isRev) facts.push({ tag, val, year: ctx.endYear })
+      continue
+    }
+
+    const geo = dimEntries.find(([k]) => /Geographical|Geographic|Country/i.test(k))
+    const prod = dimEntries.find(([k]) => /Product|Service|Commodity|LineOfBusiness/i.test(k))
+    const biz = dimEntries.find(([k]) => /StatementBusinessSegmentsAxis/i.test(k))
+    const cons = dimEntries.find(([k]) => /ConsolidationItemsAxis/i.test(k))
+
+    // Keine Cross-Axis-Zellen (z. B. Product × Segment): sonst überschreibt die Teilzelle den Konzernwert!
+    if (dimEntries.length === 1) {
+      if (geo) {
+        facts.push({ tag, val, geo: geo[1], year: ctx.endYear })
+      } else if (prod) {
+        facts.push({ tag, val, prod: prod[1], year: ctx.endYear })
+      } else if (biz) {
+        facts.push({ tag, val, bizSeg: biz[1], year: ctx.endYear })
       }
       continue
     }
-    if (geo) {
-      facts.push({ tag, val, geo: geo[1], year: ctx.endYear })
-    } else if (prod) {
-      facts.push({ tag, val, prod: prod[1], year: ctx.endYear })
+
+    if (
+      dimEntries.length === 2 &&
+      biz &&
+      cons &&
+      /OperatingSegmentsMember/i.test(cons[1]) &&
+      isRev
+    ) {
+      facts.push({ tag, val, bizSeg: biz[1], year: ctx.endYear })
     }
   }
   return facts
@@ -122,6 +194,28 @@ function besteProduktFacts(facts: Fact[]): Map<string, Map<number, number>> {
     ym.set(f.year, merkeBesserenUmsatz(ym.get(f.year), { val: f.val, tag: f.tag }))
   }
 
+  // Fallback auf StatementBusinessSegmentsAxis, wenn keine ProductOrServiceAxis-Daten vorhanden
+  if (byMember.size < 2) {
+    const byBiz = new Map<string, Map<number, UmsatzTreffer>>()
+    for (const f of facts) {
+      if (!f.bizSeg) continue
+      const label = memberLabel(f.bizSeg)
+      if (SKIP_MEMBERS.test(label.replace(/\s/g, ''))) continue
+      if (/Elimination|Corporate|Reconciling|Unallocated/i.test(f.bizSeg)) continue
+      let ym = byBiz.get(label)
+      if (!ym) {
+        ym = new Map()
+        byBiz.set(label, ym)
+      }
+      ym.set(f.year, merkeBesserenUmsatz(ym.get(f.year), { val: f.val, tag: f.tag }))
+    }
+    if (byBiz.size >= 2) {
+      const out = new Map<string, Map<number, number>>()
+      for (const [k, ym] of byBiz) out.set(k, valMap(ym))
+      return out
+    }
+  }
+
   const commodity = ['Bulk', 'Industrial', 'Premium'].filter((n) => byMember.has(n))
   const quelle = commodity.length >= 2
     ? new Map(commodity.map((n) => [n, byMember.get(n)!] as const))
@@ -143,7 +237,7 @@ function jahreAusMap(byMember: Map<string, Map<number, number>>, minSeg = 2): Se
       const v = ym.get(jahr)
       if (v != null && v > 0) segmente.push({ name, umsatzMio: mio(v), anteilPct: null })
     }
-    const val = segmente.filter((s) => (s.umsatzMio ?? 0) >= 1)
+    const val = segmente.filter((s) => (s.umsatzMio ?? 0) >= 0.2)
     if (val.length >= minSeg) {
       jahre.push({ jahr, segmente: anteileBerechnen(val) })
     }
@@ -273,7 +367,7 @@ export function extrahiereUmsatzAusIxbrlDimensionen(html: string): {
 
   const totalsRoh = new Map<number, UmsatzTreffer>()
   for (const f of facts) {
-    if (!f.geo && !f.prod && REVENUE_TAGS.test(f.tag)) {
+    if (!f.geo && !f.prod && !f.bizSeg && REVENUE_TAGS.test(f.tag)) {
       totalsRoh.set(f.year, merkeBesserenUmsatz(totalsRoh.get(f.year), { val: f.val, tag: f.tag }))
     }
   }
@@ -298,4 +392,166 @@ export function extrahiereUmsatzAusIxbrlDimensionen(html: string): {
   geo = ergaenzeGeoAusProzent(html, totals, geo)
 
   return { produkt, geo }
+}
+
+export type IxbrlSegmentProfitabilitaetPeriode = {
+  endDate: string
+  segmente: {
+    name: string
+    umsatzMio: number | null
+    operatingIncomeMio: number | null
+    margePct: number | null
+  }[]
+}
+
+const SKIP_BIZ_SEGMENT_RE =
+  /^(ReportableSegment|Consolidated|Elimination|Eliminations|IntersegmentElimination|IntersegmentEliminations|Corporate|CorporateAndEliminations|CorporateAndOther|CorporateAndUnallocated|Unallocated|UnallocatedCorporate|AllOther|ReconcilingItems|Reconciling|Parent|Total|OperatingSegments|Hedging|CorporateActivities|AlphabetLevelActivities|GoogleLevelActivities|HedgingGainsLosses)$/i
+
+function istSkipSegmentMember(raw: string): boolean {
+  const norm = raw
+    .replace(/^[^:]+:/, '')
+    .replace(/SegmentMember$/i, '')
+    .replace(/Member$/i, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+  if (!norm) return true
+  if (SKIP_BIZ_SEGMENT_RE.test(norm)) return true
+  if (/unallocated|elimination|reconcil|hedging|corporateactivit|alphabetlevel|googlelevel/i.test(norm)) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Extrahiert Segment-Umsätze, Segment-Operating-Income (auch negativ über `sign="-"`)
+ * und Segment-Margen % direkt aus iXBRL-Dimensionen (10-K jährlich oder 10-Q quartalsweise).
+ *
+ * Primäre Achse: `StatementBusinessSegmentsAxis`.
+ * Fallback: `ProductOrServiceAxis` (wenn < 2 Business-Segmente vorhanden).
+ */
+export function extrahiereSegmentProfitabilitaetAusIxbrl(
+  html: string,
+  modus: 'jahr' | 'quartal',
+): IxbrlSegmentProfitabilitaetPeriode[] {
+  if (html.length < 2_000) return []
+  const contexts = parseContexts(html)
+
+  type Bucket = {
+    revBySeg: Map<string, UmsatzTreffer>
+    oiBySeg: Map<string, { val: number; tag: string; prio: number }>
+  }
+
+  const sammeln = (achse: 'biz' | 'prod'): IxbrlSegmentProfitabilitaetPeriode[] => {
+    const byEndDate = new Map<string, Bucket>()
+
+    for (const m of html.matchAll(
+      /<ix:nonFraction([^>]*)contextRef="([^"]+)"([^>]*)name="([^"]+)"([^>]*)>([\s\S]*?)<\/ix:nonFraction>/gi,
+    )) {
+      const attrs = m[1] + m[3] + m[5]
+      if (/xsi:nil="true"/i.test(attrs)) continue
+      const ctx = contexts.get(m[2]!)
+      if (!ctx?.endDate) continue
+      if (modus === 'jahr' ? !ctx.isAnnual : !ctx.isQuarter) continue
+
+      const tag = m[4]!.replace(/^[^:]+:/, '')
+      const isRev = REVENUE_TAGS.test(tag)
+      const isOi = OPERATING_INCOME_TAGS.test(tag)
+      if (!isRev && !isOi) continue
+
+      const dimEntries = Object.entries(ctx.dims)
+      if (dimEntries.length === 0) continue
+
+      const biz = dimEntries.find(([k]) => /StatementBusinessSegmentsAxis/i.test(k))
+      const prod = dimEntries.find(([k]) => /Product|Service|Commodity|LineOfBusiness/i.test(k))
+      const cons = dimEntries.find(([k]) => /ConsolidationItemsAxis/i.test(k))
+      const geo = dimEntries.find(([k]) => /Geographical|Geographic|Country/i.test(k))
+      if (geo) continue
+
+      let segRaw: string | null = null
+      if (achse === 'biz') {
+        if (!biz) continue
+        // Entweder genau 1 Dimension (biz) oder 2 Dimensionen (biz + ConsolidationItems=OperatingSegments)
+        if (
+          dimEntries.length === 1 ||
+          (dimEntries.length === 2 && cons && /OperatingSegmentsMember/i.test(cons[1]))
+        ) {
+          segRaw = biz[1]
+        }
+      } else {
+        if (!prod || dimEntries.length !== 1) continue
+        segRaw = prod[1]
+      }
+      if (!segRaw || istSkipSegmentMember(segRaw)) continue
+
+      const val = scaledVal(attrs, m[6]!)
+      if (!Number.isFinite(val)) continue
+      if (isRev && val <= 0) continue
+
+      const label = memberLabel(segRaw)
+      if (!label || istSkipSegmentMember(label)) continue
+
+      let bucket = byEndDate.get(ctx.endDate)
+      if (!bucket) {
+        bucket = { revBySeg: new Map(), oiBySeg: new Map() }
+        byEndDate.set(ctx.endDate, bucket)
+      }
+
+      if (isRev) {
+        bucket.revBySeg.set(
+          label,
+          merkeBesserenUmsatz(bucket.revBySeg.get(label), { val, tag }),
+        )
+      } else if (isOi) {
+        const prio = operatingIncomeTagPrio(tag)
+        const prev = bucket.oiBySeg.get(label)
+        if (!prev || prio > prev.prio) {
+          bucket.oiBySeg.set(label, { val, tag, prio })
+        }
+      }
+    }
+
+    const out: IxbrlSegmentProfitabilitaetPeriode[] = []
+    for (const [endDate, bucket] of [...byEndDate.entries()].sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    )) {
+      // Nur Segmente behalten, die mindestens Umsatz oder OI haben
+      const namen = new Set<string>([...bucket.revBySeg.keys(), ...bucket.oiBySeg.keys()])
+      // Prüfe, ob überhaupt ein echtes OperatingIncomeLoss/SegmentOperatingIncomeLoss-Tag existiert
+      const hatEchtesOi = [...bucket.oiBySeg.values()].some((x) => x.prio >= 2)
+      const segmente: IxbrlSegmentProfitabilitaetPeriode['segmente'] = []
+      for (const name of namen) {
+        const revRaw = bucket.revBySeg.get(name)?.val ?? null
+        const oiEntry = bucket.oiBySeg.get(name) ?? null
+        const oiRaw =
+          oiEntry && (!hatEchtesOi || oiEntry.prio >= 2) ? oiEntry.val : null
+        const umsatzMio = revRaw != null ? mio(revRaw) : null
+        const operatingIncomeMio = oiRaw != null ? mio(oiRaw) : null
+        if (
+          (umsatzMio == null || umsatzMio < 0.1) &&
+          (operatingIncomeMio == null || Math.abs(operatingIncomeMio) < 0.1)
+        ) {
+          continue
+        }
+        const margePct =
+          umsatzMio != null && umsatzMio > 0 && operatingIncomeMio != null
+            ? Math.round((operatingIncomeMio / umsatzMio) * 1000) / 10
+            : null
+        segmente.push({ name, umsatzMio, operatingIncomeMio, margePct })
+      }
+      if (segmente.length >= 2) {
+        segmente.sort((a, b) => (b.umsatzMio ?? 0) - (a.umsatzMio ?? 0))
+        out.push({ endDate, segmente })
+      }
+    }
+    return out
+  }
+
+  const bizResult = sammeln('biz')
+  const bizHatOi = bizResult.some((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
+  if (bizResult.length > 0 && bizHatOi) return bizResult
+
+  const prodResult = sammeln('prod')
+  const prodHatOi = prodResult.some((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
+  if (prodHatOi) return prodResult
+
+  return bizResult.length > 0 ? bizResult : prodResult
 }

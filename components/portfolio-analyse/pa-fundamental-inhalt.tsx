@@ -9,6 +9,7 @@ import { PaFundamentalAktienanalyse } from '@/components/portfolio-analyse/pa-fu
 import { PaFundamentalUebersicht } from '@/components/portfolio-analyse/pa-fundamental-uebersicht'
 import { PaFundamentalYoutubeLeiste } from '@/components/portfolio-analyse/pa-fundamental-youtube-leiste'
 import { PaFundamentalStruktur } from '@/components/portfolio-analyse/pa-fundamental-struktur'
+import { PaFundamentalKpis } from '@/components/portfolio-analyse/pa-fundamental-kpis'
 import { PaFundamentalUnternehmenHeader } from '@/components/portfolio-analyse/pa-fundamental-unternehmen-header'
 import { PaFundamentalMetrikTabelle } from '@/components/portfolio-analyse/pa-fundamental-metrik-tabelle'
 import { PaFundamentalMetrikChart } from '@/components/portfolio-analyse/pa-fundamental-metrik-chart'
@@ -69,6 +70,7 @@ const UNTER_TABS = [
   { id: 'gewinnfluss' as const, label: 'Gewinnfluss', shortLabel: 'Fluss' },
   { id: 'mantra' as const, label: 'Mantra' },
   { id: 'struktur' as const, label: 'Struktur' },
+  { id: 'kpis' as const, label: 'KPIs', shortLabel: 'KPIs' },
   { id: 'quartalszahlen' as const, label: 'Quartalszahlen', shortLabel: 'Quartal' },
   { id: 'news' as const, label: 'News' },
   { id: 'aktienanalyse' as const, label: 'Aktienanalyse', shortLabel: 'Analyse' },
@@ -802,6 +804,17 @@ export function PaFundamentalInhalt({
               isin={anfrage.isin ?? null}
               selectionKey={selectionKey}
               scrapeUmfang={scrapeUmfang}
+            />
+          ) : null}
+
+          {unterTab === 'kpis' ? (
+            <PaFundamentalKpis
+              key={selectionKey ?? daten.ticker}
+              ticker={daten.ticker}
+              firmenname={daten.firmenname}
+              isin={anfrage.isin ?? null}
+              symbolYahoo={daten.symbolYahoo}
+              selectionKey={selectionKey}
             />
           ) : null}
 

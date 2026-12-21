@@ -8,9 +8,9 @@ import { createSupabaseAdmin } from '@/lib/supabase-admin'
 
 const TABLE = 'segment_struktur_cache' as const
 /** Bei Breaking Changes erhöhen. Ältere Versionen ≥ MIN werden trotzdem gelesen (Repair on Read). */
-export const SEGMENT_STRUKTUR_CLOUD_VERSION = 21
-/** Unter dieser Version: verwerfen (zu alt / anderes Schema). */
-const MIN_ACCEPT_CLOUD_VERSION = 16
+export const SEGMENT_STRUKTUR_CLOUD_VERSION = 22
+/** Unter dieser Version: verwerfen (alte Caches enthielten unskalierte CompanyFacts/Segment-Artefakte). */
+const MIN_ACCEPT_CLOUD_VERSION = 22
 const MAX_CLOUD_AGE_MS = 45 * 24 * 60 * 60 * 1000
 
 function istCloudKonfiguriert(): boolean {

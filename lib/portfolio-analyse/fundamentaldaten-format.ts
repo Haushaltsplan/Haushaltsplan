@@ -97,22 +97,61 @@ export function werteOhneNiveauSprung(werte: number[], maxFaktor = 15): number[]
   return out
 }
 
-/** Übliche Aktiensplit-Faktoren. 10-für-1 (MA 2014) und 4-für-1 (V 2015) inkl. Band für Restatement-Lücken. */
-const SPLIT_FAKTOREN = [2, 3, 4, 5, 10, 20] as const
-const SPLIT_BAND = 0.18
+/** Übliche Aktiensplit-Faktoren inkl. kumulierter Faktoren (z. B. 9 = 3×3 bei TPL, 7/28 bei AAPL, 50 bei CMG). */
+export const SPLIT_FAKTOREN = [
+  1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 16, 20, 25, 27, 28, 30, 40, 50, 100,
+] as const
+
+function splitBandFuerFaktor(f: number): number {
+  return f < 2 ? 0.06 : 0.10
+}
 
 /**
  * Erkennt, um welchen Faktor die *ältere* Zahl auf das jüngere (meist restated) Niveau
- * skaliert werden muss. `aelter/neuer ≈ 0,1` → 10-für-1 noch nicht in der alten Periode.
+ * skaliert werden muss. `aelter/neuer ≈ 1/f` → Split f noch nicht in der alten Periode.
+ * Wählt den engsten passenden Faktor (verhindert z. B. 9:1 → 10:1 Snapping).
  */
 export function splitFaktorAelterZuNeuer(aelter: number, neuer: number): number | null {
   if (!(aelter > 0) || !(neuer > 0) || !Number.isFinite(aelter) || !Number.isFinite(neuer)) return null
   const ratio = aelter / neuer
+  let bestFaktor: number | null = null
+  let bestErr = Infinity
   for (const f of SPLIT_FAKTOREN) {
-    if (Math.abs(ratio * f - 1) <= SPLIT_BAND) return f
-    if (Math.abs(ratio / f - 1) <= SPLIT_BAND) return 1 / f
+    const band = splitBandFuerFaktor(f)
+    const errSplit = Math.abs(ratio * f - 1)
+    if (errSplit <= band && errSplit < bestErr) {
+      bestErr = errSplit
+      bestFaktor = f
+    }
+    const errReverse = Math.abs(ratio / f - 1)
+    if (errReverse <= band && errReverse < bestErr) {
+      bestErr = errReverse
+      bestFaktor = 1 / f
+    }
   }
-  return null
+  return bestFaktor
+}
+
+/**
+ * Skaliert ältere Aktienzahlen rückwärts auf den jüngsten Split-Stand und liefert
+ * zusätzlich den je Periode angewendeten kumulativen Faktor (für EPS-Abgleich).
+ * Chronologische Reihe (alt → neu).
+ */
+export function aktienreiheMitSplitFaktoren(werte: number[]): {
+  bereinigt: number[]
+  faktoren: number[]
+} {
+  const bereinigt = werte.map((v) => v)
+  const faktoren = werte.map(() => 1)
+  for (let i = bereinigt.length - 1; i >= 1; i--) {
+    const neu = bereinigt[i]!
+    const alt = bereinigt[i - 1]!
+    const f = splitFaktorAelterZuNeuer(alt, neu)
+    if (f == null) continue
+    bereinigt[i - 1] = alt * f
+    faktoren[i - 1] = f
+  }
+  return { bereinigt, faktoren }
 }
 
 /**
@@ -121,15 +160,83 @@ export function splitFaktorAelterZuNeuer(aelter: number, neuer: number): number 
  * Chronologische Reihe (alt → neu).
  */
 export function aktienreiheSplitBereinigt(werte: number[]): number[] {
-  const out = werte.map((v) => v)
-  for (let i = out.length - 1; i >= 1; i--) {
-    const neu = out[i]!
-    const alt = out[i - 1]!
-    const f = splitFaktorAelterZuNeuer(alt, neu)
-    if (f == null) continue
-    out[i - 1] = alt * f
+  return aktienreiheMitSplitFaktoren(werte).bereinigt
+}
+
+function findeSplitFaktorFuerRatio(ratio: number, tol = 0.12): number | null {
+  if (!Number.isFinite(ratio) || ratio <= 0) return null
+  let bestF: number | null = null
+  let bestErr = Infinity
+  for (const f of SPLIT_FAKTOREN) {
+    const errSplit = Math.abs(ratio / f - 1)
+    if (errSplit <= tol && errSplit < bestErr) {
+      bestErr = errSplit
+      bestF = f
+    }
+    const errReverse = Math.abs(ratio * f - 1)
+    if (errReverse <= tol && errReverse < bestErr) {
+      bestErr = errReverse
+      bestF = 1 / f
+    }
   }
-  return out
+  return bestF
+}
+
+/**
+ * Bereinigt eine chronologische EPS-Reihe gegen die angewendeten Aktien-Split-Faktoren
+ * und (sofern vorhanden) gegen implied EPS = Nettogewinn / bereinigte Aktien.
+ */
+export function bereinigeEpsGegenSplitUndNettogewinn(params: {
+  eps: (number | null)[]
+  aktienBereinigt: (number | null)[]
+  nettogewinn: (number | null)[]
+  aktienSplitFaktoren: number[]
+}): { eps: (number | null)[]; korrigiert: number } {
+  const { eps, aktienBereinigt, nettogewinn, aktienSplitFaktoren } = params
+  const out = eps.map((v) => v)
+  let korrigiert = 0
+
+  for (let i = 0; i < out.length; i++) {
+    const curEps = out[i]
+    if (curEps == null || !Number.isFinite(curEps) || curEps === 0) continue
+
+    const sh = aktienBereinigt[i]
+    const ni = nettogewinn[i]
+    const f = aktienSplitFaktoren[i] ?? 1
+    const impliedEps =
+      sh != null && sh > 0 && ni != null && Number.isFinite(ni) && Math.abs(ni) > 0.5
+        ? ni / sh
+        : null
+
+    if (f !== 1 && Number.isFinite(f) && f > 0) {
+      const scaled = curEps / f
+      if (impliedEps != null && Math.abs(impliedEps) > 0.001) {
+        const errScaled = Math.abs(scaled - impliedEps) / Math.abs(impliedEps)
+        const errRaw = Math.abs(curEps - impliedEps) / Math.abs(impliedEps)
+        if (errScaled < errRaw) {
+          out[i] = Math.abs(scaled) < 0.1 ? Math.round(scaled * 10000) / 10000 : Math.round(scaled * 1000) / 1000
+          korrigiert++
+          continue
+        }
+      } else {
+        out[i] = Math.abs(scaled) < 0.1 ? Math.round(scaled * 10000) / 10000 : Math.round(scaled * 1000) / 1000
+        korrigiert++
+        continue
+      }
+    }
+
+    if (impliedEps != null && Math.abs(impliedEps) > 0.001 && Math.sign(curEps) === Math.sign(impliedEps)) {
+      const ratio = curEps / impliedEps
+      const snapF = findeSplitFaktorFuerRatio(ratio, 0.12)
+      if (snapF != null && snapF !== 1) {
+        const scaled = curEps / snapF
+        out[i] = Math.abs(scaled) < 0.1 ? Math.round(scaled * 10000) / 10000 : Math.round(scaled * 1000) / 1000
+        korrigiert++
+      }
+    }
+  }
+
+  return { eps: out, korrigiert }
 }
 
 /**

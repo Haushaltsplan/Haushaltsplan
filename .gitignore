@@ -25,6 +25,8 @@
 
 # Investments-Portfolio ohne Supabase (lokal geschrieben von /api/investment-portfolio)
 /data/investment-portfolio.json
+/data/sec-company-kpis-cache.json
+/data/sec-kpis-freekey-cooldown.json
 
 # misc
 .DS_Store

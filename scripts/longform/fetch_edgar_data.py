@@ -275,6 +275,9 @@ CAPEX_CONCEPTS = [
     "PaymentsToAcquireProductiveAssets",
     "CapitalExpendituresIncurredButNotYetPaid",
     "PaymentsForCapitalImprovements",
+    "PaymentsToAcquireOtherPropertyPlantAndEquipment",
+    "PaymentsToAcquireOilAndGasPropertyAndEquipment",
+    "SegmentExpenditureAdditionToLongLivedAssets",
 ]
 DA_CONCEPTS = [
     "DepreciationDepletionAndAmortization",

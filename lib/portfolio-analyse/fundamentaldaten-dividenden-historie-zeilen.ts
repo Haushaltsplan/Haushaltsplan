@@ -88,13 +88,23 @@ export function ergaenzeDividendenHistorieZeilen(
       }
     }
 
-    const kurs = kursFuerSpalte(zeilen, key, kursByIso)
-    if (divMio != null && aktienMio != null && aktienMio > 0 && kurs != null && kurs > 0) {
-      const dps = Math.abs(divMio) / aktienMio
-      const yld = (dps / kurs) * 100
+    const mcMio = wert(zeilen, 'marktkapitalisierung', key)
+    if (divMio != null && mcMio != null && mcMio > 0) {
+      // Split-invariante Dividendenrendite: |Dividenden gesamt| / Marktkapitalisierung
+      const yld = (Math.abs(divMio) / mcMio) * 100
       if (Number.isFinite(yld) && yld >= 0 && yld < 50) {
         yieldWerte[key] = yld
         hatYield = true
+      }
+    } else {
+      const kurs = kursFuerSpalte(zeilen, key, kursByIso)
+      if (divMio != null && aktienMio != null && aktienMio > 0 && kurs != null && kurs > 0) {
+        const dps = Math.abs(divMio) / aktienMio
+        const yld = (dps / kurs) * 100
+        if (Number.isFinite(yld) && yld >= 0 && yld < 50) {
+          yieldWerte[key] = yld
+          hatYield = true
+        }
       }
     }
   }

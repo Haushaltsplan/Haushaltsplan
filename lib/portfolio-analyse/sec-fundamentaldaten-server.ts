@@ -7,7 +7,11 @@ import 'server-only'
 
 import { leseAlsJson } from '@/lib/http/safe-json-response'
 import { FUNDAMENTAL_TTM_KEY, type FundamentalFrequenz, type FundamentalMetrikZeile, type FundamentalPeriode } from '@/lib/portfolio-analyse/fundamentaldaten-types'
-import { aktienreiheSplitBereinigt, formatFundamentalPeriodeLabel } from '@/lib/portfolio-analyse/fundamentaldaten-format'
+import {
+  aktienreiheMitSplitFaktoren,
+  bereinigeEpsGegenSplitUndNettogewinn,
+  formatFundamentalPeriodeLabel,
+} from '@/lib/portfolio-analyse/fundamentaldaten-format'
 import { ergaenzeNettoverschuldungZeilen } from '@/lib/portfolio-analyse/fundamentaldaten-nettoverschuldung-zeilen'
 import { cikFuerTicker, padCik, secFetch } from '@/lib/portfolio-analyse/sec-edgar-common-server'
 import { UMSATZ_TAG_KETTE, wendeUmsatzGrossVsNetAufTreffer } from '@/lib/portfolio-analyse/sec-umsatz-netto'
@@ -60,6 +64,7 @@ type SecFeld =
   | 'kurzfristigeSchulden'
   | 'leaseLangfristig'
   | 'leaseKurzfristig'
+  | 'leaseGesamt'
   | 'bargeld'
   | 'forderungen'
   | 'vorraete'
@@ -197,6 +202,10 @@ const TAG_KETTEN: Record<SecFeld, string[]> = {
     'PaymentsToAcquireProductiveAssets',
     'PaymentsForCapitalImprovements',
     'PurchaseOfPropertyPlantAndEquipment',
+    'PaymentsToAcquireOtherPropertyPlantAndEquipment',
+    'PaymentsToAcquireOilAndGasPropertyAndEquipment',
+    'PaymentsToAcquireMachineryAndEquipment',
+    'SegmentExpenditureAdditionToLongLivedAssets',
   ],
   da: [
     'DepreciationDepletionAndAmortization',
@@ -245,6 +254,7 @@ const TAG_KETTEN: Record<SecFeld, string[]> = {
   ],
   leaseLangfristig: ['OperatingLeaseLiabilityNoncurrent'],
   leaseKurzfristig: ['OperatingLeaseLiabilityCurrent'],
+  leaseGesamt: ['OperatingLeaseLiability'],
   bargeld: [
     'CashCashEquivalentsAndShortTermInvestments',
     'CashAndCashEquivalentsAtCarryingValue',
@@ -256,6 +266,7 @@ const TAG_KETTEN: Record<SecFeld, string[]> = {
     'AccountsReceivableNet',
     'ReceivablesNetCurrent',
     'TradeAndOtherCurrentReceivables',
+    'OtherReceivables',
   ],
   vorraete: ['InventoryNet', 'Inventory'],
   goodwill: ['Goodwill'],
@@ -320,7 +331,8 @@ const paketCache = new Map<string, { at: number; data: MacrotrendsFundamentalRoh
 
 function skalieren(feld: SecFeld, roh: number): number {
   if (feld === 'eps') return roh
-  if (feld === 'aktien') return Math.abs(roh) >= 1_000_000 ? roh / 1_000_000 : roh
+  // SEC CompanyFacts units.shares und Währungs-Units sind immer unskaliert (Roh-Aktien / Roh-USD)
+  if (feld === 'aktien') return roh / 1_000_000
   return roh / 1_000_000
 }
 
@@ -481,19 +493,27 @@ function jahresreihe(
       if (!out.has(ende)) out.set(ende, treffer)
     }
   }
-  if (feld === 'aktien') wendeAktienSplitsAn(out)
+  if (feld === 'aktien') {
+    const faktoren = wendeAktienSplitsAn(out)
+    // Speichern für konsistente EPS-Bereinigung im Aufrufer (via aktienSplitFaktoren)
+    void faktoren
+  }
   return out
 }
 
-function wendeAktienSplitsAn(reihe: Map<string, Treffer>): void {
+function wendeAktienSplitsAn(reihe: Map<string, Treffer>): Map<string, number> {
+  const faktorenMap = new Map<string, number>()
   const keys = [...reihe.keys()].sort()
-  if (keys.length < 2) return
+  if (keys.length < 2) return faktorenMap
   const vals = keys.map((k) => reihe.get(k)!.wert)
-  const clean = aktienreiheSplitBereinigt(vals)
+  const { bereinigt, faktoren } = aktienreiheMitSplitFaktoren(vals)
   for (let i = 0; i < keys.length; i++) {
-    const t = reihe.get(keys[i]!)!
-    reihe.set(keys[i]!, { ...t, wert: Math.round(clean[i]! * 1000) / 1000 })
+    const k = keys[i]!
+    const t = reihe.get(k)!
+    reihe.set(k, { ...t, wert: Math.round(bereinigt[i]! * 1000) / 1000 })
+    faktorenMap.set(k, faktoren[i]!)
   }
+  return faktorenMap
 }
 
 type Rohfakt = {
@@ -840,9 +860,9 @@ function ttmAusQuartalen(
     const last = sortiert[sortiert.length - 1]
     if (!last) return null
     if (ankerIso) {
-      const drift = Math.abs(Date.parse(ankerIso) - Date.parse(last[0])) / 86_400_000
-      // Instant/Bilanz: bis ~1 Jahr Drift ok; darüber gehört der Wert nicht zum aktuellen TTM
-      if (drift > 400) return null
+      // Gerichtet prüfen: ein Quartal NACH dem letzten 10-K ist neuer (gut!), nicht veraltet.
+      const alterVsAnker = (Date.parse(ankerIso) - Date.parse(last[0])) / 86_400_000
+      if (alterVsAnker > 400) return null
     }
     return feld ? vorzeichen(feld, last[1].wert) : last[1].wert
   }
@@ -857,16 +877,15 @@ function ttmAusQuartalen(
   const span =
     (Date.parse(letzte[letzte.length - 1]![0]) - Date.parse(letzte[0]![0])) / 86_400_000
   if (span < 250 || span > 420) return null
-  // Kein „TTM“ aus 2019-Quartalen neben 2025-Umsatz (z. B. TMO ohne aktuelle GrossProfit-Tags)
+  // Kein „TTM“ aus 2019-Quartalen neben 2025-Umsatz (z. B. TMO ohne aktuelle GrossProfit-Tags).
+  // Aber Quartale NACH dem letzten 10-K (z. B. Q3 2026 nach FY2025 = -273d) sind AKTUELL!
+  const neuestesQ = letzte[letzte.length - 1]![0]
   if (ankerIso) {
-    const neuestesQ = letzte[letzte.length - 1]![0]
-    const drift = Math.abs(Date.parse(ankerIso) - Date.parse(neuestesQ)) / 86_400_000
-    if (drift > 200) return null
-  } else {
-    const neuestesQ = letzte[letzte.length - 1]![0]
-    const alterTage = (Date.now() - Date.parse(neuestesQ)) / 86_400_000
-    if (alterTage > 450) return null
+    const alterVsAnker = (Date.parse(ankerIso) - Date.parse(neuestesQ)) / 86_400_000
+    if (alterVsAnker > 200) return null
   }
+  const alterTage = (Date.now() - Date.parse(neuestesQ)) / 86_400_000
+  if (alterTage > 450) return null
   let sum = 0
   for (const [, t] of letzte) sum += feld ? vorzeichen(feld, t.wert) : t.wert
   return sum
@@ -934,8 +953,8 @@ export async function ladeSecFundamentaldaten(
   ident: MacrotrendsIdent,
   frequenz: FundamentalFrequenz = 'jahr',
 ): Promise<MacrotrendsFundamentalRoh | null> {
-  // v2: TTM-Frischheit + EBIT-Ableitung + EPS-NI-Fallback
-  const cacheKey = `v2|${ident.ticker}|${frequenz}`
+  // v3: gerichteter TTM-Frischheitscheck + Split-Faktoren für EPS + erweiterte SEC-Tags + Lease-Gesamt
+  const cacheKey = `v3|${ident.ticker}|${frequenz}`
   const hit = paketCache.get(cacheKey)
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.data
 
@@ -1000,6 +1019,24 @@ export async function ladeSecFundamentaldaten(
   const zeilen: FundamentalMetrikZeile[] = []
   const umsatzAnkerIso = [...(reihen.get('umsatz')?.keys() ?? [])].sort().at(-1) ?? isoListe.at(-1) ?? null
 
+  const quartalCache = new Map<SecFeld, Map<string, Treffer>>()
+  const holeQuartalsReihe = (feld: SecFeld): Map<string, Treffer> => {
+    const cached = quartalCache.get(feld)
+    if (cached) return cached
+    const r = quartalsreihe(facts, waehrung, feld)
+    quartalCache.set(feld, r)
+    return r
+  }
+  let quartalAnkerIso: string | null = umsatzAnkerIso
+  if (mitTtm) {
+    const qUmsatz = holeQuartalsReihe('umsatz')
+    const qEbit = holeQuartalsReihe('ebit')
+    wendeUmsatzGrossVsNetAufTreffer(qUmsatz, qEbit)
+    const qSga = holeQuartalsReihe('sga')
+    ergaenzeSgaAusTeilen(qSga, holeQuartalsReihe('sga_verkauf'), holeQuartalsReihe('sga_verwaltung'))
+    quartalAnkerIso = [...qUmsatz.keys()].sort().at(-1) ?? umsatzAnkerIso
+  }
+
   for (const def of ZEILEN) {
     if (def.id === 'ebitda' || def.id === 'gesamtverschuldung') continue
     if (!def.feld) continue
@@ -1008,10 +1045,10 @@ export async function ladeSecFundamentaldaten(
     const reihe = reihen.get(def.feld)
     const ttm = mitTtm
       ? ttmAusQuartalen(
-          quartalsreihe(facts, waehrung, def.feld),
+          holeQuartalsReihe(def.feld),
           def.feld,
           TTM_SUMME.has(def.feld) ? 'sum' : 'last',
-          umsatzAnkerIso,
+          quartalAnkerIso,
         )
       : null
     const werte = werteAusReihe(reihe, def.feld, isoListe, ttm)
@@ -1040,7 +1077,7 @@ export async function ladeSecFundamentaldaten(
       const u = umsatzVorab.werte[iso]
       const c =
         iso === FUNDAMENTAL_TTM_KEY
-          ? ttmAusQuartalen(quartalsreihe(facts, waehrung, 'cogs'), 'cogs', 'sum', umsatzAnkerIso)
+          ? ttmAusQuartalen(holeQuartalsReihe('cogs'), 'cogs', 'sum', quartalAnkerIso)
           : cogsReihe?.get(iso)
             ? vorzeichen('cogs', cogsReihe.get(iso)!.wert)
             : null
@@ -1053,7 +1090,7 @@ export async function ladeSecFundamentaldaten(
       if (u == null || b == null || !(b > u)) continue
       const c =
         iso === FUNDAMENTAL_TTM_KEY
-          ? ttmAusQuartalen(quartalsreihe(facts, waehrung, 'cogs'), 'cogs', 'sum', umsatzAnkerIso)
+          ? ttmAusQuartalen(holeQuartalsReihe('cogs'), 'cogs', 'sum', quartalAnkerIso)
           : cogsReihe?.get(iso)
             ? vorzeichen('cogs', cogsReihe.get(iso)!.wert)
             : null
@@ -1114,12 +1151,7 @@ export async function ladeSecFundamentaldaten(
     'langfristigeSchulden',
     isoListe,
     mitTtm
-      ? ttmAusQuartalen(
-          quartalsreihe(facts, waehrung, 'langfristigeSchulden'),
-          'langfristigeSchulden',
-          'last',
-          umsatzAnkerIso,
-        )
+      ? ttmAusQuartalen(holeQuartalsReihe('langfristigeSchulden'), 'langfristigeSchulden', 'last', quartalAnkerIso)
       : null,
   )
   const stWerte = werteAusReihe(
@@ -1127,12 +1159,7 @@ export async function ladeSecFundamentaldaten(
     'kurzfristigeSchulden',
     isoListe,
     mitTtm
-      ? ttmAusQuartalen(
-          quartalsreihe(facts, waehrung, 'kurzfristigeSchulden'),
-          'kurzfristigeSchulden',
-          'last',
-          umsatzAnkerIso,
-        )
+      ? ttmAusQuartalen(holeQuartalsReihe('kurzfristigeSchulden'), 'kurzfristigeSchulden', 'last', quartalAnkerIso)
       : null,
   )
   const leaseLt = werteAusReihe(
@@ -1140,12 +1167,7 @@ export async function ladeSecFundamentaldaten(
     'leaseLangfristig',
     isoListe,
     mitTtm
-      ? ttmAusQuartalen(
-          quartalsreihe(facts, waehrung, 'leaseLangfristig'),
-          'leaseLangfristig',
-          'last',
-          umsatzAnkerIso,
-        )
+      ? ttmAusQuartalen(holeQuartalsReihe('leaseLangfristig'), 'leaseLangfristig', 'last', quartalAnkerIso)
       : null,
   )
   const leaseSt = werteAusReihe(
@@ -1153,19 +1175,34 @@ export async function ladeSecFundamentaldaten(
     'leaseKurzfristig',
     isoListe,
     mitTtm
-      ? ttmAusQuartalen(
-          quartalsreihe(facts, waehrung, 'leaseKurzfristig'),
-          'leaseKurzfristig',
-          'last',
-          umsatzAnkerIso,
-        )
+      ? ttmAusQuartalen(holeQuartalsReihe('leaseKurzfristig'), 'leaseKurzfristig', 'last', quartalAnkerIso)
+      : null,
+  )
+  const leaseGesamt = werteAusReihe(
+    reihen.get('leaseGesamt'),
+    'leaseGesamt',
+    isoListe,
+    mitTtm
+      ? ttmAusQuartalen(holeQuartalsReihe('leaseGesamt'), 'leaseGesamt', 'last', quartalAnkerIso)
       : null,
   )
   const debtWerte: Record<string, number | null> = {}
   for (const iso of [...isoListe, ...(mitTtm ? [FUNDAMENTAL_TTM_KEY] : [])]) {
-    const teile = [ltWerte[iso], stWerte[iso], leaseLt[iso], leaseSt[iso]]
-    if (teile.every((v) => v == null)) debtWerte[iso] = null
-    else debtWerte[iso] = teile.reduce<number>((s, v) => s + (v ?? 0), 0)
+    const lt = ltWerte[iso]
+    const st = stWerte[iso]
+    const lLt = leaseLt[iso]
+    const lSt = leaseSt[iso]
+    const lGes = leaseGesamt[iso]
+    const leaseTotal =
+      lLt != null && lSt != null
+        ? lLt + lSt
+        : lGes != null && (lLt == null || lGes >= lLt)
+          ? lGes
+          : lLt != null || lSt != null
+            ? (lLt ?? 0) + (lSt ?? 0)
+            : null
+    if (lt == null && st == null && leaseTotal == null) debtWerte[iso] = null
+    else debtWerte[iso] = (lt ?? 0) + (st ?? 0) + (leaseTotal ?? 0)
   }
   zeilen.push({
     id: 'gesamtverschuldung',
@@ -1230,6 +1267,30 @@ export async function ladeSecFundamentaldaten(
       const derived = Math.round((ni / was) * 1000) / 1000
       if (!Number.isFinite(derived) || Math.abs(derived) > 500) continue
       epsZeile.werte[iso] = derived
+    }
+    // EPS split-bereinigen (analog zu bereinigten Aktien & NI/WAS)
+    const aktienRohWerte = isoListe
+      .map((iso) => aktienZeile.werte[iso] ?? null)
+    const aktienSplitFaktoren = aktienRohWerte.map(() => 1)
+    const aktienMitWert = isoListe
+      .map((iso, idx) => ({ iso, idx, val: aktienZeile.werte[iso] }))
+      .filter((x): x is { iso: string; idx: number; val: number } => x.val != null && x.val > 0)
+    if (aktienMitWert.length >= 2) {
+      const { bereinigt, faktoren } = aktienreiheMitSplitFaktoren(aktienMitWert.map((x) => x.val))
+      for (let i = 0; i < aktienMitWert.length; i++) {
+        const entry = aktienMitWert[i]!
+        aktienZeile.werte[entry.iso] = Math.round(bereinigt[i]! * 1000) / 1000
+        aktienSplitFaktoren[entry.idx] = faktoren[i]!
+      }
+    }
+    const epsBereinigt = bereinigeEpsGegenSplitUndNettogewinn({
+      eps: isoListe.map((iso) => epsZeile.werte[iso] ?? null),
+      aktienBereinigt: isoListe.map((iso) => aktienZeile.werte[iso] ?? null),
+      nettogewinn: isoListe.map((iso) => netto.werte[iso] ?? null),
+      aktienSplitFaktoren,
+    })
+    for (let i = 0; i < isoListe.length; i++) {
+      epsZeile.werte[isoListe[i]!] = epsBereinigt.eps[i] ?? null
     }
   }
 

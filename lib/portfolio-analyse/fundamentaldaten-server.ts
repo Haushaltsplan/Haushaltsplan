@@ -70,6 +70,7 @@ import { ISIN_WAEHRUNG, istEuIsin } from '@/lib/portfolio-analyse/eu-portfolio-i
 import { ladeUnitEconomics } from '@/lib/portfolio-analyse/unit-economics-server'
 import { ladeYahooFundamentalKennzahlenMitFallback } from '@/lib/portfolio-analyse/yahoo-kennzahlen-fallback-server'
 import { ergaenzeFehlendeStatementZeilen } from '@/lib/portfolio-analyse/fundamentaldaten-zeilen-backfill-server'
+import { bereinigeFundamentaldatenPlausibilitaet } from '@/lib/portfolio-analyse/fundamentaldaten-plausibilitaet'
 import { ergaenzeQuartalsRenditenTTM, ergaenzeRoicAusBilanz } from '@/lib/portfolio-analyse/fundamentaldaten-roic-berechnung'
 import { ergaenzeWorkingCapitalTageZeilen } from '@/lib/portfolio-analyse/fundamentaldaten-working-capital-zeilen'
 import { ladeIncrementalRoic } from '@/lib/portfolio-analyse/incremental-roic-server'
@@ -766,6 +767,9 @@ async function ladeFundamentaldatenLive(anfrage: FundamentaldatenAnfrage): Promi
     })
   }
 
+  // Deterministische Plausibilitäts- & Buchhaltungs-Identitätsprüfung (EPS×Shares=NI, FCF=OCF-|CapEx|, Phantom-Bilanzwerte, Brutto≤Umsatz)
+  bereinigeFundamentaldatenPlausibilitaet(merged.perioden, merged.zeilen)
+
   ergaenzeDividendenHistorieZeilen(merged.perioden, merged.zeilen, yahooExt)
   ergaenzeFcfRenditeZeilen(merged.perioden, merged.zeilen)
 
@@ -877,6 +881,7 @@ async function ladeFundamentaldatenLive(anfrage: FundamentaldatenAnfrage): Promi
 function paketMitKorrigiertemFwdWachstum(p: FundamentaldatenPaket): FundamentaldatenPaket {
   if (!p.ok) return p
   const zeilen = bereinigeSchaetzungsniveausInZeilen(p.perioden, p.zeilen)
+  bereinigeFundamentaldatenPlausibilitaet(p.perioden, zeilen)
   ergaenzeFcfRenditeZeilen(p.perioden, zeilen)
   ergaenzeMargenZeilen(p.perioden, zeilen)
   if (p.frequenz === 'quartal') {

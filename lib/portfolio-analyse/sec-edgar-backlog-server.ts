@@ -28,10 +28,8 @@ const MAX_JAHRE = 16
 const MAX_QUARTALE = 12
 
 function zuMioUsd(val: number): number {
-  const abs = Math.abs(val)
-  if (abs >= 1_000_000_000) return Math.round((val / 1_000_000) * 10) / 10
-  if (abs >= 10_000_000) return Math.round((val / 1_000_000) * 10) / 10
-  return Math.round(val * 10) / 10
+  // SEC CompanyFacts meldet Währungswerte immer unskaliert (Roh-USD)
+  return Math.round((val / 1_000_000) * 10) / 10
 }
 
 /** Geschäftsjahr = Kalenderjahr des Periodenendes (end), nicht SEC-Filing-Feld fy. */
@@ -62,7 +60,8 @@ function extrahiereJahresreiheMio(facts: CompanyFactsJson, tags: string[]): Map<
     for (const ns of ['us-gaap', 'dei'] as const) {
       const einheiten = facts.facts?.[ns]?.[tag]?.units
       if (!einheiten) continue
-      for (const liste of Object.values(einheiten)) {
+      for (const [unit, liste] of Object.entries(einheiten)) {
+        if (!/^[A-Z]{3}$/.test(unit)) continue
         for (const e of liste ?? []) {
           if (e.form && e.form !== '10-K' && e.form !== '20-F') continue
           if (e.fp && e.fp !== 'FY') continue
@@ -99,7 +98,8 @@ function extrahiereQuartalreiheMio(
     for (const ns of ['us-gaap', 'dei'] as const) {
       const einheiten = facts.facts?.[ns]?.[tag]?.units
       if (!einheiten) continue
-      for (const liste of Object.values(einheiten)) {
+      for (const [unit, liste] of Object.entries(einheiten)) {
+        if (!/^[A-Z]{3}$/.test(unit)) continue
         for (const e of liste ?? []) {
           const form = (e.form ?? '').toUpperCase()
           if (form && !['10-K', '10-Q', '20-F'].includes(form)) continue
@@ -252,7 +252,18 @@ export function extrahiereBacklogAusCompanyFacts(facts: CompanyFactsJson): SecBa
 
   const deferredTags = ['DeferredRevenue', 'ContractWithCustomerLiability']
   const deferred = extrahiereJahresreiheMio(facts, deferredTags)
-  if (deferred.size >= 1) {
+  const current = extrahiereJahresreiheMio(facts, ['ContractWithCustomerLiabilityCurrent'])
+  const noncurrent = extrahiereJahresreiheMio(facts, ['ContractWithCustomerLiabilityNoncurrent'])
+  const contractLiab = new Map<number, number>()
+  for (const teil of [current, noncurrent]) {
+    for (const [jahr, wert] of teil) {
+      contractLiab.set(jahr, Math.round(((contractLiab.get(jahr) ?? 0) + wert) * 10) / 10)
+    }
+  }
+  // Aktuellere ASC-606 Contract Liabilities bevorzugen, wenn DeferredRevenue veraltet ist (z. B. TPL ab 2021)
+  const deferredMax = deferred.size > 0 ? Math.max(...deferred.keys()) : 0
+  const contractMax = contractLiab.size > 0 ? Math.max(...contractLiab.keys()) : 0
+  if (deferred.size >= 1 && deferredMax >= contractMax) {
     return mapZuHistorie(
       deferred,
       'deferred_revenue',
@@ -264,7 +275,7 @@ export function extrahiereBacklogAusCompanyFacts(facts: CompanyFactsJson): SecBa
   }
 
   const contractTotal = extrahiereJahresreiheMio(facts, ['ContractWithCustomerLiability'])
-  if (contractTotal.size >= 1) {
+  if (contractTotal.size >= 1 && Math.max(...contractTotal.keys()) >= contractMax) {
     return mapZuHistorie(
       contractTotal,
       'deferred_revenue',
@@ -275,26 +286,31 @@ export function extrahiereBacklogAusCompanyFacts(facts: CompanyFactsJson): SecBa
     )
   }
 
-  const current = extrahiereJahresreiheMio(facts, ['ContractWithCustomerLiabilityCurrent'])
-  const noncurrent = extrahiereJahresreiheMio(facts, ['ContractWithCustomerLiabilityNoncurrent'])
-  const contractLiab = new Map<number, number>()
-  for (const teil of [current, noncurrent]) {
-    for (const [jahr, wert] of teil) {
-      contractLiab.set(jahr, Math.round(((contractLiab.get(jahr) ?? 0) + wert) * 10) / 10)
-    }
-  }
   if (contractLiab.size >= 1) {
+    const qCur = extrahiereQuartalreiheMio(facts, ['ContractWithCustomerLiabilityCurrent'])
+    const qNon = extrahiereQuartalreiheMio(facts, ['ContractWithCustomerLiabilityNoncurrent'])
+    const qSum = new Map<string, SecBacklogQuartalEintrag>()
+    for (const q of [...qCur, ...qNon]) {
+      const k = q.reportDate
+      const prev = qSum.get(k)
+      if (!prev) qSum.set(k, { ...q })
+      else prev.wertMio = Math.round((prev.wertMio + q.wertMio) * 10) / 10
+    }
+    const quartaleMerged =
+      qSum.size >= 2
+        ? [...qSum.values()].sort((a, b) => a.reportDate.localeCompare(b.reportDate)).slice(-MAX_QUARTALE)
+        : extrahiereQuartalreiheMio(facts, [
+            'ContractWithCustomerLiabilityCurrent',
+            'ContractWithCustomerLiabilityNoncurrent',
+            'ContractWithCustomerLiability',
+          ])
     return mapZuHistorie(
       contractLiab,
       'deferred_revenue',
       'Vertragsverbindlichkeiten (Contract Liabilities)',
       'ContractWithCustomerLiability*',
       1,
-      extrahiereQuartalreiheMio(facts, [
-        'ContractWithCustomerLiabilityCurrent',
-        'ContractWithCustomerLiabilityNoncurrent',
-        'ContractWithCustomerLiability',
-      ]),
+      quartaleMerged,
     )
   }
 

@@ -773,8 +773,10 @@ export async function ergaenzeMacrotrendsMitYahooGuV(
   const urdById = new Map(urdHist?.zeilen.map((z) => [z.id, z]) ?? [])
   const mergedZeilen: FundamentalMetrikZeile[] = []
 
-  // EU/URD: Jahresbericht oft zuverlässiger als Yahoo ADR — URD zuerst
+  // EU/URD: Jahresbericht oft zuverlässiger als Yahoo ADR — URD zuerst.
+  // SEC: immer Primärquelle — Fremdquellen füllen ausschließlich null-Lücken (z. B. fehlendes GrossProfit / EPS).
   const preferUrd = Boolean(urdHist)
+  const preferSec = roh.guvQuelle === 'sec'
 
   for (const z of roh.zeilen) {
     if (YAHOO_GUV_ZEILEN_IDS.has(z.id)) {
@@ -785,21 +787,22 @@ export async function ergaenzeMacrotrendsMitYahooGuV(
       const uz = urdById.get(z.id)
       const werte: Record<string, number | null> = {}
       for (const iso of histIso) {
-        werte[iso] = preferUrd
-          ? pickWertFuerIso(iso, [uz?.werte, sz?.werte, stz?.werte, mz?.werte, yz?.werte, z.werte])
-          : pickWertFuerIso(iso, [sz?.werte, stz?.werte, mz?.werte, yz?.werte, uz?.werte, z.werte])
+        werte[iso] = preferSec
+          ? pickWertFuerIso(iso, [z.werte, sz?.werte, stz?.werte, mz?.werte, yz?.werte, uz?.werte])
+          : preferUrd
+            ? pickWertFuerIso(iso, [uz?.werte, sz?.werte, stz?.werte, mz?.werte, yz?.werte, z.werte])
+            : pickWertFuerIso(iso, [sz?.werte, stz?.werte, mz?.werte, yz?.werte, uz?.werte, z.werte])
       }
       if (ttm) {
-        werte[FUNDAMENTAL_TTM_KEY] = pickWert(
-          yz?.werte[FUNDAMENTAL_TTM_KEY],
-          z.werte[FUNDAMENTAL_TTM_KEY],
-          uz
-            ? wertAusMapFuerIso(
-                uz.werte,
-                [...histIso].reverse().find((i) => wertAusMapFuerIso(uz.werte, i) != null) ?? '',
-              )
-            : null,
-        )
+        const uzLetzt = uz
+          ? wertAusMapFuerIso(
+              uz.werte,
+              [...histIso].reverse().find((i) => wertAusMapFuerIso(uz.werte, i) != null) ?? '',
+            )
+          : null
+        werte[FUNDAMENTAL_TTM_KEY] = preferSec
+          ? pickWert(z.werte[FUNDAMENTAL_TTM_KEY], yz?.werte[FUNDAMENTAL_TTM_KEY], uzLetzt)
+          : pickWert(yz?.werte[FUNDAMENTAL_TTM_KEY], z.werte[FUNDAMENTAL_TTM_KEY], uzLetzt)
       }
       mergedZeilen.push({ ...z, werte })
       saById.delete(z.id)

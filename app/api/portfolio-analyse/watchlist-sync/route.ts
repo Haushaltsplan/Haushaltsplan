@@ -13,6 +13,7 @@ import {
   ladeNachkaufWatchlistAusCloud,
   syncNachkaufWatchlistZurCloud,
 } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-watchlist-cloud-server'
+import { ladeSecCompanyKpis } from '@/lib/portfolio-analyse/sec-company-kpis-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -56,10 +57,42 @@ export async function POST(req: Request) {
     })
     .filter((e) => e.name && (e.isin || e.symbolYahoo))
 
+  const vorher = await ladeNachkaufWatchlistAusCloud().catch(() => [])
+  const vorherIsins = new Set(vorher.map((v) => v.isin.trim().toUpperCase()))
+
   const result = await syncNachkaufWatchlistZurCloud(eintraege)
   if (!result.ok) {
     return NextResponse.json({ ok: false, fehler: result.fehler }, { status: 502 })
   }
-  return NextResponse.json({ ok: true, anzahl: eintraege.length })
+
+  // Neu hinzugefügte US-Watchlist-Titel im Hintergrund für SEC-KPIs anstoßen (max. 2, non-blocking)
+  const neu = eintraege
+    .filter((e) => {
+      const k = (e.isin ?? '').trim().toUpperCase()
+      if (k && vorherIsins.has(k)) return false
+      if (
+        e.symbolYahoo &&
+        /\.(DE|PA|AS|MI|MC|SW|L|TO|AX|HK|T|KS|ST|HE|CO|OL|VI|BR|LS|SG)$/i.test(e.symbolYahoo)
+      ) {
+        return false
+      }
+      return Boolean(k || e.symbolYahoo)
+    })
+    .slice(0, 2)
+
+  if (neu.length > 0) {
+    void Promise.allSettled(
+      neu.map((e) =>
+        ladeSecCompanyKpis({
+          isin: e.isin,
+          symbolYahoo: e.symbolYahoo,
+          ticker: e.symbolYahoo,
+          firmenname: e.name,
+        }),
+      ),
+    )
+  }
+
+  return NextResponse.json({ ok: true, anzahl: eintraege.length, kpiPreloadGestartet: neu.length })
   })
 }

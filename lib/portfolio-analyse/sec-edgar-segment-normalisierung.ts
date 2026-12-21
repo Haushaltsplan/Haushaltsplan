@@ -777,6 +777,20 @@ function bereinigeJahrSegmente(
   if (clean.length < 2) return null
 
   if (konzernUmsatzMio != null && konzernUmsatzMio > 0) {
+    let summe = clean.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
+    if (summe <= 0) return null
+    let ratio = summe / konzernUmsatzMio
+    // Sicherheitsnetz: (in thousands) versehentlich als Mio. geparst (~1000×)
+    if (ratio >= 650 && ratio <= 1350) {
+      clean = clean.map((s) => ({
+        ...s,
+        umsatzMio: s.umsatzMio != null ? Math.round((s.umsatzMio / 1000) * 10) / 10 : null,
+      }))
+      summe = clean.reduce((s, x) => s + (x.umsatzMio ?? 0), 0)
+      ratio = summe / konzernUmsatzMio
+    }
+    // Harte Abweisung: z. B. CapEx-Tabelle ($46,7M vs. $300,2M Umsatz) nicht blind hochskalieren!
+    if (ratio < 0.65 || ratio > 1.35) return null
     clean = skaliereSegmenteAufSumme(clean, konzernUmsatzMio)
   }
 

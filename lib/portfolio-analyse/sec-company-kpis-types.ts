@@ -1,0 +1,134 @@
+/**
+ * Typen für unternehmensspezifische US-SEC KPIs (10-K / 10-Q).
+ *
+ * Ebene A: Deterministische Segment-Profitabilität (Umsatz, Operating Income, Marge %).
+ * Ebene B: Operative KPIs aus MD&A-Tabellen (Volumen, Preise, Wachstum, Retention, Kunden),
+ *          hybrid extrahiert und deterministisch gegen den Original-Filing-Text verifiziert.
+ */
+
+export type SecKpiEinheit =
+  | 'usd_mio'
+  | 'usd_mrd'
+  | 'prozent'
+  | 'usd_je_einheit'
+  | 'anzahl'
+  | 'volumen'
+  | 'ratio'
+
+export type SecKpiKategorie =
+  | 'segment_umsatz'
+  | 'segment_ergebnis'
+  | 'segment_marge'
+  | 'volumen_aktivitaet'
+  | 'preis_yield'
+  | 'wachstum_retention'
+  | 'kunden_netzwerk'
+  | 'profitabilitaet'
+
+export type SecKpiStatus =
+  | 'ok'
+  | 'nicht_im_universum'
+  | 'kein_us_sec_filer'
+  | 'keine_kpis_gefunden'
+  | 'ki_nicht_konfiguriert'
+  | 'fehler'
+
+export type SecKpiWertPunkt = {
+  /** Normalisierter Key: z. B. `"FY2025"` oder `"FY2026-Q1"`. */
+  periodenKey: string
+  /** Lesbares Label: z. B. `"GJ 2025"`, `"Q3 2025"` oder `"Q1 FY26"`. */
+  label: string
+  /** Periodenende ISO (`YYYY-MM-DD`). */
+  endDate: string
+  /** Fiskaljahr (z. B. `2025` oder `2026`). */
+  fiskalJahr: number
+  /** Quartal `1–4` bei Quartalswerten, `null` bei Jahreswerten. */
+  quartal: 1 | 2 | 3 | 4 | null
+  wert: number
+  /** YoY-Veränderung in % (vs. Vorjahr bzw. gleiches Fiskalquartal Vorjahr). */
+  yoyPct: number | null
+  /** Filing-Quelle, z. B. `"10-K 2025"` oder `"Abgeleitet (10-K − Q1–Q3)"`. */
+  quelleFiling: string
+  /** Kurzes wörtliches Zitat aus der Tabelle / dem Filing. */
+  quellZitat: string | null
+  /** `true` wenn die Zahl wörtlich im Original-Extrakt verifiziert oder deterministisch abgeleitet wurde. */
+  verifiziert: boolean
+  /** `true` wenn deterministisch aus `FY − (Q1 + Q2 + Q3)` berechnet. */
+  abgeleitet?: boolean
+}
+
+export type SecCompanyKpiSerie = {
+  /** Stabile kanonische ID (slug). */
+  id: string
+  /** Klarer KPI-Name (Original-Englisch / Branchenstandard). */
+  name: string
+  /** Optionale deutsche Kurzbezeichnung / 1-Satz-Erklärung. */
+  beschreibung: string
+  kategorie: SecKpiKategorie
+  einheit: SecKpiEinheit
+  /** Anzeigeeinheit, z. B. `"Mrd. USD"`, `"Mboe/d"`, `"Mio. Transaktionen"`, `"%"`, `"$/Boe"`. */
+  einheitLabel: string
+  /** `true` wenn Quartale zu einem Geschäftsjahr aufsummiert werden dürfen (für Q4-Ableitung). */
+  additiv: boolean
+  /** Optionale Zuordnung zu einem Geschäftssegment. */
+  segment: string | null
+  jahre: SecKpiWertPunkt[]
+  quartale: SecKpiWertPunkt[]
+}
+
+export type SecSegmentProfitabilitaetEintrag = {
+  name: string
+  umsatzMio: number | null
+  operatingIncomeMio: number | null
+  margePct: number | null
+  yoyUmsatzPct: number | null
+  yoyOiPct: number | null
+  anteilUmsatzPct: number | null
+  /** `true` wenn der Eintrag aus `FY − (Q1 + Q2 + Q3)` abgeleitet wurde. */
+  abgeleitet?: boolean
+}
+
+export type SecSegmentProfitabilitaetPeriode = {
+  periodenKey: string
+  label: string
+  endDate: string
+  fiskalJahr: number
+  quartal: 1 | 2 | 3 | 4 | null
+  quelleFiling: string
+  segmente: SecSegmentProfitabilitaetEintrag[]
+}
+
+export type SecCompanyKpisPaket = {
+  ok: boolean
+  ticker: string
+  isin: string | null
+  cik: number
+  firmenname: string
+  waehrung: string
+  geschaeftsjahrEndeMonat: number
+  /** Ebene A: Segment-Umsatz, Operating Income & Marge (jährlich). */
+  segmenteJahr: SecSegmentProfitabilitaetPeriode[]
+  /** Ebene A: Segment-Umsatz, Operating Income & Marge (quartalsweise, inkl. abgeleitetem Q4). */
+  segmenteQuartal: SecSegmentProfitabilitaetPeriode[]
+  /** Ebene B: Unternehmensspezifische operative KPIs (jährlich & quartalsweise). */
+  kpis: SecCompanyKpiSerie[]
+  verarbeiteteAccessions: string[]
+  anzahl10k: number
+  anzahl10q: number
+  /** Anteil wörtlich gegen Original-HTML verifizierter KPI-Datenpunkte (0–100 %). */
+  verifiziertAnteilPct: number | null
+  kiModell: string | null
+  /** Ob die Extraktion kostenlos (FreeKey), bezahlt (BilledKey) oder gemischt lief. */
+  kiAbrechnung?: 'free' | 'paid' | 'mixed' | 'none'
+  /** Anzahl ausgeführter KI-Calls über den Free-Key. */
+  kiCallsFree?: number
+  /** Anzahl ausgeführter KI-Calls über den Billed-Key. */
+  kiCallsPaid?: number
+  /** Geschätzte Kosten in USD für Paid-Calls (0 bei Free-Key). */
+  geschaetzteKostenUsd?: number
+  ausCache: boolean
+  geladenAm: string
+  cacheVersion: number
+  status: SecKpiStatus
+  hinweis: string | null
+}

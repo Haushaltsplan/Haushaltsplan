@@ -97,18 +97,31 @@ function rohZuEintraege(segmente: SecSegmentRoh[]): SecSegmentEintrag[] {
 function normalisiereJahrSegmente(
   segmente: SecSegmentEintrag[],
   konzernMio: number,
-): SecSegmentEintrag[] {
+): SecSegmentEintrag[] | null {
   const mitUmsatz = segmente.filter((s) => (s.umsatzMio ?? 0) > 0)
   if (mitUmsatz.length === 0) return segmente
 
-  const summe = mitUmsatz.reduce((a, s) => a + (s.umsatzMio ?? 0), 0)
+  let summe = mitUmsatz.reduce((a, s) => a + (s.umsatzMio ?? 0), 0)
   if (summe <= 0) return segmente
 
+  let ratio = summe / konzernMio
+  let roh = eintraegeZuRoh(mitUmsatz)
+  // Sicherheitsnetz: (in thousands) versehentlich als Mio. geparst (~1000×)
+  if (ratio >= 650 && ratio <= 1350) {
+    roh = roh.map((s) => ({
+      ...s,
+      umsatzMio: s.umsatzMio != null ? Math.round((s.umsatzMio / 1000) * 10) / 10 : null,
+    }))
+    summe = roh.reduce((a, s) => a + (s.umsatzMio ?? 0), 0)
+    ratio = summe / konzernMio
+  }
+  // Harte Abweisung bei unplausibler Abweichung (z. B. CapEx-/Steuer-Tabelle statt Umsatz)
+  if (ratio < 0.65 || ratio > 1.35) return null
+
   if (Math.abs(summe - konzernMio) / konzernMio <= SUMMEN_TOLERANZ) {
-    return rohZuEintraege(anteileBerechnen(eintraegeZuRoh(mitUmsatz)))
+    return rohZuEintraege(anteileBerechnen(roh))
   }
 
-  const roh = eintraegeZuRoh(mitUmsatz)
   if (roh.length === 1) {
     roh[0] = { ...roh[0]!, umsatzMio: Math.round(konzernMio * 10) / 10, anteilPct: 100 }
     return rohZuEintraege(roh)
@@ -125,16 +138,17 @@ export function normalisiereSegmentHistorieGegenUmsatz(
   if (!hist?.jahre.length || umsatzProJahr.size === 0) return hist ?? null
   if (opts?.geoUmsatzOnly && !istUmsatzGeoHistorie(hist)) return hist
 
-  const jahre = hist.jahre.map((j) => {
-    const konzern = konzernUmsatzFuerSegmentJahr(j.jahr, umsatzProJahr)
-    if (!konzern || konzern <= 0) return j
-    return {
-      jahr: j.jahr,
-      segmente: normalisiereJahrSegmente(j.segmente, konzern),
-    }
-  })
+  const jahre = hist.jahre
+    .map((j) => {
+      const konzern = konzernUmsatzFuerSegmentJahr(j.jahr, umsatzProJahr)
+      if (!konzern || konzern <= 0) return j
+      const norm = normalisiereJahrSegmente(j.segmente, konzern)
+      if (!norm) return null
+      return { jahr: j.jahr, segmente: norm }
+    })
+    .filter((j): j is { jahr: number; segmente: SecSegmentEintrag[] } => j != null)
 
-  if (jahre.length < 1) return hist
+  if (jahre.length === 0) return null
 
   const skaliert: SecSegmentHistorie = {
     ...hist,

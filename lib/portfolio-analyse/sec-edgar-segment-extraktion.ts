@@ -92,7 +92,7 @@ const FINANCIAL_LINE_ITEM =
 
 /** GuV-/Reconciliation-Zeilen — keine echten Segmente. */
 const AUFWAND_ZEILE =
-  /\b(expense|expenses|depreciation|amortization|provision|litigation|interest|income tax|tax expense|compensation|salary|salaries|benefits|employee-related|manufacturing costs|contribution profit|personnel|professional fees|foreign exchange|data processing|telecommunications|purchased|fuel|salaries|membership and other|corporate and support|alphabet-level|employee compensation|other costs and expenses|operating supplies|general supplies|operating taxes|insurance and claims|communications and utilities|purchased transportation|miscellaneous expenses|other income, net|reconciling|elimination|materials and supplies|other cost of services|restructuring costs?|cost of services|cost of goods|cost of sales|cost of revenue|cost of professional|cost of subscription|rsus?\b|psus?\b)\b/i
+  /\b(expense|expenses|depreciation|amortization|provision|litigation|interest|income tax|tax expense|compensation|salary|salaries|benefits|employee-related|manufacturing costs|contribution profit|personnel|professional fees|foreign exchange|data processing|telecommunications|purchased|fuel|salaries|membership and other|corporate and support|alphabet-level|employee compensation|other costs and expenses|operating supplies|general supplies|operating taxes|insurance and claims|communications and utilities|purchased transportation|miscellaneous expenses|other income, net|reconciling|elimination|materials and supplies|other cost of services|restructuring costs?|cost of services|cost of goods|cost of sales|cost of revenue|cost of professional|cost of subscription|rsus?\b|psus?\b|ad valorem|other taxes|severance tax|production tax|property tax|water service-related|service-related)\b/i
 
 const GEO_SKIP =
   /hedging|elimination|intercompany|unallocated|corporate activities|alphabet-level/i
@@ -204,12 +204,12 @@ function nichtLeereZellen(zellen: string[]): string[] {
   return zellen.map(normalisiereZelle).filter((z) => z.length > 0 && z !== '$')
 }
 
-function segmentNameAusZeile(zellen: string[], betraege: number[] = []): string | null {
+function segmentNameAusZeile(zellen: string[], betraege: number[] = [], skalaFaktor = 1): string | null {
   const cleaned = nichtLeereZellen(zellen)
   if (cleaned.length === 0) return null
   const label0 = bereinigeLabel(cleaned[0]!)
   if (!istSegmentLabel(label0, false, false)) return null
-  if (betraege.length > 0 && betragZuMio(betraege[0]!) >= 100) return null
+  if (betraege.length > 0 && betragZuMio(betraege[0]!, skalaFaktor) >= 100) return null
   if (cleaned.length === 1) return label0
   const restNurLeer = cleaned.slice(1).every((c) => c.length <= 1 || c === '$')
   return restNurLeer ? label0 : null
@@ -259,16 +259,108 @@ function grossWerteAusZeile(z: TabellenZeile, minWert: number): number[] {
   return ausZellen.length >= 2 ? ausZellen : ausIx.length > 0 ? ausIx : ausZellen
 }
 
-function betragAnSpaltenIdx(z: TabellenZeile, idx: number, minWert: number): number | null {
+/**
+ * Erkennt den Multiplikator, um Tabellen-Beträge in Mio. USD umzurechnen.
+ * Primär aus iXBRL `scale="..."`-Attributen, sonst aus dem Tabellen-Kopf ("in thousands" / "in millions" / "in billions").
+ */
+export function erkenneTabellenSkala(fragment: string): number {
+  if (!fragment) return 1
+  const scaleCounts = new Map<number, number>()
+  const scaleRe = /<ix:nonFraction[^>]*\bscale="(-?\d+)"[^>]*>([\s\S]*?)<\/ix:nonFraction>/gi
+  let m: RegExpExecArray | null
+  while ((m = scaleRe.exec(fragment)) !== null) {
+    const s = Number.parseInt(m[1]!, 10)
+    if (!Number.isFinite(s)) continue
+    if (s !== 0 && s !== 3 && s !== 6 && s !== 9) continue
+    const txt = m[2]!.replace(/<[^>]+>/g, '').replace(/[$,()\s]/g, '')
+    if (!/^-?\d+(?:\.\d+)?$/.test(txt)) continue
+    const n = Math.abs(Number(txt))
+    if (n < 10) continue
+    scaleCounts.set(s, (scaleCounts.get(s) ?? 0) + 1)
+  }
+  if (scaleCounts.size > 0) {
+    let bestScale = 6
+    let bestCount = -1
+    for (const [sc, cnt] of scaleCounts) {
+      if (cnt > bestCount) {
+        bestCount = cnt
+        bestScale = sc
+      }
+    }
+    if (bestScale === 3) return 0.001
+    if (bestScale === 0) return 1e-6
+    if (bestScale === 9) return 1000
+    return 1
+  }
+
+  const kopf = fragment.slice(0, 4000).replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ')
+  if (/\(\s*(?:dollars?\s+|amounts?\s+)?in\s+thousands\b|\bamounts?\s+in\s+thousands\b|\bin\s+thousands\s*\)/i.test(kopf)) {
+    return 0.001
+  }
+  if (/\(\s*(?:dollars?\s+|amounts?\s+)?in\s+billions\b|\bamounts?\s+in\s+billions\b/i.test(kopf)) {
+    return 1000
+  }
+  if (/\(\s*(?:dollars?\s+|amounts?\s+)?in\s+millions\b|\bamounts?\s+in\s+millions\b/i.test(kopf)) {
+    return 1
+  }
+  return 1
+}
+
+type SubspaltenLayout = {
+  stride: number
+  consOffset: number | null
+}
+
+/**
+ * Erkennt Multi-Subspalten-Jahrestabellen wie:
+ *   2025 [LRM | WSO | Cons] | 2024 [LRM | WSO | Cons] | 2023 [LRM | WSO | Cons]
+ */
+function erkenneSubspaltenLayout(
+  zeilen: TabellenZeile[],
+  headerIdx: number,
+  jahrAnzahl: number,
+): SubspaltenLayout | null {
+  if (headerIdx < 0 || jahrAnzahl < 2) return null
+  for (let offset = 1; offset <= 2; offset++) {
+    const z = zeilen[headerIdx + offset]
+    if (!z) continue
+    const tokens = nichtLeereZellen(z.zellen)
+      .map((c) => bereinigeLabel(c).replace(/[()]/g, '').trim())
+      .filter((c) => c.length > 0 && c.length <= 24)
+    if (tokens.length < jahrAnzahl * 2) continue
+    if (tokens.length % jahrAnzahl !== 0) continue
+    const stride = tokens.length / jahrAnzahl
+    if (stride < 2 || stride > 8) continue
+    // Prüfe, ob sich das Subspalten-Muster je Jahr wiederholt
+    let repeats = true
+    for (let y = 1; y < jahrAnzahl; y++) {
+      for (let k = 0; k < stride; k++) {
+        if (tokens[k]!.toLowerCase() !== tokens[y * stride + k]!.toLowerCase()) {
+          repeats = false
+          break
+        }
+      }
+      if (!repeats) break
+    }
+    if (!repeats) continue
+    const consIdx = tokens
+      .slice(0, stride)
+      .findIndex((t) => /^(cons\.?|consolidated|total|combined)$/i.test(t))
+    return { stride, consOffset: consIdx >= 0 ? consIdx : null }
+  }
+  return null
+}
+
+function betragAnSpaltenIdx(z: TabellenZeile, idx: number, minWert: number, skalaFaktor = 1): number | null {
   let best: number | null = null
   for (let di = -3; di <= 3; di++) {
     const n = parseBetragAusText(z.zellen[idx + di] ?? '')
     if (n != null && Math.abs(n) >= minWert && (best == null || n > best)) best = n
   }
-  if (best != null) return betragZuMio(best)
+  if (best != null) return betragZuMio(best, skalaFaktor)
 
-  const klassisch = betragAnIndex(z, idx)
-  if (klassisch != null && klassisch >= (minWert >= 500 ? 30 : 5)) return klassisch
+  const klassisch = betragAnIndex(z, idx, skalaFaktor)
+  if (klassisch != null && klassisch >= (minWert >= 500 ? 30 : 1)) return klassisch
 
   return null
 }
@@ -278,28 +370,43 @@ function betragAnJahrIndex(
   jahrSpalten: { jahr: number; idx: number }[],
   yearIdx: number,
   metrik: 'umsatz' | 'assets',
+  skalaFaktor = 1,
+  subspalten?: SubspaltenLayout | null,
 ): number | null {
-  const minWert = metrik === 'assets' ? 50 : 500
+  if (subspalten) {
+    if (subspalten.consOffset == null) return null
+    const slots = wertSlotsAusDatenzeile(z)
+    const slotVal = slots[yearIdx * subspalten.stride + subspalten.consOffset]
+    if (slotVal == null || !Number.isFinite(slotVal)) return null
+    return betragZuMio(slotVal, skalaFaktor)
+  }
+
+  // Bei "in thousands" (skalaFaktor=0.001) dürfen auch kleine Positionen wie Land sales = 819 Tsd. ($0,8M) nicht wegfallen
+  const minWert =
+    skalaFaktor < 0.01 ? 10 : metrik === 'assets' ? 50 : skalaFaktor > 1 ? 0.5 : 10
   const gross = grossWerteAusZeile(z, minWert)
 
   // 10-Q: oft 4 Beträge (3M+6M) bei 2 deduplizierten Jahres-Spalten → erste N = Three Months
   if (gross.length >= jahrSpalten.length && yearIdx < jahrSpalten.length) {
-    return betragZuMio(gross[yearIdx]!)
+    return betragZuMio(gross[yearIdx]!, skalaFaktor)
   }
 
   const spalte = jahrSpalten[yearIdx]
   if (spalte) {
-    const anSpalte = betragAnSpaltenIdx(z, spalte.idx, minWert)
+    const anSpalte = betragAnSpaltenIdx(z, spalte.idx, minWert, skalaFaktor)
     if (anSpalte != null) return anSpalte
   }
 
-  if (yearIdx < gross.length) return betragZuMio(gross[yearIdx]!)
+  if (yearIdx < gross.length) return betragZuMio(gross[yearIdx]!, skalaFaktor)
   return null
 }
 
-function betragZuMio(n: number): number {
-  if (n > 50_000_000) return Math.round(n / 1_000_000)
-  return Math.round(n)
+function betragZuMio(n: number, skalaFaktor = 1): number {
+  if (skalaFaktor !== 1) {
+    return Math.round(n * skalaFaktor * 10) / 10
+  }
+  if (Math.abs(n) > 50_000_000) return Math.round((n / 1_000_000) * 10) / 10
+  return Math.round(n * 10) / 10
 }
 
 function istGeoName(name: string): boolean {
@@ -481,7 +588,16 @@ export function extrahiereErstenGeoBlock(html: string): string {
 /** Produktsegmente: Segmentname-Zeile + folgende Revenue-Zeile (MSFT-Muster). */
 export function parseOperatingSegmente(fragment: string): SecSegmentRoh[] {
   if (!fragment) return []
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const zeilen = parseTabellenZeilen(fragment)
+  let subspalten: SubspaltenLayout | null = null
+  for (let i = 0; i < Math.min(zeilen.length, 30); i++) {
+    const sp = jahresSpaltenAusZeile(zeilen[i]!.zellen)
+    if (sp.length >= 2) {
+      subspalten = erkenneSubspaltenLayout(zeilen, i, sp.length)
+      break
+    }
+  }
   const segmente: SecSegmentRoh[] = []
   const seen = new Set<string>()
   let aktuellesSegment = ''
@@ -490,16 +606,18 @@ export function parseOperatingSegmente(fragment: string): SecSegmentRoh[] {
   for (const z of zeilen) {
     const sichtbar = nichtLeereZellen(z.zellen)
     const label0 = bereinigeLabel(sichtbar[0] ?? '')
-    const labelJoin = bereinigeLabel(sichtbar.join(' '))
 
-    if (/^total$/i.test(label0) || /^total net sales$/i.test(label0)) {
+    if (/^total(?:\s+(?:revenues?|net sales))?$/i.test(label0) && segmente.length >= 2) {
       nachTotal = true
       aktuellesSegment = ''
-      continue
+      break
     }
     if (nachTotal) continue
+    if (segmente.length >= 2 && istUmsatzSektionEnde(label0)) {
+      break
+    }
 
-    const segName = segmentNameAusZeile(z.zellen, z.betraege)
+    const segName = segmentNameAusZeile(z.zellen, z.betraege, skalaFaktor)
     if (segName) {
       aktuellesSegment = segName
       continue
@@ -509,13 +627,18 @@ export function parseOperatingSegmente(fragment: string): SecSegmentRoh[] {
       const key = aktuellesSegment.toLowerCase()
       if (!seen.has(key)) {
         seen.add(key)
-        segmente.push({ name: aktuellesSegment, umsatzMio: betragZuMio(z.betraege[0]!), anteilPct: null })
+        const raw = subspalten
+          ? (subspalten.consOffset != null ? wertSlotsAusDatenzeile(z)[subspalten.consOffset] : null)
+          : z.betraege[0]
+        if (raw != null && raw > 0) {
+          segmente.push({ name: aktuellesSegment, umsatzMio: betragZuMio(raw, skalaFaktor), anteilPct: null })
+        }
       }
       aktuellesSegment = ''
       continue
     }
 
-    // GOOGL/MCD-Muster: Segmentname und Umsatz in einer Zeile
+    // GOOGL/MCD/TPL-Muster: Segmentname und Umsatz in einer Zeile
     if (
       sichtbar.length >= 2 &&
       !/^total\b/i.test(label0) &&
@@ -525,10 +648,15 @@ export function parseOperatingSegmente(fragment: string): SecSegmentRoh[] {
       !AUFWAND_ZEILE.test(label0) &&
       !istIncomeStatementZeile(label0) &&
       !SKIP_LABELS.test(label0) &&
-      z.betraege.length > 0
+      (z.betraege.length > 0 || subspalten != null)
     ) {
-      const mio = betragZuMio(z.betraege[0]!)
-      if (mio >= 500) {
+      if (subspalten && subspalten.consOffset == null) continue
+      const raw = subspalten
+        ? wertSlotsAusDatenzeile(z)[subspalten.consOffset!]
+        : z.betraege[0]
+      if (raw == null || raw <= 0) continue
+      const mio = betragZuMio(raw, skalaFaktor)
+      if (mio >= 0.5) {
         const key = label0.toLowerCase()
         if (!seen.has(key)) {
           seen.add(key)
@@ -543,6 +671,7 @@ export function parseOperatingSegmente(fragment: string): SecSegmentRoh[] {
 
 export function parseSpaltenOrientierteSegmente(fragment: string): SecSegmentRoh[] {
   if (!fragment) return []
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const zeilen = parseTabellenZeilen(fragment)
   let spalten: { name: string; idx: number }[] = []
   const segmente: SecSegmentRoh[] = []
@@ -564,7 +693,7 @@ export function parseSpaltenOrientierteSegmente(fragment: string): SecSegmentRoh
       const paare = betraegeZuSegmentSpalten(z, spalten)
       if (paare.length >= 2) {
         for (const { name, betrag } of paare) {
-          segmente.push({ name, umsatzMio: betragZuMio(betrag), anteilPct: null })
+          segmente.push({ name, umsatzMio: betragZuMio(betrag, skalaFaktor), anteilPct: null })
         }
         if (segmente.length >= 2) return bereinigeSpaltenSegmente(segmente)
       }
@@ -588,6 +717,7 @@ function bereinigeSpaltenSegmente(segmente: SecSegmentRoh[]): SecSegmentRoh[] {
 
 export function parseGeoSegmente(fragment: string, ausXbrlGeo: boolean): SecSegmentRoh[] {
   if (!fragment) return []
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const zeilen = parseTabellenZeilen(fragment)
   const segmente: SecSegmentRoh[] = []
   const seen = new Set<string>()
@@ -596,14 +726,17 @@ export function parseGeoSegmente(fragment: string, ausXbrlGeo: boolean): SecSegm
   )
   let inRevenueSection = !combinedAssetsTable
 
+  let headerIdx = -1
   let jahrSpalten: { jahr: number; idx: number }[] = []
   for (let i = 0; i < Math.min(zeilen.length, 15); i++) {
     const sp = jahresSpaltenAusZeile(zeilen[i]!.zellen)
     if (sp.length >= 1) {
+      headerIdx = i
       jahrSpalten = sp
       break
     }
   }
+  const subspalten = erkenneSubspaltenLayout(zeilen, headerIdx, jahrSpalten.length)
   const juengstesYearIdx =
     jahrSpalten.length > 0
       ? jahrSpalten.reduce(
@@ -632,18 +765,18 @@ export function parseGeoSegmente(fragment: string, ausXbrlGeo: boolean): SecSegm
     if (/^net sales$/i.test(label0) && !istGeoName(label0)) continue
     if (!istSegmentLabel(label0, true, ausXbrlGeo)) continue
     if (/^net revenue|^total revenue|^total$|^total net sales|^revenue$/i.test(label0)) continue
-    if (z.betraege.length === 0 && grossWerteAusZeile(z, 500).length === 0) continue
+    if (z.betraege.length === 0 && grossWerteAusZeile(z, skalaFaktor < 0.01 ? 10 : 500).length === 0) continue
 
     let mio: number | null = null
     if (juengstesYearIdx >= 0) {
-      mio = betragAnJahrIndex(z, jahrSpalten, juengstesYearIdx, 'umsatz')
+      mio = betragAnJahrIndex(z, jahrSpalten, juengstesYearIdx, 'umsatz', skalaFaktor, subspalten)
     } else if (z.betraege.length > 0) {
-      const gross = grossWerteAusZeile(z, 500)
+      const gross = grossWerteAusZeile(z, skalaFaktor < 0.01 ? 10 : 500)
       const raw = gross.length > 0 ? gross[gross.length - 1]! : z.betraege[0]!
-      mio = betragZuMio(raw)
+      mio = betragZuMio(raw, skalaFaktor)
     }
-    if (mio == null || mio < 5) continue
-    if (combinedAssetsTable && mio < 3000) continue
+    if (mio == null || mio < 1) continue
+    if (combinedAssetsTable && mio < 100) continue
 
     const key = label0.toLowerCase()
     if (seen.has(key)) continue
@@ -678,7 +811,7 @@ function istOperatingIncomeZeile(label: string): boolean {
 /** Ende der Umsatz-Sektion — danach Kosten/GuV, nicht als Segmentumsatz lesen. */
 function istUmsatzSektionEnde(label: string): boolean {
   const n = bereinigeLabel(label)
-  return /^(segment\s+)?(cost of revenue|costs? of revenues?|segment cost|operating expenses|total segment cost|reconciling|depreciation|amortization|impairments?|other segment items)/i.test(
+  return /^(?:(?:segment|operating)\s+)?(?:cost of revenue|costs? of revenues?|segment cost|operating expenses|expenses:?|costs?\s+and\s+expenses:?|total\s+expenses|other\s+income|total segment cost|reconciling|depreciation|amortization|impairments?|other segment items)/i.test(
     n,
   )
 }
@@ -908,18 +1041,19 @@ function betragAnJahrIndexSigned(
   z: TabellenZeile,
   jahrSpalten: { jahr: number; idx: number }[],
   yearIdx: number,
+  skalaFaktor = 1,
 ): number | null {
-  const minWert = 30
+  const minWert = skalaFaktor < 0.01 ? 10 : 30
   const gross = grossWerteAusZeile(z, minWert)
   if (gross.length >= jahrSpalten.length && yearIdx < jahrSpalten.length) {
-    return betragZuMio(gross[yearIdx]!)
+    return betragZuMio(gross[yearIdx]!, skalaFaktor)
   }
   const spalte = jahrSpalten[yearIdx]
   if (spalte) {
-    const anSpalte = betragAnSpaltenIdx(z, spalte.idx, minWert)
+    const anSpalte = betragAnSpaltenIdx(z, spalte.idx, minWert, skalaFaktor)
     if (anSpalte != null) return anSpalte
   }
-  if (yearIdx < gross.length) return betragZuMio(gross[yearIdx]!)
+  if (yearIdx < gross.length) return betragZuMio(gross[yearIdx]!, skalaFaktor)
   return null
 }
 
@@ -1059,6 +1193,7 @@ export function mergeOiJahrSmart(
 /** Zeilenorientiert: Segment-Kopf + „Operating income“-Zeile (MSFT, GOOGL). */
 function parseMehrjahresOperatingIncomeRowOriented(fragment: string): SecSegmentJahrEintrag[] {
   if (!fragment || fragment.length < 200) return []
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const zeilen = parseTabellenZeilen(fragment)
   let headerIdx = -1
   let jahrSpalten: { jahr: number; idx: number }[] = []
@@ -1072,6 +1207,8 @@ function parseMehrjahresOperatingIncomeRowOriented(fragment: string): SecSegment
     }
   }
   if (headerIdx < 0 || jahrSpalten.length < 2) return []
+  const subspalten = erkenneSubspaltenLayout(zeilen, headerIdx, jahrSpalten.length)
+  if (subspalten && subspalten.consOffset == null) return []
 
   const byJahr = new Map<number, Map<string, { oi?: number; rev?: number; ni?: number }>>()
   for (const { jahr } of jahrSpalten) byJahr.set(jahr, new Map())
@@ -1105,7 +1242,7 @@ function parseMehrjahresOperatingIncomeRowOriented(fragment: string): SecSegment
       aktivesSegment
     ) {
       jahrSpalten.forEach(({ jahr }, yearIdx) => {
-        const mio = betragAnJahrIndexSigned(z, jahrSpalten, yearIdx)
+        const mio = betragAnJahrIndexSigned(z, jahrSpalten, yearIdx, skalaFaktor)
         if (mio == null || mio <= 0) return
         touch(jahr, aktivesSegment!).rev = mio
       })
@@ -1115,7 +1252,7 @@ function parseMehrjahresOperatingIncomeRowOriented(fragment: string): SecSegment
     if (istOperatingIncomeZeile(label0) && aktivesSegment) {
       const alsVerlust = /^loss\b|operating loss/i.test(label0)
       jahrSpalten.forEach(({ jahr }, yearIdx) => {
-        let mio = betragAnJahrIndexSigned(z, jahrSpalten, yearIdx)
+        let mio = betragAnJahrIndexSigned(z, jahrSpalten, yearIdx, skalaFaktor)
         if (mio == null) return
         if (alsVerlust && mio > 0) mio = -mio
         touch(jahr, aktivesSegment!).oi = mio
@@ -1126,7 +1263,7 @@ function parseMehrjahresOperatingIncomeRowOriented(fragment: string): SecSegment
 
     if (istNetIncomeZeile(label0) && aktivesSegment) {
       jahrSpalten.forEach(({ jahr }, yearIdx) => {
-        const mio = betragAnJahrIndexSigned(z, jahrSpalten, yearIdx)
+        const mio = betragAnJahrIndexSigned(z, jahrSpalten, yearIdx, skalaFaktor)
         if (mio == null) return
         touch(jahr, aktivesSegment!).ni = mio
       })
@@ -1191,6 +1328,7 @@ function parseMehrjahresOperatingIncomeSpaltenOrientiert(fragment: string): SecS
     byJahr.set(j, [...merged.values()])
   }
 
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const verarbeiteTeil = (teil: string) => {
     const zeilen = parseTabellenZeilen(teil)
     let spalten: { name: string; idx: number }[] = []
@@ -1222,7 +1360,7 @@ function parseMehrjahresOperatingIncomeSpaltenOrientiert(fragment: string): SecS
           pendingJahr,
           paare.map(({ name, betrag }) => ({
             name,
-            umsatzMio: betragZuMio(betrag),
+            umsatzMio: betragZuMio(betrag, skalaFaktor),
             anteilPct: null,
             operatingIncomeMio: null,
           })),
@@ -1239,7 +1377,7 @@ function parseMehrjahresOperatingIncomeSpaltenOrientiert(fragment: string): SecS
             name,
             umsatzMio: null,
             anteilPct: null,
-            operatingIncomeMio: betragZuMio(betrag),
+            operatingIncomeMio: betragZuMio(betrag, skalaFaktor),
           })),
         )
       }
@@ -1277,6 +1415,7 @@ function parseSegmentOperatingProfitAlsZeilenTabelle(fragment: string): SecSegme
     )
   if (!hatProfitKopf && !hatIncomeSektion) return []
 
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const zeilen = parseTabellenZeilen(fragment)
   let headerIdx = -1
   let jahrSpalten: { jahr: number; idx: number }[] = []
@@ -1289,6 +1428,8 @@ function parseSegmentOperatingProfitAlsZeilenTabelle(fragment: string): SecSegme
     }
   }
   if (headerIdx < 0 || jahrSpalten.length < 2) return []
+  const subspalten = erkenneSubspaltenLayout(zeilen, headerIdx, jahrSpalten.length)
+  if (subspalten && subspalten.consOffset == null) return []
 
   // GOOGL u. a.: erst ab der OI-Sektionszeile lesen (nicht die Revenue-Zeilen darüber)
   let startIdx = headerIdx + 1
@@ -1343,7 +1484,7 @@ function parseSegmentOperatingProfitAlsZeilenTabelle(fragment: string): SecSegme
         name: label0,
         umsatzMio: null,
         anteilPct: null,
-        operatingIncomeMio: betragZuMio(betrag),
+        operatingIncomeMio: betragZuMio(betrag, skalaFaktor),
       })
     }
   }
@@ -1495,9 +1636,9 @@ function korrigiereSkalierung(segmente: SecSegmentRoh[]): SecSegmentRoh[] {
   if (median > 200_000) {
     const summeRoh = werte.reduce((a, b) => a + b, 0)
     // Nur skalieren wenn Werte wie Tausender aussehen (nach /1000 noch sinnvolle Konzernsumme).
-    if (summeRoh / 1000 >= 3000) {
+    if (summeRoh / 1000 >= 100) {
       for (const s of segmente) {
-        if (s.umsatzMio != null) s.umsatzMio = Math.round(s.umsatzMio / 1000)
+        if (s.umsatzMio != null) s.umsatzMio = Math.round((s.umsatzMio / 1000) * 10) / 10
       }
     }
   }
@@ -1510,9 +1651,10 @@ function filterProzentArtefakte(segmente: SecSegmentRoh[]): SecSegmentRoh[] {
   const werte = segmente.map((s) => s.umsatzMio ?? 0).filter((v) => v > 0)
   const max = Math.max(...werte)
   if (max < 200) return segmente
+  const faktor = max >= 5000 ? 0.005 : 0.001
   return segmente.filter((s) => {
     const v = s.umsatzMio ?? 0
-    if (v >= max * 0.015) return true
+    if (v >= max * faktor) return true
     if (v >= 500) return true
     return false
   })
@@ -1523,15 +1665,19 @@ export function validiereSegmente(segmente: SecSegmentRoh[]): SecSegmentRoh[] {
   const plausibel = skaliert.filter((s) => istPlausiblerSegmentname(s.name))
   if (plausibel.filter((s) => istIncomeStatementZeile(s.name)).length >= 2) return []
 
-  const mitUmsatz = filterProzentArtefakte(plausibel.filter((s) => (s.umsatzMio ?? 0) >= 30))
+  const vorSumme = plausibel.reduce((s, e) => s + (e.umsatzMio ?? 0), 0)
+  const minEinzel = vorSumme >= 3000 ? 30 : 0.5
+  const mitUmsatz = filterProzentArtefakte(plausibel.filter((s) => (s.umsatzMio ?? 0) >= minEinzel))
   if (mitUmsatz.length < 2) return []
 
   const nameKeys = mitUmsatz.map((s) => s.name.toLowerCase())
   if (new Set(nameKeys).size !== nameKeys.length) return []
 
   const summe = mitUmsatz.reduce((s, e) => s + (e.umsatzMio ?? 0), 0)
-  const minSumme = mitUmsatz.length === 2 && mitUmsatz.every((s) => istGeoName(s.name)) ? 1500 : 3000
-  if (summe < minSumme) return []
+  // Keine $3 Mrd.-Hürde (sonst fallen Mid-/Small-Caps wie TPL weg).
+  // Schutz gegen reine Prozent-Tabellen (Summe ≈ 100 mit winzigen Einzelwerten).
+  if (summe < 20) return []
+  if (summe >= 95 && summe <= 105 && mitUmsatz.every((s) => (s.umsatzMio ?? 0) < 90)) return []
 
   for (const s of mitUmsatz) {
     s.anteilPct = Math.round(((s.umsatzMio ?? 0) / summe) * 1000) / 10
@@ -1540,8 +1686,8 @@ export function validiereSegmente(segmente: SecSegmentRoh[]): SecSegmentRoh[] {
   if (mitUmsatz.length > 10) return []
 
   const anteile = mitUmsatz.map((s) => s.anteilPct ?? 0)
-  if (anteile.some((a) => a > 98.5)) return []
-  if (anteile.filter((a) => a < 0.5).length > 1) return []
+  if (anteile.some((a) => a > 99.5)) return []
+  if (anteile.filter((a) => a < 0.05).length > 1) return []
 
   const summeAnteil = anteile.reduce((a, b) => a + b, 0)
   if (summeAnteil < 75 || summeAnteil > 125) return []
@@ -1595,7 +1741,9 @@ export function entferneSubtotalZeilen(segmente: SecSegmentRoh[]): SecSegmentRoh
 export function validiereSegmenteDetail(segmente: SecSegmentRoh[]): SecSegmentRoh[] {
   const skaliert = korrigiereSkalierung(filterPeriodenSegmente([...segmente]))
   const plausibel = skaliert.filter((s) => istPlausiblerSegmentname(s.name))
-  const mitUmsatz = plausibel.filter((s) => (s.umsatzMio ?? 0) >= 5)
+  const vorSumme = plausibel.reduce((s, e) => s + (e.umsatzMio ?? 0), 0)
+  const minEinzel = vorSumme >= 1000 ? 5 : 0.2
+  const mitUmsatz = plausibel.filter((s) => (s.umsatzMio ?? 0) >= minEinzel)
   if (mitUmsatz.length < 2) return []
 
   const ohneSubtotals = entferneSubtotalZeilen(mitUmsatz)
@@ -1610,7 +1758,7 @@ export function validiereSegmenteDetail(segmente: SecSegmentRoh[]): SecSegmentRo
   if (dedup.length < 2) return []
 
   const summe = dedup.reduce((s, e) => s + (e.umsatzMio ?? 0), 0)
-  if (summe < 200) return []
+  if (summe < 20) return []
 
   for (const s of dedup) {
     s.anteilPct = Math.round(((s.umsatzMio ?? 0) / summe) * 1000) / 10
@@ -1860,18 +2008,18 @@ function jahresSpaltenAusZeile(zellen: string[]): { jahr: number; idx: number }[
   return out
 }
 
-function betragAnIndex(z: TabellenZeile, idx: number): number | null {
+function betragAnIndex(z: TabellenZeile, idx: number, skalaFaktor = 1): number | null {
   const zelle = z.zellen[idx]
   if (zelle != null) {
     const s = bereinigeLabel(zelle).replace(/[$,()]/g, '').trim()
     if (/^\d+(?:\.\d+)?$/.test(s)) {
       const n = Number(s)
-      if (n > 0) return betragZuMio(n)
+      if (n > 0) return betragZuMio(n, skalaFaktor)
     }
   }
   if (z.betraege.length > 0) {
     const offset = Math.max(0, idx - 1)
-    if (z.betraege[offset] != null) return betragZuMio(z.betraege[offset]!)
+    if (z.betraege[offset] != null) return betragZuMio(z.betraege[offset]!, skalaFaktor)
   }
   return null
 }
@@ -1955,6 +2103,7 @@ function parseSpaltenOrientierteMehrjahresSegmente(
     byJahr.set(j, anteileBerechnen(val))
   }
 
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const verarbeiteTeil = (teil: string) => {
     const zeilen = parseTabellenZeilen(teil)
     let spalten: { name: string; idx: number }[] = []
@@ -1986,7 +2135,7 @@ function parseSpaltenOrientierteMehrjahresSegmente(
         const roh = bereinigeSpaltenSegmente(
           paare.map(({ name, betrag }) => ({
             name,
-            umsatzMio: betragZuMio(betrag),
+            umsatzMio: betragZuMio(betrag, skalaFaktor),
             anteilPct: null,
           })),
         )
@@ -2138,6 +2287,7 @@ function parseMehrjahresSegmenteInternRowOnly(
   validiere: (seg: SecSegmentRoh[]) => SecSegmentRoh[],
 ): SecSegmentJahrEintrag[] {
   if (!fragment || fragment.length < 200) return []
+  const skalaFaktor = erkenneTabellenSkala(fragment)
   const zeilen = parseTabellenZeilen(fragment)
   const geoModus = art === 'geo'
   const ausXbrlGeo = /GeographicalAreas|geographic/i.test(fragment.slice(0, 2000))
@@ -2155,6 +2305,9 @@ function parseMehrjahresSegmenteInternRowOnly(
   }
 
   if (headerIdx < 0 || jahrSpalten.length < 2) return []
+  const subspalten = erkenneSubspaltenLayout(zeilen, headerIdx, jahrSpalten.length)
+  // Multi-Subspalten-Tabelle ohne Cons/Total-Spalte nicht blind quer über Segmente lesen
+  if (subspalten && subspalten.consOffset == null) return []
 
   const byJahr = new Map<number, Map<string, number>>()
   for (const { jahr } of jahrSpalten) byJahr.set(jahr, new Map())
@@ -2162,8 +2315,10 @@ function parseMehrjahresSegmenteInternRowOnly(
   let inRevenueSection = metrik === 'assets' ? false : geoModus || !/LongLivedAssetsByGeographical/i.test(fragment)
   if (metrik === 'assets') inRevenueSection = false
   let aktivesSegment: string | null = null
+  const minBetragMio = skalaFaktor < 0.01 ? 0.2 : 5
+  const startRow = subspalten ? headerIdx + 2 : headerIdx + 1
 
-  for (let i = headerIdx + 1; i < zeilen.length; i++) {
+  for (let i = startRow; i < zeilen.length; i++) {
     const z = zeilen[i]!
     const sichtbar = nichtLeereZellen(z.zellen)
     const label0 = bereinigeLabel(sichtbar[0] ?? '')
@@ -2188,8 +2343,15 @@ function parseMehrjahresSegmenteInternRowOnly(
       aktivesSegment = null
       continue
     }
-    // INTU u. a.: nach Net revenue kommt „Segment cost…“ — nicht als Umsatz übernehmen
+    // Ende der Umsatzsektion (Total revenues nach >=2 gesammelten Segmenten, Expenses, Segment cost…)
     if (metrik === 'umsatz' && istUmsatzSektionEnde(label0)) {
+      break
+    }
+    if (
+      metrik === 'umsatz' &&
+      /^total\s+(?:revenues?|net sales|segment revenues?)$/i.test(label0) &&
+      [...byJahr.values()].some((m) => m.size >= 2)
+    ) {
       break
     }
     if (
@@ -2216,8 +2378,8 @@ function parseMehrjahresSegmenteInternRowOnly(
       !istIncomeStatementZeile(aktivesSegment)
     ) {
       jahrSpalten.forEach(({ jahr }, yearIdx) => {
-        const mio = betragAnJahrIndex(z, jahrSpalten, yearIdx, metrik)
-        if (mio == null || mio < 5) return
+        const mio = betragAnJahrIndex(z, jahrSpalten, yearIdx, metrik, skalaFaktor, subspalten)
+        if (mio == null || mio < minBetragMio) return
         byJahr.get(jahr)!.set(aktivesSegment!, mio)
       })
       aktivesSegment = null
@@ -2230,8 +2392,8 @@ function parseMehrjahresSegmenteInternRowOnly(
     if (FINANCIAL_LINE_ITEM.test(label0) || AUFWAND_ZEILE.test(label0)) continue
 
     const hatBetragInZeile = jahrSpalten.some((_, yearIdx) => {
-      const mio = betragAnJahrIndex(z, jahrSpalten, yearIdx, metrik)
-      return mio != null && mio >= 5
+      const mio = betragAnJahrIndex(z, jahrSpalten, yearIdx, metrik, skalaFaktor, subspalten)
+      return mio != null && mio >= minBetragMio
     })
 
     if (!hatBetragInZeile) {
@@ -2246,8 +2408,8 @@ function parseMehrjahresSegmenteInternRowOnly(
 
     // Nur positive Umsatz-Beträge (OI-Verluste nicht als Umsatz)
     jahrSpalten.forEach(({ jahr }, yearIdx) => {
-      const mio = betragAnJahrIndex(z, jahrSpalten, yearIdx, metrik)
-      if (mio == null || mio < 5) return
+      const mio = betragAnJahrIndex(z, jahrSpalten, yearIdx, metrik, skalaFaktor, subspalten)
+      if (mio == null || mio < minBetragMio) return
       byJahr.get(jahr)!.set(label0, mio)
     })
     aktivesSegment = null

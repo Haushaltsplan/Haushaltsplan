@@ -132,8 +132,8 @@ const TAG_KETTEN: Record<KapitalbasisRohfeld, string[]> = {
     'ShorttermBorrowings',
   ],
   leasingverbindlichkeitenMio: [
-    'OperatingLeaseLiabilityNoncurrent',
     'OperatingLeaseLiability',
+    'OperatingLeaseLiabilityNoncurrent',
     'FinanceLeaseLiabilityNoncurrent',
   ],
 
@@ -168,6 +168,8 @@ const TAG_KETTEN: Record<KapitalbasisRohfeld, string[]> = {
     'PaymentsForCapitalImprovements',
     'PaymentsToAcquireOtherPropertyPlantAndEquipment',
     'PurchaseOfPropertyPlantAndEquipment',
+    'PaymentsToAcquireOilAndGasPropertyAndEquipment',
+    'SegmentExpenditureAdditionToLongLivedAssets',
   ],
   // `PaymentsForSoftware` nutzen MSCI und Veeva; ohne das Tag fehlte deren kapitalisierte
   // Software (MSCI 2025: 91 Mio.) im Nenner der Brutto-Reinvestition und der ROIIC lief
