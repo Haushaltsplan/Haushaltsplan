@@ -9,13 +9,16 @@ import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
 import { bereinigeDisplayText, pruefeTtsSanity } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import type { FactEntry, KapitelPlan, VideoPlan, VisualBeat } from '@/lib/youtube/longform-v2/types'
-import { LONGFORM_WORT_BUDGET, pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import {
+  LONGFORM_WORT_BUDGET,
+  MIDROLL_ABO_KAPITEL,
+  PLUMPE_ABO_FLOSKELN,
+  enthaeltAboAufruf,
+  pruefeYppAntiSchablonen,
+} from '@/lib/youtube/longform/longform-storytelling-regeln'
 
 const VERBOTENE_PHRASEN: RegExp[] = [
-  /\blike\s+and\s+subscribe\b/i,
-  /\bsmash\s+(?:that|the)\s+like\b/i,
-  /\bhit\s+(?:that|the)\s+(?:like|subscribe)\b/i,
-  /\bdon'?t\s+forget\s+to\s+subscribe\b/i,
+  ...PLUMPE_ABO_FLOSKELN,
   /\blet'?s\s+dive\s+(?:in|into)\b/i,
   /\bin\s+today'?s\s+video\b/i,
   /\bwithout\s+further\s+ado\b/i,
@@ -113,6 +116,11 @@ export function pruefeKapitel(ch: KapitelPlan, facts: Record<string, FactEntry>)
   for (const re of VERBOTENE_PHRASEN) {
     const m = cleanScript.match(re)
     if (m) errors.push(`${prefix}: Verbotene Phrase "${m[0]}" gefunden (Flow/Like-Verbot).`)
+  }
+  if (ch.id !== MIDROLL_ABO_KAPITEL.longform_v2 && enthaeltAboAufruf(cleanScript)) {
+    errors.push(
+      `${prefix}: Like & Subscribe ist nur als organischer Mid-Roll-Übergang am Ende von ${MIDROLL_ABO_KAPITEL.longform_v2} erlaubt.`,
+    )
   }
 
   if (klingtNachDeutsch(cleanScript)) {

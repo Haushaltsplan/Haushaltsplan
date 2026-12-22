@@ -6,6 +6,7 @@
  * - Platziert die stumme Like/Subscribe-Bauchbinde bei ~45 % der Laufzeit + 3s Disclaimer-Outro.
  */
 import { formatiereEarningsFuerElevenLabs } from '../../lib/youtube/earnings/earnings-tts'
+import { findeAboUebergangFrame } from '../../lib/youtube/longform/longform-storytelling-regeln'
 import {
   EARNINGS_FPS,
   resolveEarningsTempo,
@@ -57,7 +58,7 @@ export const EARNINGS_DISCLAIMER_OUTRO_FRAMES = 3 * EARNINGS_FPS // 90 Frames = 
 export type EarningsTimeline = {
   durationInFrames: number
   chapters: TimedEarningsChapter[]
-  silentBanner: { from: number; durationInFrames: number }
+  silentBanner: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean }
   disclaimerOutro: { from: number; durationInFrames: number }
 }
 
@@ -714,12 +715,52 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
     cursor = sceneFrom + durFrames
   }
 
+  const resolveEarningsAboMatch = (): {
+    from: number
+    durationInFrames: number
+    nextChapterLabel: string
+    spokenBridge: true
+  } | null => {
+    for (const candidateId of ['ch02_growth_kpis', 'ch03_margins_cash'] as const) {
+      const idx = plan.chapters.findIndex((c) => c.id === candidateId)
+      if (idx < 0) continue
+      const timed = chapters[idx]!
+      const planCh = plan.chapters[idx]!
+      const wt = !isSinglePreview
+        ? adjustEarningsWordTimingsForCuts(planCh.wordTimings, detectEarningsAudioStutterCutsMs(planCh))
+        : planCh.wordTimings
+      const found = findeAboUebergangFrame({
+        scriptText: planCh.scriptText,
+        wordTimings: wt,
+        chapterFrom: timed.from,
+        chapterDurationInFrames: timed.durationInFrames,
+        fps: EARNINGS_FPS,
+        tempo,
+        minFrames: BANNER_DURATION_FRAMES,
+        maxFrames: 190,
+      })
+      if (found) {
+        return {
+          from: found.from,
+          durationInFrames: found.durationInFrames,
+          nextChapterLabel:
+            candidateId === 'ch02_growth_kpis'
+              ? 'UP NEXT · 03 MARGINS & CASH FLOW'
+              : 'UP NEXT · 04 EARNINGS CALL DECODER',
+          spokenBridge: true,
+        }
+      }
+    }
+    return null
+  }
+  const matchedAbo = resolveEarningsAboMatch()
+
   if (isSinglePreview) {
     const durationInFrames = Math.max(EARNINGS_FPS * 3, cursor)
     return {
       durationInFrames,
       chapters,
-      silentBanner: { from: 0, durationInFrames: 0 },
+      silentBanner: matchedAbo ?? { from: 0, durationInFrames: 0 },
       disclaimerOutro: { from: durationInFrames, durationInFrames: 0 },
     }
   }
@@ -728,14 +769,17 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
   const durationInFrames = outroFrom + EARNINGS_DISCLAIMER_OUTRO_FRAMES
   const isStandaloneCh05 =
     chapters.length === 1 && chapters[0]?.id === 'ch05_guidance_thesis'
-  const bannerFrom = Math.max(EARNINGS_FPS * 10, Math.round(outroFrom * 0.45))
+  const ch02Timed = chapters.find((c) => c.id === 'ch02_growth_kpis')
+  const bannerFrom = ch02Timed
+    ? Math.max(ch02Timed.from, ch02Timed.from + ch02Timed.durationInFrames - BANNER_DURATION_FRAMES)
+    : Math.max(EARNINGS_FPS * 10, Math.round(outroFrom * 0.45))
 
   return {
     durationInFrames,
     chapters,
     silentBanner: isStandaloneCh05
       ? { from: 0, durationInFrames: 0 }
-      : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+      : matchedAbo ?? { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
     disclaimerOutro: { from: outroFrom, durationInFrames: EARNINGS_DISCLAIMER_OUTRO_FRAMES },
   }
 }

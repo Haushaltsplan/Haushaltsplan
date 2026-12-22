@@ -217,13 +217,15 @@ export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
       {/* Minimalistischer Header + Fortschrittsbalken */}
       <TopStatusBar plan={plan} chapters={timeline.chapters} totalFrames={timeline.durationInFrames} />
 
-      {/* Stumme, dezente Bauchbinde bei ca. 06:30 */}
+      {/* Like-&-Subscribe-Animation synchron zum Mid-Roll-Übergang (bzw. 06:30 Fallback) */}
       <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
         <SilentSubscribeBanner
           durationInFrames={timeline.silentBanner.durationInFrames}
           kanalName={plan.kanalName || 'DailyMoat'}
           kanalLogoUrl={plan.kanalLogoUrl}
           accentColor={plan.accentColor || '#E9B44C'}
+          nextChapterLabel={timeline.silentBanner.nextChapterLabel}
+          spokenBridge={timeline.silentBanner.spokenBridge}
         />
       </Sequence>
     </AbsoluteFill>

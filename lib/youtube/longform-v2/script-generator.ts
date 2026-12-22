@@ -21,6 +21,7 @@ import {
   LONGFORM_STORYTELLING_REGELN,
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
+  waehleMidrollAboUebergang,
   waehleVariiertenDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import {
@@ -128,9 +129,9 @@ const SYSTEM_PROMPT = `You are a seasoned, calm, institutional-grade equity anal
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / ZERO HALLUCINATION / STRICT SOURCE GROUNDING: Every single number, percentage, multiple, dollar figure, date, product name, legal event, quote, and score MUST come verbatim from the provided FACT SHEET JSON or DEEP-RESEARCH BRIEF. Never invent a CEO quote, never paraphrase management statements inside quotation marks, never compute new ratios, and never cite external news not in the JSON. If a specific detail lacks a source proof, omit it or state your own analytical observation directly (e.g., "Looking at the margin trend...").
 2. VOICE & TONE ("SO WHAT?" OVER TABLE-READING): Direct, calm, matter-of-fact, zero hype, zero marketing fluff, zero filler sentences. State AT MOST 1–2 anchor numbers per chart and immediately explain what each number means for shareholder risk and return. Never explain the same core risk twice across chapters.
-3. NO INTRO / NO LIKE & SUBSCRIBE / NO DOUBLE CONCLUSION / NO BOILERPLATE:
+3. NO INTRO / NO DOUBLE CONCLUSION / NO BOILERPLATE / ONE EARNED MID-ROLL CTA:
    - Never write "Welcome back", "In today's video", "Let's dive in", "Without further ado", "Game changer", "No-brainer", "Buckle up", "At the end of the day", "Delve", "Testament to", "Imagine investing $10,000", "A $10,000 stake in", "Now let's look at the moat", "Headline cash generation looks impressive on paper", or repeated "So what does this mean for investors?".
-   - NEVER mention "like", "subscribe", "comment below", or "notification bell" anywhere in the spoken script.
+   - Include ONE seamless, earned, non-cliché mid-roll Like & Subscribe bridge ONLY at the very end of Chapter 3 (Economic Moat) pivoting into Chapter 4 (The Cash Machine). NEVER mention "like", "subscribe", "comment below", or "notification bell" in any other chapter, and NEVER use clichés like "if you liked this video so far", "please like and subscribe", or "smash that like button".
 4. VISUAL PACING & BEAT-DIRECTOR JSON (ANTI-DEAD-AIR 4–6 SECONDS):
    - Structure each chapter's beats spaced roughly every 12–18 spoken words (4 to 6 seconds) so NO chart ever stays static longer than 4–6 seconds.
    - Each beat MUST include:
@@ -324,6 +325,12 @@ INSTRUCTIONS:
       const interruptInstruction = hasVerifiedQuote
         ? `REQUIRED PATTERN INTERRUPT #1: Include ONE "quote_card" beat referencing ONLY this exact verified quote (Source: ${deepResearch.verifiedQuote!.source}): "${deepResearch.verifiedQuote!.quote}".`
         : `REQUIRED PATTERN INTERRUPT #1: No verbatim quote is available in sources — DO NOT fabricate a quote! Instead, include ONE "bear_vs_bull_split" beat contrasting the strongest defense line against the biggest attack point.`
+      const aboUebergang = waehleMidrollAboUebergang({
+        modus: 'longform',
+        seedKey: data.ticker,
+        companyName: cleanName,
+        moatVerdict: data.chapter3.verdict,
+      })
       return {
         allowedVisuals: allowedMoatVisuals,
         prompt: `${header}
@@ -346,6 +353,7 @@ INSTRUCTIONS:
 - DO NOT spend equal time checking off all 4 scorecard pillars! Put the spotlight on (a) the SINGLE strongest real-world defense mechanism (concrete operational lock-in, contract/licensing structure, or why switching genuinely hurts) and (b) the SINGLE most vulnerable attack point (${data.chapter3.weakestPillarId} — regulation, AI/tech disruption, competition, patent cliff, or cycle).
 - ${interruptInstruction}
 - End with a direct Moat Verdict: "${data.chapter3.verdict} Moat" (${data.chapter3.averageScore}/10).
+- ${aboUebergang.promptAnweisung}
 - Return pillarDetails: for each of the 4 pillar IDs, a concise 1-line on-screen reason (<= 75 chars) and for the weakest pillar a weaknessNote (<= 75 chars).
 - Visual beats (7 to 9 beats): mix "moat_radar_pillars" (focusTargets: "overview", "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "weakest_callout", "verdict") with the required pattern-interrupt beat (${hasVerifiedQuote ? '"quote_card"' : '"bear_vs_bull_split"'}) including sourceLabel.`,
         schema: {

@@ -25,6 +25,16 @@ function Karte({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
       </AbsoluteFill>
     )
   }
+  if (s.visual.szene === 'abo_karte') {
+    return (
+      <AbsoluteFill style={{ background: '#0C0C0E', justifyContent: 'center', alignItems: 'center', paddingLeft: 160, paddingRight: 160 }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED, opacity: o }}>
+          UP NEXT · 04 THE CASH MACHINE
+        </div>
+        <div style={{ marginTop: 18, width: 120, height: 2, background: 'rgba(243,241,236,0.22)', opacity: o }} />
+      </AbsoluteFill>
+    )
+  }
   return (
     <AbsoluteFill style={{ background: '#0C0C0E', justifyContent: 'center', alignItems: 'center', paddingLeft: 160, paddingRight: 160 }}>
       <div style={{ maxWidth: 1400, textAlign: 'center', fontFamily: LONG_SERIF, fontSize: 72, lineHeight: 1.2, color: LONG_TEXT, opacity: o }}>{s.text}</div>

@@ -565,3 +565,293 @@ export function pruefeYppAntiSchablonen(fullScriptText: string): {
 
   return { boilerplateTreffer, abwaegungsTreffer, warnings }
 }
+
+/**
+ * Einheitliche Mid-Roll Like-&-Subscribe-Übergänge (~3–4 Min.) für alle 3 Longform-Formate.
+ * Kein plumpes Betteln ("if you liked this so far"), sondern eine organische, wertorientierte
+ * Brücke direkt aus dem Kapitel-Urteil ins nächste Kapitel — mit exaktem 1:1 Audio-Visual-Sync.
+ */
+export const MIDROLL_ABO_KAPITEL = {
+  longform: 'burggraben',
+  longform_v2: 'ch03_economic_moat',
+  duel: 'ch03_moat_edge',
+  earnings: 'ch02_growth_kpis',
+} as const
+
+export const PLUMPE_ABO_FLOSKELN: readonly RegExp[] = [
+  /\bsmash\s+(?:that|the)\s+like\b/i,
+  /\bhit\s+the\s+notification\s+bell\b/i,
+  /\bring\s+the\s+bell\b/i,
+  /\bcomment\s+below\b/i,
+  /\bdon'?t\s+forget\s+to\s+(?:like|subscribe)\b/i,
+  /\bif\s+you(?:'ve|\s+have)?\s+(?:enjoyed|liked)\s+(?:this|the)\s+video\s+so\s+far\b/i,
+  /\bplease\s+(?:like\s+and\s+subscribe|subscribe\s+to\s+(?:my|the|our)\s+channel)\b/i,
+]
+
+const NATUERLICHER_ABO_MUSTER =
+  /\b(?:like\s+and\s+subscribe|subscribe\s+and\s+(?:tap|hit)\s+like|(?:tap|hit|click)\s+(?:the\s+)?like\s+and\s+subscribe|like,?\s+subscribe|(?:hit|tap|click)\s+(?:that\s+|the\s+)?subscribe|subscribe\s+(?:for|so|if)\b)/i
+
+export function enthaeltPlumpeAboFloskel(text: string): string | null {
+  for (const re of PLUMPE_ABO_FLOSKELN) {
+    const m = text.match(re)
+    if (m) return m[0]
+  }
+  return null
+}
+
+export function enthaeltAboAufruf(text: string): boolean {
+  if (!text) return false
+  return NATUERLICHER_ABO_MUSTER.test(text) || enthaeltPlumpeAboFloskel(text) != null
+}
+
+export type MidrollAboModus = 'longform' | 'duel' | 'earnings'
+
+export type MidrollAboUebergang = {
+  stilName: string
+  beispielSatz: string
+  nextChapterLabel: string
+  promptAnweisung: string
+}
+
+const NEXT_CHAPTER_LABELS: Record<MidrollAboModus, string> = {
+  longform: 'UP NEXT · 04 THE CASH MACHINE',
+  duel: 'UP NEXT · 04 GROWTH & CASH MACHINE',
+  earnings: 'UP NEXT · 03 MARGINS & CASH FLOW',
+}
+
+export function waehleMidrollAboUebergang(opts: {
+  modus: MidrollAboModus
+  seedKey: string
+  companyName: string
+  rivalName?: string
+  moatVerdict?: string
+}): MidrollAboUebergang {
+  const name = opts.companyName.replace(/[.\s]+$/, '').trim() || opts.seedKey
+  const rival = (opts.rivalName ?? '').replace(/[.\s]+$/, '').trim() || 'the rival'
+  const h = hashTickerSeed(`${opts.modus}:${opts.seedKey}`)
+  const nextChapterLabel = NEXT_CHAPTER_LABELS[opts.modus]
+
+  const varianten: Record<MidrollAboModus, { stilName: string; beispielSatz: string }[]> = {
+    longform: [
+      {
+        stilName: 'moat-to-cash-bridge',
+        beispielSatz: `A moat only protects returns if it turns into cash—so if straight-from-the-filings research cuts through the noise for you, tap like and subscribe before we crack open ${name}'s cash flow.`,
+      },
+      {
+        stilName: 'conviction-to-numbers',
+        beispielSatz: `Now we know what defends ${name}—before we test whether that advantage actually hits the cash statement, hit like and subscribe for calm, filing-first breakdowns without the hype.`,
+      },
+      {
+        stilName: 'earnings-proof-pivot',
+        beispielSatz: `Next comes the real stress test: does ${name}'s moat print owner cash? If you value honest equity research like this, hit like and subscribe so you catch the next deep dive.`,
+      },
+      {
+        stilName: 'signal-over-noise',
+        beispielSatz: `If having the business model and moat distilled straight from the filings helps you invest clearer, tap like and subscribe—and let's see if ${name}'s cash machine backs it up.`,
+      },
+    ],
+    duel: [
+      {
+        stilName: 'duel-edge-to-cash',
+        beispielSatz: `Winning the moat round is half the battle—before we see whether ${name} or ${rival} actually turns it into free cash, tap like and subscribe for data-driven duels without the noise.`,
+      },
+      {
+        stilName: 'scorecard-pivot',
+        beispielSatz: `We just settled who owns the wider edge on paper—if sharp, numbers-first head-to-heads help you compare rivals clearly, hit like and subscribe before we open the cash-flow ledger.`,
+      },
+      {
+        stilName: 'rival-cash-test',
+        beispielSatz: `Moats don't pay shareholders—cash does. If this kind of side-by-side filing check saves you hours, subscribe and tap like as we put ${name} and ${rival}'s margins under the microscope.`,
+      },
+      {
+        stilName: 'discipline-bridge',
+        beispielSatz: `Before the growth and cash-conversion numbers separate ${name} from ${rival}, hit like and subscribe so our next institutional stock duel lands right in your feed.`,
+      },
+    ],
+    earnings: [
+      {
+        stilName: 'kpi-to-forensic-bridge',
+        beispielSatz: `Before we stress-test whether ${name}'s headline growth actually survived in margins and cash flow—if fast, filing-backed earnings decoders save you hours, tap like and subscribe.`,
+      },
+      {
+        stilName: 'post-print-edge',
+        beispielSatz: `Growth headlines get the clicks, cash flow pays the bill—so if you want clear, unfiltered quarterly breakdowns every earnings season, hit like and subscribe as we check ${name}'s margins.`,
+      },
+      {
+        stilName: 'no-hype-earnings',
+        beispielSatz: `Now let's see if those demand metrics held up beneath the surface; if straight-from-the-release analysis helps you tune out earnings noise, tap like and subscribe before we audit the cash.`,
+      },
+      {
+        stilName: 'forensic-pivot',
+        beispielSatz: `Those operational numbers tell half the story—hit like and subscribe for quarterly deep dives built straight from the filings, and let's test ${name}'s cash conversion next.`,
+      },
+    ],
+  }
+
+  const liste = varianten[opts.modus]
+  const pick = liste[h % liste.length]!
+
+  const zielKapitelBeschreibung =
+    opts.modus === 'longform'
+      ? `the end of Chapter 3 (Economic Moat verdict) seamlessly pivoting into Chapter 4 (The Cash Machine)`
+      : opts.modus === 'duel'
+        ? `the end of Chapter 3 (Head-to-Head Moat reveal) seamlessly pivoting into Chapter 4 (Growth, Margins & Cash Machine)`
+        : `the end of Chapter 2 (Focus KPIs & Demand durability) seamlessly pivoting into Chapter 3 (Margins, Cash Flow & Forensic Check)`
+
+  const promptAnweisung = [
+    `SEAMLESS MID-ROLL LIKE & SUBSCRIBE BRIDGE (REQUIRED AT ${zielKapitelBeschreibung.toUpperCase()}):`,
+    `- Close this chapter with ONE crisp, earned, value-first transition sentence (18–28 words) that connects the verdict you just delivered directly to the next chapter's proof test and naturally includes "like and subscribe" (e.g. "tap like and subscribe", "hit like and subscribe", or "subscribe and tap like").`,
+    `- STYLE ANGLE ("${pick.stilName}") — write fresh wording tailored to ${opts.modus === 'duel' ? `${name} vs. ${rival}` : name} (DO NOT copy verbatim from another video):`,
+    `  Inspiration: "${pick.beispielSatz}"`,
+    `- STRICT BANS: NEVER say "If you liked this video so far", "Please like and subscribe", "Don't forget to subscribe", "Smash that like button", "Notification bell", or "Comment below". Keep the tone calm, confident, and institutional — like an analyst turning the page to the cash-flow statement.`,
+  ].join('\n')
+
+  return {
+    stilName: pick.stilName,
+    beispielSatz: pick.beispielSatz,
+    nextChapterLabel,
+    promptAnweisung,
+  }
+}
+
+export type AboWordTimingLike = {
+  text?: string
+  word?: string
+  startMs: number
+  endMs: number
+}
+
+/**
+ * Findet den exakten Frame für die Like-&-Subscribe-Animation synchron zum gesprochenen Übergangssatz.
+ * Funktioniert sowohl mit echten ElevenLabs-Word-Timestamps (inkl. `tempo`-Skalierung) als auch im
+ * Draft-Modus ohne Audio (proportionale Satzposition).
+ */
+export function findeAboUebergangFrame(opts: {
+  scriptText: string
+  wordTimings?: readonly AboWordTimingLike[]
+  chapterFrom: number
+  chapterDurationInFrames: number
+  fps: number
+  tempo?: number
+  minFrames?: number
+  maxFrames?: number
+  leadInFrames?: number
+}): { from: number; durationInFrames: number; matched: true } | null {
+  const {
+    scriptText,
+    wordTimings = [],
+    chapterFrom,
+    chapterDurationInFrames,
+    fps,
+    tempo = 1,
+    minFrames = 150,
+    maxFrames = 185,
+    leadInFrames = 15,
+  } = opts
+
+  if (!scriptText || !enthaeltAboAufruf(scriptText) || chapterDurationInFrames < 90) {
+    return null
+  }
+
+  const safeTempo = tempo > 0 && Number.isFinite(tempo) ? tempo : 1
+  const sentences = scriptText
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  let matchedSentenceIdx = -1
+  for (let i = sentences.length - 1; i >= 0; i--) {
+    if (enthaeltAboAufruf(sentences[i]!)) {
+      matchedSentenceIdx = i
+      break
+    }
+  }
+  if (matchedSentenceIdx < 0) return null
+
+  const targetSentence = sentences[matchedSentenceIdx]!
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const sentStartChar = Math.max(0, scriptText.lastIndexOf(targetSentence))
+  const charFrac = Math.max(0, Math.min(0.95, sentStartChar / Math.max(1, scriptText.length)))
+  const effectiveMaxDur = Math.min(maxFrames, chapterDurationInFrames)
+  const effectiveMinDur = Math.min(minFrames, effectiveMaxDur)
+
+  const msToLocalFrame = (ms: number) => Math.max(0, Math.round((ms / safeTempo / 1000) * fps))
+
+  let localStart: number | null = null
+  let localEnd: number | null = null
+
+  if (wordTimings.length >= 4) {
+    const startFloor = Math.floor(wordTimings.length * 0.45)
+    let hitIdx = -1
+    for (let i = wordTimings.length - 1; i >= startFloor; i--) {
+      const w = norm(wordTimings[i]!.text ?? wordTimings[i]!.word ?? '')
+      if (w === 'subscribe' || w === 'subscribed') {
+        hitIdx = i
+        break
+      }
+    }
+    if (hitIdx < 0) {
+      for (let i = wordTimings.length - 1; i >= 0; i--) {
+        const w = norm(wordTimings[i]!.text ?? wordTimings[i]!.word ?? '')
+        if (w === 'subscribe' || w === 'subscribed') {
+          hitIdx = i
+          break
+        }
+      }
+    }
+
+    if (hitIdx >= 0) {
+      // Suche rückwärts nach "like" / "tap" / "hit" im selben CTA-Ausschnitt
+      let cueIdx = hitIdx
+      for (let k = hitIdx - 1; k >= Math.max(0, hitIdx - 5); k--) {
+        const wk = norm(wordTimings[k]!.text ?? wordTimings[k]!.word ?? '')
+        if (wk === 'like' || wk === 'tap' || wk === 'hit' || wk === 'click') {
+          cueIdx = k
+        }
+      }
+      const cueStart = msToLocalFrame(wordTimings[cueIdx]!.startMs)
+      localStart = Math.max(0, cueStart - leadInFrames)
+
+      // Suche Satzende nach `hitIdx` (für harmonische Haltezeit)
+      let sentEndIdx = Math.min(wordTimings.length - 1, hitIdx + 6)
+      for (let k = hitIdx; k < Math.min(wordTimings.length, hitIdx + 16); k++) {
+        const raw = (wordTimings[k]!.text ?? wordTimings[k]!.word ?? '').trim()
+        if (/[.!?]$/.test(raw)) {
+          sentEndIdx = k
+          break
+        }
+      }
+      localEnd = msToLocalFrame(wordTimings[sentEndIdx]!.endMs) + 18
+    }
+  }
+
+  if (localStart == null) {
+    // Fallback ohne Audio / ohne passendes Wort-Token: Position innerhalb des Satzes
+    const approxCueInSentence = Math.max(
+      0,
+      targetSentence.toLowerCase().search(/\b(?:tap|hit|click|like|subscribe)\b/),
+    )
+    const totalCharOffset = sentStartChar + approxCueInSentence
+    const frac = Math.max(0, Math.min(0.95, totalCharOffset / Math.max(1, scriptText.length)))
+    localStart = Math.max(0, Math.round(frac * chapterDurationInFrames) - leadInFrames)
+    localEnd = localStart + effectiveMinDur
+  }
+
+  const rawDur = (localEnd ?? localStart + effectiveMinDur) - localStart
+  const durationInFrames = Math.max(effectiveMinDur, Math.min(effectiveMaxDur, rawDur))
+  const clampedLocalStart = Math.max(
+    0,
+    Math.min(chapterDurationInFrames - durationInFrames, localStart),
+  )
+
+  // Vermeide Start vor Kapitel-Anfang; bei extrem kurzem Kapitel sanft auf charFrac einpendeln
+  const finalLocalStart = Number.isFinite(clampedLocalStart)
+    ? clampedLocalStart
+    : Math.max(0, Math.min(chapterDurationInFrames - durationInFrames, Math.round(charFrac * chapterDurationInFrames)))
+
+  return {
+    from: chapterFrom + finalLocalStart,
+    durationInFrames,
+    matched: true,
+  }
+}

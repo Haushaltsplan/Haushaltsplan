@@ -1,4 +1,5 @@
 /** Sätze mit Audio-Dauern → Frames, Szenenblöcke, Zwischentitel, Sprechpausen, Abo-Einblendung. */
+import { enthaeltAboAufruf } from '../../lib/youtube/longform/longform-storytelling-regeln'
 import { LONGFORM_ABSCHNITTE, type LongformAbschnittId } from '../../lib/youtube/longform/longform-types'
 import { LONG_FPS, type AktienAnalyseProps, type LongSatzProps } from './long-types'
 
@@ -32,7 +33,7 @@ export type LongTimeline = {
   abschnitte: { id: LongformAbschnittId; from: number; bis: number }[]
   sprechen: [number, number][]
   abos: { from: number; dauer: number }[]
-  silentBanner: { from: number; dauer: number } | null
+  silentBanner: { from: number; dauer: number; nextChapterLabel?: string; spokenBridge?: boolean } | null
   disclosure: { from: number; dauer: number } | null
 }
 
@@ -71,7 +72,8 @@ export function familieVon(s: LongSatzProps): LongFamilie {
   if (sz === 'zahl_reihe') return 'reihe'
   if (sz === 'inhaber_anteile' || sz === 'bewertung_zahl' || sz === 'risiko_karte' || sz === 'scorecard_spalten' || sz === 'fazit_antwort') return 'kapitel'
   if (sz === 'titel_karte') return 'titel'
-  if (sz === 'abo_karte' || sz === 'disclaimer' || sz === 'schluss') return 'karte'
+  if (sz === 'abo_karte') return s.abschnittId === 'burggraben' ? 'moat' : 'karte'
+  if (sz === 'disclaimer' || sz === 'schluss') return 'karte'
   return 'bild'
 }
 
@@ -206,9 +208,20 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
     .filter((z) => p.saetze[z.index]?.visual.szene === 'abo_karte')
     .map((z) => ({ from: z.from, dauer: z.dauer }))
 
-  const targetBannerFrame = 390 * LONG_FPS // 06:30 gemäß GEMINI.md
+  const targetBannerFrame = 390 * LONG_FPS // 06:30 Fallback für Legacy-Projekte ohne gesprochenen Mid-Roll-Übergang
   let silentBanner: LongTimeline['silentBanner'] = null
-  if (p.filmStartFrame == null) {
+  const moatAboSatz = saetze.find((z) => {
+    const s = p.saetze[z.index]
+    if (!s || s.abschnittId !== 'burggraben') return false
+    return s.visual.szene === 'abo_karte' || enthaeltAboAufruf(s.text)
+  })
+  if (moatAboSatz) {
+    const from = Math.max(0, moatAboSatz.from - 6)
+    const dauer = Math.min(Math.max(LONG_ABO_DAUER, Math.min(200, moatAboSatz.dauer + 12)), Math.max(LONG_FPS * 3, durationInFrames - from))
+    if (dauer >= LONG_FPS * 2) {
+      silentBanner = { from, dauer, nextChapterLabel: 'UP NEXT · 04 THE CASH MACHINE', spokenBridge: true }
+    }
+  } else if (p.filmStartFrame == null) {
     if (durationInFrames >= LONG_FPS * 90) {
       const bannerFrom =
         durationInFrames > targetBannerFrame + LONG_ABO_DAUER + 90

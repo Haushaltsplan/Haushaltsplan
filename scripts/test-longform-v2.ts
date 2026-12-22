@@ -282,24 +282,48 @@ test('YouTube-Kapitel-Timestamps starten exakt bei 00:00 und summieren Audio-Dau
   assert.equal(ts[2]!.timestamp, '03:15')
 })
 
-test('Remotion Timeline startet bei Frame 0 mit Kapitel 1 und setzt stumme Bauchbinde bei ~06:30', () => {
+test('Remotion Timeline startet bei Frame 0 mit Kapitel 1 und synct Like-&-Subscribe auf Moat-Brücke (Fallback 06:30)', () => {
   const longPlan = structuredClone(DEFAULT_VIDEO_PLAN)
   longPlan.chapters.forEach((ch) => {
     ch.durationMs = 128_000 // ~14.9 Minuten gesamt
   })
   const tl = computeHighEndTimeline(longPlan)
+  const ch3 = tl.chapters[2]!
   assert.equal(tl.chapters.length, 7)
   assert.equal(tl.chapters[0]!.from, 0)
-  assert.equal(tl.silentBanner.from, 390 * 30) // exakt 06:30 bei 30 FPS
-  assert.equal(tl.silentBanner.durationInFrames, 150)
+  assert.equal(tl.silentBanner.spokenBridge, true)
+  assert.equal(tl.silentBanner.nextChapterLabel, 'UP NEXT · 04 THE CASH MACHINE')
+  assert.ok(tl.silentBanner.from >= ch3.from && tl.silentBanner.from < ch3.from + ch3.durationInFrames)
+  assert.ok(tl.silentBanner.durationInFrames >= 150)
+
+  // Legacy-Plan ohne gesprochenen Mid-Roll-Übergang behält den 06:30-Fallback
+  const legacyPlan = structuredClone(longPlan)
+  legacyPlan.chapters[2]!.scriptText = 'Pricing power scores 9 out of 10. Wide moat.'
+  const legacyTl = computeHighEndTimeline(legacyPlan)
+  assert.equal(legacyTl.silentBanner.from, 390 * 30)
+  assert.equal(legacyTl.silentBanner.durationInFrames, 150)
+  assert.equal(legacyTl.silentBanner.spokenBridge, undefined)
 })
 
-test('VideoPlan Validator erkennt verbotene Like-&-Subscribe-Sprache', () => {
-  const badPlan = structuredClone(DEFAULT_VIDEO_PLAN)
-  badPlan.chapters[2]!.scriptText += ' Please like and subscribe to my channel.'
-  const rep = pruefeVideoPlan(badPlan)
-  assert.equal(rep.ok, false)
-  assert.ok(rep.errors.some((e) => /like and subscribe/i.test(e)))
+test('VideoPlan Validator erlaubt organischen Mid-Roll-Übergang in Ch03, blockt Klischees & falsche Kapitel', () => {
+  // Natürlicher Mid-Roll-Übergang am Ende von Ch03 ist erlaubt
+  const okPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  const okRep = pruefeVideoPlan(okPlan)
+  assert.ok(!okRep.errors.some((e) => /like|subscribe/i.test(e)), JSON.stringify(okRep.errors))
+
+  // Plumpe Klischee-Bitte wird auch in Ch03 blockiert
+  const clichePlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  clichePlan.chapters[2]!.scriptText += ' Please like and subscribe to my channel.'
+  const clicheRep = pruefeVideoPlan(clichePlan)
+  assert.equal(clicheRep.ok, false)
+  assert.ok(clicheRep.errors.some((e) => /like and subscribe/i.test(e)))
+
+  // Selbst eine natürliche CTA in Kapitel 1 oder Kapitel 7 wird blockiert
+  const wrongChPlan = structuredClone(DEFAULT_VIDEO_PLAN)
+  wrongChPlan.chapters[0]!.scriptText += ' Tap like and subscribe for more.'
+  const wrongChRep = pruefeVideoPlan(wrongChPlan)
+  assert.equal(wrongChRep.ok, false)
+  assert.ok(wrongChRep.errors.some((e) => /ch03_economic_moat/i.test(e)))
 })
 
 test('Multi-Währung TTS Sanitizer & Remotion-Formatter für EU/UK/CH-Aktien', () => {
@@ -544,7 +568,7 @@ test('Multi-Währung Formatter & Web-Studio Timeline setzen dynamische Achsen un
   const shortTl = berechneLongTimeline(AKTIEN_ANALYSE_DEFAULT_PROPS)
   assert.equal(shortTl.silentBanner, null)
 
-  // Volles 14-Minuten-Video -> stumme Bauchbinde exakt bei 06:30 (390 * 30 = 11700 Frames)
+  // Volles 14-Minuten-Video ohne Moat-Abo-Satz -> stumme Bauchbinde exakt bei 06:30 (390 * 30 = 11700 Frames)
   const longProps = structuredClone(AKTIEN_ANALYSE_DEFAULT_PROPS)
   longProps.saetze = Array.from({ length: 14 }, (_, k) => ({
     ...AKTIEN_ANALYSE_DEFAULT_PROPS.saetze[0]!,
@@ -555,6 +579,26 @@ test('Multi-Währung Formatter & Web-Studio Timeline setzen dynamische Achsen un
   const fullTl = berechneLongTimeline(longProps)
   assert.ok(fullTl.silentBanner != null)
   assert.equal(fullTl.silentBanner.from, 390 * LONG_FPS)
+
+  // Mit gesprochenem abo_karte-Übergang im Moat -> Animation synct exakt auf diesen Satz & bleibt Familie 'moat'
+  const moatAboProps = structuredClone(AKTIEN_ANALYSE_DEFAULT_PROPS)
+  moatAboProps.saetze = [
+    { ...AKTIEN_ANALYSE_DEFAULT_PROPS.saetze[0]!, id: 'm-1', abschnittId: 'burggraben', dauerMs: 5000, visual: { szene: 'moat_scorecard' } },
+    {
+      ...AKTIEN_ANALYSE_DEFAULT_PROPS.saetze[0]!,
+      id: 'm-abo',
+      abschnittId: 'burggraben',
+      text: 'Before we check the cash flow, tap like and subscribe for filing-first research.',
+      dauerMs: 5200,
+      visual: { szene: 'abo_karte', fokus: 'abo' },
+    },
+  ]
+  const moatTl = berechneLongTimeline(moatAboProps)
+  assert.ok(moatTl.silentBanner != null)
+  assert.equal(moatTl.silentBanner.spokenBridge, true)
+  assert.equal(moatTl.silentBanner.nextChapterLabel, 'UP NEXT · 04 THE CASH MACHINE')
+  assert.equal(moatTl.bloecke.some((b) => b.familie === 'karte'), false)
+  assert.ok(Math.abs(moatTl.silentBanner.from - moatTl.saetze[1]!.from) <= 10)
 })
 
 test('Monotones Vorwärts-Highlighting springt nie auf abgeschlossene Segmente oder Regionen zurück', () => {

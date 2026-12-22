@@ -322,6 +322,19 @@ test('Earnings-Validator blockt verbotene Phrasen, Deutsch, Gross-Margin-Versto�
   assert.ok(rep.errors.some((e) => /deutsche Wörter/i.test(e)))
   assert.ok(rep.errors.some((e) => /Gross Margin/i.test(e)))
 
+  const wrongCh = structuredClone(DEFAULT_EARNINGS_PLAN)
+  wrongCh.chapters[4]!.scriptText += ' Tap like and subscribe for more.'
+  const wrongRep = pruefeEarningsVideoPlan(wrongCh)
+  assert.equal(wrongRep.ok, false)
+  assert.ok(wrongRep.errors.some((e) => /ch02_growth_kpis/i.test(e)))
+
+  const tlCh2 = computeEarningsTimeline(DEFAULT_EARNINGS_PLAN)
+  const ch2 = tlCh2.chapters[1]!
+  assert.equal(tlCh2.silentBanner.spokenBridge, true)
+  assert.equal(tlCh2.silentBanner.nextChapterLabel, 'UP NEXT · 03 MARGINS & CASH FLOW')
+  assert.ok(tlCh2.silentBanner.from >= ch2.from && tlCh2.silentBanner.from < ch2.from + ch2.durationInFrames)
+  assert.ok(tlCh2.silentBanner.durationInFrames >= 150)
+
   const mono = pruefeEarningsAntiMonotonie(
     [
       { id: 'a', anchorPhrase: 'ASML shares surged', visualType: 'estimate_vs_actual', focusTarget: 'revenue' },

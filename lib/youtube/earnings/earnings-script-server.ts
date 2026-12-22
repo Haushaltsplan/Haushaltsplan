@@ -44,6 +44,7 @@ import {
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
   waehleEinstiegsPerspektive,
+  waehleMidrollAboUebergang,
   waehleVariiertenDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
@@ -232,7 +233,7 @@ NON-NEGOTIABLE RULES:
    - Direct, calm, matter-of-fact, zero hype, zero marketing fluff, zero filler sentences.
    - Explain any accounting quirk, CapEx spike, prepayment distortion, SBC dilution, or core risk ONCE cleanly in its main chapter; only reference it briefly in later chapters instead of repeating it.
    - SENTENCE RHYTHM: Deliberately alternate short, punchy 4–10 word sentences with crisp 14–22 word analytical sentences. NEVER stack 3+ long multi-clause sentences in a row.
-   - BANNED DRY LECTURE SIGNPOSTS: NEVER use "First,... Second,... Third,..." enumeration or textbook transitions ("Stepping into...", "Moving to...", "Turning to...", "On capital allocation,...", "Looking ahead,...", "In summary...", "To summarize...", "Let's dive in", "Welcome back", "Game changer", "Buckle up", spoken "Like and subscribe").
+   - BANNED DRY LECTURE SIGNPOSTS: NEVER use "First,... Second,... Third,..." enumeration or textbook transitions ("Stepping into...", "Moving to...", "Turning to...", "On capital allocation,...", "Looking ahead,...", "In summary...", "To summarize...", "Let's dive in", "Welcome back", "Game changer", "Buckle up", cliché "If you liked this video so far", "Smash that like", "Notification bell"). Include ONE seamless, earned, value-first mid-roll Like & Subscribe bridge ONLY at the very end of Chapter 2 (pivoting into Chapter 3 Margins & Cash Flow); never mention like/subscribe in Chapters 1, 4, or 5.
 5. INVESTOR PLAYBOOK & CONTRAST BRIDGES:
    - Translate jargon (bps, constant currency, working capital, GAAP vs. Non-GAAP, SBC offset, forward multiple) into plain-English intuition and weave 1–2 crisp transferable Investor Playbook moments across the full video (max 1 sentence each).
    - Stay strictly inside each chapter's word budget (1-for-1 displacement rule). End Chapters 1–4 with ONE curiosity-driven contrast bridge sentence (zero new numbers).
@@ -368,6 +369,11 @@ INSTRUCTIONS:
     case 'ch02_growth_kpis': {
       const hasPullForward = Boolean(ex.forensicQuality?.pullForward?.detected)
       const segments = ex.segments ?? []
+      const aboUebergang = waehleMidrollAboUebergang({
+        modus: 'earnings',
+        seedKey: `${ex.ticker}-${ex.quarterLabel}`,
+        companyName: ex.companyName,
+      })
       return {
         allowedVisuals: ['key_kpi_spotlight', 'segment_mix_panel'],
         prompt: `${header}
@@ -408,7 +414,7 @@ INSTRUCTIONS:
 - Narrative Mission: Uncover the real operational engine moving the stock framed through ${branchenFokus.label} levers (${branchenFokus.kernHebel}).
 - Part 1 (~110–130 words): Break down the ${ex.focusKpis.length} stock-moving Focus KPIs leading with the biggest surprise — state 1–2 anchor numbers per KPI plus an immediate "So What?" clause explaining why Wall Street cared.
 - Part 2 (~70–90 words): Pivot via cause-and-effect contrast (NEVER say "Turning to...") to CHART-VS.-VOICE Segment Mix & Demand Durability — cite ONLY the 1–2 decisive segments (no dry enumeration of every sub-segment!) and run the Pull-Forward / Organic Demand check${hasPullForward ? ' (highlight the detected pull-forward clearly as a key analytical trade-off!)' : ''}. Include AT LEAST ONE explicit analytical trade-off ("On one hand... on the other hand...", "While..., the catch is...").
-- End with ONE Contrast Bridge sentence leading into Chapter 3 (Margins, Cash Flow & Forensic Check) without new numbers or boilerplate.
+- ${aboUebergang.promptAnweisung}
 - Visual beats (5 to 7 beats, chronological):
   - First 3–4 beats: visualType "key_kpi_spotlight" across ${ex.focusKpis.map((k) => `"${k.id}"`).join(', ')} (with dimOthers: true and punchy highlightBadge).
   - Next 2–3 beats: visualType "segment_mix_panel" across "segment_mix"${segments[0] ? `, "${segments[0].id}"` : ''}, and "pull_forward".`,

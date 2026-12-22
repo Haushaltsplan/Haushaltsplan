@@ -1468,7 +1468,7 @@ export function LongMoat(sp: SzeneProps) {
     <Sequence from={gezeigt.from} layout="none" durationInFrames={Math.max(1, gezeigt.bis - gezeigt.from)}>
       {szene === 'moat_pfeiler' ? (
         <Pfeiler sp={sp} lauf={gezeigt} />
-      ) : szene === 'moat_scorecard' ? (
+      ) : szene === 'moat_scorecard' || szene === 'abo_karte' ? (
         <Scorecard sp={sp} />
       ) : szene === 'moat_finanzen' ? (
         <Finanzen sp={sp} lauf={gezeigt} />

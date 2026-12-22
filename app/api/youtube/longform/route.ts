@@ -30,7 +30,13 @@ export async function GET(req: Request) {
       }
       const skript = p.zustand.skript
       const schlussWeg = Boolean(skript && entferneSchlussVorFazit(skript.abschnitte))
-      const likeNeu = Boolean(skript && haengeLikeAnMoat(skript.abschnitte))
+      const likeNeu = Boolean(
+        skript &&
+          haengeLikeAnMoat(skript.abschnitte, {
+            companyName: p.zustand.faktenblatt.firmenname || p.zustand.faktenblatt.ticker,
+            ticker: p.zustand.faktenblatt.ticker,
+          }),
+      )
       if (skript && (schlussWeg || likeNeu)) {
         const ids = new Set(skript.abschnitte.flatMap((a) => a.saetze.map((s) => s.id)))
         p.zustand = {

@@ -6,6 +6,7 @@
  * - Hängt nach Kapitel 7 ein 3-Sekunden-Disclaimer-Outro (90 Frames) an.
  */
 import { formatiereDuelFuerElevenLabs } from '../../lib/youtube/duel/duel-tts'
+import { findeAboUebergangFrame } from '../../lib/youtube/longform/longform-storytelling-regeln'
 import {
   DUEL_FPS,
   resolveDuelTempo,
@@ -57,7 +58,7 @@ export const DUEL_DISCLAIMER_OUTRO_FRAMES = 3 * DUEL_FPS // 90 Frames = 3 Sekund
 export type DuelTimeline = {
   durationInFrames: number
   chapters: TimedDuelChapter[]
-  silentBanner: { from: number; durationInFrames: number }
+  silentBanner: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean }
   disclaimerOutro: { from: number; durationInFrames: number }
 }
 
@@ -726,12 +727,40 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
     cursor = sceneFrom + durFrames
   }
 
+  const moatIdx = plan.chapters.findIndex((c) => c.id === 'ch03_moat_edge')
+  const moatTimed = moatIdx >= 0 ? chapters[moatIdx] : undefined
+  const moatPlan = moatIdx >= 0 ? plan.chapters[moatIdx] : undefined
+  const moatWordTimings =
+    moatPlan && !isSinglePreview
+      ? adjustWordTimingsForCuts(moatPlan.wordTimings, detectAudioStutterCutsMs(moatPlan))
+      : moatPlan?.wordTimings ?? []
+  const matchedAbo =
+    moatTimed && moatPlan
+      ? findeAboUebergangFrame({
+          scriptText: moatPlan.scriptText,
+          wordTimings: moatWordTimings,
+          chapterFrom: moatTimed.from,
+          chapterDurationInFrames: moatTimed.durationInFrames,
+          fps: DUEL_FPS,
+          tempo,
+          minFrames: BANNER_DURATION_FRAMES,
+          maxFrames: 190,
+        })
+      : null
+
   if (isSinglePreview) {
     const durationInFrames = Math.max(DUEL_FPS * 3, cursor)
     return {
       durationInFrames,
       chapters,
-      silentBanner: { from: 0, durationInFrames: 0 },
+      silentBanner: matchedAbo
+        ? {
+            from: matchedAbo.from,
+            durationInFrames: matchedAbo.durationInFrames,
+            nextChapterLabel: 'UP NEXT · 04 GROWTH & CASH MACHINE',
+            spokenBridge: true,
+          }
+        : { from: 0, durationInFrames: 0 },
       disclaimerOutro: { from: durationInFrames, durationInFrames: 0 },
     }
   }
@@ -740,14 +769,23 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
   const durationInFrames = outroFrom + DUEL_DISCLAIMER_OUTRO_FRAMES
   const isStandaloneCh07 =
     chapters.length === 1 && chapters[0]?.id === 'ch07_scorecard_verdict'
-  const bannerFrom = Math.max(DUEL_FPS * 10, Math.round(outroFrom * 0.45))
+  const bannerFrom = moatTimed
+    ? Math.max(moatTimed.from, moatTimed.from + moatTimed.durationInFrames - BANNER_DURATION_FRAMES)
+    : Math.max(DUEL_FPS * 10, Math.round(outroFrom * 0.45))
 
   return {
     durationInFrames,
     chapters,
     silentBanner: isStandaloneCh07
       ? { from: 0, durationInFrames: 0 }
-      : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+      : matchedAbo
+        ? {
+            from: matchedAbo.from,
+            durationInFrames: matchedAbo.durationInFrames,
+            nextChapterLabel: 'UP NEXT · 04 GROWTH & CASH MACHINE',
+            spokenBridge: true,
+          }
+        : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
     disclaimerOutro: { from: outroFrom, durationInFrames: DUEL_DISCLAIMER_OUTRO_FRAMES },
   }
 }

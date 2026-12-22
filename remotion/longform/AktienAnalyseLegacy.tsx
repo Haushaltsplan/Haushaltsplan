@@ -164,6 +164,8 @@ export function AktienAnalyse(p: AktienAnalyseProps) {
             kanalName={bereinigt.kanalName || 'DailyMoat'}
             kanalLogoUrl={null}
             accentColor={bereinigt.varianten.akzent}
+            nextChapterLabel={t.silentBanner.nextChapterLabel}
+            spokenBridge={t.silentBanner.spokenBridge}
           />
         </Sequence>
       ) : null}

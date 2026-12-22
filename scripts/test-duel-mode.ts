@@ -243,13 +243,19 @@ test('DEFAULT_DUEL_PLAN besteht Validator strikt im 1.550–1.750 Wörter-Budget
   assert.equal(sumChapters, rep.totalWords)
 })
 
-test('Duel-Validator blockt verbotene Like/Subscribe-Phrasen, Deutsch & Anti-Monotonie', () => {
+test('Duel-Validator erlaubt Mid-Roll-Übergang in Ch03, blockt Klischees, falsche Kapitel, Deutsch & Anti-Monotonie', () => {
   const bad = structuredClone(DEFAULT_DUEL_PLAN)
   bad.chapters[2]!.scriptText += ' Please like and subscribe und aktie.'
   const rep = pruefeDuelVideoPlan(bad)
   assert.equal(rep.ok, false)
   assert.ok(rep.errors.some((e) => /Verbotene Phrase/i.test(e)))
   assert.ok(rep.errors.some((e) => /deutsche Wörter/i.test(e)))
+
+  const wrongCh = structuredClone(DEFAULT_DUEL_PLAN)
+  wrongCh.chapters[0]!.scriptText += ' Tap like and subscribe for more.'
+  const wrongRep = pruefeDuelVideoPlan(wrongCh)
+  assert.equal(wrongRep.ok, false)
+  assert.ok(wrongRep.errors.some((e) => /ch03_moat_edge/i.test(e)))
 
   const mono = pruefeDuelAntiMonotonie(
     [
@@ -276,7 +282,11 @@ test('Timeline, YouTube-Timestamps, 1,5s-Kapitel-Bumper, 3s-Disclaimer-Outro, Pa
       assert.equal(ch.bumperFrom, prev.from + prev.durationInFrames)
     }
   }
-  assert.equal(tl.silentBanner.durationInFrames, 150)
+  const ch3 = tl.chapters[2]!
+  assert.equal(tl.silentBanner.spokenBridge, true)
+  assert.equal(tl.silentBanner.nextChapterLabel, 'UP NEXT · 04 GROWTH & CASH MACHINE')
+  assert.ok(tl.silentBanner.from >= ch3.from && tl.silentBanner.from < ch3.from + ch3.durationInFrames)
+  assert.ok(tl.silentBanner.durationInFrames >= 150)
   assert.equal(tl.disclaimerOutro.durationInFrames, 90)
   const ch7 = tl.chapters[6]!
   assert.ok(tl.disclaimerOutro.from >= ch7.from + ch7.durationInFrames)

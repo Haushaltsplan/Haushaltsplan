@@ -4,7 +4,12 @@
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
-import { pruefeYppAntiSchablonen } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import {
+  MIDROLL_ABO_KAPITEL,
+  PLUMPE_ABO_FLOSKELN,
+  enthaeltAboAufruf,
+  pruefeYppAntiSchablonen,
+} from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
 import {
   DUEL_WORT_BUDGET,
@@ -16,10 +21,7 @@ import {
 } from '@/lib/youtube/duel/duel-types'
 
 const VERBOTENE_PHRASEN: RegExp[] = [
-  /\blike\s+and\s+subscribe\b/i,
-  /\bsmash\s+(?:that|the)\s+like\b/i,
-  /\bhit\s+(?:that|the)\s+(?:like|subscribe)\b/i,
-  /\bdon'?t\s+forget\s+to\s+subscribe\b/i,
+  ...PLUMPE_ABO_FLOSKELN,
   /\blet'?s\s+dive\s+(?:in|into)\b/i,
   /\bin\s+today'?s\s+video\b/i,
   /\bwithout\s+further\s+ado\b/i,
@@ -122,6 +124,11 @@ export function pruefeDuelKapitel(
   for (const re of VERBOTENE_PHRASEN) {
     const m = ch.scriptText.match(re)
     if (m) errors.push(`${prefix}: Verbotene Phrase "${m[0]}" gefunden.`)
+  }
+  if (ch.id !== MIDROLL_ABO_KAPITEL.duel && enthaeltAboAufruf(ch.scriptText)) {
+    errors.push(
+      `${prefix}: Like & Subscribe ist nur als organischer Mid-Roll-Übergang am Ende von ${MIDROLL_ABO_KAPITEL.duel} erlaubt.`,
+    )
   }
 
   if (klingtNachDeutsch(ch.scriptText)) {

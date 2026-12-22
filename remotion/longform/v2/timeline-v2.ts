@@ -16,6 +16,7 @@ import {
   type VisualBeat,
   type VisualType,
 } from '../../../lib/youtube/longform-v2/types'
+import { findeAboUebergangFrame } from '../../../lib/youtube/longform/longform-storytelling-regeln'
 import { bereinigeDisplayText, formatiereFuerElevenLabs } from '../../../lib/youtube/longform-v2/tts-sanitizer'
 import type { UiSfxKind } from '../../../lib/youtube/longform-v2/ui-sfx'
 
@@ -46,8 +47,8 @@ export type TimedChapter = {
 export type HighEndTimeline = {
   durationInFrames: number
   chapters: TimedChapter[]
-  /** Stumme, dezente Like/Subscribe-Bauchbinde bei ~06:30 (150 Frames = 5 Sek.). */
-  silentBanner: { from: number; durationInFrames: number }
+  /** Like-&-Subscribe-Animation synchron zum Moat-Übergang (oder Fallback bei ~06:30). */
+  silentBanner: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean }
 }
 
 const GAP_FRAMES = Math.round((CHAPTER_GAP_MS / 1000) * HIGHEND_FPS)
@@ -254,6 +255,22 @@ export function computeHighEndTimeline(plan: VideoPlan): HighEndTimeline {
   }
 
   const durationInFrames = Math.max(HIGHEND_FPS * 10, cursor + OUTRO_TAIL_FRAMES)
+  const moatIdx = plan.chapters.findIndex((c) => c.id === 'ch03_economic_moat')
+  const moatTimed = moatIdx >= 0 ? chapters[moatIdx] : undefined
+  const moatPlan = moatIdx >= 0 ? plan.chapters[moatIdx] : undefined
+  const matchedAbo =
+    moatTimed && moatPlan
+      ? findeAboUebergangFrame({
+          scriptText: moatPlan.scriptText,
+          wordTimings: moatPlan.wordTimings,
+          chapterFrom: moatTimed.from,
+          chapterDurationInFrames: moatTimed.durationInFrames,
+          fps: HIGHEND_FPS,
+          minFrames: BANNER_DURATION_FRAMES,
+          maxFrames: 190,
+        })
+      : null
+
   const targetBannerFrame = BANNER_TARGET_SEC * HIGHEND_FPS
   const bannerFrom =
     durationInFrames > targetBannerFrame + BANNER_DURATION_FRAMES + 90
@@ -263,7 +280,14 @@ export function computeHighEndTimeline(plan: VideoPlan): HighEndTimeline {
   return {
     durationInFrames,
     chapters,
-    silentBanner: { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+    silentBanner: matchedAbo
+      ? {
+          from: matchedAbo.from,
+          durationInFrames: matchedAbo.durationInFrames,
+          nextChapterLabel: 'UP NEXT · 04 THE CASH MACHINE',
+          spokenBridge: true,
+        }
+      : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
   }
 }
 

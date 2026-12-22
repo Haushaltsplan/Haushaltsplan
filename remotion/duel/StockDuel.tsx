@@ -254,6 +254,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
             kanalName={plan.kanalName || 'DailyMoat'}
             kanalLogoUrl={plan.kanalLogoUrl}
             accentColor={colorA}
+            nextChapterLabel={timeline.silentBanner.nextChapterLabel}
+            spokenBridge={timeline.silentBanner.spokenBridge}
           />
         </Sequence>
       )}

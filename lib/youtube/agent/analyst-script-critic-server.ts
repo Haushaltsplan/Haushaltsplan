@@ -222,7 +222,7 @@ Think like a veteran buy-side Wall Street analyst and broadcast editor. Score 0�
 1. zahlenIntegritaet: Every number matches the verified Fact Sheet without invented metrics or contradictions.
 2. boersenTiefe: Sector-specific analytical focus (no generic template!), Chart-vs.-Voice discipline (max 1–2 anchor numbers per chart followed immediately by a "So What?" shareholder takeaway rather than reading out tables/segments/years), honest contradiction-free verdict (conservative valuation with little margin of safety must be called out openly), and zero cross-chapter repetition of the same risk.
 3. themaHinweise: Creator's Topic and Optional Hints + Pre-Script Analyst Briefing are genuinely woven into the thesis.
-4. spannungsbogen: Hard Hook conflict in the first 15 seconds (Deep-Dive & Stock Duel: compact 1,550–1,750 words / 12–13 min; Quarterly Earnings: strictly max 820–1,020 words / 6–8 min calibrated for a calm cloned voice), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in", spoken "like and subscribe"), and no premature spoiler in Moat/Scorecard/Ch1.
+4. spannungsbogen: Hard Hook conflict in the first 15 seconds (Deep-Dive & Stock Duel: compact 1,550–1,750 words / 12–13 min; Quarterly Earnings: strictly max 820–1,020 words / 6–8 min calibrated for a calm cloned voice), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in"), ZERO clumsy/cliché Like & Subscribe begging ("if you liked this video so far", "smash that like", "notification bell") or Like & Subscribe outside the designated mid-roll bridge (end of Moat chapter for Deep Dive & Stock Duel; end of Chapter 2 for Quarterly Earnings) — note that ONE organic, value-first Like & Subscribe bridge at that exact mid-roll spot is REQUIRED and must NEVER be penalized, and no premature spoiler in Moat/Scorecard/Ch1.
 5. ttsSprechbarkeit: Clean spoken English flow, zero German tokens, no raw abbreviations/unspoken symbols.
 6. visualSync: Chapter transitions, anchor phrases, and visual focus align naturally with the narrative.
 
@@ -431,7 +431,11 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
           setzeFazit(abschnitte, z.faktenblatt)
           haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
         }
-        if (abschnittId === 'burggraben') haengeLikeAnMoat(abschnitte)
+        if (abschnittId === 'burggraben')
+          haengeLikeAnMoat(abschnitte, {
+            companyName: z.faktenblatt.firmenname || z.faktenblatt.ticker,
+            ticker: z.faktenblatt.ticker,
+          })
         z = {
           ...z,
           skript: pruefeSkript({ ...z.skript!, abschnitte }, { faktenblatt: z.faktenblatt, frueher: opts.frueher }),
@@ -468,7 +472,11 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
             setzeFazit(abschnitte, z.faktenblatt)
             haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
           }
-          if (a.id === 'burggraben') haengeLikeAnMoat(abschnitte)
+          if (a.id === 'burggraben')
+            haengeLikeAnMoat(abschnitte, {
+              companyName: z.faktenblatt.firmenname || z.faktenblatt.ticker,
+              ticker: z.faktenblatt.ticker,
+            })
           z = {
             ...z,
             skript: pruefeSkript({ ...z.skript!, abschnitte }, { faktenblatt: z.faktenblatt, frueher: opts.frueher }),

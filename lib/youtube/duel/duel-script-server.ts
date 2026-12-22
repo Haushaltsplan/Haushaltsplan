@@ -42,6 +42,7 @@ import {
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
   waehleEinstiegsPerspektive,
+  waehleMidrollAboUebergang,
   waehleVariiertenDuelDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
@@ -225,8 +226,9 @@ NON-NEGOTIABLE RULES:
 4. HARD HOOK RULE (FIRST 15 SECONDS): Open at 00:00 with the central sector-specific head-to-head investment conflict (real compounder edge vs. valuation trap / cyclicality / AI disruption) and compress the 10-year lookback to 1–2 punchy sentences.
 5. ANALYST-AT-THE-TABLE TONE & CROSS-CHAPTER NON-REDUNDANCY: Direct, calm, matter-of-fact — zero marketing fluff or filler words. Explain each core risk or quirk (SBC dilution, CapEx spike, debt, antitrust) ONCE cleanly in its primary chapter; only reference it briefly in later chapters.
 6. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1 through 6 with ONE unique, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing new numbers and WITHOUT generic transitions like "Now let's look at...".
-7. NO BOILERPLATE / NO LIKE & SUBSCRIBE:
-   - Never say "Imagine investing $10,000 into", "Welcome back", "In today's video", "Let's dive in", "Game changer", "No-brainer", "like", "subscribe", or "notification bell".
+7. NO BOILERPLATE / ONE EARNED MID-ROLL CTA ONLY:
+   - Never say "Imagine investing $10,000 into", "Welcome back", "In today's video", "Let's dive in", "Game changer", "No-brainer", "smash that like", "if you liked this video so far", or "notification bell".
+   - Include ONE seamless, earned, value-first Like & Subscribe bridge ONLY at the very end of Chapter 3 (Head-to-Head Moat reveal) pivoting into Chapter 4 (Growth, Margins & Cash Machine). NEVER mention "like" or "subscribe" in any other chapter.
 8. VISUAL PACING (ANTI-MONOTONY): Return chronological visual beats every ~24–34 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the exact same visualType + focusTarget back-to-back.
 
 ${ELEVENLABS_V4_PROSODY_REGELN}
@@ -372,6 +374,12 @@ INSTRUCTIONS:
     }
 
     case 'ch03_moat_edge': {
+      const aboUebergang = waehleMidrollAboUebergang({
+        modus: 'duel',
+        seedKey: `${a.ticker}-${b.ticker}`,
+        companyName: a.companyName,
+        rivalName: b.companyName,
+      })
       return {
         allowedVisuals: ['moat_comparison_cards'],
         prompt: `${header}
@@ -388,7 +396,8 @@ INSTRUCTIONS:
 - NO-SPOILER SUSPENSE ARC (MANDATORY):
   - Opening: DO NOT state the overall average moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) or declare the winner upfront. Frame the competitive overlap and 4-pillar test, noting the final tally comes at the end.
   - Rounds 1 → 4: Walk through Pricing Power, Barriers to Replication, Switching Costs, and Market Control, grounding depth in ${fokusA.label} realities (${fokusA.kernHebel}). EDITORIAL WEIGHTING: Invest the most words in each rival's SINGLE strongest defense line and SINGLE most vulnerable chink (regulatory scrutiny, antitrust, cyclicality, patent cliff, or substitution risk); keep unremarkable rounds crisp (1–2 sentences). Do NOT repeat Chapter 2 business mechanics.
-  - Final Reveal (end of chapter): ONLY at the end, unveil the overall moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) and moat winner, then close with a contrast bridge into Growth & Profitability.
+  - Final Reveal (end of chapter): ONLY at the end, unveil the overall moat scores (${a.moat.averageScore}/10 vs. ${b.moat.averageScore}/10) and moat winner, then close seamlessly with the mid-roll bridge below.
+- ${aboUebergang.promptAnweisung}
 ${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- Visual beats (7–9 chronological beats using "moat_comparison_cards" with distinct focusTargets: "intro", "pricing_power", "barriers_to_replication", "switching_costs", "market_control", "overlap", "quotes", "final_score").`,
         schema: {
           type: 'object',

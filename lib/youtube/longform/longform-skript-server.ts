@@ -24,9 +24,11 @@ import {
 import {
   LONGFORM_KAPITEL_WORT_BUDGET,
   LONGFORM_STORYTELLING_REGELN,
+  enthaeltAboAufruf,
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
   waehleEinstiegsPerspektive,
+  waehleMidrollAboUebergang,
   waehleVariiertenDisclaimerHinweis,
   waehleVariiertenSchlussSatz,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
@@ -670,8 +672,15 @@ End the final sentence with one crisp contrast bridge (zero new numbers) questio
     }
     case 'burggraben': {
       const branchenFokus = waehleBranchenFokus({ sektor: fb.sektor, branche: fb.branche, beschreibung: fb.beschreibung })
+      const aboUebergang = waehleMidrollAboUebergang({
+        modus: 'longform',
+        seedKey: fb.ticker,
+        companyName: firma,
+      })
       return `burggraben (TARGET: ${LONGFORM_KAPITEL_WORT_BUDGET.burggraben[0]} to ${LONGFORM_KAPITEL_WORT_BUDGET.burggraben[1]} spoken words, ~2 minutes — The Moat: strongest defense line & most vulnerable point, NO scene bild and NO repetition of Chapter 2 business mechanics): Start directly on the moat (forbidden here: customer walkthroughs, revenue mix, seg.* facts, scene moat_geschaeft, scene moat_segmente).
-Say "moat", never the German word. Evaluate the 4 pillars with scene moat_pfeiler (fokus = exact pillar id: preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte), grounded strictly in the moat check reasons and ${branchenFokus.label} realities (${branchenFokus.kernHebel}). EDITORIAL WEIGHTING: Spend the deepest analytical punch on (a) the SINGLE strongest defense line and (b) the SINGLE most vulnerable chink in the armor (why the weakest pillar falls below perfection — regulation, competition, cycle, patent cliff, or tech shift); keep unremarkable pillars to 1–2 crisp sentences. Close with 1–2 sentences of scene moat_scorecard giving the overall moat verdict (Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0, citing moat.score ONCE) and optional km.* evidence (scene moat_finanzen), ending with one crisp contrast-bridge sentence (zero new numbers) asking whether this moat actually converts into shareholder cash flow. Never add a like or subscribe line.`
+Say "moat", never the German word. Evaluate the 4 pillars with scene moat_pfeiler (fokus = exact pillar id: preissetzungsmacht, replikationsbarriere, wechselkosten, marktdichte), grounded strictly in the moat check reasons and ${branchenFokus.label} realities (${branchenFokus.kernHebel}). EDITORIAL WEIGHTING: Spend the deepest analytical punch on (a) the SINGLE strongest defense line and (b) the SINGLE most vulnerable chink in the armor (why the weakest pillar falls below perfection — regulation, competition, cycle, patent cliff, or tech shift); keep unremarkable pillars to 1–2 crisp sentences. Close with 1–2 sentences of scene moat_scorecard giving the overall moat verdict (Wide Moat >= 7.0, Narrow Moat 5.0–6.9, No Moat < 5.0, citing moat.score ONCE) and optional km.* evidence (scene moat_finanzen).
+${aboUebergang.promptAnweisung}
+Tag that single closing transition sentence with scene "abo_karte" and faktIds: [].`
     }
     case 'zahlen':
       return zahlenAuftrag(fb)
@@ -1030,15 +1039,60 @@ export function entferneSchlussVorFazit(abschnitte: LongformAbschnitt[]): boolea
   return weg
 }
 
-/** Entfernt veraltete gesprochene Like-&-Subscribe-Sätze überall vor dem Fazit (GEMINI.md: nur stumme Bauchbinde bei 06:30). */
-export function haengeLikeAnMoat(abschnitte: LongformAbschnitt[]): boolean {
+/**
+ * Sichert exakt EINEN organischen, wertorientierten Mid-Roll Like-&-Subscribe-Übergang
+ * am Ende von Kapitel 3 (`burggraben` → Cash Machine) und entfernt verirrte Abo-Sätze in allen anderen Kapiteln.
+ */
+export function haengeLikeAnMoat(
+  abschnitte: LongformAbschnitt[],
+  opts?: { companyName?: string; ticker?: string },
+): boolean {
   let geaendert = false
   for (const a of abschnitte) {
+    if (a.id === 'burggraben') continue
     const vorher = a.saetze.length
-    a.saetze = a.saetze.filter((s) => s.visual.szene !== 'abo_karte' && s.visual.fokus !== 'abo')
+    a.saetze = a.saetze.filter((s) => s.visual.szene !== 'abo_karte' && s.visual.fokus !== 'abo' && !enthaeltAboAufruf(s.displayText ?? s.text))
     if (a.saetze.length !== vorher) geaendert = true
   }
-  return geaendert
+
+  const moat = abschnitte.find((a) => a.id === 'burggraben')
+  if (!moat || moat.saetze.length === 0) return geaendert
+
+  const aboIndices = moat.saetze
+    .map((s, idx) => (s.visual.szene === 'abo_karte' || s.visual.fokus === 'abo' || enthaeltAboAufruf(s.displayText ?? s.text) ? idx : -1))
+    .filter((idx) => idx >= 0)
+
+  if (aboIndices.length > 0) {
+    // Behalte nur den letzten Abo-Übergangssatz und setze ihn sauber als Schlussbrücke mit `abo_karte`
+    const keepIdx = aboIndices[aboIndices.length - 1]!
+    const target = moat.saetze[keepIdx]!
+    const bereinigt = moat.saetze.filter((_, idx) => !aboIndices.includes(idx))
+    const neu: LongformSatz = {
+      ...target,
+      visual: { ...target.visual, szene: 'abo_karte', fokus: 'abo' },
+    }
+    const warSchonAmEnde = keepIdx === moat.saetze.length - 1 && aboIndices.length === 1 && target.visual.szene === 'abo_karte'
+    if (!warSchonAmEnde) {
+      moat.saetze = [...bereinigt, neu]
+      geaendert = true
+    }
+    return geaendert
+  }
+
+  const companyName = opts?.companyName || 'this company'
+  const seedKey = opts?.ticker || companyName
+  const uebergang = waehleMidrollAboUebergang({ modus: 'longform', seedKey, companyName })
+  const { display_text, tts_text } = baueTtsUndDisplayText(uebergang.beispielSatz)
+  moat.saetze.push({
+    id: `burggraben-abo-${Date.now().toString(36)}`,
+    text: display_text,
+    displayText: display_text,
+    ttsText: tts_text,
+    faktIds: [],
+    visual: { szene: 'abo_karte', fokus: 'abo' },
+    hinweise: [],
+  })
+  return true
 }
 
 function istNatuerlicherDisclaimerPassend(text: string, investiert: boolean): boolean {

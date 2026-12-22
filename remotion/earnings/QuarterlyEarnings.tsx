@@ -285,6 +285,8 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
             kanalName={plan.kanalName || 'DailyMoat'}
             kanalLogoUrl={plan.kanalLogoUrl}
             accentColor={accent}
+            nextChapterLabel={timeline.silentBanner.nextChapterLabel}
+            spokenBridge={timeline.silentBanner.spokenBridge}
           />
         </Sequence>
       )}
