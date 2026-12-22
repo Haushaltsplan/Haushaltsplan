@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 
+import {
+  berechneTtmPunkte,
+  vereineSegmenteUndOperativeKpis,
+} from './sec-company-kpis-enrichment-server'
 import { extrahiereKpiKandidatenAusSecHtml } from './sec-company-kpis-html-extraktor'
 import {
   klassifiziereFreeKeyFehlerMs,
@@ -221,5 +225,101 @@ const costLite = schaetzeGeminiKostenUsd('gemini-2.5-flash-lite', {
   totalTokens: 110_000,
 })
 assert.equal(costLite, 0.014) // $0.01 in + $0.004 out
+
+// 7) Kompakte 2-Zahlen-TAC-Tabelle wird jetzt gefunden
+const tacHtml = `
+<html><body>
+  <h2>Traffic Acquisition Costs (TAC)</h2>
+  <table><tr><td>Traffic acquisition costs</td><td>$14,200</td><td>$13,100</td></tr></table>
+  ${' '.repeat(1200)}
+</body></html>`
+const tacExt = extrahiereKpiKandidatenAusSecHtml(tacHtml, {
+  formular: '10-Q',
+  reportDate: '2026-09-30',
+  filingLabel: '10-Q Q3 2026',
+})
+assert.equal(tacExt.anzahlTabellen, 1)
+assert.match(tacExt.tabellenText, /14,200/)
+
+// 8) 1.000×-Einheitenwechsel wird deterministisch skaliert statt verworfen
+const scaleIdx = new Set(['1000', '1100', '250', '275000', '280'])
+const scaleRes = verifiziereUndBereinigeKpiSerien(
+  [
+    {
+      id: 'cloud_rev',
+      name: 'Cloud Revenue',
+      beschreibung: 'Test 1000x Rescaling',
+      kategorie: 'segment_umsatz',
+      einheit: 'usd_mio',
+      einheitLabel: 'Mio. USD',
+      additiv: true,
+      punkte: [
+        { endDate: '2024-12-31', wert: 1000, quelleFiling: '10-K 2024', modus: 'jahr' },
+        { endDate: '2025-12-31', wert: 1100, quelleFiling: '10-K 2025', modus: 'jahr' },
+        { endDate: '2025-03-31', wert: 250, quelleFiling: '10-Q Q1', modus: 'quartal' },
+        { endDate: '2025-06-30', wert: 275000, quelleFiling: '10-Q Q2 (in thousands)', modus: 'quartal' },
+        { endDate: '2025-09-30', wert: 280, quelleFiling: '10-Q Q3', modus: 'quartal' },
+      ],
+    },
+  ],
+  { quellZahlenIndex: scaleIdx, fyEndMonth: 12 },
+)
+const cr = scaleRes.serien.find((s) => s.id === 'cloud_rev')!
+const crQ2 = cr.quartale.find((q) => q.quartal === 2)
+assert.equal(crQ2?.wert, 275) // 275000 / 1000!
+
+// 9) Segment-Merge, automatische Segment-Marge & rollierendes TTM + CAGR
+const merged = vereineSegmenteUndOperativeKpis({
+  segmenteJahr: [
+    {
+      periodenKey: 'FY2025',
+      label: 'GJ 2025',
+      endDate: '2025-12-31',
+      fiskalJahr: 2025,
+      quartal: null,
+      quelleFiling: '10-K 2025',
+      segmente: [
+        { name: 'Google Cloud', umsatzMio: 1000, operatingIncomeMio: 250, margePct: 25, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: 100 },
+      ],
+    },
+    {
+      periodenKey: 'FY2022',
+      label: 'GJ 2022',
+      endDate: '2022-12-31',
+      fiskalJahr: 2022,
+      quartal: null,
+      quelleFiling: '10-K 2022',
+      segmente: [
+        { name: 'Google Cloud', umsatzMio: 500, operatingIncomeMio: 50, margePct: 10, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: 100 },
+      ],
+    },
+  ],
+  segmenteQuartal: [1, 2, 3, 4].map((q) => ({
+    periodenKey: `FY2025-Q${q}`,
+    label: `Q${q} 2025`,
+    endDate: `2025-0${q * 3 <= 9 ? q * 3 : q}-28`,
+    fiskalJahr: 2025,
+    quartal: q as 1 | 2 | 3 | 4,
+    quelleFiling: '10-Q',
+    segmente: [
+      { name: 'Google Cloud', umsatzMio: 250, operatingIncomeMio: 62.5, margePct: 25, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: 100 },
+    ],
+  })),
+  operativeKpis: [],
+  konzernKpis: [],
+})
+const mCloudMargin = merged.find((s) => s.sektion === 'segment_marge' && /Google Cloud/i.test(s.name))
+assert.ok(mCloudMargin)
+assert.equal(mCloudMargin.jahre.at(-1)?.wert, 25)
+assert.equal(mCloudMargin.ttm?.at(-1)?.wert, 25)
+const mCloudRev = merged.find((s) => s.sektion === 'segment_umsatz' && /Google Cloud/i.test(s.name))
+assert.ok(mCloudRev)
+assert.equal(mCloudRev.ttm?.at(-1)?.wert, 1000)
+assert.equal(mCloudRev.cagr3jPct, 26) // (1000/500)^(1/3)-1 = 25.99%
+
+// 10) TTM direkt auf berechneTtmPunkte
+const ttmDirect = berechneTtmPunkte(mCloudRev)
+assert.equal(ttmDirect.length, 1)
+assert.equal(ttmDirect[0]?.wert, 1000)
 
 console.log('sec-company-kpis.test.ts: ALL OK')

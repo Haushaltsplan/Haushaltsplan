@@ -19,11 +19,22 @@ export type SecKpiKategorie =
   | 'segment_umsatz'
   | 'segment_ergebnis'
   | 'segment_marge'
+  | 'konzern_finanzen'
+  | 'konzern_marge'
   | 'volumen_aktivitaet'
   | 'preis_yield'
   | 'wachstum_retention'
   | 'kunden_netzwerk'
   | 'profitabilitaet'
+
+export type SecKpiSektion =
+  | 'segment_umsatz'
+  | 'segment_ergebnis'
+  | 'segment_marge'
+  | 'konzern_marge'
+  | 'operativ'
+
+export type SecKpiQuelle = 'sec_xbrl' | 'sec_ixbrl' | 'sec_mda' | 'abgeleitet'
 
 export type SecKpiStatus =
   | 'ok'
@@ -72,8 +83,18 @@ export type SecCompanyKpiSerie = {
   additiv: boolean
   /** Optionale Zuordnung zu einem Geschäftssegment. */
   segment: string | null
+  /** Tabellensektion in der Fiscal.ai-Workbench. */
+  sektion?: SecKpiSektion
+  /** Primärquelle der Zeitreihe. */
+  quelle?: SecKpiQuelle
   jahre: SecKpiWertPunkt[]
   quartale: SecKpiWertPunkt[]
+  /** Rollierende 4-Quartals-Werte (TTM) für additive Serien, Margen & Quoten. */
+  ttm?: SecKpiWertPunkt[]
+  /** CAGR in % (nur für positive Jahreszeitreihen). */
+  cagr3jPct?: number | null
+  cagr5jPct?: number | null
+  cagr10jPct?: number | null
 }
 
 export type SecSegmentProfitabilitaetEintrag = {

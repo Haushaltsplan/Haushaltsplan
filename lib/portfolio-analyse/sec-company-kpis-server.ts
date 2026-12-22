@@ -1,15 +1,17 @@
 /**
- * Haupt-Orchestrator für US-SEC Unternehmens-KPIs (10-K / 10-Q, 10+ Jahre & 40 Quartale).
+ * Haupt-Orchestrator für Fiscal.ai-Grade US-SEC Unternehmens-KPIs (10+ Jahre, 40 Quartale & TTM).
  *
  * Ablauf:
  *  1. US-SEC-Filer-Prüfung (nur 10-K/10-Q-Emittenten, inkl. Archiv-Submissions-JSONs)
  *  2. Persistenter Cache-Check (+ inkrementeller Update-Pfad für neue Filings!)
  *  3. Hartes Depot/Watchlist-Gate (Kostenkontrolle; Bypass nur explizit für CLI-Tests)
- *  4. Smart-Strided Filing-Auswahl: bis 5× 10-K (10–12 J.) + bis 16× 10-Q (~30 Einzel-Q + Q4 ≈ 40 Q)
+ *  4. Lückenlose Filing-Auswahl: ALLE 10-Ks der letzten 10 Jahre (max. 10) + 2-Wellen-10-Q (bis 30)
  *  5. Ebene A (0 €): Deterministische Segment-Profitabilität (Umsatz, OI, Marge %)
- *  6. Ebene B (Hybrid): HTML-Tabellenfilter → FreeKey → automatischer BilledKey Cooldown-Router
- *     → Deterministische Null-Halluzinations-Verifikation + Q4-Ableitung + YoY
- *  7. Persistiert Ergebnis in Supabase + lokalem Datei-Cache.
+ *  6. Konzern-Finanzen & Konzern-Margen (0 €): SEC XBRL (Brutto, EBIT, EBITDA, Netto, FCF — 12J/40Q/TTM)
+ *  7. Ebene B (Hybrid): HTML-Tabellenfilter → FreeKey/BilledKey Cooldown-Router
+ *     (Call 1 mit `preferSmartModel: true`, Wave 1 + Wave 2 Lückenfüller) →
+ *     Deterministische Null-Halluzinations-Verifikation + 1.000×-Normalisierung + Q4-Ableitung
+ *  8. Vereinigung aller 5 Fiscal.ai-Sektionen inkl. Segment-Margen-Synthese, TTM & 3/5/10J-CAGR.
  */
 
 import 'server-only'
@@ -20,6 +22,10 @@ import {
   speichereSecCompanyKpisInCache,
 } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
 import {
+  baueKonzernFinanzenUndMargenKpis,
+  vereineSegmenteUndOperativeKpis,
+} from '@/lib/portfolio-analyse/sec-company-kpis-enrichment-server'
+import {
   baueQuellZahlenIndex,
   extrahiereKpiKandidatenAusSecHtml,
 } from '@/lib/portfolio-analyse/sec-company-kpis-html-extraktor'
@@ -27,6 +33,7 @@ import { runKpiGeminiJsonCall } from '@/lib/portfolio-analyse/sec-company-kpis-k
 import {
   baueSegmentProfitabilitaetAusFilings,
   erkenneFyEndMonth,
+  periodenSchluesselFuerDatum,
   type SecFilingHtmlEintrag,
 } from '@/lib/portfolio-analyse/sec-company-kpis-segment-server'
 import type {
@@ -52,6 +59,8 @@ const KPI_KATEGORIEN: SecKpiKategorie[] = [
   'segment_umsatz',
   'segment_ergebnis',
   'segment_marge',
+  'konzern_finanzen',
+  'konzern_marge',
   'volumen_aktivitaet',
   'preis_yield',
   'wachstum_retention',
@@ -164,55 +173,57 @@ async function ladeFilingHtml(cik: number, meta: SecUsFilingMeta): Promise<strin
 }
 
 /**
- * Smart-Strided Filing-Auswahl für volle 10+ Jahre (10-K) & 40 Quartale (10-Q):
- * - Jeder 10-K deckt 3 Jahre ab → max. 5× 10-K für ≥ 10 Jahre.
- * - Jeder 10-Q deckt aktuelles + Vorjahresquartal ab → max. 16× 10-Q für ≥ 30 Einzelquartale
- *   (+ bis zu 10 abgeleitete Q4 ≈ 40 Quartale!).
+ * Lückenlose Filing-Auswahl (10× 10-K + Welle 1 / Welle 2 10-Q bis 30 Filings):
+ * - ALLE 10-Ks der letzten 10 Jahre (kein Überspringen — schließt 1- und 2-Jahres-MD&A-Lücken restlos!).
+ * - Welle 1 10-Qs: smart-strided (bis 16 Filings, deckt theoretisch 30 Einzelquartale ab).
+ * - Reserve 10-Qs (Welle 2): übrige 10-Qs (bis 14 Filings) zum gezielten Lückenfüllen.
  */
-export function waehleRelevanteFilings(
+export function waehleRelevanteFilingsAufgeteilt(
   filings10k: SecUsFilingMeta[],
   filings10q: SecUsFilingMeta[],
-): SecUsFilingMeta[] {
-  const chosen: SecUsFilingMeta[] = []
+): {
+  filings10k: SecUsFilingMeta[]
+  wave1Qs: SecUsFilingMeta[]
+  wave2Qs: SecUsFilingMeta[]
+} {
   const byNewest = (a: SecUsFilingMeta, b: SecUsFilingMeta) =>
     (b.reportDate ?? b.filingDate ?? '').localeCompare(a.reportDate ?? a.filingDate ?? '')
 
-  // 10-K: Ziel ≥ 10 Jahre (max. 5 Filings)
-  const kSorted = [...filings10k].sort(byNewest)
-  const abgedeckteJahre = new Set<number>()
-  let kCount = 0
-  for (const f of kSorted) {
-    if (kCount >= 5 || abgedeckteJahre.size >= 12) break
-    const y = parseInt((f.reportDate ?? f.filingDate ?? '').slice(0, 4), 10)
-    if (!Number.isFinite(y) || y < 2000) continue
-    if (abgedeckteJahre.has(y)) continue
-    chosen.push(f)
-    kCount++
-    abgedeckteJahre.add(y)
-    abgedeckteJahre.add(y - 1)
-    abgedeckteJahre.add(y - 2)
-  }
+  // ALLE 10-Ks der letzten 10 Jahre (max. 10)
+  const chosen10k = [...filings10k].sort(byNewest).slice(0, 10)
 
-  // 10-Q: Ziel ≥ 30 Q1–Q3 Einzelquartale (+ bis 10× Q4 ≈ 40 Quartale, max. 16 Filings)
-  const qSorted = [...filings10q].sort(byNewest)
+  // 10-Qs der letzten 10 Jahre (max. 30 = 10 × Q1–Q3)
+  const allQs = [...filings10q].sort(byNewest).slice(0, 30)
+  const wave1Qs: SecUsFilingMeta[] = []
+  const wave2Qs: SecUsFilingMeta[] = []
   const abgedeckteQuartale = new Set<string>()
-  let qCount = 0
-  for (const f of qSorted) {
-    if (qCount >= 16 || abgedeckteQuartale.size >= 30) break
+
+  for (const f of allQs) {
     const iso = f.reportDate ?? f.filingDate ?? ''
     const y = parseInt(iso.slice(0, 4), 10)
     const m = parseInt(iso.slice(5, 7), 10)
     if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) continue
     const calQ = Math.ceil(m / 3)
     const keyCur = `${y}-Q${calQ}`
-    if (abgedeckteQuartale.has(keyCur)) continue
-    chosen.push(f)
-    qCount++
-    abgedeckteQuartale.add(keyCur)
-    abgedeckteQuartale.add(`${y - 1}-Q${calQ}`)
+    if (wave1Qs.length < 16 && !abgedeckteQuartale.has(keyCur)) {
+      wave1Qs.push(f)
+      abgedeckteQuartale.add(keyCur)
+      abgedeckteQuartale.add(`${y - 1}-Q${calQ}`)
+    } else {
+      wave2Qs.push(f)
+    }
   }
 
-  return chosen
+  return { filings10k: chosen10k, wave1Qs, wave2Qs }
+}
+
+/** Kompatibilitäts-Wrapper für Tests / Aufrufer, die eine flache Liste erwarten. */
+export function waehleRelevanteFilings(
+  filings10k: SecUsFilingMeta[],
+  filings10q: SecUsFilingMeta[],
+): SecUsFilingMeta[] {
+  const { filings10k: ks, wave1Qs } = waehleRelevanteFilingsAufgeteilt(filings10k, filings10q)
+  return [...ks, ...wave1Qs]
 }
 
 function filingLabel(m: SecUsFilingMeta): string {
@@ -236,6 +247,8 @@ function mergeSegmentPerioden(
 function kpiSerienZuRohInput(serien: SecCompanyKpiSerie[]): RohKpiSerieInput[] {
   const out: RohKpiSerieInput[] = []
   for (const s of serien) {
+    // Nur echte Ebene-B-MD&A-Serien zurückfüttern (Konzern & Ebene A werden frisch aus XBRL/iXBRL gebaut)
+    if (s.quelle === 'sec_xbrl' || s.quelle === 'sec_ixbrl' || s.quelle === 'abgeleitet') continue
     const punkte: RohKpiSerieInput['punkte'] = []
     for (const p of s.jahre) {
       punkte.push({
@@ -396,7 +409,10 @@ export async function ladeSecCompanyKpis(opts: {
     })
   }
 
-  const relevanteFilings = waehleRelevanteFilings(filer.filings10k, filer.filings10q)
+  const { filings10k, wave1Qs, wave2Qs } = waehleRelevanteFilingsAufgeteilt(
+    filer.filings10k,
+    filer.filings10q,
+  )
   const neueste10kAcc = filer.filings10k[0]?.accession ?? ''
   const neueste10qAcc = filer.filings10q[0]?.accession ?? ''
 
@@ -434,27 +450,38 @@ export async function ladeSecCompanyKpis(opts: {
     })
   }
 
-  // Inkrementeller Modus: nur neue Filings nachladen, wenn bereits ein gültiger v2-Cache existiert
   const bereitsVerarbeitet = new Set(cachedPaket?.verarbeiteteAccessions ?? [])
-  const zielFilings = cachedPaket
-    ? relevanteFilings.filter((m) => !bereitsVerarbeitet.has(m.accession)).slice(0, 4)
-    : relevanteFilings
+  const initialeMetas = cachedPaket
+    ? [...filings10k, ...wave1Qs].filter((m) => !bereitsVerarbeitet.has(m.accession)).slice(0, 4)
+    : [...filings10k, ...wave1Qs]
 
-  // 4) SEC HTMLs laden (Fair-Access-Drosselung durch secFetch)
-  const geladeneFilings: SecFilingHtmlEintrag[] = []
-  for (const meta of zielFilings) {
-    const html = await ladeFilingHtml(filer.cik, meta)
-    if (html.length > 2_000) {
-      geladeneFilings.push({
-        formular: meta.formular,
-        accession: meta.accession,
-        reportDate: meta.reportDate,
-        filingDate: meta.filingDate,
-        label: filingLabel(meta),
-        html,
-      })
+  // 4) SEC HTMLs laden (Welle 1 + alle 10-Ks, Concurrency 3 mit Fair-Access-Throttling in secFetch)
+  const ladeBatch = async (metas: SecUsFilingMeta[]): Promise<SecFilingHtmlEintrag[]> => {
+    const out: SecFilingHtmlEintrag[] = []
+    for (let i = 0; i < metas.length; i += 3) {
+      const chunk = metas.slice(i, i + 3)
+      const loaded = await Promise.all(
+        chunk.map(async (meta) => {
+          const html = await ladeFilingHtml(filer.cik, meta)
+          if (html.length <= 2_000) return null
+          return {
+            formular: meta.formular,
+            accession: meta.accession,
+            reportDate: meta.reportDate,
+            filingDate: meta.filingDate,
+            label: filingLabel(meta),
+            html,
+          } satisfies SecFilingHtmlEintrag
+        }),
+      )
+      for (const item of loaded) {
+        if (item) out.push(item)
+      }
     }
+    return out
   }
+
+  const geladeneFilings = await ladeBatch(initialeMetas)
 
   if (geladeneFilings.length === 0) {
     if (cachedPaket) return { ...cachedPaket, ausCache: true }
@@ -474,12 +501,20 @@ export async function ladeSecCompanyKpis(opts: {
       geladeneFilings.filter((f) => f.formular === '10-K').map((f) => f.reportDate),
     )
 
-  // 5) Ebene A (100 % deterministisch, 0 €): Segment-Umsatz, Operating Income & Marge %
+  // Parallel: Konzern-Finanzen & Konzern-Margen direkt aus SEC XBRL (0 €!)
+  const konzernPromise = baueKonzernFinanzenUndMargenKpis({
+    ticker,
+    firmenname: filer.firmenname,
+    isin: opts.isin,
+    fyEndMonth,
+  })
+
+  // 5) Ebene A (0 €): Deterministische Segment-Profitabilität
   const ebeneANeu = baueSegmentProfitabilitaetAusFilings(geladeneFilings, fyEndMonth)
-  const segmenteJahr = cachedPaket
+  let segmenteJahr = cachedPaket
     ? mergeSegmentPerioden(cachedPaket.segmenteJahr, ebeneANeu.segmenteJahr)
     : ebeneANeu.segmenteJahr
-  const segmenteQuartal = cachedPaket
+  let segmenteQuartal = cachedPaket
     ? mergeSegmentPerioden(cachedPaket.segmenteQuartal, ebeneANeu.segmenteQuartal)
     : ebeneANeu.segmenteQuartal
 
@@ -489,7 +524,6 @@ export async function ladeSecCompanyKpis(opts: {
   const combinedIndex = new Set<string>()
   const pruefTexte: string[] = []
 
-  // Bei inkrementellem Update: bereits verifizierte Alt-Werte in den Zahlenindex aufnehmen
   if (cachedPaket) {
     for (const k of cachedPaket.kpis) {
       for (const p of [...k.jahre, ...k.quartale]) {
@@ -505,17 +539,23 @@ export async function ladeSecCompanyKpis(opts: {
     }
   }
 
-  for (const f of geladeneFilings) {
+  const extrahiereUndRegistriere = (f: SecFilingHtmlEintrag): string => {
     const ext = extrahiereKpiKandidatenAusSecHtml(f.html, {
       formular: f.formular,
       reportDate: f.reportDate,
       filingLabel: f.label,
     })
-    if (!ext.tabellenText) continue
+    if (!ext.tabellenText) return ''
     pruefTexte.push(ext.pruefText)
     for (const tok of ext.quellZahlenIndex) combinedIndex.add(tok)
-    if (f.formular === '10-K') annualExtrakte.push({ filing: f, text: ext.tabellenText })
-    else quarterlyExtrakte.push({ filing: f, text: ext.tabellenText })
+    return ext.tabellenText
+  }
+
+  for (const f of geladeneFilings) {
+    const text = extrahiereUndRegistriere(f)
+    if (!text) continue
+    if (f.formular === '10-K') annualExtrakte.push({ filing: f, text })
+    else quarterlyExtrakte.push({ filing: f, text })
   }
 
   if (combinedIndex.size === 0 && pruefTexte.length > 0) {
@@ -523,10 +563,11 @@ export async function ladeSecCompanyKpis(opts: {
   }
 
   const allowPaidFallback = opts.allowPaidFallback !== false
-  const systemPrompt = `Du bist ein präziser Finanzdaten-Extraktor für SEC-Filings (10-K / 10-Q).
-Extrahiere NUR Zahlen, die WÖRTLICH in den übergebenen Tabellen oder Sätzen stehen.
+  const systemPrompt = `Du bist ein institutioneller Finanzdaten-Extraktor für SEC-Filings (10-K / 10-Q) auf Fiscal.ai-Niveau.
+Extrahiere NUR Zahlen, die WÖRTLICH in den übergebenen Tabellen oder MD&A-Sätzen stehen.
 NIEMALS rechnen, schätzen, runden oder erfinden!
-Wenn eine Tabelle "(in millions)" oder "(in thousands)" angibt, gib die Zahl exakt in der angegebenen Einheit an und benenne \`einheit\` und \`einheitLabel\` korrekt.
+Bevorzuge immer exakte MD&A-Tabellenwerte statt gerundeter Marketing-Aussagen (z. B. exakt in Mio. oder Mrd. USD statt grober "Billion/Trillion"-Rundung).
+Wenn eine Tabelle "(in millions)" oder "(in thousands)" angibt, gib die Zahl exakt in der angegebenen Einheit an und benenne \`einheit\` und \`einheitLabel\` konsistent.
 Verwende für \`endDate\` immer das exakte Periodenende im Format YYYY-MM-DD (z. B. 2025-12-31).
 Gib für jeden Datenpunkt in \`quellZitat\` das exakte kurze Zellen-/Zeilenstück mit der Zahl an.`
 
@@ -540,13 +581,17 @@ Gib für jeden Datenpunkt in \`quellZitat\` das exakte kurze Zellen-/Zeilenstüc
   let kiCallsPaid = cachedPaket?.kiCallsPaid ?? 0
   let geschaetzteKostenUsd = cachedPaket?.geschaetzteKostenUsd ?? 0
 
-  const trackAndParse = async (userPrompt: string): Promise<KiRawKpiResponse | null> => {
+  const trackAndParse = async (
+    userPrompt: string,
+    preferSmartModel = false,
+  ): Promise<KiRawKpiResponse | null> => {
     const res = await runKpiGeminiJsonCall({
       system: systemPrompt,
       user: userPrompt,
       schema: KPI_ANNUAL_JSON_SCHEMA as unknown as Record<string, unknown>,
       allowPaidFallback,
       maxOutputTokens: 8192,
+      preferSmartModel,
     })
     if (res.abrechnung === 'free') kiCallsFree++
     else if (res.abrechnung === 'paid') {
@@ -583,29 +628,32 @@ Gib für jeden Datenpunkt in \`quellZitat\` das exakte kurze Zellen-/Zeilenstüc
     kategorie?: string
   }
   let kanonKpis: KanonItem[] = cachedPaket
-    ? cachedPaket.kpis.map((k) => ({
-        id: k.id,
-        name: k.name,
-        einheit: k.einheit,
-        einheitLabel: k.einheitLabel,
-        additiv: k.additiv,
-        kategorie: k.kategorie,
-      }))
+    ? cachedPaket.kpis
+        .filter((k) => k.quelle === 'sec_mda')
+        .map((k) => ({
+          id: k.id,
+          name: k.name,
+          einheit: k.einheit,
+          einheitLabel: k.einheitLabel,
+          additiv: k.additiv,
+          kategorie: k.kategorie,
+        }))
     : []
 
+  // Call 1 (smart model!): Neuestes 10-K → präzise kanonische Liste echter operativer & Segment-KPIs
   const erste10kIstNeuKanon = kanonKpis.length === 0 && Boolean(annualExtrakte[0])
   if (erste10kIstNeuKanon) {
     const f0 = annualExtrakte[0]!
     const annualUser = `Unternehmen: ${filer.firmenname} (${ticker}) | Geschäftsjahres-Endmonat: ${fyEndMonth}
 
-Extrahiere die 8 bis 14 wichtigsten UNTERNEHMENSSPEZIFISCHEN operativen & Segment-KPIs für alle verfügbaren Geschäftsjahre in diesem 10-K.
-STRIKTES VERBOT: Keine allgemeinen Konzern-GuV-Summen wie "Consolidated Net Revenue", "Operating Income", "Net Income", "Diluted EPS" — die haben wir bereits!
-Priorisiere stattdessen echte operative Geschäftstreiber & Segment-Aufschlüsselungen, z. B.:
-- Payments: Gross Dollar Volume (GDV), Purchase Volume, Switched Transactions, Cross-border Volume Growth %, Cards Issued, Rebates & Incentives, Segment-Umsätze (Payment Network vs. Value-Added Services)
-- Big Tech: Google Search & Other, YouTube Ads, Google Network, Subscriptions/Platforms/Devices, Google Cloud Revenue & OI, Other Bets Revenue & OI, Traffic Acquisition Costs (TAC)
-- Energy/Land/Royalties: Oil & Gas Royalty Production (MBoe / Boe/d), Realized Price ($/Boe), Water Sales Volumes (MBbls), Produced Water Royalties Volumes (MBbls), Segment-Umsätze & OI
-- Data/Ratings/Indices: Subscription Revenue, Transaction Revenue, Asset-linked Fees, Total Billed Issuance, AUM, Segment-Umsätze, Segment-Gewinne & Margen
-- Services/Retail: Segment-Umsätze, Segment-Gross Margins %, Organic Growth %, Same-Store Sales %
+Extrahiere die 10 bis 15 wichtigsten UNTERNEHMENSSPEZIFISCHEN operativen KPIs, Segment-Umsätze, Segment-Ergebnisse & Segment-Margen % für alle verfügbaren Geschäftsjahre in diesem 10-K.
+STRIKTES VERBOT: Keine allgemeinen Konzern-GuV-Summen wie "Consolidated Net Revenue", "Operating Income", "Net Income", "Diluted EPS", "EBITDA" — die laden wir bereits exakt aus SEC XBRL!
+Priorisiere echte Geschäftstreiber & Segment-Kennzahlen:
+- Payments (MA/V): Gross Dollar Volume (GDV in Mrd. USD — aus Tabellen, nicht gerundete "trillion" Prosa!), Purchase Volume, Switched Transactions, Cross-border Volume Growth %, Cards Issued, Rebates & Incentives, Payment Network Rev, Value-Added Services Rev
+- Big Tech (GOOGL/MSFT/META): Google Search & Other, YouTube Ads, Google Network, Subscriptions/Platforms/Devices, Google Cloud Rev & OI, Other Bets Rev & OI, Traffic Acquisition Costs (TAC)
+- Energy/Land/Royalties (TPL): Oil & Gas Royalties, Easements, Water Sales Rev/Vol, Produced Water Royalties Rev/Vol, Oil/Gas/NGL/BOE Production (MBoe), Realized Oil/BOE Price ($/Bbl, $/Boe)
+- Data/Ratings/Indices (SPGI/MCO/MSCI): Subscription Rev, Non-subscription/Transaction Rev, Asset-linked Fees, Total/IG/HY Billed Issuance, Segment-Umsätze, Segment-Operating Profits & Segment-Operating Margins %
+- Services/Retail (CTAS/CMG): Segment-Umsätze, Segment-Gross Margins %, Segment-Operating Margins %, Organic Revenue Growth %, Plants/Branches/Stores Count
 
 Jede KPI braucht:
 - id (snake_case, englisch, stabil)
@@ -613,13 +661,13 @@ Jede KPI braucht:
 - beschreibung (1 knapper deutscher Satz)
 - kategorie: segment_umsatz | segment_ergebnis | segment_marge | volumen_aktivitaet | preis_yield | wachstum_retention | kunden_netzwerk | profitabilitaet
 - einheit: usd_mio | usd_mrd | prozent | usd_je_einheit | anzahl | volumen | ratio
-- einheitLabel (z. B. "Mio. USD", "Mrd. USD", "%", "MBoe", "$/Boe", "Mio. Transaktionen")
-- additiv: true nur wenn 4 Quartale exakt das Geschäftsjahr ergeben (Umsatz, Volumen, Transaktionen, OI); false bei Margen %, Preisen, Ratios, Beständen, Wachstumsraten!
+- einheitLabel (exakt z. B. "Mio. USD", "Mrd. USD", "Tsd. USD", "%", "MBoe", "$/Boe", "Mrd. Transaktionen", "Mio. Karten")
+- additiv: true nur wenn 4 Quartale exakt das Geschäftsjahr ergeben (Umsatz, OI, Volumen, Transaktionen); false bei Margen %, Preisen, Ratios, Beständen (Karten/Filialen), Wachstumsraten!
 
 10-K QUELLDATEN (${f0.filing.label}, Ende ${f0.filing.reportDate ?? ''}):
-${f0.text.slice(0, 30_000)}`
+${f0.text.slice(0, 38_000)}`
 
-    const parsed1 = await trackAndParse(annualUser)
+    const parsed1 = await trackAndParse(annualUser, true)
     if (parsed1?.kpis?.length) {
       kanonKpis = parsed1.kpis.filter((k) => Boolean(k?.id && k?.name))
       rohSerien.push(...kiAntwortZuRohSerien(parsed1, 'jahr'))
@@ -633,73 +681,137 @@ ${f0.text.slice(0, 30_000)}`
     )
     .join('\n')
 
-  // Alle übrigen 10-Ks (Jahre 4–12, Concurrency 2)
+  // ALLE übrigen 10-Ks der letzten 10 Jahre (Concurrency 3 → null Jahreslöcher!)
   const rest10ks = erste10kIstNeuKanon ? annualExtrakte.slice(1) : annualExtrakte
   const verarbeiteWeitere10k = async (fx: { filing: SecFilingHtmlEintrag; text: string }) => {
     const olderAnnualUser = `Unternehmen: ${filer.firmenname} (${ticker}) | Geschäftsjahres-Endmonat: ${fyEndMonth}
 
-Extrahiere für dieses 10-K die Jahreswerte exakt passend zu diesen kanonischen KPIs (exakt gleiche id, name, einheit, einheitLabel, additiv, kategorie beibehalten!):
+Extrahiere für dieses 10-K ALLE verfügbaren Jahreswerte exakt passend zu diesen kanonischen KPIs (exakt gleiche id, name, einheit, kategorie beibehalten).
+Hinweis: Falls eine Zahl in diesem älteren 10-K in Tsd. statt Mio. oder Mio. statt Mrd. angegeben ist, gib sie wörtlich mit dem passenden \`einheitLabel\` an (keine eigene Umrechnung!).
+
 ${kanonListeText}
 
 10-K QUELLDATEN (${fx.filing.label}, Ende ${fx.filing.reportDate ?? ''}):
-${fx.text.slice(0, 30_000)}`
-    const parsed = await trackAndParse(olderAnnualUser)
+${fx.text.slice(0, 36_000)}`
+    const parsed = await trackAndParse(olderAnnualUser, false)
     if (parsed?.kpis?.length) {
       rohSerien.push(...kiAntwortZuRohSerien(parsed, 'jahr'))
     }
   }
 
   if (kanonListeText && rest10ks.length > 0) {
-    for (let i = 0; i < rest10ks.length; i += 2) {
-      await Promise.all(rest10ks.slice(i, i + 2).map((fx) => verarbeiteWeitere10k(fx)))
+    for (let i = 0; i < rest10ks.length; i += 3) {
+      await Promise.all(rest10ks.slice(i, i + 3).map((fx) => verarbeiteWeitere10k(fx)))
     }
   }
 
-  // Alle ausgewählten 10-Qs (bis 16 Stück → ~30 Einzelquartale + abgeleitete Q4 ≈ 40 Quartale, Concurrency 3)
+  // 10-Q Welle 1 (Concurrency 4)
   const verarbeiteEin10q = async (fq: { filing: SecFilingHtmlEintrag; text: string }) => {
     const qUser = `Unternehmen: ${filer.firmenname} (${ticker}) | Filing: ${fq.filing.label} (Quartalsende: ${fq.filing.reportDate ?? ''})
 
 WICHTIGSTE REGEL (STRIKT):
 Extrahiere AUSSCHLIESSLICH Einzelquartalswerte ("Three Months Ended") — sowohl das aktuelle Quartal (${fq.filing.reportDate ?? ''}) als auch das Vorjahresquartal in derselben Tabelle!
 NIEMALS "Six Months Ended", "Nine Months Ended" oder YTD-Summen verwenden!
+Falls ein Wert in diesem 10-Q in Tsd. statt Mio. oder als Zahl in der Tabelle steht, gib ihn wörtlich mit passendem \`einheitLabel\` an (keine eigene Umrechnung!).
 
 ${
   kanonListeText
-    ? `Ordne die Quartalswerte exakt diesen kanonischen KPIs zu (gleiche id, name, einheit, einheitLabel, additiv, kategorie beibehalten). Maximal 2 rein quartalsweise genannte Zusatz-KPIs erlaubt:\n${kanonListeText}`
-    : 'Extrahiere die 6 bis 12 wichtigsten operativen & Segment-KPIs für alle Einzelquartale ("Three Months Ended").'
+    ? `STRIKT: KEINE neuen KPI-IDs erfinden! Ordne die Quartalswerte AUSSCHLIESSLICH diesen kanonischen KPIs zu (gleiche id, name, einheit, additiv, kategorie beibehalten). Wenn eine KPI in diesem 10-Q nicht vorkommt, lasse sie weg:\n${kanonListeText}`
+    : 'Extrahiere die 8 bis 12 wichtigsten operativen & Segment-KPIs inkl. Segment-Margen % für alle Einzelquartale ("Three Months Ended").'
 }
 
 10-Q QUELLDATEN (${fq.filing.label}):
-${fq.text.slice(0, 28_000)}`
+${fq.text.slice(0, 34_000)}`
 
-    const parsedQ = await trackAndParse(qUser)
+    const parsedQ = await trackAndParse(qUser, false)
     if (parsedQ?.kpis?.length) {
       rohSerien.push(...kiAntwortZuRohSerien(parsedQ, 'quartal'))
     }
   }
 
-  for (let i = 0; i < quarterlyExtrakte.length; i += 3) {
-    await Promise.all(quarterlyExtrakte.slice(i, i + 3).map((fq) => verarbeiteEin10q(fq)))
+  for (let i = 0; i < quarterlyExtrakte.length; i += 4) {
+    await Promise.all(quarterlyExtrakte.slice(i, i + 4).map((fq) => verarbeiteEin10q(fq)))
   }
 
-  // 7) Deterministische Verifikation + Merge + Q4-Ableitung + YoY
-  const { serien: kpis, statistik } = verifiziereUndBereinigeKpiSerien(rohSerien, {
+  // 10-Q Welle 2 (gezielter Lückenfüller): Falls Quartale in den letzten 10 Jahren noch fehlen
+  let wave2Geladen: SecFilingHtmlEintrag[] = []
+  if (!cachedPaket && wave2Qs.length > 0 && kanonListeText) {
+    const vorab = verifiziereUndBereinigeKpiSerien(rohSerien, {
+      quellZahlenIndex: combinedIndex,
+      fyEndMonth,
+    })
+    // Quartale, die in den Top-KPIs bereits mehrfach belegt sind
+    const qCounts = new Map<string, number>()
+    for (const s of vorab.serien) {
+      for (const q of s.quartale) {
+        if (!q.abgeleitet) qCounts.set(q.periodenKey, (qCounts.get(q.periodenKey) ?? 0) + 1)
+      }
+    }
+    const fehlendeQs = wave2Qs
+      .filter((meta) => {
+        if (!meta.reportDate) return false
+        const keyInfo = periodenSchluesselFuerDatum(meta.reportDate, fyEndMonth, 'quartal')
+        if (!keyInfo) return false
+        return (qCounts.get(keyInfo.periodenKey) ?? 0) < Math.max(2, Math.floor(vorab.serien.length * 0.4))
+      })
+      .slice(0, 14)
+
+    if (fehlendeQs.length > 0) {
+      wave2Geladen = await ladeBatch(fehlendeQs)
+      if (wave2Geladen.length > 0) {
+        const ebeneAW2 = baueSegmentProfitabilitaetAusFilings(wave2Geladen, fyEndMonth)
+        segmenteJahr = mergeSegmentPerioden(segmenteJahr, ebeneAW2.segmenteJahr)
+        segmenteQuartal = mergeSegmentPerioden(segmenteQuartal, ebeneAW2.segmenteQuartal)
+
+        const w2Extrakte: { filing: SecFilingHtmlEintrag; text: string }[] = []
+        for (const f of wave2Geladen) {
+          const text = extrahiereUndRegistriere(f)
+          if (text) w2Extrakte.push({ filing: f, text })
+        }
+        for (let i = 0; i < w2Extrakte.length; i += 4) {
+          await Promise.all(w2Extrakte.slice(i, i + 4).map((fq) => verarbeiteEin10q(fq)))
+        }
+      }
+    }
+  }
+
+  // 7) Deterministische Verifikation + Merge + 1.000×-Normalisierung + Q4-Ableitung + YoY
+  const erlaubteKanonIds = new Set(
+    kanonKpis
+      .map((k) => (k.id ?? k.name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64))
+      .filter(Boolean),
+  )
+  const { serien: operativeRoh, statistik } = verifiziereUndBereinigeKpiSerien(rohSerien, {
     quellZahlenIndex: combinedIndex,
     fyEndMonth,
   })
+  const operativeKpis =
+    erlaubteKanonIds.size > 0
+      ? operativeRoh.filter((s) => erlaubteKanonIds.has(s.id))
+      : operativeRoh
 
+  // 8) Alle 5 Fiscal.ai-Sektionen vereinen (inkl. Konzern-Margen, Segment-Margen, TTM & CAGR)
+  const konzernKpis = await konzernPromise
+  const kpis = vereineSegmenteUndOperativeKpis({
+    segmenteJahr,
+    segmenteQuartal,
+    operativeKpis,
+    konzernKpis,
+  })
+
+  const alleNeuFilings = [...geladeneFilings, ...wave2Geladen]
   const alleAccessions = [
     ...new Set([
       ...(cachedPaket?.verarbeiteteAccessions ?? []),
-      ...geladeneFilings.map((f) => f.accession),
+      ...alleNeuFilings.map((f) => f.accession),
     ]),
   ]
   const anzahl10k =
     (cachedPaket?.anzahl10k ?? 0) +
-    geladeneFilings.filter((f) => f.formular === '10-K' && !bereitsVerarbeitet.has(f.accession)).length
+    alleNeuFilings.filter((f) => f.formular === '10-K' && !bereitsVerarbeitet.has(f.accession)).length
   const anzahl10q =
     (cachedPaket?.anzahl10q ?? 0) +
-    geladeneFilings.filter((f) => f.formular === '10-Q' && !bereitsVerarbeitet.has(f.accession)).length
+    alleNeuFilings.filter((f) => f.formular === '10-Q' && !bereitsVerarbeitet.has(f.accession)).length
 
   const hatDaten =
     segmenteJahr.length > 0 || segmenteQuartal.length > 0 || kpis.length > 0
@@ -735,8 +847,8 @@ ${fq.text.slice(0, 28_000)}`
         : 'keine_kpis_gefunden',
     hinweis: hatDaten
       ? statistik.verifiziertAnteilPct != null
-        ? `${statistik.verifiziert}/${statistik.gesamtRoh} KPI-Werte wörtlich gegen SEC-Filings verifiziert (${statistik.abgeleitetQ4}× Q4 abgeleitet).`
-        : 'Segment-Finanzen direkt aus SEC iXBRL geladen.'
+        ? `${statistik.verifiziert}/${statistik.gesamtRoh} MD&A-Werte wörtlich SEC-verifiziert (${statistik.abgeleitetQ4}× Q4 abgeleitet) · inkl. SEC XBRL Konzern- & Segment-Margen.`
+        : 'Segment- & Konzern-Margen direkt aus SEC XBRL/iXBRL geladen.'
       : kiFehler ?? 'Keine verifizierbaren KPIs in den geladenen SEC-Filings gefunden.',
   }
 

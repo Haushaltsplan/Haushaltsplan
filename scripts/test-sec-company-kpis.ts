@@ -1,17 +1,36 @@
 /**
- * Live-Test für US-SEC Unternehmens-KPIs (Ebene A + Ebene B, jährlich & quartalsweise).
+ * Live-Perfektions-Audit für Fiscal.ai-Grade US-SEC Unternehmens-KPIs.
+ * Prüft alle 5 Sektionen, lückenlose Jahresfolgen, Quartale, TTM, Margen & Verifikation.
  * Standard-Testliste: MA, GOOGL, TPL, SPGI, CTAS.
  *
  * Aufruf:
- *   npx tsx --conditions=react-server --require ./scripts/mock-server-only.cjs scripts/test-sec-company-kpis.ts
+ *   npx tsx --conditions=react-server --require ./scripts/mock-server-only.cjs scripts/test-sec-company-kpis.ts --refresh
  */
 
 import { config } from 'dotenv'
 config({ path: '.env.local' })
 
 import { ladeSecCompanyKpis } from '../lib/portfolio-analyse/sec-company-kpis-server'
+import type { SecCompanyKpiSerie, SecKpiSektion } from '../lib/portfolio-analyse/sec-company-kpis-types'
 
 const DEFAULT_TICKERS = ['MA', 'GOOGL', 'TPL', 'SPGI', 'CTAS']
+const SEKTIONEN: SecKpiSektion[] = [
+  'segment_umsatz',
+  'segment_ergebnis',
+  'segment_marge',
+  'konzern_marge',
+  'operativ',
+]
+
+function fehlendeJahre(s: SecCompanyKpiSerie): number[] {
+  const ys = [...new Set(s.jahre.map((j) => j.fiskalJahr))].sort((a, b) => a - b)
+  if (ys.length < 2) return []
+  const missing: number[] = []
+  for (let y = ys[0]!; y <= ys.at(-1)!; y++) {
+    if (!ys.includes(y)) missing.push(y)
+  }
+  return missing
+}
 
 async function main() {
   const args = process.argv.slice(2)
@@ -19,7 +38,7 @@ async function main() {
   const tickers = args.filter((a) => !a.startsWith('--'))
   const zielListe = tickers.length > 0 ? tickers.map((t) => t.toUpperCase()) : DEFAULT_TICKERS
 
-  console.log(`=== SEC Company KPIs Live-Test (${zielListe.join(', ')}) | refresh=${forceRefresh} ===\n`)
+  console.log(`=== Fiscal.ai-Grade SEC KPIs Audit (${zielListe.join(', ')}) | refresh=${forceRefresh} ===\n`)
 
   let fehler = 0
 
@@ -31,7 +50,7 @@ async function main() {
       forceRefresh,
     })
     const ms = Date.now() - t0
-    console.log(`\n==================== ${ticker} (${p.firmenname}) [${ms}ms] ====================`)
+    console.log(`\n==================== ${ticker} (${p.firmenname}) [${Math.round(ms / 1000)}s] ====================`)
     console.log(
       `Status=${p.status} ok=${p.ok} FY-Ende=${p.geschaeftsjahrEndeMonat} 10-K=${p.anzahl10k} 10-Q=${p.anzahl10q} Cache=${p.ausCache} Modell=${p.kiModell ?? '-'} Abrechnung=${p.kiAbrechnung ?? '-'} (Free=${p.kiCallsFree ?? 0}/Paid=${p.kiCallsPaid ?? 0}, ~$${(p.geschaetzteKostenUsd ?? 0).toFixed(4)}) Verifiziert=${p.verifiziertAnteilPct ?? '-'}%`,
     )
@@ -42,43 +61,22 @@ async function main() {
       continue
     }
 
-    // Ebene A Zusammenfassung
-    const jFirst = p.segmenteJahr[0]?.label ?? '-'
-    const jLast = p.segmenteJahr.at(-1)?.label ?? '-'
-    const qFirst = p.segmenteQuartal[0]?.label ?? '-'
-    const qLast = p.segmenteQuartal.at(-1)?.label ?? '-'
-    console.log(
-      `\n  [Ebene A] Segmente Jahr: ${p.segmenteJahr.length} (${jFirst} → ${jLast}) | Quartal: ${p.segmenteQuartal.length} (${qFirst} → ${qLast})`,
-    )
-    const latestJ = p.segmenteJahr.at(-1)
-    if (latestJ) {
-      console.log(`    Letztes GJ (${latestJ.label}):`)
-      for (const s of latestJ.segmente) {
+    for (const sek of SEKTIONEN) {
+      const list = p.kpis.filter((k) => (k.sektion ?? 'operativ') === sek)
+      console.log(`\n  [${sek}] (${list.length} Serien)`)
+      for (const k of list) {
+        const gaps = fehlendeJahre(k)
+        const jSpan = k.jahre.length ? `${k.jahre[0]!.periodenKey}→${k.jahre.at(-1)!.periodenKey}` : '-'
+        const qSpan = k.quartale.length ? `${k.quartale[0]!.periodenKey}→${k.quartale.at(-1)!.periodenKey}` : '-'
+        const lj = k.jahre.at(-1)
+        const lq = k.quartale.at(-1)
+        const lt = k.ttm?.at(-1)
         console.log(
-          `      - ${s.name}: Rev=${s.umsatzMio ?? '-'}M | OI=${s.operatingIncomeMio ?? '-'}M | Marge=${s.margePct ?? '-'}% | YoY Rev=${s.yoyUmsatzPct ?? '-'}%`,
+          `    - ${k.name} [${k.einheitLabel}|${k.quelle ?? '-'}] J=${k.jahre.length}(${jSpan}) Q=${k.quartale.length}(${qSpan}) TTM=${k.ttm?.length ?? 0}` +
+            ` | lastJ=${lj ? `${lj.wert}` : '-'} lastQ=${lq ? `${lq.wert}` : '-'} lastTTM=${lt ? `${lt.wert}` : '-'}` +
+            (gaps.length ? ` ⚠ LÜCKEN: ${gaps.join(',')}` : ''),
         )
       }
-    }
-    const latestQ = p.segmenteQuartal.at(-1)
-    if (latestQ) {
-      console.log(`    Letztes Q (${latestQ.label}${latestQ.segmente.some((x) => x.abgeleitet) ? ' *abgeleitet' : ''}):`)
-      for (const s of latestQ.segmente) {
-        console.log(
-          `      - ${s.name}: Rev=${s.umsatzMio ?? '-'}M | OI=${s.operatingIncomeMio ?? '-'}M | Marge=${s.margePct ?? '-'}% | YoY Rev=${s.yoyUmsatzPct ?? '-'}%`,
-        )
-      }
-    }
-
-    // Ebene B Zusammenfassung
-    console.log(`\n  [Ebene B] Operative KPIs: ${p.kpis.length}`)
-    for (const k of p.kpis) {
-      const lj = k.jahre.at(-1)
-      const lq = k.quartale.at(-1)
-      console.log(
-        `    - ${k.name} [${k.kategorie} | ${k.einheitLabel}] J=${k.jahre.length} Q=${k.quartale.length}` +
-          ` | letztes J: ${lj ? `${lj.label}=${lj.wert} (${lj.yoyPct ?? '-'}%)` : '-'}` +
-          ` | letztes Q: ${lq ? `${lq.label}=${lq.wert}${lq.abgeleitet ? '*' : ''} (${lq.yoyPct ?? '-'}%)` : '-'}`,
-      )
     }
   }
 

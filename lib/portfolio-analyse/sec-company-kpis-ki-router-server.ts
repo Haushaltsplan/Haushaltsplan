@@ -18,7 +18,6 @@ import path from 'path'
 
 import { dateiCachePfad } from '@/lib/datei-cache-pfad'
 import {
-  geminiFreeTierFlashModelKandidaten,
   geminiPaidFlashModelKandidaten,
   istKiKontingentErschoepft,
   resolveCoachProviderFromMode,
@@ -118,12 +117,17 @@ export function schaetzeGeminiKostenUsd(
   return Math.round(usd * 1_000_000) / 1_000_000
 }
 
-export function baueKpiPaidModelKette(): string[] {
-  const candidates = [
-    'gemini-2.5-flash-lite',
-    'gemini-3.5-flash-lite',
-    ...geminiPaidFlashModelKandidaten(),
-  ]
+/** Ohne schwaches `gemini-3.1-flash-lite` (lieferte teils halbleere 10-Q-JSONs). */
+export function baueKpiFreeModelKette(preferSmartModel = false): string[] {
+  return preferSmartModel
+    ? ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+    : ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+}
+
+export function baueKpiPaidModelKette(preferSmartModel = false): string[] {
+  const candidates = preferSmartModel
+    ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', ...geminiPaidFlashModelKandidaten()]
+    : ['gemini-2.5-flash-lite', 'gemini-2.5-flash', ...geminiPaidFlashModelKandidaten()]
   const seen = new Set<string>()
   const out: string[] = []
   for (const c of candidates) {
@@ -155,6 +159,7 @@ export async function runKpiGeminiJsonCall(opts: {
   schema: Record<string, unknown>
   allowPaidFallback?: boolean
   maxOutputTokens?: number
+  preferSmartModel?: boolean
   nowMs?: number
 }): Promise<KpiRouterCallResult> {
   const now = opts.nowMs ?? Date.now()
@@ -186,7 +191,7 @@ export async function runKpiGeminiJsonCall(opts: {
       [{ role: 'user', content: opts.user }],
       {
         temperature: 0.1,
-        geminiModels: geminiFreeTierFlashModelKandidaten(),
+        geminiModels: baueKpiFreeModelKette(Boolean(opts.preferSmartModel)),
         geminiForceFreeApiKey: true,
         jsonResponse: { schema: opts.schema },
         maxOutputTokens: opts.maxOutputTokens ?? 8192,
@@ -237,11 +242,12 @@ export async function runKpiGeminiJsonCall(opts: {
       [{ role: 'user', content: opts.user }],
       {
         temperature: 0.1,
-        geminiModels: baueKpiPaidModelKette(),
+        geminiModels: baueKpiPaidModelKette(Boolean(opts.preferSmartModel)),
         geminiForcePaidApiKey: true,
         jsonResponse: { schema: opts.schema },
         maxOutputTokens: opts.maxOutputTokens ?? 8192,
-        thinkingMinimal: true,
+        // `gemini-2.5-flash-lite` lehnt `thinkingConfig` mit 400 ab → spart 2 unnötige Retries pro Call!
+        thinkingMinimal: Boolean(opts.preferSmartModel),
         timeoutMs: 75_000,
         geminiTotalBudgetMs: 120_000,
       },

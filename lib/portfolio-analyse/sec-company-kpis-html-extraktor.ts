@@ -20,12 +20,12 @@ export type SecKpiHtmlExtrakt = {
   anzahlTabellen: number
 }
 
-const MAX_TABELLEN_PRO_FILING = 18
-const MAX_TABELLEN_CHARS_PRO_FILING = 28_000
-const MAX_PROSA_CHARS_PRO_FILING = 4_000
+const MAX_TABELLEN_PRO_FILING = 24
+const MAX_TABELLEN_CHARS_PRO_FILING = 36_000
+const MAX_PROSA_CHARS_PRO_FILING = 6_500
 
 const HARD_EXCLUDE_RE =
-  /\b(balance sheets?|total assets|total liabilities|stockholders['’]?\s+equity|shareholders['’]?\s+equity|statements? of cash flows?|investing activities|financing activities|operating activities|fair value\s+(?:hierarchy|measurements?)|level\s+1\s*\|?\s*level\s+2|effective tax rate|statutory tax rate|deferred tax\s+(?:assets|liabilities)|stock[- ]based compensation expense|restricted stock units?|option activity|weighted[- ]average exercise price|contractual maturities|debt maturities|future minimum lease payments|operating lease liabilities|audit fees|auditor|exhibit index|table of contents|signature|power of attorney|accelerated filer|rule 13a-14|rule 10b5-1|trading arrangements?|sarbanes-oxley)\b/i
+  /\b(balance sheets?|total assets|total liabilities|stockholders['’]?\s+equity|shareholders['’]?\s+equity|statements? of cash flows?|investing activities|financing activities|operating activities|fair value\s+(?:hierarchy|measurements?)|level\s+1\s*\|?\s*level\s+2|effective tax rate|statutory tax rate|deferred tax\s+(?:assets|liabilities)|restricted stock units?\s+(?:activity|rollforward)|option activity|weighted[- ]average exercise price|contractual maturities|debt maturities|future minimum lease payments|operating lease liabilities|audit fees|auditor|exhibit index|table of contents|signature|power of attorney|accelerated filer|rule 13a-14|rule 10b5-1|trading arrangements?|sarbanes-oxley)\b/i
 
 const POSITIV_KEYWORDS: Array<{ re: RegExp; punkte: number }> = [
   { re: /\b(key\s+(?:operating\s+|performance\s+|business\s+)?metrics?|operating\s+(?:metrics|statistics|data)|key\s+indicators)\b/i, punkte: 18 },
@@ -159,7 +159,7 @@ export function baueQuellZahlenIndex(text: string): Set<string> {
 }
 
 const PROSA_KENNZAHL_RE =
-  /\b(gross dollar volume|gdv|switched transactions|cross-border volume|organic (?:revenue )?growth|constant currency|currency-neutral|average daily production|mboe|boe\/d|water sales|produced water|paid clicks|cost-per-click|traffic acquisition|tac|aum|assets under management|bond issuance|annualized contract value|acv|same-store|comparable (?:sales|store)|operating ratio|shipments per day|net revenue retention|nrr|remaining performance obligations|rpo|cards? issued)\b/i
+  /\b(gross dollar volume|gdv|switched transactions|cross-border volume|rebates and incentives|payment network|value-added services|organic (?:revenue )?growth|constant currency|currency-neutral|average daily production|mboe|boe\/d|water sales|produced water|paid clicks|cost-per-click|traffic acquisition|tac|google cloud|youtube|aum|assets under management|billed issuance|bond issuance|annualized contract value|acv|gross margin|operating margin|uniform rental|first aid|same-store|comparable (?:sales|store)|operating ratio|shipments per day|net revenue retention|nrr|remaining performance obligations|rpo|cards? issued)\b/i
 
 function extrahiereRelevanteProsaSaetze(cleanHtml: string): string {
   const text = stripTagsClean(cleanHtml.replace(/<table\b[\s\S]*?<\/table>/gi, ' '))
@@ -169,7 +169,7 @@ function extrahiereRelevanteProsaSaetze(cleanHtml: string): string {
   let gesamtLen = 0
 
   for (const s of saetze) {
-    if (s.length < 40 || s.length > 360) continue
+    if (s.length < 35 || s.length > 380) continue
     if (!/\d/.test(s)) continue
     if (!/%|\$|million|billion|thousand|boe|barrels|bpd|cards|transactions|basis points|bps/i.test(s)) continue
     if (!PROSA_KENNZAHL_RE.test(s)) continue
@@ -178,7 +178,7 @@ function extrahiereRelevanteProsaSaetze(cleanHtml: string): string {
     seen.add(key)
     treffer.push(`- ${s}`)
     gesamtLen += s.length + 3
-    if (gesamtLen >= MAX_PROSA_CHARS_PRO_FILING || treffer.length >= 16) break
+    if (gesamtLen >= MAX_PROSA_CHARS_PRO_FILING || treffer.length >= 30) break
   }
 
   return treffer.join('\n')
@@ -243,7 +243,7 @@ export function extrahiereKpiKandidatenAusSecHtml(
     // Verschachtelte Layout-Tabellen überspringen
     if (/<table\b/i.test(inner)) continue
     const { text, zeilen, zahlenZellen } = tabelleZuPipeText(inner)
-    if (zeilen < 2 || zahlenZellen < 4 || text.length < 40 || text.length > 9_000) continue
+    if (zeilen < 1 || zahlenZellen < 2 || text.length < 25 || text.length > 10_000) continue
 
     const sig = text.replace(/\s+/g, '').slice(0, 140)
     if (seenText.has(sig)) continue
@@ -260,7 +260,9 @@ export function extrahiereKpiKandidatenAusSecHtml(
     }
     const kontext = stripTagsClean(kontextRoh).slice(-400)
     const score = berechneTabellenScore(kontext, text, zeilen, zahlenZellen)
-    if (score >= 12) {
+    // Kompakte 1-Zeilen-/2-Zahlen-Tabellen (z. B. TAC in GOOGL 10-Qs) nur bei starkem Keyword-Match zulassen
+    if ((zeilen < 2 || zahlenZellen < 4) && score < 14) continue
+    if (score >= 11) {
       kandidaten.push({ score, kontext: kontext.slice(-260), text, index: m.index })
     }
   }

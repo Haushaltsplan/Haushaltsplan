@@ -178,21 +178,34 @@ function entferneYtdBleed(
   return { sauber, entfernt }
 }
 
-function entferne1000xAusreisser(punkte: SecKpiWertPunkt[]): {
+function entferne1000xAusreisser(punkte: SecKpiWertPunkt[], kanonMedian?: number | null): {
   sauber: SecKpiWertPunkt[]
   entfernt: number
+  skaliert: number
 } {
-  if (punkte.length < 3) return { sauber: punkte, entfernt: 0 }
+  if (punkte.length < 2) return { sauber: punkte, entfernt: 0, skaliert: 0 }
   const pos = punkte.map((p) => Math.abs(p.wert)).filter((v) => v > 0)
-  const med = median(pos)
-  if (!med || med <= 0) return { sauber: punkte, entfernt: 0 }
+  const med = kanonMedian && kanonMedian > 0 ? kanonMedian : median(pos)
+  if (!med || med <= 0) return { sauber: punkte, entfernt: 0, skaliert: 0 }
 
   const sauber: SecKpiWertPunkt[] = []
   let entfernt = 0
+  let skaliert = 0
   for (const p of punkte) {
     const abs = Math.abs(p.wert)
     if (abs > 0) {
       const ratio = abs / med
+      // Exakter 1.000×-Einheitenwechsel (z. B. Tsd. USD vs. Mio. USD) → deterministisch auf kanonische Einheit skalieren!
+      if (ratio >= 650 && ratio <= 1500) {
+        sauber.push({ ...p, wert: rundeSmart(p.wert / 1000) })
+        skaliert++
+        continue
+      }
+      if (ratio >= 0.00065 && ratio <= 0.0015) {
+        sauber.push({ ...p, wert: rundeSmart(p.wert * 1000) })
+        skaliert++
+        continue
+      }
       if (ratio > 250 || ratio < 0.004) {
         entfernt++
         continue
@@ -200,7 +213,7 @@ function entferne1000xAusreisser(punkte: SecKpiWertPunkt[]): {
     }
     sauber.push(p)
   }
-  return { sauber, entfernt }
+  return { sauber, entfernt, skaliert }
 }
 
 function leiteQ4FuerSerieAb(
@@ -350,7 +363,11 @@ export function verifiziereUndBereinigeKpiSerien(
     const raw = akku.meta
     const jahreAus = entferne1000xAusreisser([...akku.jahrByKey.values()])
     verworfenAusreisser += jahreAus.entfernt
-    const quartaleAus = entferne1000xAusreisser([...akku.quartalByKey.values()])
+    // Kanonische Quartalsbasis aus Jahres-Median / 4 ableiten (verhindert 1.000×-Brüche zwischen 10-K und 10-Q)
+    const jahrMed = median(jahreAus.sauber.map((j) => Math.abs(j.wert)).filter((v) => v > 0))
+    const qKanon =
+      jahrMed && jahrMed > 0 ? (raw.additiv ? jahrMed / 4 : jahrMed) : null
+    const quartaleAus = entferne1000xAusreisser([...akku.quartalByKey.values()], qKanon)
     verworfenAusreisser += quartaleAus.entfernt
 
     const ytdCheck = entferneYtdBleed(quartaleAus.sauber, jahreAus.sauber, raw.additiv)

@@ -21,7 +21,7 @@ const TABLE_FALLBACK = 'sec_segment_historie_cache' as const
 const FALLBACK_PREFIX = 'KPI:'
 const FILE_PATH = dateiCachePfad('sec-company-kpis-cache.json')
 
-export const SEC_COMPANY_KPIS_CACHE_VERSION = 2
+export const SEC_COMPANY_KPIS_CACHE_VERSION = 4
 
 let primaryTableFehlt: boolean | null = null
 let memoryFileCache: Record<string, SecCompanyKpisPaket> | null = null
