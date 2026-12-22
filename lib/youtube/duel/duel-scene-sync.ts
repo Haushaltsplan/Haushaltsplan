@@ -2376,59 +2376,69 @@ export function computeCh07SyncPlan(opts: {
     Math.round(guardrailsStart * 0.65),
     guardrailsStart - Math.round(7 * DUEL_FPS),
   )
-  const totalRevealStart = Math.max(
+  const totalRevealRaw = Math.max(
     60,
     Math.min(guardrailsStart - 15, totalSent?.startFrame ?? totalFallback),
   )
-
   const hasIntroSent =
     sentences.length >= 3 &&
     /\b(?:bring|all\s+five|100[-\s]?point|final\s+scorecard|tally|categories)\b/i.test(
       sentences[0]!.text,
     )
-  const catFloorStart = hasIntroSent && sentences[1] && sentences[1]!.startFrame < totalRevealStart - 60
-    ? sentences[1]!.startFrame
-    : Math.min(Math.round(totalRevealStart * 0.10), 90)
+  const catFloorStart =
+    hasIntroSent && sentences[1] && sentences[1]!.startFrame < totalRevealRaw - 60
+      ? sentences[1]!.startFrame
+      : Math.min(Math.round(totalRevealRaw * 0.1), 90)
+  const catCeiling = Math.max(catFloorStart + 60, guardrailsStart - 36)
 
   const matchedCatFrames: (number | null)[] = []
   let catCursor = catFloorStart
   for (const spec of CH07_CATEGORY_SPECS) {
     const found = sentences.find(
-      (s) => s.startFrame >= catCursor && s.startFrame < totalRevealStart - 15 && spec.re.test(s.text),
+      (s) => s.startFrame >= catCursor - 18 && s.startFrame < catCeiling && spec.re.test(s.text),
     )
     if (found) {
-      matchedCatFrames.push(found.startFrame)
-      catCursor = found.startFrame + 24
+      const f = Math.max(catCursor, found.startFrame)
+      matchedCatFrames.push(f)
+      catCursor = Math.min(catCeiling, f + 14)
     } else {
       matchedCatFrames.push(null)
     }
   }
 
-  // Lückenlose monotone Kategorie-Fenster zwischen catFloorStart und totalRevealStart
+  // Lückenlose monotone Kategorie-Fenster zwischen catFloorStart und catCeiling (nie nach totalRevealStart abdriften)
   const catStarts: number[] = new Array(CH07_CATEGORY_SPECS.length).fill(catFloorStart)
+  const catEndTarget = Math.min(catCeiling, Math.max(totalRevealRaw - 12, catFloorStart + 60))
   for (let i = 0; i < CH07_CATEGORY_SPECS.length; i++) {
     if (matchedCatFrames[i] != null) {
-      catStarts[i] = matchedCatFrames[i]!
+      catStarts[i] = Math.max(
+        i === 0 ? catFloorStart : catStarts[i - 1]! + 14,
+        Math.min(catCeiling, matchedCatFrames[i]!),
+      )
     } else {
       let prevIdx = i - 1
       while (prevIdx >= 0 && matchedCatFrames[prevIdx] == null) prevIdx--
       let nextIdx = i + 1
       while (nextIdx < CH07_CATEGORY_SPECS.length && matchedCatFrames[nextIdx] == null) nextIdx++
       const prevVal = prevIdx >= 0 ? catStarts[prevIdx]! : catFloorStart
-      const nextVal = nextIdx < CH07_CATEGORY_SPECS.length ? matchedCatFrames[nextIdx]! : totalRevealStart
+      const nextVal = nextIdx < CH07_CATEGORY_SPECS.length ? matchedCatFrames[nextIdx]! : catEndTarget
       const steps = nextIdx - Math.max(-1, prevIdx)
       const pos = i - Math.max(-1, prevIdx)
       const interp = Math.round(prevVal + ((nextVal - prevVal) * pos) / Math.max(1, steps))
-      catStarts[i] = Math.max(i === 0 ? catFloorStart : catStarts[i - 1]! + 18, Math.min(totalRevealStart - 12, interp))
+      catStarts[i] = Math.max(
+        i === 0 ? catFloorStart : catStarts[i - 1]! + 14,
+        Math.min(catCeiling, interp),
+      )
     }
   }
 
+  const maxAllowedCatReveal = Math.max(catFloorStart + 24, guardrailsStart - 24)
   const categoryReveals: Ch07CategoryReveal[] = CH07_CATEGORY_SPECS.map((spec, idx) => {
-    const wStart = catStarts[idx]!
+    const wStart = Math.min(maxAllowedCatReveal - 4, catStarts[idx]!)
     const wEnd =
       idx < CH07_CATEGORY_SPECS.length - 1
-        ? Math.max(wStart + 12, catStarts[idx + 1]! - 1)
-        : Math.max(wStart + 12, totalRevealStart - 1)
+        ? Math.max(wStart + 10, Math.min(maxAllowedCatReveal, catStarts[idx + 1]! - 1))
+        : Math.max(wStart + 10, Math.min(maxAllowedCatReveal, Math.max(totalRevealRaw - 1, wStart + 18)))
     const pair = resolvePairWindowFrames({
       words,
       sentences,
@@ -2437,7 +2447,7 @@ export function computeCh07SyncPlan(opts: {
       windowStart: wStart,
       windowEnd: wEnd,
       fallbackA: wStart,
-      fallbackB: Math.min(wEnd, wStart + 16),
+      fallbackB: Math.min(wEnd, wStart + 12),
     })
     const catA = plan.comparison.companyA.scorecard100.categories.find((c) => c.id === spec.id)
     const catB = plan.comparison.companyB.scorecard100.categories.find((c) => c.id === spec.id)
@@ -2455,7 +2465,7 @@ export function computeCh07SyncPlan(opts: {
       (catA != null && catB != null && catA.score === catB.score) ||
       (!hasKnownUnequalScore && hasTieWord)
     if (isTieRow) {
-      const simFrame = Math.min(pair.frameA, pair.frameB)
+      const simFrame = Math.min(maxAllowedCatReveal, Math.min(pair.frameA, pair.frameB))
       return {
         id: spec.id,
         revealA: simFrame,
@@ -2464,10 +2474,20 @@ export function computeCh07SyncPlan(opts: {
     }
     return {
       id: spec.id,
-      revealA: pair.frameA,
-      revealB: pair.frameB,
+      revealA: Math.min(maxAllowedCatReveal, pair.frameA),
+      revealB: Math.min(maxAllowedCatReveal, pair.frameB),
     }
   })
+
+  const maxCatReveal = categoryReveals.reduce(
+    (mx, r) => Math.max(mx, r.revealA, r.revealB),
+    catFloorStart,
+  )
+  // Garantiert: ? / 100 bleibt verborgen, bis alle 5 Kategorie-Zeilen enthüllt sind
+  const totalRevealStart = Math.min(
+    guardrailsStart - 12,
+    Math.max(totalRevealRaw, maxCatReveal + 10),
+  )
 
   // Teil B: Investor Fit & Guardrails [guardrailsStart .. durationInFrames]
   const discSent = sentences.find(

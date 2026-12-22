@@ -17,7 +17,8 @@ import {
   type VisualType,
 } from '../../../lib/youtube/longform-v2/types'
 import { findeAboUebergangFrame } from '../../../lib/youtube/longform/longform-storytelling-regeln'
-import { bereinigeDisplayText, formatiereFuerElevenLabs } from '../../../lib/youtube/longform-v2/tts-sanitizer'
+import { bereinigeDisplayText } from '../../../lib/youtube/longform-v2/display-text'
+import { formatiereFuerElevenLabs } from '../../../lib/youtube/longform-v2/tts-formatter'
 import type { UiSfxKind } from '../../../lib/youtube/longform-v2/ui-sfx'
 
 export type TimedBeat = VisualBeat & {

@@ -209,9 +209,9 @@ export function Ch03DuelMoatEdge({
       {/* Header als sauberes 2-Spalten-Grid (vollständiger Umbruch ohne Abschneiden links/rechts) */}
       <div
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 0.94fr) minmax(0, 1.06fr)',
-          alignItems: 'center',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-end',
           gap: 32,
         }}
       >
@@ -219,7 +219,7 @@ export function Ch03DuelMoatEdge({
           <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.4, color: LONG_MUTED }}>
             ECONOMIC MOAT &amp; COMPETITIVE EDGE · 4-PILLAR SHOWDOWN
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 46, color: LONG_TEXT, marginTop: 2, lineHeight: 1.06 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 2, lineHeight: 1.06 }}>
             Where Their Moats Collide &amp; Diverge
           </div>
         </div>
@@ -230,7 +230,7 @@ export function Ch03DuelMoatEdge({
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'flex-end',
-            gap: 8,
+            flexShrink: 0,
           }}
         >
           <div
@@ -242,49 +242,12 @@ export function Ch03DuelMoatEdge({
               color: activeRoundColor,
               background: finalRevealed ? mitAlpha(activeRoundColor, 0.14) : DUEL_CARD,
               border: `1px solid ${finalRevealed ? mitAlpha(activeRoundColor, 0.65) : DUEL_BORDER}`,
-              padding: '6px 14px',
+              padding: '7px 16px',
               borderRadius: 999,
+              whiteSpace: 'nowrap',
             }}
           >
             {roundLabel}
-          </div>
-          <div
-            style={{
-              width: '100%',
-              maxWidth: 820,
-              boxSizing: 'border-box',
-              background: DUEL_CARD,
-              border: `1px solid ${DUEL_BORDER}`,
-              borderRadius: 12,
-              padding: '10px 18px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3,
-              textAlign: 'left',
-            }}
-          >
-            <span
-              style={{
-                fontFamily: LONG_MONO,
-                fontSize: 11,
-                color: LONG_MUTED,
-                letterSpacing: 1.4,
-              }}
-            >
-              COMPETITIVE OVERLAP
-            </span>
-            <span
-              style={{
-                fontFamily: LONG_SANS,
-                fontSize: 13.5,
-                color: LONG_TEXT,
-                lineHeight: 1.32,
-                whiteSpace: 'normal',
-                overflowWrap: 'break-word',
-              }}
-            >
-              {cmp.competitiveOverlapNote}
-            </span>
           </div>
         </div>
       </div>

@@ -4,6 +4,8 @@
  * Aufruf: npm run test:duel
  */
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   buildSharedBusinessFlow,
   computeCh02PhasePlan,
@@ -1777,6 +1779,29 @@ test('ElevenLabs v4 Parität Stock Duel: displayText vs ttsText, Dictionary (E-b
     'MSFT-GOOGL',
   )
   assert.notEqual(nextHook, 'B')
+})
+
+test('Ch03 sauberer Header (ohne COMPETITIVE OVERLAP Box / VERBATIM) & Ch07 Total-Reveal erst nach allen 5 Zeilen', () => {
+  const ch03Src = fs.readFileSync(path.join(process.cwd(), 'remotion/duel/scenes/Ch03DuelMoatEdge.tsx'), 'utf8')
+  assert.equal(ch03Src.includes('COMPETITIVE OVERLAP'), false, 'Ch03 Header darf keine überladene COMPETITIVE OVERLAP Box enthalten')
+  assert.equal(/\bVERBATIM\b/.test(ch03Src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), false, 'Ch03 darf kein VERBATIM Label rendern')
+
+  // Brisk Ch07-Skript: Total-Score wird erst NACH allen 5 Kategorie-Zeilen enthüllt
+  const briskPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  briskPlan.chapters[6]!.scriptText =
+    'Alphabet edges out Microsoft 81 to 78 on our 100-point scorecard. Microsoft commands the moat 18 to 16 and cash conversion 11 to 8. Alphabet leads growth durability 20 to 15 and capital efficiency 19 to 17 while valuation sits 18 to 17. Choose Alphabet if you want faster cloud growth while holding 30 percent margins. Choose Microsoft if you prefer recurring enterprise software. I hold both.'
+  const tlBrisk = computeDuelTimeline(briskPlan)
+  const sync7 = computeCh07SyncPlan({
+    plan: briskPlan,
+    beats: tlBrisk.chapters[6]!.beats,
+    durationInFrames: tlBrisk.chapters[6]!.durationInFrames,
+  })
+  for (const cat of sync7.categoryReveals) {
+    assert.ok(
+      sync7.totalRevealStart >= cat.revealA && sync7.totalRevealStart >= cat.revealB,
+      `Kategorie ${cat.id} (${cat.revealA}/${cat.revealB}) darf nicht nach totalRevealStart (${sync7.totalRevealStart}) enthüllt werden`,
+    )
+  }
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
