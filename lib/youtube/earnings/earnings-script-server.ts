@@ -7,6 +7,7 @@
  */
 import 'server-only'
 
+import path from 'node:path'
 import {
   aktualisiereEarningsBeschreibung,
   berechneEarningsYoutubeChapters,
@@ -21,10 +22,14 @@ import {
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import {
-  bereinigeEarningsStotterer,
-  formatiereEarningsFuerElevenLabs,
-  normalisiereGrosseMillionenImSkript,
+  baueEarningsTtsUndDisplayText,
 } from '@/lib/youtube/earnings/earnings-tts'
+import {
+  HOOK_VARIANT_META,
+  leseVideoHistory,
+  speichereVideoHistoryEintrag,
+  waehleRotierendenHookTyp,
+} from '@/lib/youtube/longform-v2/video-history'
 import {
   EARNINGS_KAPITEL_SPECS,
   EARNINGS_STANDARD_TEMPO,
@@ -50,6 +55,7 @@ import {
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
+const EARNINGS_VIDEO_HISTORY_PATH = path.join(process.cwd(), 'out', 'earnings', 'video_history.json')
 
 function geminiModelle(): string[] {
   return [
@@ -651,9 +657,21 @@ export async function generiereEarningsEinzelKapitel(opts: {
     opts.previousChapterEnding,
   )
   const combinedNotes = [opts.customAngle?.trim(), ex.directives?.userNotes?.trim()].filter(Boolean).join('\n')
-  const prompt = combinedNotes
+  let hookVariant: 'A' | 'B' | 'C' | undefined
+  let hookDirective = ''
+  if (spec.id === 'ch01_verdict') {
+    try {
+      const history = await leseVideoHistory(EARNINGS_VIDEO_HISTORY_PATH)
+      hookVariant = waehleRotierendenHookTyp(history, `${ex.ticker}-${ex.quarterLabel}`)
+      const meta = HOOK_VARIANT_META[hookVariant]
+      hookDirective = `\n\nROTATING HOOK TYPE (${meta.id} — ${meta.name}): Frame the opening 10–12 seconds using this angle adapted to quarterly earnings (${meta.scriptInstruction})`
+    } catch {
+      /* Read-only FS / History optional */
+    }
+  }
+  const prompt = (combinedNotes
     ? `${basePrompt}\n\nCREATOR FOCUS, HINTS & ANALYST BRIEFING (follow strictly while outputting 100% ENGLISH scriptText):\n${combinedNotes}`
-    : basePrompt
+    : basePrompt) + hookDirective
 
   type Resp = {
     scriptText: string
@@ -681,15 +699,29 @@ export async function generiereEarningsEinzelKapitel(opts: {
       ? bereinigeAktienklassenImText(resp.verdictHeadline.trim())
       : undefined
 
-  const scriptText = bereinigeEarningsStotterer(
-    normalisiereGrosseMillionenImSkript(
-      bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
-    ),
-  )
-    .replace(/\s+/g, ' ')
-    .trim()
-  const ttsText = formatiereEarningsFuerElevenLabs(scriptText)
+  const tickerMap: Record<string, string> = {
+    [ex.ticker]: bereinigeFirmenname(ex.companyName),
+  }
+  const { displayText, ttsText } = baueEarningsTtsUndDisplayText(resp.scriptText, { tickerMap })
+  const scriptText = displayText
   const beats = normalisiereBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id)
+
+  if (spec.id === 'ch01_verdict' && hookVariant) {
+    try {
+      await speichereVideoHistoryEintrag(
+        {
+          ticker: ex.ticker,
+          companyName: ex.companyName,
+          hookType: hookVariant,
+          accentColor: resolveEarningsBrandColor(ex.ticker),
+          generatedAt: new Date().toISOString(),
+        },
+        EARNINGS_VIDEO_HISTORY_PATH,
+      )
+    } catch {
+      /* Vercel read-only FS */
+    }
+  }
 
   const chapter: EarningsChapterPlan = {
     id: spec.id,
@@ -698,6 +730,7 @@ export async function generiereEarningsEinzelKapitel(opts: {
     targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
     wordCount: zaehleEarningsWoerter(scriptText),
     scriptText,
+    displayText,
     ttsText,
     textHash: null,
     audioPath: null,
@@ -761,20 +794,18 @@ export async function schreibeEarningsKapitelUm(opts: {
     },
   })
 
-  const scriptText = bereinigeEarningsStotterer(
-    normalisiereGrosseMillionenImSkript(
-      bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText)),
-    ),
-  )
-    .replace(/\s+/g, ' ')
-    .trim()
-  const ttsText = formatiereEarningsFuerElevenLabs(scriptText)
+  const tickerMap: Record<string, string> = {
+    [ex.ticker]: bereinigeFirmenname(ex.companyName),
+  }
+  const { displayText, ttsText } = baueEarningsTtsUndDisplayText(resp.scriptText, { tickerMap })
+  const scriptText = displayText
   const beats = normalisiereBeats(resp.beats ?? [], allowedVisuals, scriptText, spec.id)
 
   const kapitel: EarningsChapterPlan = {
     ...opts.chapter,
     wordCount: zaehleEarningsWoerter(scriptText),
     scriptText,
+    displayText,
     ttsText,
     textHash: null,
     audioPath: null,

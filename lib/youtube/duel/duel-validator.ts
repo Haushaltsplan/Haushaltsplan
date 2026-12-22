@@ -10,6 +10,7 @@ import {
   enthaeltAboAufruf,
   pruefeYppAntiSchablonen,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
 import { pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
 import {
   DUEL_WORT_BUDGET,
@@ -108,7 +109,8 @@ export function pruefeDuelKapitel(
   const warnings: string[] = []
   const prefix = `Kapitel ${ch.nummer} (${ch.id})`
 
-  const words = zaehleDuelWoerter(ch.scriptText)
+  const cleanScript = bereinigeDisplayText(ch.displayText ?? ch.scriptText)
+  const words = zaehleDuelWoerter(cleanScript)
   if (words === 0) {
     errors.push(`${prefix}: Kapiteltext ist leer.`)
   } else if (words < ch.targetWords[0] * 0.8) {
@@ -117,25 +119,25 @@ export function pruefeDuelKapitel(
     warnings.push(`${prefix}: zu lang (${words} Wörter, Ziel ${ch.targetWords[0]}–${ch.targetWords[1]}).`)
   }
 
-  if (ch.nummer === 1 && words > 0 && !ch.scriptText.trim().endsWith('?')) {
+  if (ch.nummer === 1 && words > 0 && !cleanScript.trim().endsWith('?')) {
     warnings.push(`${prefix}: Kapitel 1 sollte mit einer offenen Vergleichsfrage (?) enden.`)
   }
 
   for (const re of VERBOTENE_PHRASEN) {
-    const m = ch.scriptText.match(re)
+    const m = cleanScript.match(re)
     if (m) errors.push(`${prefix}: Verbotene Phrase "${m[0]}" gefunden.`)
   }
-  if (ch.id !== MIDROLL_ABO_KAPITEL.duel && enthaeltAboAufruf(ch.scriptText)) {
+  if (ch.id !== MIDROLL_ABO_KAPITEL.duel && enthaeltAboAufruf(cleanScript)) {
     errors.push(
       `${prefix}: Like & Subscribe ist nur als organischer Mid-Roll-Übergang am Ende von ${MIDROLL_ABO_KAPITEL.duel} erlaubt.`,
     )
   }
 
-  if (klingtNachDeutsch(ch.scriptText)) {
+  if (klingtNachDeutsch(cleanScript)) {
     errors.push(`${prefix}: Text enthält deutsche Wörter (Skript muss 100 % Englisch sein).`)
   }
 
-  let cleaned = ch.scriptText
+  let cleaned = cleanScript
   for (const re of EIGENNAMEN_ZAHLEN) cleaned = cleaned.replace(re, ' ')
   const allFacts = Object.values(facts)
   for (const z of zahlenImText(cleaned)) {
@@ -146,7 +148,7 @@ export function pruefeDuelKapitel(
     }
   }
 
-  for (const issue of pruefeDuelAntiMonotonie(ch.beats, ch.scriptText)) {
+  for (const issue of pruefeDuelAntiMonotonie(ch.beats, cleanScript)) {
     warnings.push(`${prefix}: ${issue}`)
   }
 

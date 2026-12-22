@@ -318,12 +318,16 @@ export type DuelChapterPlan = {
   targetWords: [number, number]
   wordCount: number
   scriptText: string
+  /** Bereinigter Anzeigetext ohne Audio-Tags / SSML (Remotion, Captions & Beat-Matching). */
+  displayText?: string
   ttsText: string
   textHash: string | null
   /** Relativer Pfad zur gecachten MP3 (z. B. audio/ch01-<hash>.mp3) oder blob:-URL im Browser. */
   audioPath: string | null
   /** Dauerhafter Supabase-Storage-Pfad (damit Stimmen nach Reload/Redeploy erhalten bleiben). */
   audioStoragePath?: string | null
+  /** Wenn Audio bereits per FFmpeg `atempo` beschleunigt wurde, spielt Remotion mit 1.0x ab. */
+  tempoApplied?: number
   durationMs: number | null
   wordTimings: DuelWordTiming[]
   beats: DuelVisualBeat[]
@@ -361,6 +365,11 @@ export type DuelVideoPlan = {
   activeChapterId?: DuelKapitelId
   musicEnabled?: boolean
   musicVolume?: number
+  /** Rotierender Hook-Typ (A/B/C) gegen sich wiederholende Video-Einstiege. */
+  hookVariant?: 'A' | 'B' | 'C'
+  /** Optionale dezente UI-Soundeffekte (-26..-20 dB) auf Szenenwechseln (KEINE Musik). */
+  uiSfxEnabled?: boolean
+  uiSfxGainDb?: number
   /** Export-/Vorschau-Tempo: 1 = normal, 1.1 = etwas knapper (Stimme+Bild). ElevenLabs-Takes bleiben 1.0. */
   wiedergabeTempo?: 1 | 1.1
   singleChapterPreview?: boolean

@@ -7,6 +7,7 @@
  */
 import { formatiereEarningsFuerElevenLabs } from '../../lib/youtube/earnings/earnings-tts'
 import { findeAboUebergangFrame } from '../../lib/youtube/longform/longform-storytelling-regeln'
+import type { UiSfxKind } from '../../lib/youtube/longform-v2/ui-sfx'
 import {
   EARNINGS_FPS,
   resolveEarningsTempo,
@@ -29,6 +30,8 @@ export type TimedEarningsScriptSentence = {
 export type TimedEarningsBeat = EarningsVisualBeat & {
   localFrom: number
   localTo: number
+  /** Optionaler einzelner dezenter UI-SFX-Cue (-26..-20 dB). */
+  sfxType: UiSfxKind | null
 }
 
 export type TimedEarningsAudioSegment = {
@@ -48,6 +51,7 @@ export type TimedEarningsChapter = {
   durationInFrames: number
   audioPath: string | null
   audioTrimAfterFrames?: number
+  tempoApplied?: number
   audioSegments: TimedEarningsAudioSegment[]
   beats: TimedEarningsBeat[]
 }
@@ -667,11 +671,23 @@ export function resolveEarningsChapterBeats(
     starts.push(Math.min(totalFrames - 15, s))
   }
 
-  return ch.beats.map((b, i) => ({
-    ...b,
-    localFrom: starts[i]!,
-    localTo: i < starts.length - 1 ? starts[i + 1]! : totalFrames,
-  }))
+  const isFirstChapter = ch.nummer === 1
+  const shockVisuals = new Set(['estimate_vs_actual', 'guidance_corridor', 'thesis_guardrails', 'call_quote_cards'])
+  return ch.beats.map((b, i) => {
+    const prev = i > 0 ? ch.beats[i - 1]! : null
+    let sfxType: UiSfxKind | null = null
+    if (!(isFirstChapter && i === 0)) {
+      if (prev && prev.visualType !== b.visualType) sfxType = 'whoosh'
+      else if (shockVisuals.has(b.visualType) || (b.highlightBadge && /[%$€£]|BPS|MISS|BEAT/i.test(b.highlightBadge))) sfxType = 'soft-pop'
+      else sfxType = 'subtle-tick'
+    }
+    return {
+      ...b,
+      localFrom: starts[i]!,
+      localTo: i < starts.length - 1 ? starts[i + 1]! : totalFrames,
+      sfxType,
+    }
+  })
 }
 
 export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeline {
@@ -684,21 +700,22 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
     const bumperFrom = cursor
     const bumperDurationInFrames = ch.id === 'ch01_verdict' ? 0 : EARNINGS_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
-    const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
+    const chTempo: 1 | 1.1 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
+    const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, chTempo, isSinglePreview)
     const audioTrimAfterFrames =
       rawTrimEndMs != null ? Math.max(EARNINGS_FPS, Math.ceil((rawTrimEndMs / 1000) * EARNINGS_FPS)) : undefined
     const cutsMs = isSinglePreview ? [] : detectEarningsAudioStutterCutsMs(ch)
     const { segments: audioSegments, totalDurationFrames: durFrames } = buildEarningsChapterAudioSegments({
       rawEndMs,
       cutsMs,
-      tempo,
+      tempo: chTempo,
       audioTrimAfterFrames,
     })
     const beatChapter =
       cutsMs.length > 0
         ? { ...ch, wordTimings: adjustEarningsWordTimingsForCuts(ch.wordTimings, cutsMs) }
         : ch
-    const beats = resolveEarningsChapterBeats(beatChapter, durFrames, tempo)
+    const beats = resolveEarningsChapterBeats(beatChapter, durFrames, chTempo)
     chapters.push({
       id: ch.id,
       nummer: ch.nummer,
@@ -709,6 +726,7 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
       durationInFrames: durFrames,
       audioPath: ch.audioPath,
       audioTrimAfterFrames,
+      tempoApplied: ch.tempoApplied,
       audioSegments,
       beats,
     })
@@ -735,7 +753,7 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
         chapterFrom: timed.from,
         chapterDurationInFrames: timed.durationInFrames,
         fps: EARNINGS_FPS,
-        tempo,
+        tempo: planCh.tempoApplied && planCh.tempoApplied > 1 ? 1 : tempo,
         minFrames: BANNER_DURATION_FRAMES,
         maxFrames: 190,
       })

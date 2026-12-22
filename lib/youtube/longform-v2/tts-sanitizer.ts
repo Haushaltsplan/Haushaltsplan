@@ -7,9 +7,20 @@
 import { createHash } from 'node:crypto'
 import { entferneSsmlTags } from '@/lib/youtube/elevenlabs-modell'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
-import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
+import {
+  ELEVENLABS_V4_AUDIO_TAGS,
+  bereinigeDisplayText,
+  bereinigeUndBegrenzeAudioTags,
+  normAudioTagName,
+  type ElevenLabsV4AudioTag,
+} from '@/lib/youtube/longform-v2/display-text'
 
-export { bereinigeDisplayText }
+export {
+  ELEVENLABS_V4_AUDIO_TAGS,
+  bereinigeDisplayText,
+  bereinigeUndBegrenzeAudioTags,
+  type ElevenLabsV4AudioTag,
+}
 
 export type TtsSanityIssue = {
   token: string
@@ -22,51 +33,6 @@ export type TtsFormatOptions = {
   tickerMap?: Record<string, string>
   preserveAudioTags?: boolean
   maxTagsPerParagraph?: number
-}
-
-/** Verbindliche Whitelist erlaubter ElevenLabs-v4-Inline-Audio-Tags (seriöse Finance-Moderation). */
-export const ELEVENLABS_V4_AUDIO_TAGS = [
-  'curious',
-  'serious',
-  'leaning in',
-  'calm, measured',
-  'pause',
-] as const
-
-export type ElevenLabsV4AudioTag = (typeof ELEVENLABS_V4_AUDIO_TAGS)[number]
-
-const ALLOWED_TAG_MAP = new Map<string, ElevenLabsV4AudioTag>(
-  ELEVENLABS_V4_AUDIO_TAGS.map((tag) => [tag.toLowerCase().replace(/\s+/g, ' '), tag]),
-)
-
-function normAudioTagName(inner: string): ElevenLabsV4AudioTag | null {
-  const key = inner.trim().toLowerCase().replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ')
-  return ALLOWED_TAG_MAP.get(key) ?? null
-}
-
-/**
- * Lässt ausschließlich die erlaubten ElevenLabs-v4-Audio-Tags durch und begrenzt sie
- * auf maximal `maxProAbsatz` (Standard: 2) pro Absatz, damit die Stimme seriös & natürlich bleibt.
- */
-export function bereinigeUndBegrenzeAudioTags(raw: string, maxProAbsatz = 2): string {
-  if (!raw) return ''
-  const ohneSsml = entferneSsmlTags(raw)
-  const paragraphs = ohneSsml.split(/\n{2,}/)
-  const cleanedParagraphs = paragraphs.map((para) => {
-    let count = 0
-    return para
-      .replace(/\[([^\]]{1,48})\]/g, (_, inner: string) => {
-        const canonical = normAudioTagName(inner)
-        if (!canonical) return ' '
-        if (count >= maxProAbsatz) return ' '
-        count += 1
-        return `[${canonical}]`
-      })
-      .replace(/[ \t]{2,}/g, ' ')
-      .replace(/\s+([,.;:!?])/g, '$1')
-      .trim()
-  })
-  return cleanedParagraphs.filter(Boolean).join('\n\n')
 }
 
 export type FinanceTtsRule = {

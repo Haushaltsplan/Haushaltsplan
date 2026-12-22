@@ -7,6 +7,7 @@
  */
 import { formatiereDuelFuerElevenLabs } from '../../lib/youtube/duel/duel-tts'
 import { findeAboUebergangFrame } from '../../lib/youtube/longform/longform-storytelling-regeln'
+import type { UiSfxKind } from '../../lib/youtube/longform-v2/ui-sfx'
 import {
   DUEL_FPS,
   resolveDuelTempo,
@@ -29,6 +30,8 @@ export type TimedScriptSentence = {
 export type TimedDuelBeat = DuelVisualBeat & {
   localFrom: number
   localTo: number
+  /** Optionaler einzelner dezenter UI-SFX-Cue (-26..-20 dB). */
+  sfxType: UiSfxKind | null
 }
 
 export type TimedDuelAudioSegment = {
@@ -48,6 +51,7 @@ export type TimedDuelChapter = {
   durationInFrames: number
   audioPath: string | null
   audioTrimAfterFrames?: number
+  tempoApplied?: number
   audioSegments: TimedDuelAudioSegment[]
   beats: TimedDuelBeat[]
 }
@@ -679,11 +683,23 @@ export function resolveDuelChapterBeats(
     starts.push(Math.min(totalFrames - 15, s))
   }
 
-  return ch.beats.map((b, i) => ({
-    ...b,
-    localFrom: starts[i]!,
-    localTo: i < starts.length - 1 ? starts[i + 1]! : totalFrames,
-  }))
+  const isFirstChapter = ch.nummer === 1
+  const shockVisuals = new Set(['forensic_quality_check', 'implied_cagr_5y', 'dual_scorecard_table', 'investor_fit_guardrails'])
+  return ch.beats.map((b, i) => {
+    const prev = i > 0 ? ch.beats[i - 1]! : null
+    let sfxType: UiSfxKind | null = null
+    if (!(isFirstChapter && i === 0)) {
+      if (prev && prev.visualType !== b.visualType) sfxType = 'whoosh'
+      else if (shockVisuals.has(b.visualType) || (b.highlightBadge && /[%$€£]|\/100|\/10/i.test(b.highlightBadge))) sfxType = 'soft-pop'
+      else sfxType = 'subtle-tick'
+    }
+    return {
+      ...b,
+      localFrom: starts[i]!,
+      localTo: i < starts.length - 1 ? starts[i + 1]! : totalFrames,
+      sfxType,
+    }
+  })
 }
 
 export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
@@ -696,21 +712,22 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
     const bumperFrom = cursor
     const bumperDurationInFrames = DUEL_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
-    const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, tempo, isSinglePreview)
+    const chTempo: 1 | 1.1 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
+    const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, chTempo, isSinglePreview)
     const audioTrimAfterFrames =
       rawTrimEndMs != null ? Math.max(DUEL_FPS, Math.ceil((rawTrimEndMs / 1000) * DUEL_FPS)) : undefined
     const cutsMs = isSinglePreview ? [] : detectAudioStutterCutsMs(ch)
     const { segments: audioSegments, totalDurationFrames: durFrames } = buildChapterAudioSegments({
       rawEndMs,
       cutsMs,
-      tempo,
+      tempo: chTempo,
       audioTrimAfterFrames,
     })
     const beatChapter =
       cutsMs.length > 0
         ? { ...ch, wordTimings: adjustWordTimingsForCuts(ch.wordTimings, cutsMs) }
         : ch
-    const beats = resolveDuelChapterBeats(beatChapter, durFrames, tempo)
+    const beats = resolveDuelChapterBeats(beatChapter, durFrames, chTempo)
     chapters.push({
       id: ch.id,
       nummer: ch.nummer,
@@ -721,6 +738,7 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
       durationInFrames: durFrames,
       audioPath: ch.audioPath,
       audioTrimAfterFrames,
+      tempoApplied: ch.tempoApplied,
       audioSegments,
       beats,
     })
@@ -742,7 +760,7 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
           chapterFrom: moatTimed.from,
           chapterDurationInFrames: moatTimed.durationInFrames,
           fps: DUEL_FPS,
-          tempo,
+          tempo: moatPlan.tempoApplied && moatPlan.tempoApplied > 1 ? 1 : tempo,
           minFrames: BANNER_DURATION_FRAMES,
           maxFrames: 190,
         })

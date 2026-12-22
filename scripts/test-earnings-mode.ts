@@ -41,11 +41,14 @@ import {
   resolveMetricBeatMissStatus,
 } from '@/lib/youtube/earnings/earnings-scene-sync'
 import {
+  baueEarningsTtsUndDisplayText,
   bereinigeEarningsStotterer,
+  earningsKapitelStabilityV4,
   formatiereEarningsFuerElevenLabs,
   normalisiereGrosseMillionenImSkript,
   pruefeEarningsTtsSanity,
 } from '@/lib/youtube/earnings/earnings-tts'
+import { waehleRotierendenHookTyp } from '@/lib/youtube/longform-v2/video-history'
 import {
   EARNINGS_KAPITEL_SPECS,
   EARNINGS_STANDARD_TEMPO,
@@ -979,6 +982,59 @@ test('Teil A (5 Ch01-Fixes) & Teil B (Ch02-Ch05 Sync + Clean-Motion Guard)', () 
     assert.equal(src.includes('LivePulseDot'), false, `${rel} enthält noch LivePulseDot`)
     assert.equal(/Math\.sin\s*\([^)]*frame/i.test(src), false, `${rel} enthält noch frame-basiertes Math.sin()-Pulsieren`)
   }
+})
+
+test('ElevenLabs v4 Parität Earnings: displayText vs ttsText, Dictionary (E-bit-dah/gap/—), Stability, tempoApplied & UI-SFX', () => {
+  const raw = '[serious] [calm, measured] [curious] $ASML posted EV/EBITDA of 24.5x — <break time="1s"/> GAAP EPS hit $6.85 with $1,907 million CapEx.'
+  const { displayText, ttsText } = baueEarningsTtsUndDisplayText(raw, { tickerMap: { ASML: 'ASML' } })
+  assert.ok(!displayText.includes('['), displayText)
+  assert.ok(!displayText.includes('<break'), displayText)
+  assert.ok(ttsText.includes('[serious]'), ttsText)
+  assert.ok(ttsText.includes('[calm, measured]'), ttsText)
+  assert.ok(!ttsText.includes('[curious]'), `Max 2 Audio-Tags pro Absatz: ${ttsText}`)
+  assert.ok(ttsText.includes('—'), `Em-Dash als Atempause erhalten: ${ttsText}`)
+  assert.ok(ttsText.includes('E-bit-dah'), ttsText)
+  assert.ok(ttsText.includes('gap'), ttsText)
+  assert.ok(ttsText.includes('1.91 billion'), ttsText)
+  assert.ok(ttsText.includes('ASML'), ttsText)
+  assert.equal(pruefeEarningsTtsSanity(ttsText).length, 0, JSON.stringify(pruefeEarningsTtsSanity(ttsText)))
+
+  const badTts = 'Raw EBITDA and <break time="1s"/> remain.'
+  const issues = pruefeEarningsTtsSanity(badTts)
+  assert.ok(issues.some((i) => /EBITDA/i.test(i.token)))
+  assert.ok(issues.some((i) => /SSML/i.test(i.reason)))
+
+  assert.equal(earningsKapitelStabilityV4('ch01_verdict'), 0.32)
+  assert.equal(earningsKapitelStabilityV4('ch04_call_decoder'), 0.32)
+  assert.equal(earningsKapitelStabilityV4('ch05_guidance_thesis'), 0.32)
+  assert.equal(earningsKapitelStabilityV4('ch02_growth_kpis'), 0.4)
+  assert.equal(earningsKapitelStabilityV4('ch03_margins_cash'), 0.4)
+  assert.equal(earningsKapitelStabilityV4('ch02_growth_kpis', 0.99), 0.42)
+  assert.equal(earningsKapitelStabilityV4('ch02_growth_kpis', 0.1), 0.3)
+
+  // tempoApplied verhindert doppelte 1.1x-Beschleunigung in der Timeline
+  const preAppliedPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  preAppliedPlan.chapters[0]!.durationMs = 30_000
+  preAppliedPlan.chapters[0]!.tempoApplied = 1.1
+  const normalPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  normalPlan.chapters[0]!.durationMs = 30_000
+  normalPlan.chapters[0]!.tempoApplied = undefined
+  const tlPre = computeEarningsTimeline(preAppliedPlan)
+  const tlNorm = computeEarningsTimeline(normalPlan)
+  assert.ok(tlPre.chapters[0]!.durationInFrames > tlNorm.chapters[0]!.durationInFrames)
+  assert.equal(tlPre.chapters[0]!.tempoApplied, 1.1)
+  assert.equal(tlPre.chapters[0]!.beats[0]!.sfxType, null)
+  assert.ok(tlPre.chapters[0]!.beats.slice(1).some((b) => b.sfxType != null))
+
+  // Hook-Rotation vermeidet denselben Einstieg zweimal hintereinander
+  const nextHook = waehleRotierendenHookTyp(
+    {
+      schemaVersion: 1,
+      entries: [{ ticker: 'ASML', companyName: 'ASML', hookType: 'A', accentColor: '#38BDF8', generatedAt: '2026-12-22T00:00:00Z' }],
+    },
+    'ASML-Q4',
+  )
+  assert.notEqual(nextHook, 'A')
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

@@ -13,6 +13,7 @@ import {
   type EarningsVideoPlan,
 } from '../../lib/youtube/earnings/earnings-types'
 import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
+import { erzeugeUiSfxDataUri, uiSfxVolumenFuerTyp } from '../../lib/youtube/longform-v2/ui-sfx'
 import { EarningsCompanyLogo } from './components/EarningsCompanyLogo'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
 import { EarningsChapterBumper } from './components/EarningsChapterBumper'
@@ -185,6 +186,7 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
 
       {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
+        const chTempo = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
         const bumperSeq =
           ch.bumperDurationInFrames > 0
             ? [
@@ -220,8 +222,8 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
                       ? Math.max(0, (ch.durationInFrames - f) / 4)
                       : 1
                   }
-                  playbackRate={tempo}
-                  preservePitch={tempo !== 1}
+                  playbackRate={chTempo}
+                  preservePitch={chTempo !== 1}
                 />
               ) : (
                 ch.audioSegments.map((seg, segIdx) => {
@@ -248,13 +250,24 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
                           }
                           return 1
                         }}
-                        playbackRate={tempo}
-                        preservePitch={tempo !== 1}
+                        playbackRate={chTempo}
+                        preservePitch={chTempo !== 1}
                       />
                     </Sequence>
                   )
                 })
               ))}
+            {plan.uiSfxEnabled &&
+              ch.beats.map((b) =>
+                b.sfxType ? (
+                  <Sequence key={`sfx-${b.id}`} from={b.localFrom} durationInFrames={9}>
+                    <Audio
+                      src={erzeugeUiSfxDataUri(b.sfxType)}
+                      volume={uiSfxVolumenFuerTyp(b.sfxType, plan.uiSfxGainDb)}
+                    />
+                  </Sequence>
+                ) : null,
+              )}
           </Sequence>,
         ]
       })}

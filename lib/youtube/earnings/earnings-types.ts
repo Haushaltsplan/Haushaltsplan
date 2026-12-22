@@ -419,12 +419,16 @@ export type EarningsChapterPlan = {
   targetWords: [number, number]
   wordCount: number
   scriptText: string
+  /** Bereinigter Anzeigetext ohne Audio-Tags / SSML (Remotion, Captions & Beat-Matching). */
+  displayText?: string
   ttsText: string
   textHash: string | null
   /** Relativer Pfad zur gecachten MP3 (für Remotion CLI) oder blob:-URL (im Browser-Player). */
   audioPath: string | null
   audioStoragePath?: string | null
   audioUrl?: string | null
+  /** Wenn Audio bereits per FFmpeg `atempo` beschleunigt wurde, spielt Remotion mit 1.0x ab. */
+  tempoApplied?: number
   durationMs: number | null
   wordTimings: EarningsWordTiming[]
   beats: EarningsVisualBeat[]
@@ -454,6 +458,11 @@ export type EarningsVideoPlan = {
   updatedAt: string
   owned: boolean | null
   verdictHeadline: string
+  /** Rotierender Hook-Typ (A/B/C) gegen sich wiederholende Video-Einstiege. */
+  hookVariant?: 'A' | 'B' | 'C'
+  /** Optionale dezente UI-Soundeffekte (-26..-20 dB) auf Szenenwechseln (KEINE Musik). */
+  uiSfxEnabled?: boolean
+  uiSfxGainDb?: number
   wiedergabeTempo?: 1 | 1.1
   activeChapterId?: EarningsKapitelId
   approvedChapters?: EarningsKapitelId[]

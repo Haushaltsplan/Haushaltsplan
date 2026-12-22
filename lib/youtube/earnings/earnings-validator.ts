@@ -4,6 +4,7 @@
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
 import { zahlenImText } from '@/lib/youtube/longform/longform-format'
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
 import { pruefeEarningsTtsSanity } from '@/lib/youtube/earnings/earnings-tts'
 import {
   MIDROLL_ABO_KAPITEL,
@@ -106,7 +107,8 @@ export function pruefeEarningsKapitel(
   const warnings: string[] = []
   const prefix = `Kapitel ${ch.nummer} (${ch.id})`
 
-  const words = zaehleEarningsWoerter(ch.scriptText)
+  const cleanScript = bereinigeDisplayText(ch.displayText ?? ch.scriptText)
+  const words = zaehleEarningsWoerter(cleanScript)
   if (words === 0) {
     errors.push(`${prefix}: Kapiteltext ist leer.`)
   } else if (words < ch.targetWords[0] * 0.8) {
@@ -116,24 +118,24 @@ export function pruefeEarningsKapitel(
   }
 
   for (const re of VERBOTENE_PHRASEN) {
-    const m = ch.scriptText.match(re)
+    const m = cleanScript.match(re)
     if (m) errors.push(`${prefix}: Verbotene Phrase "${m[0]}" gefunden.`)
   }
-  if (ch.id !== MIDROLL_ABO_KAPITEL.earnings && ch.id !== 'ch03_margins_cash' && enthaeltAboAufruf(ch.scriptText)) {
+  if (ch.id !== MIDROLL_ABO_KAPITEL.earnings && ch.id !== 'ch03_margins_cash' && enthaeltAboAufruf(cleanScript)) {
     errors.push(
       `${prefix}: Like & Subscribe ist nur als organischer Mid-Roll-Übergang in ${MIDROLL_ABO_KAPITEL.earnings} (oder ch03_margins_cash) erlaubt.`,
     )
   }
 
-  if (klingtNachDeutsch(ch.scriptText)) {
+  if (klingtNachDeutsch(cleanScript)) {
     errors.push(`${prefix}: Text enthält deutsche Wörter (Skript muss 100 % Englisch sein).`)
   }
 
-  if (excludeGrossMargin && /\b(?:gross\s+margin|gross\s+profit)\b/i.test(ch.scriptText)) {
+  if (excludeGrossMargin && /\b(?:gross\s+margin|gross\s+profit)\b/i.test(cleanScript)) {
     errors.push(`${prefix}: „Gross Margin“ erwähnt, obwohl Bruttomarge per Direktive/Sektor ausgeschlossen ist.`)
   }
 
-  let cleaned = ch.scriptText
+  let cleaned = cleanScript
   for (const re of EIGENNAMEN_ZAHLEN) cleaned = cleaned.replace(re, ' ')
   const allFacts = Object.values(facts)
   for (const z of zahlenImText(cleaned)) {
@@ -144,24 +146,24 @@ export function pruefeEarningsKapitel(
     }
   }
 
-  for (const issue of pruefeEarningsAntiMonotonie(ch.beats, ch.scriptText)) {
+  for (const issue of pruefeEarningsAntiMonotonie(ch.beats, cleanScript)) {
     warnings.push(`${prefix}: ${issue}`)
   }
 
-  const dryTransitionMatch = ch.scriptText.match(TROCKENE_UEBERGANG_MUSTER)
+  const dryTransitionMatch = cleanScript.match(TROCKENE_UEBERGANG_MUSTER)
   if (dryTransitionMatch) {
     warnings.push(
       `${prefix}: Fließband-Übergang "${dryTransitionMatch[0]}" — besser über inhaltliche Kontrast-Brücke einsteigen.`,
     )
   }
 
-  if (/\bfirst,/i.test(ch.scriptText) && /\bsecond,/i.test(ch.scriptText) && /\bthird,/i.test(ch.scriptText)) {
+  if (/\bfirst,/i.test(cleanScript) && /\bsecond,/i.test(cleanScript) && /\bthird,/i.test(cleanScript)) {
     warnings.push(
       `${prefix}: Mechanische Vorlesungs-Aufzählung ("First / Second / Third") — besser dramaturgisch steigern statt abhaken.`,
     )
   }
 
-  const saetze = ch.scriptText
+  const saetze = cleanScript
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean)

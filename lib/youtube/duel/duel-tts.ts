@@ -2,11 +2,23 @@
  * Browser-sichere TTS-Aufbereitung & Sanity-Prüfung für Head-to-Head Stock Duels.
  * Normalisiert Q1–Q4, YoY, QoQ, bps, Multiples, Währungen, %, und XX/100 Scores für ElevenLabs.
  */
+import { entferneSsmlTags, klemmeV4Stability } from '../elevenlabs-modell'
+import {
+  bereinigeDisplayText,
+  bereinigeUndBegrenzeAudioTags,
+  strippeGueltigeAudioTags,
+} from '../longform-v2/display-text'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '../longform/longform-sync'
 
 export type DuelTtsIssue = {
   token: string
   reason: string
+}
+
+export type DuelTtsFormatOptions = {
+  tickerMap?: Record<string, string>
+  preserveAudioTags?: boolean
+  maxTagsPerParagraph?: number
 }
 
 const SCALE_WORDS: Record<string, string> = {
@@ -16,13 +28,27 @@ const SCALE_WORDS: Record<string, string> = {
   t: 'trillion',
 }
 
-export function formatiereDuelFuerElevenLabs(raw: string): string {
+export function formatiereDuelFuerElevenLabs(raw: string, opts?: DuelTtsFormatOptions): string {
+  const preserveTags = opts?.preserveAudioTags !== false
+  const tagCleaned = preserveTags
+    ? bereinigeUndBegrenzeAudioTags(raw, opts?.maxTagsPerParagraph ?? 2)
+    : bereinigeDisplayText(raw)
+
   let t = bereinigeDoppelteArtikel(
-    bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+    bereinigeAktienklassenImText(entferneSsmlTags(tagCleaned)).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
   )
 
+  if (opts?.tickerMap) {
+    for (const [ticker, company] of Object.entries(opts.tickerMap)) {
+      const cleanTicker = ticker.replace(/[^A-Za-z0-9.]/g, '')
+      if (!cleanTicker || !company.trim()) continue
+      t = t.replace(new RegExp(`\\$${cleanTicker.replace('.', '\\.')}\\b`, 'g'), company.trim())
+    }
+  }
+
   t = t
-    .replace(/[–—]/g, ', ')
+    .replace(/[–]/g, ', ')
+    .replace(/\s*—\s*/g, ' — ')
     .replace(/−/g, '-')
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
@@ -64,11 +90,16 @@ export function formatiereDuelFuerElevenLabs(raw: string): string {
       return `${num} basis points`
     })
     .replace(/\bbps\b/gi, 'basis points')
-    .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to EBITDA')
+    .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to E-bit-dah')
     .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
+    .replace(/\bPrice\s*\/\s*Book\b/gi, 'price to book')
+    .replace(/\bP\s*\/\s*B\b/gi, 'price to book')
     .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
     .replace(/\bP\s*\/\s*E\b/gi, 'P to E')
-    .replace(/\bNet\s+Debt\s*\/\s*EBITDA\b/gi, 'net debt to EBITDA')
+    .replace(/\bNet\s+Debt\s*\/\s*EBITDA\b/gi, 'net debt to E-bit-dah')
+    .replace(/\bEBITDA\b/gi, 'E-bit-dah')
+    .replace(/\bNon[-\s]?GAAP\b/gi, 'non-gap')
+    .replace(/\bGAAP\b/g, 'gap')
     .replace(/\bFCF\s+Yield\b/gi, 'free cash flow yield')
     .replace(/\bFCF\b/g, 'free cash flow')
     .replace(/\bCapEx\b/gi, 'capital expenditures')
@@ -164,10 +195,40 @@ export function formatiereDuelFuerElevenLabs(raw: string): string {
   )
 }
 
+export function duelKapitelStabilityV4(
+  kapitelId: string,
+  override?: number,
+): number {
+  if (override != null && Number.isFinite(override)) {
+    return klemmeV4Stability(override, 0.35)
+  }
+  if (
+    kapitelId === 'ch01_reality_check' ||
+    kapitelId === 'ch03_moat_edge' ||
+    kapitelId === 'ch07_scorecard_verdict'
+  ) {
+    return 0.32
+  }
+  return 0.4
+}
+
+export function baueDuelTtsUndDisplayText(
+  raw: string,
+  opts?: DuelTtsFormatOptions,
+): { displayText: string; ttsText: string } {
+  const displayText = bereinigeDisplayText(bereinigeAktienklassenImText(raw))
+  const ttsText = formatiereDuelFuerElevenLabs(raw, { ...opts, preserveAudioTags: true })
+  return { displayText, ttsText }
+}
+
 export function pruefeDuelTtsSanity(ttsText: string): DuelTtsIssue[] {
+  const cleanForChecks = strippeGueltigeAudioTags(ttsText)
   const issues: DuelTtsIssue[] = []
   const checks: { re: RegExp; reason: string }[] = [
     { re: /[$€£¥]\d/g, reason: 'Unformatiertes Währungszeichen gefunden' },
+    { re: /\bEBITDA\b/gi, reason: 'Unformatiertes EBITDA (soll E-bit-dah sein)' },
+    { re: /\bGAAP\b/g, reason: 'Unformatiertes GAAP (soll gap sein)' },
+    { re: /<\s*(?:speak|break|prosody|phoneme|emphasis|say-as)\b[^>]*>/gi, reason: 'Veralteter SSML-XML-Tag gefunden' },
     { re: /\d\s*%/g, reason: 'Unformatiertes %-Zeichen gefunden' },
     { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
     { re: /\b\d+(?:\.\d+)?x\b/gi, reason: 'Unformatiertes Multiple (x) gefunden' },
@@ -183,7 +244,7 @@ export function pruefeDuelTtsSanity(ttsText: string): DuelTtsIssue[] {
     { re: /\b\d+\.0+\b|\bpoint\s+0+\b/gi, reason: 'Unnötige ".0"- bzw. "point 0"-Aussprache gefunden' },
   ]
   for (const { re, reason } of checks) {
-    for (const m of ttsText.matchAll(re)) {
+    for (const m of cleanForChecks.matchAll(re)) {
       issues.push({ token: m[0].trim(), reason })
     }
   }

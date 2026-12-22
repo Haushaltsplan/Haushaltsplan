@@ -7,6 +7,7 @@ import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
 import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
 import { DUEL_KAPITEL_SPECS, resolveDuelTempo, type DuelVideoPlan } from '../../lib/youtube/duel/duel-types'
+import { erzeugeUiSfxDataUri, uiSfxVolumenFuerTyp } from '../../lib/youtube/longform-v2/ui-sfx'
 import { SilentSubscribeBanner } from '../longform/v2/SilentSubscribeBanner'
 import { DuelChapterBumper } from './components/DuelChapterBumper'
 import { DuelDisclaimerOutro } from './components/DuelDisclaimerOutro'
@@ -155,6 +156,7 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
 
       {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
+        const chTempo = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
         return [
           <Sequence
             key={`${ch.id}-bumper`}
@@ -184,8 +186,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
                       ? Math.max(0, (ch.durationInFrames - f) / 4)
                       : 1
                   }
-                  playbackRate={tempo}
-                  preservePitch={tempo !== 1}
+                  playbackRate={chTempo}
+                  preservePitch={chTempo !== 1}
                 />
               ) : (
                 ch.audioSegments.map((seg, segIdx) => {
@@ -212,13 +214,24 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
                           }
                           return 1
                         }}
-                        playbackRate={tempo}
-                        preservePitch={tempo !== 1}
+                        playbackRate={chTempo}
+                        preservePitch={chTempo !== 1}
                       />
                     </Sequence>
                   )
                 })
               ))}
+            {plan.uiSfxEnabled &&
+              ch.beats.map((b) =>
+                b.sfxType ? (
+                  <Sequence key={`sfx-${b.id}`} from={b.localFrom} durationInFrames={9}>
+                    <Audio
+                      src={erzeugeUiSfxDataUri(b.sfxType)}
+                      volume={uiSfxVolumenFuerTyp(b.sfxType, plan.uiSfxGainDb)}
+                    />
+                  </Sequence>
+                ) : null,
+              )}
           </Sequence>,
         ]
       })}

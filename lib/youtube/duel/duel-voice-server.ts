@@ -10,22 +10,29 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import { formatiereDuelFuerElevenLabs } from '@/lib/youtube/duel/duel-tts'
+import { duelKapitelStabilityV4, formatiereDuelFuerElevenLabs } from '@/lib/youtube/duel/duel-tts'
 import type { DuelChapterPlan, DuelWordTiming } from '@/lib/youtube/duel/duel-types'
-import { elevenLabsModell, elevenLabsVoiceSettings } from '@/lib/youtube/elevenlabs-modell'
+import {
+  elevenLabsModell,
+  elevenLabsVoiceSettings,
+  pruefePvcVoiceKompatibilitaet,
+} from '@/lib/youtube/elevenlabs-modell'
+import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
 import { teileInTtsChunks } from '@/lib/youtube/longform-v2/elevenlabs-cache'
-import { berechneKapitelHash } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { berechneKapitelHash, extrahiereHookTestText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import {
   ladeHerunter,
   ladeHoch,
   LONGFORM_BUCKET,
   signiereUrls,
 } from '@/lib/youtube/longform/longform-db-server'
-import { woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
-const DEFAULT_STABILITY = 0.35
 const DEFAULT_SIMILARITY = 0.72
+
+export { duelKapitelStabilityV4 }
 
 const MPEG1_L3_BITRATE = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 const MPEG_SAMPLE = [44100, 48000, 32000]
@@ -99,6 +106,7 @@ async function rufeElevenLabsChunk(opts: {
   modelId: string
   stability: number
   similarity: number
+  cloneStrength?: number | null
 }): Promise<{ mp3: Buffer; durationMs: number; wordTimings: DuelWordTiming[] }> {
   const body: Record<string, unknown> = {
     text: opts.text,
@@ -106,6 +114,7 @@ async function rufeElevenLabsChunk(opts: {
     voice_settings: elevenLabsVoiceSettings({
       stability: opts.stability,
       similarity: opts.similarity,
+      cloneStrength: opts.cloneStrength,
     }),
     language_code: 'en',
   }
@@ -178,6 +187,9 @@ export async function vertoneDuelKapitelMitCache(opts: {
   nextTtsText?: string
   stability?: number
   similarity?: number
+  atempo?: number
+  hookTest?: boolean
+  tickerMap?: Record<string, string>
   force?: boolean
 }): Promise<{
   chapter: DuelChapterPlan
@@ -192,23 +204,57 @@ export async function vertoneDuelKapitelMitCache(opts: {
   }
 
   const modelId = elevenLabsModell()
-  const stability = opts.stability ?? DEFAULT_STABILITY
+  const stability = duelKapitelStabilityV4(opts.chapter.id, opts.stability)
   const similarity = opts.similarity ?? DEFAULT_SIMILARITY
+  const cloneStrength = await pruefePvcVoiceKompatibilitaet(voiceId, apiKey)
+  const requestedAtempo =
+    opts.atempo != null && Number.isFinite(opts.atempo) && opts.atempo > 1.01
+      ? Math.round(Math.min(1.25, opts.atempo) * 100) / 100
+      : 1
 
-  const ttsText = formatiereDuelFuerElevenLabs(opts.chapter.scriptText)
-  const hash = berechneKapitelHash({ ttsText, voiceId, modelId, stability, similarity })
-  const relAudio = `audio/ch0${opts.chapter.nummer}-${hash}.mp3`
+  const baseDisplay = bereinigeDisplayText(opts.chapter.displayText ?? opts.chapter.scriptText)
+  const candidateTts = opts.chapter.ttsText?.trim() ?? ''
+  const useExistingTtsTags =
+    candidateTts.length > 0 &&
+    /\[[^\]]{1,32}\]/.test(candidateTts) &&
+    Math.abs(bereinigeDisplayText(candidateTts).length - baseDisplay.length) <= Math.max(40, baseDisplay.length * 0.25)
+  const rawForTts = useExistingTtsTags ? candidateTts : opts.chapter.scriptText
+
+  const fullTtsText = formatiereDuelFuerElevenLabs(rawForTts, {
+    tickerMap: opts.tickerMap,
+    preserveAudioTags: true,
+  })
+  const ttsText = opts.hookTest
+    ? formatiereDuelFuerElevenLabs(extrahiereHookTestText(fullTtsText, { targetSeconds: 30 }).tts_text, {
+        tickerMap: opts.tickerMap,
+        preserveAudioTags: true,
+      })
+    : fullTtsText
+  const hash = berechneKapitelHash({
+    ttsText,
+    voiceId,
+    modelId,
+    stability,
+    similarity,
+    tempo: requestedAtempo > 1 ? requestedAtempo : 1,
+  })
+  const filePrefix = opts.hookTest ? `hook-test-ch0${opts.chapter.nummer}` : `ch0${opts.chapter.nummer}`
+  const relAudio = `audio/${filePrefix}-${hash}.mp3`
   const projectDir = safeDuelProjectDir(opts.projectId)
   const absAudio = path.join(projectDir, relAudio)
-  const absMeta = path.join(projectDir, `audio/ch0${opts.chapter.nummer}-${hash}.meta.json`)
+  const absMeta = path.join(projectDir, `audio/${filePrefix}-${hash}.meta.json`)
 
   const owner = safeOwnerId()
-  const cloud = owner ? duelCloudPaths(owner, opts.projectId, opts.chapter.nummer, hash) : null
+  const cloud = !opts.hookTest && owner ? duelCloudPaths(owner, opts.projectId, opts.chapter.nummer, hash) : null
 
   if (!opts.force && existsSync(absAudio) && existsSync(absMeta)) {
     try {
       const [mp3Buf, metaRaw] = await Promise.all([fs.readFile(absAudio), fs.readFile(absMeta, 'utf8')])
-      const meta = JSON.parse(metaRaw) as { durationMs: number; wordTimings: DuelWordTiming[] }
+      const meta = JSON.parse(metaRaw) as {
+        durationMs: number
+        wordTimings: DuelWordTiming[]
+        tempoApplied?: number
+      }
       if (mp3Buf.length > 500 && meta.durationMs > 500) {
         let storagePath: string | null = opts.chapter.audioStoragePath ?? null
         if (cloud) {
@@ -233,6 +279,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
             textHash: hash,
             audioPath: relAudio,
             audioStoragePath: storagePath,
+            tempoApplied: meta.tempoApplied ?? (requestedAtempo > 1 ? requestedAtempo : undefined),
             durationMs: meta.durationMs,
             wordTimings: meta.wordTimings ?? [],
           },
@@ -251,7 +298,11 @@ export async function vertoneDuelKapitelMitCache(opts: {
     try {
       const [mp3Buf, metaBuf] = await Promise.all([ladeHerunter(cloud.audioPath), ladeHerunter(cloud.metaPath)])
       if (mp3Buf && mp3Buf.length > 500 && metaBuf && metaBuf.length > 2) {
-        const meta = JSON.parse(metaBuf.toString('utf8')) as { durationMs: number; wordTimings: DuelWordTiming[] }
+        const meta = JSON.parse(metaBuf.toString('utf8')) as {
+          durationMs: number
+          wordTimings: DuelWordTiming[]
+          tempoApplied?: number
+        }
         if (meta.durationMs > 500) {
           await fs
             .mkdir(path.dirname(absAudio), { recursive: true })
@@ -267,6 +318,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
               textHash: hash,
               audioPath: relAudio,
               audioStoragePath: cloud.audioPath,
+              tempoApplied: meta.tempoApplied ?? (requestedAtempo > 1 ? requestedAtempo : undefined),
               durationMs: meta.durationMs,
               wordTimings: meta.wordTimings ?? [],
             },
@@ -283,7 +335,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
 
   const chunks = teileInTtsChunks(ttsText)
   const buffers: Buffer[] = []
-  const allWords: DuelWordTiming[] = []
+  let allWords: DuelWordTiming[] = []
   let offsetMs = 0
 
   for (let c = 0; c < chunks.length; c++) {
@@ -300,6 +352,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
       modelId,
       stability,
       similarity,
+      cloneStrength,
     })
     buffers.push(c === 0 ? res.mp3 : ohneId3Header(res.mp3))
     for (const w of res.wordTimings) {
@@ -312,8 +365,20 @@ export async function vertoneDuelKapitelMitCache(opts: {
     offsetMs += res.durationMs
   }
 
-  const combined = Buffer.concat(buffers)
-  const metaJson = JSON.stringify({ durationMs: offsetMs, wordTimings: allWords })
+  let combined = Buffer.concat(buffers)
+  let tempoApplied: number | undefined
+  if (requestedAtempo > 1.01) {
+    const accelerated = await beschleunigeMp3MitFfmpegAtempo({ mp3: combined, tempo: requestedAtempo })
+    if (accelerated.applied && accelerated.tempo > 1.01) {
+      const rawMs = offsetMs
+      combined = Buffer.from(accelerated.mp3)
+      tempoApplied = accelerated.tempo
+      const actualMs = mp3DauerMs(combined) ?? Math.max(100, Math.round(rawMs / accelerated.tempo))
+      allWords = skaliereWordTimingsNachAtempo(allWords, rawMs, actualMs)
+      offsetMs = actualMs
+    }
+  }
+  const metaJson = JSON.stringify({ durationMs: offsetMs, wordTimings: allWords, tempoApplied })
 
   try {
     await fs.mkdir(path.dirname(absAudio), { recursive: true })
@@ -344,6 +409,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
       textHash: hash,
       audioPath: relAudio,
       audioStoragePath: storedCloudPath,
+      tempoApplied,
       durationMs: offsetMs,
       wordTimings: allWords,
     },

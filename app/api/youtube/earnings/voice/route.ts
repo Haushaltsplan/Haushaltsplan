@@ -28,6 +28,9 @@ export async function POST(req: Request) {
       nextTtsText?: string
       stability?: number
       similarity?: number
+      atempo?: number
+      hookTest?: boolean
+      tickerMap?: Record<string, string>
       force?: boolean
     }
     try {
@@ -65,6 +68,9 @@ export async function POST(req: Request) {
         nextTtsText: body.nextTtsText,
         stability: body.stability,
         similarity: body.similarity,
+        atempo: body.atempo,
+        hookTest: body.hookTest,
+        tickerMap: body.tickerMap,
         force: body.force,
       })
       return { ok: true as const, ...res }

@@ -6,6 +6,7 @@
  */
 import 'server-only'
 
+import path from 'node:path'
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   erfasseGeminiPipelineUsage,
@@ -20,7 +21,13 @@ import {
   buildDuelTitleOptions,
   computeDuelRemotionYoutubeChapters,
 } from '@/lib/youtube/duel/duel-packaging'
-import { formatiereDuelFuerElevenLabs } from '@/lib/youtube/duel/duel-tts'
+import { baueDuelTtsUndDisplayText } from '@/lib/youtube/duel/duel-tts'
+import {
+  HOOK_VARIANT_META,
+  leseVideoHistory,
+  speichereVideoHistoryEintrag,
+  waehleRotierendenHookTyp,
+} from '@/lib/youtube/longform-v2/video-history'
 import {
   DUEL_COLOR_A,
   DUEL_COLOR_B,
@@ -48,6 +55,7 @@ import {
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
+const DUEL_VIDEO_HISTORY_PATH = path.join(process.cwd(), 'out', 'duel', 'video_history.json')
 
 function geminiModelle(): string[] {
   return [
@@ -667,6 +675,17 @@ export async function generiereDuelEinzelKapitel(opts: {
 
   const built = buildDuelChapterPrompt(spec, cmp, openLoop)
   const extraParts: string[] = []
+  let hookVariant: 'A' | 'B' | 'C' | undefined
+  if (spec.id === 'ch01_reality_check') {
+    try {
+      const history = await leseVideoHistory(DUEL_VIDEO_HISTORY_PATH)
+      hookVariant = waehleRotierendenHookTyp(history, `${cmp.companyA.ticker}-${cmp.companyB.ticker}`)
+      const meta = HOOK_VARIANT_META[hookVariant]
+      extraParts.push(`ROTATING HOOK TYPE (${meta.id} — ${meta.name}): ${meta.scriptInstruction}`)
+    } catch {
+      /* Read-only FS / History optional */
+    }
+  }
   const directivesBlock = buildCreatorDirectivesBlock(cmp, opts.customAngle)
   if (directivesBlock) {
     extraParts.push(directivesBlock)
@@ -693,11 +712,30 @@ export async function generiereDuelEinzelKapitel(opts: {
     openLoop = resp.openLoopQuestion.trim()
   }
 
-  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
-    .replace(/\s+/g, ' ')
-    .trim()
-  const ttsText = formatiereDuelFuerElevenLabs(scriptText)
+  const tickerMap: Record<string, string> = {
+    [cmp.companyA.ticker]: bereinigeFirmenname(cmp.companyA.companyName),
+    [cmp.companyB.ticker]: bereinigeFirmenname(cmp.companyB.companyName),
+  }
+  const { displayText, ttsText } = baueDuelTtsUndDisplayText(resp.scriptText, { tickerMap })
+  const scriptText = displayText
   const beats = normalizeBeats(resp.beats ?? [], built.allowedVisuals, scriptText, spec.id)
+
+  if (spec.id === 'ch01_reality_check' && hookVariant) {
+    try {
+      await speichereVideoHistoryEintrag(
+        {
+          ticker: `${cmp.companyA.ticker}-VS-${cmp.companyB.ticker}`,
+          companyName: `${cmp.companyA.companyName} vs ${cmp.companyB.companyName}`,
+          hookType: hookVariant,
+          accentColor: cmp.companyA.brandColor ?? DUEL_COLOR_A,
+          generatedAt: new Date().toISOString(),
+        },
+        DUEL_VIDEO_HISTORY_PATH,
+      )
+    } catch {
+      /* Vercel read-only FS */
+    }
+  }
 
   const chapter: DuelChapterPlan = {
     id: spec.id,
@@ -706,6 +744,7 @@ export async function generiereDuelEinzelKapitel(opts: {
     targetWords: [spec.zielWoerterMin, spec.zielWoerterMax],
     wordCount: zaehleDuelWoerter(scriptText),
     scriptText,
+    displayText,
     ttsText,
     textHash: null,
     audioPath: null,
@@ -767,16 +806,19 @@ export async function schreibeDuelKapitelPerChatUm(opts: {
     },
   })
 
-  const scriptText = bereinigeDoppelteArtikel(bereinigeAktienklassenImText(resp.scriptText))
-    .replace(/\s+/g, ' ')
-    .trim()
-  const ttsText = formatiereDuelFuerElevenLabs(scriptText)
+  const tickerMap: Record<string, string> = {
+    [cmp.companyA.ticker]: bereinigeFirmenname(cmp.companyA.companyName),
+    [cmp.companyB.ticker]: bereinigeFirmenname(cmp.companyB.companyName),
+  }
+  const { displayText, ttsText } = baueDuelTtsUndDisplayText(resp.scriptText, { tickerMap })
+  const scriptText = displayText
   const beats = normalizeBeats(resp.beats ?? [], built.allowedVisuals, scriptText, spec.id)
 
   const revised: DuelChapterPlan = {
     ...opts.chapter,
     wordCount: zaehleDuelWoerter(scriptText),
     scriptText,
+    displayText,
     ttsText,
     textHash: null,
     audioPath: null,

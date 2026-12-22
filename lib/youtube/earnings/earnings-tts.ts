@@ -2,11 +2,23 @@
  * Browser-sichere TTS-Aufbereitung & Sanity-Prüfung für Quarterly Earnings (kein `node:crypto` / `server-only`).
  * Wandelt Finanzkürzel (bps, cRPO, NDR, Non-GAAP, Währungen, %, Multiples) in sauber aussprechbares Englisch.
  */
+import { entferneSsmlTags, klemmeV4Stability } from '@/lib/youtube/elevenlabs-modell'
+import {
+  bereinigeDisplayText,
+  bereinigeUndBegrenzeAudioTags,
+  strippeGueltigeAudioTags,
+} from '@/lib/youtube/longform-v2/display-text'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
 
 export type EarningsTtsIssue = {
   token: string
   reason: string
+}
+
+export type EarningsTtsFormatOptions = {
+  tickerMap?: Record<string, string>
+  preserveAudioTags?: boolean
+  maxTagsPerParagraph?: number
 }
 
 const SCALE_WORDS: Record<string, 'thousand' | 'million' | 'billion' | 'trillion'> = {
@@ -124,17 +136,31 @@ export function bereinigeEarningsStotterer(raw: string): string {
   return t.replace(/\s{2,}/g, ' ').trim()
 }
 
-export function formatiereEarningsFuerElevenLabs(raw: string): string {
+export function formatiereEarningsFuerElevenLabs(raw: string, opts?: EarningsTtsFormatOptions): string {
+  const preserveTags = opts?.preserveAudioTags !== false
+  const tagCleaned = preserveTags
+    ? bereinigeUndBegrenzeAudioTags(raw, opts?.maxTagsPerParagraph ?? 2)
+    : bereinigeDisplayText(raw)
+
   let t = bereinigeEarningsStotterer(
     normalisiereGrosseMillionenImSkript(
       bereinigeDoppelteArtikel(
-        bereinigeAktienklassenImText(raw).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
+        bereinigeAktienklassenImText(entferneSsmlTags(tagCleaned)).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim(),
       ),
     ),
   )
 
+  if (opts?.tickerMap) {
+    for (const [ticker, company] of Object.entries(opts.tickerMap)) {
+      const cleanTicker = ticker.replace(/[^A-Za-z0-9.]/g, '')
+      if (!cleanTicker || !company.trim()) continue
+      t = t.replace(new RegExp(`\\$${cleanTicker.replace('.', '\\.')}\\b`, 'g'), company.trim())
+    }
+  }
+
   t = t
-    .replace(/[–—]/g, ', ')
+    .replace(/[–]/g, ', ')
+    .replace(/\s*—\s*/g, ' — ')
     .replace(/−/g, '-')
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
@@ -187,10 +213,14 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
     .replace(/\bFX\b/g, 'F X')
     .replace(/\bEUV\b/g, 'E U V')
     .replace(/\bHBM\b/g, 'H B M')
-    .replace(/\bNon-GAAP\b/gi, 'non-gap')
+    .replace(/\bNon[-\s]?GAAP\b/gi, 'non-gap')
     .replace(/\bGAAP\b/gi, 'gap')
-    .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to EBITDA')
+    .replace(/\bEV\s*\/\s*EBITDA\b/gi, 'E V to E-bit-dah')
+    .replace(/\bNet\s+Debt\s*\/\s*EBITDA\b/gi, 'net debt to E-bit-dah')
+    .replace(/\bEBITDA\b/gi, 'E-bit-dah')
     .replace(/\bEV\s*\/\s*Sales\b/gi, 'E V to sales')
+    .replace(/\bPrice\s*\/\s*Book\b/gi, 'price to book')
+    .replace(/\bP\s*\/\s*B\b/gi, 'price to book')
     .replace(/\bForward\s+P\s*\/\s*E\b/gi, 'forward P to E')
     .replace(/\bP\s*\/\s*E\b/gi, 'P to E')
     .replace(/\bFCF\b/g, 'free cash flow')
@@ -291,10 +321,43 @@ export function formatiereEarningsFuerElevenLabs(raw: string): string {
   )
 }
 
+export function earningsKapitelStabilityV4(
+  kapitelId: string,
+  override?: number,
+): number {
+  if (override != null && Number.isFinite(override)) {
+    return klemmeV4Stability(override, 0.35)
+  }
+  if (
+    kapitelId === 'ch01_verdict' ||
+    kapitelId === 'ch04_call_decoder' ||
+    kapitelId === 'ch05_guidance_thesis'
+  ) {
+    return 0.32
+  }
+  return 0.4
+}
+
+export function baueEarningsTtsUndDisplayText(
+  raw: string,
+  opts?: EarningsTtsFormatOptions,
+): { displayText: string; ttsText: string } {
+  const displayText = bereinigeDisplayText(
+    bereinigeEarningsStotterer(
+      normalisiereGrosseMillionenImSkript(bereinigeAktienklassenImText(raw)),
+    ),
+  )
+  const ttsText = formatiereEarningsFuerElevenLabs(raw, { ...opts, preserveAudioTags: true })
+  return { displayText, ttsText }
+}
+
 export function pruefeEarningsTtsSanity(ttsText: string): EarningsTtsIssue[] {
+  const cleanForChecks = strippeGueltigeAudioTags(ttsText)
   const issues: EarningsTtsIssue[] = []
   const checks: { re: RegExp; reason: string }[] = [
     { re: /[$€£¥]\d/g, reason: 'Unformatiertes Währungszeichen gefunden' },
+    { re: /\bEBITDA\b/gi, reason: 'Unformatiertes EBITDA (soll E-bit-dah sein)' },
+    { re: /<\s*(?:speak|break|prosody|phoneme|emphasis|say-as)\b[^>]*>/gi, reason: 'Veralteter SSML-XML-Tag gefunden' },
     { re: /\d\s*%/g, reason: 'Unformatiertes %-Zeichen gefunden' },
     { re: /\b\d+(?:\.\d+)?[MBKT]\b/g, reason: 'Abgekürzte Einheit (K/M/B/T) gefunden' },
     { re: /\b(?:\d{1,3}(?:,\d{3})+|[1-9]\d{3,})(?:\.\d+)?\s+million\b/gi, reason: 'Unkonvertierter Millionenbetrag >= 1.000 gefunden' },
@@ -309,7 +372,7 @@ export function pruefeEarningsTtsSanity(ttsText: string): EarningsTtsIssue[] {
     { re: /\b(?!had\s+had\b)([a-z]{3,})\s+\1\b/gi, reason: 'Doppeltes Wort gefunden' },
   ]
   for (const { re, reason } of checks) {
-    for (const m of ttsText.matchAll(re)) {
+    for (const m of cleanForChecks.matchAll(re)) {
       issues.push({ token: m[0].trim(), reason })
     }
   }

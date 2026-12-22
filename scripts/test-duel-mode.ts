@@ -52,7 +52,13 @@ import {
   verifyDuelEvidenceQuote,
 } from '@/lib/youtube/duel/duel-math'
 import { computeDuelRemotionYoutubeChapters, formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
-import { formatiereDuelFuerElevenLabs, pruefeDuelTtsSanity } from '@/lib/youtube/duel/duel-tts'
+import {
+  baueDuelTtsUndDisplayText,
+  duelKapitelStabilityV4,
+  formatiereDuelFuerElevenLabs,
+  pruefeDuelTtsSanity,
+} from '@/lib/youtube/duel/duel-tts'
+import { waehleRotierendenHookTyp } from '@/lib/youtube/longform-v2/video-history'
 import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
 import {
   DUEL_KAPITEL_STIMMUNG,
@@ -1713,6 +1719,64 @@ test('Kapitel 7 Feinschliff: Gleichstand 17vs17 gemeinsam, 3-Stufen-KPI/Bullets,
   standalonePlan.chapters = [ch7Only]
   const standaloneTl = computeDuelTimeline(standalonePlan)
   assert.equal(standaloneTl.silentBanner.durationInFrames, 0)
+})
+
+test('ElevenLabs v4 Parität Stock Duel: displayText vs ttsText, Dictionary (E-bit-dah/gap/—), Stability, tempoApplied & UI-SFX', () => {
+  const raw = '[leaning in] [pause] [serious] $MSFT trades at 23.1x EV/EBITDA — <break time="0.5s"/> GAAP margins exceed $GOOGL.'
+  const { displayText, ttsText } = baueDuelTtsUndDisplayText(raw, {
+    tickerMap: { MSFT: 'Microsoft', GOOGL: 'Alphabet' },
+  })
+  assert.ok(!displayText.includes('['), displayText)
+  assert.ok(!displayText.includes('<break'), displayText)
+  assert.ok(ttsText.includes('[leaning in]'), ttsText)
+  assert.ok(ttsText.includes('[pause]'), ttsText)
+  assert.ok(!ttsText.includes('[serious]'), `Max 2 Audio-Tags pro Absatz: ${ttsText}`)
+  assert.ok(ttsText.includes('—'), `Em-Dash als Atempause erhalten: ${ttsText}`)
+  assert.ok(ttsText.includes('E-bit-dah'), ttsText)
+  assert.ok(ttsText.includes('gap'), ttsText)
+  assert.ok(ttsText.includes('Microsoft'), ttsText)
+  assert.ok(ttsText.includes('Alphabet'), ttsText)
+  assert.equal(pruefeDuelTtsSanity(ttsText).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsText)))
+
+  const badTts = 'Unformatted EBITDA and GAAP and <break time="1s"/>.'
+  const issues = pruefeDuelTtsSanity(badTts)
+  assert.ok(issues.some((i) => /EBITDA/i.test(i.token)))
+  assert.ok(issues.some((i) => /GAAP/.test(i.token)))
+  assert.ok(issues.some((i) => /SSML/i.test(i.reason)))
+
+  assert.equal(duelKapitelStabilityV4('ch01_reality_check'), 0.32)
+  assert.equal(duelKapitelStabilityV4('ch03_moat_edge'), 0.32)
+  assert.equal(duelKapitelStabilityV4('ch07_scorecard_verdict'), 0.32)
+  assert.equal(duelKapitelStabilityV4('ch02_business_model'), 0.4)
+  assert.equal(duelKapitelStabilityV4('ch04_growth_profitability'), 0.4)
+  assert.equal(duelKapitelStabilityV4('ch05_capital_balance'), 0.4)
+  assert.equal(duelKapitelStabilityV4('ch06_valuation_corridor'), 0.4)
+  assert.equal(duelKapitelStabilityV4('ch04_growth_profitability', 0.99), 0.42)
+  assert.equal(duelKapitelStabilityV4('ch04_growth_profitability', 0.1), 0.3)
+
+  // tempoApplied verhindert doppelte 1.1x-Beschleunigung in der Timeline
+  const preAppliedPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  preAppliedPlan.chapters[0]!.durationMs = 30_000
+  preAppliedPlan.chapters[0]!.tempoApplied = 1.1
+  const normalPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  normalPlan.chapters[0]!.durationMs = 30_000
+  normalPlan.chapters[0]!.tempoApplied = undefined
+  const tlPre = computeDuelTimeline(preAppliedPlan)
+  const tlNorm = computeDuelTimeline(normalPlan)
+  assert.ok(tlPre.chapters[0]!.durationInFrames > tlNorm.chapters[0]!.durationInFrames)
+  assert.equal(tlPre.chapters[0]!.tempoApplied, 1.1)
+  assert.equal(tlPre.chapters[0]!.beats[0]!.sfxType, null)
+  assert.ok(tlPre.chapters[0]!.beats.slice(1).some((b) => b.sfxType != null))
+
+  // Hook-Rotation vermeidet denselben Einstieg zweimal hintereinander
+  const nextHook = waehleRotierendenHookTyp(
+    {
+      schemaVersion: 1,
+      entries: [{ ticker: 'MSFT-VS-GOOGL', companyName: 'Microsoft vs Alphabet', hookType: 'B', accentColor: '#38BDF8', generatedAt: '2026-12-22T00:00:00Z' }],
+    },
+    'MSFT-GOOGL',
+  )
+  assert.notEqual(nextHook, 'B')
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
