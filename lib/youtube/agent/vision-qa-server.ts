@@ -12,7 +12,9 @@ import { promisify } from 'node:util'
 import { bundle } from '@remotion/bundler'
 import { openBrowser, renderStill, selectComposition } from '@remotion/renderer'
 import { resolveCoachProviderFromMode, type CoachImagePart } from '@/lib/ki-coach-backend'
-import { bewerteGeladeneFrames } from '@/lib/youtube/agent/vision-qa-cloud-server'
+import { bewerteGeladeneFrames, waehleAusgeduennteZeitpunkte } from '@/lib/youtube/agent/vision-qa-cloud-server'
+
+const MAX_LOCAL_VISION_FRAMES = 8
 import type {
   AgentQaZeitpunkt,
   AgentVideoTyp,
@@ -78,10 +80,11 @@ export async function pruefeCompositionVorabVisuell(opts: {
       puppeteerInstance: browser,
     })
 
+    const ausgewaehlt = waehleAusgeduennteZeitpunkte(opts.zeitpunkte, MAX_LOCAL_VISION_FRAMES)
     const geladen: { zp: AgentQaZeitpunkt; image: CoachImagePart }[] = []
     const scale = 1280 / Math.max(1, composition.width)
-    for (let i = 0; i < opts.zeitpunkte.length; i++) {
-      const zp = opts.zeitpunkte[i]!
+    for (let i = 0; i < ausgewaehlt.length; i++) {
+      const zp = ausgewaehlt[i]!
       const datei = path.join(tmpDir, `still-${String(i + 1).padStart(2, '0')}.jpg`)
       const targetFrame = Math.max(0, Math.min(composition.durationInFrames - 1, Math.round(zp.frame)))
       await renderStill({
@@ -134,9 +137,10 @@ export async function pruefeVideoVisuell(opts: {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yt-vision-qa-'))
 
   try {
+    const ausgewaehlt = waehleAusgeduennteZeitpunkte(opts.zeitpunkte, MAX_LOCAL_VISION_FRAMES)
     const geladen: { zp: AgentQaZeitpunkt; image: CoachImagePart }[] = []
-    for (let i = 0; i < opts.zeitpunkte.length; i++) {
-      const zp = opts.zeitpunkte[i]!
+    for (let i = 0; i < ausgewaehlt.length; i++) {
+      const zp = ausgewaehlt[i]!
       const datei = path.join(tmpDir, `frame-${String(i + 1).padStart(2, '0')}.jpg`)
       await extrahiereFrame(ffmpeg, opts.mp4Pfad, zp.sekunden, datei)
       const buf = await fs.readFile(datei)

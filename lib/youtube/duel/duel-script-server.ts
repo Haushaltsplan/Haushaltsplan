@@ -9,9 +9,12 @@ import 'server-only'
 import path from 'node:path'
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
   leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
   pipelineDeepModelle,
+  pipelineFastModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
@@ -66,24 +69,36 @@ function geminiModelle(): string[] {
   ]
 }
 
+function geminiFastModelle(): string[] {
+  return pipelineFastModelle('DUEL_FAST_MODELL')
+}
+
 async function rufeGeminiJson<T>(opts: {
   system: string
   prompt: string
+  sharedContextPrefix?: string
+  rolle?: 'deep' | 'fast'
   schema: Record<string, unknown>
   maxTokens?: number
 }): Promise<T> {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '').trim()
   if (!apiKey) throw new Error('GEMINI_API_KEY fehlt in .env.local.')
 
+  const rolle = opts.rolle ?? 'deep'
+  const modelle = rolle === 'fast' ? geminiFastModelle() : geminiModelle()
   const flexCfg = leseGeminiFlexConfig()
   const standardTimeoutMs = 75_000
   let letzterFehler = 'Unbekannter Gemini-Fehler'
 
-  for (const modell of geminiModelle()) {
+  const userParts = opts.sharedContextPrefix?.trim()
+    ? [{ text: opts.sharedContextPrefix }, { text: opts.prompt }]
+    : [{ text: opts.prompt }]
+
+  for (const modell of modelle) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
     const baseGenConfig: Record<string, unknown> = {
       maxOutputTokens: opts.maxTokens ?? 16_384,
-      thinkingConfig: { thinkingLevel: 'low' },
+      thinkingConfig: baueGeminiThinkingConfig(modell, 'low'),
       responseMimeType: 'application/json',
       responseSchema: opts.schema,
     }
@@ -93,7 +108,7 @@ async function rufeGeminiJson<T>(opts: {
         : Object.fromEntries(Object.entries(baseGenConfig).filter(([k]) => k !== 'thinkingConfig'))
       const p: Record<string, unknown> = {
         systemInstruction: { parts: [{ text: opts.system }] },
-        contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
+        contents: [{ role: 'user', parts: userParts }],
         generationConfig: genConfig,
         ...(useFlex ? { service_tier: 'flex' } : {}),
       }
@@ -107,7 +122,7 @@ async function rufeGeminiJson<T>(opts: {
         signal: AbortSignal.timeout(timeoutMs),
       })
 
-    let useFlex = !flexCfg.flexDeaktiviert
+    let useFlex = !flexCfg.flexDeaktiviert && modellUnterstuetztFlex(modell)
     let includeThinking = true
     let res: Response | null = null
 
@@ -184,10 +199,11 @@ async function rufeGeminiJson<T>(opts: {
         continue
       }
       erfasseGeminiPipelineUsage({
-        schritt: 'Stock-Duel Haupt-Skript',
+        schritt: rolle === 'fast' ? 'Stock-Duel Skript-Fix' : 'Stock-Duel Haupt-Skript',
         modell,
-        rolle: 'deep',
+        rolle,
         usageMetadata: data.usageMetadata,
+        serviceTier: useFlex ? 'flex' : 'standard',
       })
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {
@@ -208,10 +224,11 @@ async function rufeGeminiJson<T>(opts: {
               .trim()
             if (retryRaw) {
               erfasseGeminiPipelineUsage({
-                schritt: 'Stock-Duel Haupt-Skript',
+                schritt: rolle === 'fast' ? 'Stock-Duel Skript-Fix' : 'Stock-Duel Haupt-Skript',
                 modell,
-                rolle: 'deep',
+                rolle,
                 usageMetadata: retryData.usageMetadata,
+                serviceTier: 'standard',
               })
               return parseLlmJsonRobust<T>(retryRaw)
             }
@@ -283,12 +300,8 @@ function buildCreatorDirectivesBlock(cmp: DuelComparisonData, customAngle?: stri
   return blocks.join('\n\n')
 }
 
-function buildDuelChapterPrompt(
-  spec: DuelKapitelSpec,
-  cmp: DuelComparisonData,
-  openLoopQuestion: string,
-): { prompt: string; schema: Record<string, unknown>; allowedVisuals: DuelVisualType[] } {
-  const directives = normalizeDuelDirectives(cmp.directives)
+/** Statischer Präfix-Block (identisch über alle 7 Kapitel) für Gemini Implicit Caching (-90% Cache-Read). */
+function buildDuelSharedPrefix(cmp: DuelComparisonData, customAngle?: string): string {
   const a = cmp.companyA
   const b = cmp.companyB
   const nameA = bereinigeFirmenname(a.companyName)
@@ -307,11 +320,38 @@ function buildDuelChapterPrompt(
     fokusA.id === fokusB.id
       ? formatiereBranchenFokusFuerPrompt(fokusA)
       : `${formatiereBranchenFokusFuerPrompt(fokusA)}\n${formatiereBranchenFokusFuerPrompt(fokusB)}`
-  const header = `DUEL: ${nameA} (${a.ticker}) vs. ${nameB} (${b.ticker})
-CHAPTER ${spec.nummer} OF 7: ${spec.titel} (${spec.zielZeit})
-TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.
+  const directivesBlock = buildCreatorDirectivesBlock(cmp, customAngle)
+  const allFacts = Object.values(cmp.facts)
+    .map((f) => `- ${f.id} | ${f.label}: ${f.text}`)
+    .join('\n')
+  return [
+    `SHARED HEAD-TO-HEAD DUEL DOSSIER (STATIC CACHE PREFIX):`,
+    `DUEL: ${nameA} (${a.ticker}) vs. ${nameB} (${b.ticker})`,
+    sectorBlock,
+    directivesBlock,
+    `COMPLETE VERIFIED DUEL FACT SHEET (${Object.keys(cmp.facts).length} entries):\n${allFacts || '(none)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
 
-${sectorBlock}`
+function buildDuelChapterPrompt(
+  spec: DuelKapitelSpec,
+  cmp: DuelComparisonData,
+  openLoopQuestion: string,
+): { prompt: string; schema: Record<string, unknown>; allowedVisuals: DuelVisualType[] } {
+  const directives = normalizeDuelDirectives(cmp.directives)
+  const a = cmp.companyA
+  const b = cmp.companyB
+  const nameA = bereinigeFirmenname(a.companyName)
+  const nameB = bereinigeFirmenname(b.companyName)
+  const fokusA = waehleBranchenFokus({
+    sektor: a.sector || b.sector,
+    branche: a.industry || b.industry,
+    beschreibung: `${a.businessModel.summary} ${a.businessModel.segments.map((s) => s.name).join(' ')}`,
+  })
+  const header = `CHAPTER ${spec.nummer} OF 7: ${spec.titel} (${spec.zielZeit})
+TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.`
 
   switch (spec.id) {
     case 'ch01_reality_check': {
@@ -673,6 +713,7 @@ export async function generiereDuelEinzelKapitel(opts: {
     opts.openLoopQuestion?.trim() ||
     `Which business actually converts its past dominance into higher 5-year forward returns from today's multiple?`
 
+  const sharedContextPrefix = buildDuelSharedPrefix(cmp, opts.customAngle)
   const built = buildDuelChapterPrompt(spec, cmp, openLoop)
   const extraParts: string[] = []
   let hookVariant: 'A' | 'B' | 'C' | undefined
@@ -685,10 +726,6 @@ export async function generiereDuelEinzelKapitel(opts: {
     } catch {
       /* Read-only FS / History optional */
     }
-  }
-  const directivesBlock = buildCreatorDirectivesBlock(cmp, opts.customAngle)
-  if (directivesBlock) {
-    extraParts.push(directivesBlock)
   }
   if (opts.previousChapterEnding?.trim()) {
     extraParts.push(
@@ -704,7 +741,9 @@ export async function generiereDuelEinzelKapitel(opts: {
     beats?: DuelVisualBeat[]
   }>({
     system: DUEL_SYSTEM_PROMPT,
+    sharedContextPrefix,
     prompt: fullPrompt,
+    rolle: 'deep',
     schema: built.schema,
   })
 
@@ -767,6 +806,7 @@ export async function schreibeDuelKapitelPerChatUm(opts: {
   chapter: DuelChapterPlan
   instruction: string
   openLoopQuestion?: string
+  modelRolle?: 'deep' | 'fast'
 }): Promise<DuelChapterPlan> {
   const spec = DUEL_KAPITEL_SPECS.find((s) => s.id === opts.chapter.id)
   if (!spec) throw new Error(`Unbekanntes Duel-Kapitel: ${opts.chapter.id}`)
@@ -775,12 +815,11 @@ export async function schreibeDuelKapitelPerChatUm(opts: {
   const openLoop =
     opts.openLoopQuestion?.trim() ||
     `Which business actually converts its past dominance into higher 5-year forward returns from today's multiple?`
+  const sharedContextPrefix = buildDuelSharedPrefix(cmp)
   const built = buildDuelChapterPrompt(spec, cmp, openLoop)
-  const directivesBlock = buildCreatorDirectivesBlock(cmp)
 
   const chatPrompt = [
     built.prompt,
-    directivesBlock,
     `CURRENT CHAPTER SCRIPT TO REVISE:\n${opts.chapter.scriptText}`,
     `CREATOR REVISION INSTRUCTION (may be in German or English — always output ENGLISH scriptText):\n${opts.instruction.trim()}`,
     `Rewrite this single chapter cleanly to apply the creator's instruction while preserving strict fact grounding, the target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), and chronological VisualBeats matching your revised scriptText.`,
@@ -794,7 +833,9 @@ export async function schreibeDuelKapitelPerChatUm(opts: {
     beats?: DuelVisualBeat[]
   }>({
     system: DUEL_SYSTEM_PROMPT,
+    sharedContextPrefix,
     prompt: chatPrompt,
+    rolle: opts.modelRolle ?? 'deep',
     schema: {
       type: 'object',
       properties: {

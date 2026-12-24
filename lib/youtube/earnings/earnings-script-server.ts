@@ -14,9 +14,12 @@ import {
   resolveEarningsBrandColor,
 } from '@/lib/youtube/earnings/earnings-math'
 import {
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
   leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
   pipelineDeepModelle,
+  pipelineFastModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
@@ -67,24 +70,36 @@ function geminiModelle(): string[] {
   ]
 }
 
+function geminiFastModelle(): string[] {
+  return pipelineFastModelle('EARNINGS_FAST_MODELL')
+}
+
 async function rufeGeminiJson<T>(opts: {
   system: string
   prompt: string
+  sharedContextPrefix?: string
+  rolle?: 'deep' | 'fast'
   schema: Record<string, unknown>
   maxTokens?: number
 }): Promise<T> {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '').trim()
   if (!apiKey) throw new Error('GEMINI_API_KEY fehlt in .env.local.')
 
+  const rolle = opts.rolle ?? 'deep'
+  const modelle = rolle === 'fast' ? geminiFastModelle() : geminiModelle()
   const flexCfg = leseGeminiFlexConfig()
   const standardTimeoutMs = 75_000
   let letzterFehler = 'Unbekannter Gemini-Fehler'
 
-  for (const modell of geminiModelle()) {
+  const userParts = opts.sharedContextPrefix?.trim()
+    ? [{ text: opts.sharedContextPrefix }, { text: opts.prompt }]
+    : [{ text: opts.prompt }]
+
+  for (const modell of modelle) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
     const baseGenConfig: Record<string, unknown> = {
       maxOutputTokens: opts.maxTokens ?? 16_384,
-      thinkingConfig: { thinkingLevel: 'low' },
+      thinkingConfig: baueGeminiThinkingConfig(modell, 'low'),
       responseMimeType: 'application/json',
       responseSchema: opts.schema,
     }
@@ -94,7 +109,7 @@ async function rufeGeminiJson<T>(opts: {
         : Object.fromEntries(Object.entries(baseGenConfig).filter(([k]) => k !== 'thinkingConfig'))
       const p: Record<string, unknown> = {
         systemInstruction: { parts: [{ text: opts.system }] },
-        contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
+        contents: [{ role: 'user', parts: userParts }],
         generationConfig: genConfig,
         ...(useFlex ? { service_tier: 'flex' } : {}),
       }
@@ -108,7 +123,7 @@ async function rufeGeminiJson<T>(opts: {
         signal: AbortSignal.timeout(timeoutMs),
       })
 
-    let useFlex = !flexCfg.flexDeaktiviert
+    let useFlex = !flexCfg.flexDeaktiviert && modellUnterstuetztFlex(modell)
     let includeThinking = true
     let res: Response | null = null
 
@@ -184,10 +199,11 @@ async function rufeGeminiJson<T>(opts: {
         continue
       }
       erfasseGeminiPipelineUsage({
-        schritt: 'Quarterly-Earnings Haupt-Skript',
+        schritt: rolle === 'fast' ? 'Quarterly-Earnings Skript-Fix' : 'Quarterly-Earnings Haupt-Skript',
         modell,
-        rolle: 'deep',
+        rolle,
         usageMetadata: data.usageMetadata,
+        serviceTier: useFlex ? 'flex' : 'standard',
       })
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {
@@ -207,10 +223,11 @@ async function rufeGeminiJson<T>(opts: {
               .trim()
             if (retryRaw) {
               erfasseGeminiPipelineUsage({
-                schritt: 'Quarterly-Earnings Haupt-Skript',
+                schritt: rolle === 'fast' ? 'Quarterly-Earnings Skript-Fix' : 'Quarterly-Earnings Haupt-Skript',
                 modell,
-                rolle: 'deep',
+                rolle,
                 usageMetadata: retryData.usageMetadata,
+                serviceTier: 'standard',
               })
               return parseLlmJsonRobust<T>(retryRaw)
             }
@@ -295,6 +312,38 @@ function priorQuarterPromptBlock(ex: EarningsExtraction, chapterId: EarningsKapi
   return ''
 }
 
+/** Statischer Präfix-Block (identisch über alle 5 Kapitel) für Gemini Implicit Caching (-90% Cache-Read). */
+function buildEarningsSharedPrefix(ex: EarningsExtraction, owned: boolean | null, customAngle?: string): string {
+  const cleanName = bereinigeFirmenname(ex.companyName)
+  const branchenFokus = waehleBranchenFokus({
+    sektor: ex.sector,
+    branche: ex.sector,
+    beschreibung: `${ex.stockReactionSummary} ${ex.focusKpis.map((k) => k.name).join(' ')} ${(ex.segments ?? []).map((s) => s.name).join(' ')}`,
+  })
+  const combinedNotes = [customAngle?.trim(), ex.directives?.userNotes?.trim()].filter(Boolean).join('\n')
+  const allFacts = Object.values(ex.facts)
+    .map((f) => `- ${f.id} | ${f.label}: ${f.text}`)
+    .join('\n')
+  return [
+    `SHARED COMPANY & QUARTER DOSSIER (STATIC CACHE PREFIX):`,
+    `COMPANY: ${cleanName} (${ex.ticker}) | Quarter: ${ex.quarterLabel} | Sector: ${ex.sector || 'General'} | Currency: ${ex.currency} | Basis: ${ex.accountingBasisDefault}`,
+    `OWNERSHIP STATUS: ${owned === true ? 'Creator holds shares' : owned === false ? 'Creator holds NO shares' : 'Neutral / undisclosed'}`,
+    formatiereBranchenFokusFuerPrompt(branchenFokus),
+    ex.stockReactionSummary
+      ? `INITIAL MARKET REACTION: ${ex.stockReactionPct != null ? `${ex.stockReactionPct > 0 ? '+' : ''}${ex.stockReactionPct}% (${ex.stockReactionSession})` : 'N/A'} — ${ex.stockReactionSummary}`
+      : '',
+    ex.reactionAnalysis
+      ? `AFTER-HOURS REACTION ANALYSIS:\n${JSON.stringify(ex.reactionAnalysis)}`
+      : '',
+    combinedNotes
+      ? `CREATOR FOCUS, HINTS & ANALYST BRIEFING (follow strictly while outputting 100% ENGLISH scriptText):\n${combinedNotes}`
+      : '',
+    `COMPLETE VERIFIED FACT SHEET (${Object.keys(ex.facts).length} entries):\n${allFacts || '(none)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 function buildEarningsChapterPrompt(
   spec: EarningsKapitelSpec,
   ex: EarningsExtraction,
@@ -310,11 +359,8 @@ function buildEarningsChapterPrompt(
     branche: ex.sector,
     beschreibung: `${ex.stockReactionSummary} ${ex.focusKpis.map((k) => k.name).join(' ')} ${(ex.segments ?? []).map((s) => s.name).join(' ')}`,
   })
-  const header = `COMPANY: ${cleanName} (${ex.ticker}) | Quarter: ${ex.quarterLabel} | Sector: ${ex.sector || 'General'} | Currency: ${ex.currency} | Basis: ${ex.accountingBasisDefault}
-CHAPTER ${spec.nummer} OF 5: ${spec.titel} (${spec.zielZeit})
-TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.
-
-${formatiereBranchenFokusFuerPrompt(branchenFokus)}${continuity}`
+  const header = `CHAPTER ${spec.nummer} OF 5: ${spec.titel} (${spec.zielZeit})
+TARGET WORD COUNT: Strictly ${spec.zielWoerterMin} to ${spec.zielWoerterMax} spoken English words.${continuity}`
 
   switch (spec.id) {
     case 'ch01_verdict': {
@@ -657,13 +703,13 @@ export async function generiereEarningsEinzelKapitel(opts: {
   const ex = structuredClone(opts.extraction)
   ex.companyName = bereinigeFirmenname(ex.companyName)
   const owned = opts.owned ?? null
+  const sharedContextPrefix = buildEarningsSharedPrefix(ex, owned, opts.customAngle)
   const { prompt: basePrompt, schema, allowedVisuals } = buildEarningsChapterPrompt(
     spec,
     ex,
     owned,
     opts.previousChapterEnding,
   )
-  const combinedNotes = [opts.customAngle?.trim(), ex.directives?.userNotes?.trim()].filter(Boolean).join('\n')
   let hookVariant: 'A' | 'B' | 'C' | undefined
   let hookDirective = ''
   if (spec.id === 'ch01_verdict') {
@@ -676,9 +722,7 @@ export async function generiereEarningsEinzelKapitel(opts: {
       /* Read-only FS / History optional */
     }
   }
-  const prompt = (combinedNotes
-    ? `${basePrompt}\n\nCREATOR FOCUS, HINTS & ANALYST BRIEFING (follow strictly while outputting 100% ENGLISH scriptText):\n${combinedNotes}`
-    : basePrompt) + hookDirective
+  const prompt = `${basePrompt}${hookDirective}`
 
   type Resp = {
     scriptText: string
@@ -687,9 +731,15 @@ export async function generiereEarningsEinzelKapitel(opts: {
     beats: EarningsVisualBeat[]
   }
 
-  let resp = await rufeGeminiJson<Resp>({ system: EARNINGS_SYSTEM_PROMPT, prompt, schema })
+  let resp = await rufeGeminiJson<Resp>({
+    system: EARNINGS_SYSTEM_PROMPT,
+    sharedContextPrefix,
+    prompt,
+    rolle: 'deep',
+    schema,
+  })
   const wc = zaehleEarningsWoerter(resp.scriptText)
-  const needsLengthFix = wc < spec.zielWoerterMin * 0.88 || wc > spec.zielWoerterMax * 1.08
+  const needsLengthFix = wc < spec.zielWoerterMin * 0.85 || wc > spec.zielWoerterMax * 1.1
   const needsAboFix = spec.id === 'ch02_growth_kpis' && !enthaeltAboAufruf(resp.scriptText)
   if (needsLengthFix || needsAboFix) {
     const dir = needsLengthFix
@@ -700,9 +750,12 @@ export async function generiereEarningsEinzelKapitel(opts: {
     const aboFixNote = needsAboFix
       ? ' ALSO REQUIRED: End this chapter with ONE short (12–20 word), natural, value-first transition sentence containing "like and subscribe" pivoting into Chapter 3 Margins & Cash Flow.'
       : ''
+    // Chirurgischer Nachschliff auf MODEL_FAST statt komplettes Neu-Generieren auf MODEL_DEEP
     resp = await rufeGeminiJson<Resp>({
       system: EARNINGS_SYSTEM_PROMPT,
-      prompt: `${prompt}\n\nPREVIOUS DRAFT HAD ${wc} WORDS. ${dir}${aboFixNote} while keeping every number strictly grounded and all beat anchorPhrases exact.`,
+      sharedContextPrefix,
+      prompt: `${prompt}\n\nPREVIOUS DRAFT (${wc} WORDS — preserve its prose quality and verified facts):\n${resp.scriptText}\n\nSURGICAL FIX: ${dir}${aboFixNote} while keeping every number strictly grounded and all beat anchorPhrases exact.`,
+      rolle: 'fast',
       schema,
     })
   }
@@ -763,12 +816,14 @@ export async function schreibeEarningsKapitelUm(opts: {
   instruction: string
   owned?: boolean | null
   customAngle?: string
+  modelRolle?: 'deep' | 'fast'
 }): Promise<EarningsChapterPlan> {
   const spec = EARNINGS_KAPITEL_SPECS.find((s) => s.id === opts.chapter.id)
   if (!spec) throw new Error(`Unbekanntes Earnings-Kapitel: ${opts.chapter.id}`)
 
   const ex = structuredClone(opts.extraction)
   ex.companyName = bereinigeFirmenname(ex.companyName)
+  const sharedContextPrefix = buildEarningsSharedPrefix(ex, opts.owned ?? null, opts.customAngle)
   const { prompt, allowedVisuals } = buildEarningsChapterPrompt(spec, ex, opts.owned ?? null)
 
   const ch01RewriteLock =
@@ -778,9 +833,6 @@ export async function schreibeEarningsKapitelUm(opts: {
 
   const blocks = [
     prompt,
-    opts.customAngle?.trim()
-      ? `CREATOR TOPIC & ANALYST BRIEFING (follow while outputting 100% ENGLISH scriptText):\n${opts.customAngle.trim()}`
-      : '',
     `CURRENT CHAPTER SCRIPT TO REVISE:\n${opts.chapter.scriptText}`,
     `REVISION INSTRUCTION (may be in German or English — output 100% ENGLISH scriptText):\n${opts.instruction.trim()}`,
     ch01RewriteLock,
@@ -795,7 +847,9 @@ export async function schreibeEarningsKapitelUm(opts: {
     beats?: EarningsVisualBeat[]
   }>({
     system: EARNINGS_SYSTEM_PROMPT,
+    sharedContextPrefix,
     prompt: blocks,
+    rolle: opts.modelRolle ?? 'deep',
     schema: {
       type: 'object',
       properties: {

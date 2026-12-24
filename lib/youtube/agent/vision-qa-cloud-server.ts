@@ -16,7 +16,7 @@ import type {
 } from '@/lib/youtube/agent/types'
 import { leseRemotionLambdaConfig } from '@/lib/youtube/remotion-lambda-server'
 
-const BATCH_GROESSE = 6
+const BATCH_GROESSE = 8
 const MAX_LAMBDA_STILLS = 6
 const STILL_CONCURRENCY = 3
 
@@ -205,7 +205,7 @@ Be strict on real visual defects (status "fehler"), use "warnung" only for minor
   }
 }
 
-function waehleAusgeduennteZeitpunkte(zeitpunkte: AgentQaZeitpunkt[], limit: number): AgentQaZeitpunkt[] {
+export function waehleAusgeduennteZeitpunkte(zeitpunkte: AgentQaZeitpunkt[], limit: number): AgentQaZeitpunkt[] {
   if (zeitpunkte.length <= limit) return zeitpunkte
   const out: AgentQaZeitpunkt[] = []
   for (let i = 0; i < limit; i++) {

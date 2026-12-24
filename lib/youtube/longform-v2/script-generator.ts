@@ -8,7 +8,10 @@
  *   (Value-Flow in Kap. 2, Moat-Begründungen in Kap. 3, Bull/Bear-Punkte in Kap. 7) und den TTS-bereinigten Text.
  */
 import {
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
+  leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
   pipelineDeepModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
@@ -57,17 +60,19 @@ async function rufeGeminiJson<T>(opts: {
   if (!apiKey) throw new Error('GEMINI_API_KEY fehlt in .env.local (Long-Form benötigt den Billing-Key).')
 
   const modelle = geminiModelle()
+  const flexCfg = leseGeminiFlexConfig()
+  const standardTimeoutMs = 80_000
   let letzterFehler = 'Unbekannter Gemini-Fehler'
 
   for (const modell of modelle) {
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
     const baseGenConfig: Record<string, unknown> = {
       maxOutputTokens: opts.maxTokens ?? 12_000,
-      thinkingConfig: { thinkingLevel: 'low' },
+      thinkingConfig: baueGeminiThinkingConfig(modell, 'low'),
       responseMimeType: 'application/json',
       responseSchema: opts.schema,
     }
-    const send = (includeThinking: boolean) =>
+    const send = (useFlex: boolean, includeThinking: boolean, timeoutMs: number) =>
       fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -77,19 +82,37 @@ async function rufeGeminiJson<T>(opts: {
           generationConfig: includeThinking
             ? baseGenConfig
             : Object.fromEntries(Object.entries(baseGenConfig).filter(([k]) => k !== 'thinkingConfig')),
+          ...(useFlex ? { service_tier: 'flex' } : {}),
         }),
-        signal: AbortSignal.timeout(80_000),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     try {
-      let res = await send(true)
+      let useFlex = !flexCfg.flexDeaktiviert && modellUnterstuetztFlex(modell)
+      let includeThinking = true
+      let res: Response
+      try {
+        res = await send(useFlex, includeThinking, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+      } catch (e) {
+        if (!useFlex) throw e
+        useFlex = false
+        res = await send(false, includeThinking, standardTimeoutMs)
+      }
       if (!res.ok && res.status === 400) {
         const txt400 = await res.text()
         if (/thinking/i.test(txt400)) {
-          res = await send(false)
+          includeThinking = false
+          res = await send(useFlex, false, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+        } else if (useFlex && /service_tier|flex/i.test(txt400)) {
+          useFlex = false
+          res = await send(false, includeThinking, standardTimeoutMs)
         } else {
           letzterFehler = `${modell} HTTP 400: ${txt400.slice(0, 260)}`
           throw new Error(letzterFehler)
         }
+      }
+      if (!res.ok && useFlex && (res.status === 429 || res.status === 503 || res.status === 504)) {
+        useFlex = false
+        res = await send(false, includeThinking, standardTimeoutMs)
       }
       if (!res.ok) {
         const txt = await res.text()
@@ -115,6 +138,7 @@ async function rufeGeminiJson<T>(opts: {
         modell,
         rolle: 'deep',
         usageMetadata: data.usageMetadata,
+        serviceTier: useFlex ? 'flex' : 'standard',
       })
       return parseLlmJsonRobust<T>(raw)
     } catch (e) {

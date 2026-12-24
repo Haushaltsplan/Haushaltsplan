@@ -19,8 +19,10 @@ import {
 } from '@/lib/youtube/earnings/earnings-file-parser'
 import { detectExcludeGrossMarginFromNotes, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
 import {
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
   leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
   pipelineFastModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
@@ -915,7 +917,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
     const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
     const baseGenConfig: Record<string, unknown> = {
       maxOutputTokens: 16_384,
-      thinkingConfig: { thinkingLevel: 'low' },
+      thinkingConfig: baueGeminiThinkingConfig(modell, 'low'),
       responseMimeType: 'application/json',
       responseSchema: EXTRACTION_SCHEMA,
     }
@@ -935,7 +937,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
         signal: AbortSignal.timeout(timeoutMs),
       })
 
-    let useFlex = !flexCfg.flexDeaktiviert
+    let useFlex = !flexCfg.flexDeaktiviert && modellUnterstuetztFlex(modell)
     let includeThinking = true
     let res: Response | null = null
 
@@ -1012,6 +1014,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
           modell,
           rolle: 'fast',
           usageMetadata: data.usageMetadata,
+          serviceTier: useFlex ? 'flex' : 'standard',
         })
       }
       if (!txt) {

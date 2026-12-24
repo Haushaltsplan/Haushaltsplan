@@ -11,7 +11,10 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import {
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
+  leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
   pipelineFastModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
@@ -292,45 +295,67 @@ Flag ANY of these:
 Be concise, exact, and quote the offending line verbatim. Return an empty findings array if clean.`
 
   const modelle = pipelineFastModelle('MODEL_FAST')
+  const flexCfg = leseGeminiFlexConfig()
+  const standardTimeoutMs = 60_000
   for (const modell of modelle) {
     try {
       const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `RESEARCH CONTEXT JSON:\n${JSON.stringify(researchContext)}\n\nSCRIPT (DISPLAY_TEXT):\n${JSON.stringify(scriptPayload)}`,
-                },
-              ],
+      const send = (useFlex: boolean, timeoutMs: number) =>
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `RESEARCH CONTEXT JSON:\n${JSON.stringify(researchContext)}\n\nSCRIPT (DISPLAY_TEXT):\n${JSON.stringify(scriptPayload)}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              maxOutputTokens: 2048,
+              thinkingConfig: baueGeminiThinkingConfig(modell, 'low'),
+              responseMimeType: 'application/json',
+              responseSchema: AUDIT_SCHEMA,
             },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 2048,
-            responseMimeType: 'application/json',
-            responseSchema: AUDIT_SCHEMA,
-          },
-        }),
-        signal: AbortSignal.timeout(60_000),
-      })
+            ...(useFlex ? { service_tier: 'flex' } : {}),
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+      let useFlex = !flexCfg.flexDeaktiviert && modellUnterstuetztFlex(modell)
+      let res: Response
+      try {
+        res = await send(useFlex, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+      } catch (e) {
+        if (!useFlex) throw e
+        useFlex = false
+        res = await send(false, standardTimeoutMs)
+      }
+      if (!res.ok && useFlex && (res.status === 400 || res.status === 429 || res.status === 503 || res.status === 504)) {
+        useFlex = false
+        res = await send(false, standardTimeoutMs)
+      }
       if (!res.ok) continue
       const body = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
         usageMetadata?: GeminiUsageMetadataLike
       }
-      const raw = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      const raw = body.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim()
       if (!raw) continue
       erfasseGeminiPipelineUsage({
         schritt: 'Pre-Upload Quality Audit',
         modell,
         rolle: 'fast',
         usageMetadata: body.usageMetadata,
+        serviceTier: useFlex ? 'flex' : 'standard',
       })
       return parseLlmJsonRobust<{ summary: string; findings: AuditFinding[] }>(raw)
     } catch {

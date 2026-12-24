@@ -137,11 +137,13 @@ import { LONGFORM_STANDARD_TEMPO, LONGFORM_STIMME_STANDARD, type LongformProjekt
 import {
   DEFAULT_MODEL_DEEP,
   DEFAULT_MODEL_FAST,
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
   formatiereGeminiUsageLog,
   leseGeminiFlexConfig,
   leseGeminiPipelineUsageReport,
   lesePipelineModelConfig,
+  modellUnterstuetztFlex,
   pipelineDeepModelle,
   pipelineFastModelle,
   resetGeminiPipelineUsage,
@@ -3416,7 +3418,7 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(fnStart > 0 && cpResumeIdx > fnStart && staleRecoverIdx > cpResumeIdx)
 
   const criticRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'analyst-script-critic-server.ts'), 'utf8')
-  assert.ok(criticRaw.includes('maxOutputTokens: 8192'))
+  assert.ok(criticRaw.includes('maxOutputTokens: 4096'))
   assert.ok(criticRaw.includes('deterministischesFallbackReview'))
 
   const visionCloudRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'vision-qa-cloud-server.ts'), 'utf8')
@@ -3563,12 +3565,12 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(!criticRaw.includes('z.faktenblatt.fakten\n      .slice(0, 60)'))
   assert.ok(criticRaw.includes('normalisiereLongformKapitelId'))
   assert.ok(criticRaw.includes('abgebrochenWegenZeitlimit'))
-  assert.ok(criticRaw.includes('const MAX_REVISIONS_RUNDEN = 2'))
+  assert.ok(criticRaw.includes('const MAX_REVISIONS_RUNDEN = 1'))
   assert.ok(cloudRunnerRaw.includes('criticHopCount'))
   assert.ok(queueServerRaw.includes("in('status', ['fehler', 'qa_fehler'])"))
   assert.ok(queueServerRaw.includes('versuche >= 2'))
 
-  // 8) Gemini API Kostensenkung (~70-80%): Flex-Tier + Smart Routing + kein Doppel-Audit + Vision-Batch=6
+  // 8) Gemini API Kostensenkung: Flex-Tier + Smart Routing + kein Doppel-Audit + Vision-Batch=8
   const coachRaw = readFileSync(path.join(process.cwd(), 'lib', 'ki-coach-backend.ts'), 'utf8')
   assert.ok(coachRaw.includes("callOpts.geminiServiceTier === 'flex'"))
   assert.ok(coachRaw.includes('/service_tier|flex/i.test(r.hint)'))
@@ -3577,7 +3579,7 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   assert.ok(criticRaw.includes("geminiServiceTier: 'flex'"))
   assert.ok(criticRaw.includes('pipelineFastModelle'))
   assert.ok(!criticRaw.includes('gemini-4-hydrogen'))
-  assert.ok(visionCloudRaw.includes('const BATCH_GROESSE = 6'))
+  assert.ok(visionCloudRaw.includes('const BATCH_GROESSE = 8'))
   assert.ok(visionCloudRaw.includes("thinkingLevel: 'low'"))
   assert.ok(visionCloudRaw.includes("geminiServiceTier: 'flex'"))
   assert.ok(cloudRunnerRaw.includes('markiereVisionFixBereinigt'))
@@ -3779,9 +3781,9 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC cl
   assert.ok(studioUiRaw.includes('1.12'))
 })
 
-test('Gemini-Modellconfig: MODEL_FAST=gemini-helium, MODEL_DEEP=gemini-4-carbon, kein Hydrogen & Token-Usage-Log', () => {
-  assert.equal(DEFAULT_MODEL_FAST, 'gemini-helium')
-  assert.equal(DEFAULT_MODEL_DEEP, 'gemini-4-carbon')
+test('Gemini-Modellconfig: MODEL_FAST=gemini-2.5-flash, MODEL_DEEP=gemini-3.1-pro-preview, kein Hydrogen & Token-Usage-Log', () => {
+  assert.equal(DEFAULT_MODEL_FAST, 'gemini-2.5-flash')
+  assert.equal(DEFAULT_MODEL_DEEP, 'gemini-3.1-pro-preview')
 
   const oldFast = process.env.MODEL_FAST
   const oldDeep = process.env.MODEL_DEEP
@@ -3790,10 +3792,10 @@ test('Gemini-Modellconfig: MODEL_FAST=gemini-helium, MODEL_DEEP=gemini-4-carbon,
 
   try {
     const defCfg = lesePipelineModelConfig()
-    assert.equal(defCfg.modelFast, 'gemini-helium')
-    assert.equal(defCfg.modelDeep, 'gemini-4-carbon')
-    assert.equal(pipelineFastModelle()[0], 'gemini-helium')
-    assert.equal(pipelineDeepModelle()[0], 'gemini-4-carbon')
+    assert.equal(defCfg.modelFast, 'gemini-2.5-flash')
+    assert.equal(defCfg.modelDeep, 'gemini-3.1-pro-preview')
+    assert.equal(pipelineFastModelle()[0], 'gemini-2.5-flash')
+    assert.equal(pipelineDeepModelle()[0], 'gemini-3.1-pro-preview')
     assert.ok(!pipelineFastModelle().includes('gemini-4-hydrogen'))
     assert.ok(!pipelineDeepModelle().includes('gemini-4-hydrogen'))
 
@@ -3826,26 +3828,30 @@ test('Gemini-Modellconfig: MODEL_FAST=gemini-helium, MODEL_DEEP=gemini-4-carbon,
   resetGeminiPipelineUsage()
   erfasseGeminiPipelineUsage({
     schritt: 'V2 Haupt-Skript',
-    modell: 'gemini-4-carbon',
+    modell: 'gemini-3.1-pro-preview',
     rolle: 'deep',
-    usageMetadata: { promptTokenCount: 4000, candidatesTokenCount: 1800, totalTokenCount: 5800 },
+    usageMetadata: { promptTokenCount: 4000, cachedContentTokenCount: 2500, candidatesTokenCount: 1800, totalTokenCount: 5800 },
+    serviceTier: 'flex',
   })
   erfasseGeminiPipelineUsage({
     schritt: 'Thumbnail-Konzepte & SEO-Titel',
-    modell: 'gemini-helium',
+    modell: 'gemini-2.5-flash',
     rolle: 'fast',
     usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 450, totalTokenCount: 1650 },
+    serviceTier: 'flex',
   })
   const report = leseGeminiPipelineUsageReport()
   assert.equal(report.eintraege.length, 2)
   assert.equal(report.gesamtInputTokens, 5200)
+  assert.equal(report.gesamtCachedInputTokens, 2500)
   assert.equal(report.gesamtOutputTokens, 2250)
   assert.equal(report.gesamtTokens, 7450)
   const formatted = formatiereGeminiUsageLog(report)
-  assert.ok(formatted.includes('gemini-4-carbon'))
-  assert.ok(formatted.includes('gemini-helium'))
+  assert.ok(formatted.includes('gemini-3.1-pro-preview'))
+  assert.ok(formatted.includes('gemini-2.5-flash'))
   assert.ok(formatted.includes('5,200'))
   assert.ok(formatted.includes('2,250'))
+  assert.ok(formatted.includes('2x Flex'))
   resetGeminiPipelineUsage()
 })
 
@@ -4103,7 +4109,7 @@ test('Sync-, Beat-Director-, Anti-Dead-Air-, UI-SFX- & Safe-Zone-Regeln', () => 
   assert.ok(berechneSpotlightValueFontSize('42.5%') > berechneSpotlightValueFontSize('$123,456,789.00'))
 })
 
-test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, Fast-Critic, thinkingLevel=low & Deep-Fallback', () => {
+test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, Fast-Critic, kompatible thinkingConfig & Deep-Fallback', () => {
   const oldDisable = process.env.GEMINI_DISABLE_FLEX
   const oldMs = process.env.GEMINI_FLEX_TIMEOUT_MS
   delete process.env.GEMINI_DISABLE_FLEX
@@ -4111,7 +4117,7 @@ test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, F
   try {
     const defFlex = leseGeminiFlexConfig()
     assert.equal(defFlex.flexDeaktiviert, false)
-    assert.equal(defFlex.flexTimeoutMs, 35_000)
+    assert.equal(defFlex.flexTimeoutMs, 75_000)
 
     process.env.GEMINI_DISABLE_FLEX = '1'
     process.env.GEMINI_FLEX_TIMEOUT_MS = '25000'
@@ -4125,12 +4131,25 @@ test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, F
     else delete process.env.GEMINI_FLEX_TIMEOUT_MS
   }
 
+  // Modellkompatible Thinking-Config & Flex-Support
+  assert.deepEqual(baueGeminiThinkingConfig('gemini-2.5-flash', 'low'), { thinkingBudget: 1024 })
+  assert.deepEqual(baueGeminiThinkingConfig('gemini-2.5-pro', 'minimal'), { thinkingBudget: 0 })
+  assert.deepEqual(baueGeminiThinkingConfig('gemini-3.1-pro-preview', 'low'), { thinkingLevel: 'low' })
+  assert.deepEqual(baueGeminiThinkingConfig('gemini-3.1-pro-preview', 'minimal'), { thinkingLevel: 'low' })
+  assert.equal(modellUnterstuetztFlex('gemini-4-carbon'), false)
+  assert.equal(modellUnterstuetztFlex('gemini-4-argon'), false)
+  assert.equal(modellUnterstuetztFlex('gemini-3.1-pro-preview'), true)
+  assert.equal(modellUnterstuetztFlex('gemini-2.5-flash'), true)
+
   const deepChain = pipelineDeepModelle()
-  assert.equal(deepChain[0], 'gemini-4-carbon')
-  assert.ok(deepChain.includes('gemini-2.5-pro'), 'Last-Resort Fallback gemini-2.5-pro muss enthalten sein')
+  assert.equal(deepChain[0], 'gemini-3.1-pro-preview')
+  assert.ok(deepChain.includes('gemini-2.5-pro'), 'Fallback gemini-2.5-pro muss enthalten sein')
+  assert.ok(deepChain.includes('gemini-4-carbon'), 'Last-Resort Fallback gemini-4-carbon muss enthalten sein')
 
   const coachRaw = readFileSync(path.join(process.cwd(), 'lib', 'ki-coach-backend.ts'), 'utf8')
   assert.ok(coachRaw.includes('leseGeminiFlexConfig'))
+  assert.ok(coachRaw.includes('baueGeminiThinkingConfig'))
+  assert.ok(coachRaw.includes('modellUnterstuetztFlex'))
   assert.ok(coachRaw.includes('sofortiger Fallback auf Standard-Tier'))
 
   const skriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-skript-server.ts'), 'utf8')
@@ -4140,13 +4159,16 @@ test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, F
     ['lib', 'youtube', 'duel', 'duel-script-server.ts'],
     ['lib', 'youtube', 'earnings', 'earnings-script-server.ts'],
     ['lib', 'youtube', 'longform-v2', 'script-generator.ts'],
+    ['lib', 'youtube', 'longform-v2', 'deep-research.ts'],
+    ['lib', 'youtube', 'longform-v2', 'quality-audit-server.ts'],
   ]) {
     const src = readFileSync(path.join(process.cwd(), ...rel), 'utf8')
-    assert.ok(src.includes("thinkingLevel: 'low'"), `${rel.join('/')} muss thinkingLevel: 'low' setzen`)
+    assert.ok(src.includes("baueGeminiThinkingConfig(modell, 'low')"), `${rel.join('/')} muss baueGeminiThinkingConfig(modell, 'low') nutzen`)
+    assert.ok(src.includes('modellUnterstuetztFlex'), `${rel.join('/')} muss modellUnterstuetztFlex prüfen`)
   }
 })
 
-test('Gemini-Kostenbremse: Quellen-Digest-Fingerprint, keine PDF-Doppel-Tokenisierung, EUR-Kostenlog & Fast-Routing', () => {
+test('Gemini-Kostenbremse: Quellen-Digest-Fingerprint, keine PDF-Doppel-Tokenisierung, exakte 2026-Tarife, Prefix-Caching & Fast-Routing', () => {
   // 1. Deterministischer Quellen-Fingerprint
   const fp1 = berechneQuellenFingerprint([
     { id: 'q2', name: 'b.pdf', art: 'pdf', pfad: 'p/b.pdf', mime: 'application/pdf' },
@@ -4168,37 +4190,79 @@ test('Gemini-Kostenbremse: Quellen-Digest-Fingerprint, keine PDF-Doppel-Tokenisi
   assert.equal(brauchtPdfInlineDaten({ sourceKind: 'screenshot', text: '', inlineData: { byteLength: 5000 } }), true)
   assert.equal(brauchtPdfInlineDaten({ sourceKind: 'pdf', text: '', inlineData: null }), false)
 
-  // 3. EUR-Kostenschätzung & Anzeige im Usage-Log
+  // 3. Exakte 2026-EUR-Kostenschätzung: Standard vs. Flex (-50%) vs. Implicit Cache (-90%) vs. Carbon
   resetGeminiPipelineUsage()
   erfasseGeminiPipelineUsage({
-    schritt: 'Fast',
-    modell: 'gemini-helium',
+    schritt: 'Fast Std',
+    modell: 'gemini-2.5-flash',
     rolle: 'fast',
     usageMetadata: { promptTokenCount: 20_000, candidatesTokenCount: 2_000, thoughtsTokenCount: 500 },
+    serviceTier: 'standard',
   })
-  const fastReport = leseGeminiPipelineUsageReport()
-  const fastEur = schaetzeGeminiKostenEur(fastReport)
-  assert.ok(fastEur > 0 && fastEur < 0.05, `Erwartet günstige Fast-Kosten (<€0.05), erhalten: €${fastEur}`)
-  const logText = formatiereGeminiUsageLog(fastReport)
+  const fastStdEur = schaetzeGeminiKostenEur(leseGeminiPipelineUsageReport())
+  assert.ok(fastStdEur > 0 && fastStdEur < 0.02, `Erwartet günstige 2.5-Flash-Kosten (<€0.02), erhalten: €${fastStdEur}`)
+  const logText = formatiereGeminiUsageLog(leseGeminiPipelineUsageReport())
   assert.ok(logText.includes('Geschätzte API-Kosten: ~€'))
 
+  resetGeminiPipelineUsage()
   erfasseGeminiPipelineUsage({
-    schritt: 'Deep',
+    schritt: 'Fast Flex',
+    modell: 'gemini-2.5-flash',
+    rolle: 'fast',
+    usageMetadata: { promptTokenCount: 20_000, candidatesTokenCount: 2_000, thoughtsTokenCount: 500 },
+    serviceTier: 'flex',
+  })
+  const fastFlexEur = schaetzeGeminiKostenEur(leseGeminiPipelineUsageReport())
+  assert.ok(Math.abs(fastFlexEur - fastStdEur / 2) < 0.002, `Flex muss ~50% günstiger sein (${fastFlexEur} vs ${fastStdEur})`)
+
+  resetGeminiPipelineUsage()
+  erfasseGeminiPipelineUsage({
+    schritt: 'Pro Cached Flex',
+    modell: 'gemini-3.1-pro-preview',
+    rolle: 'deep',
+    usageMetadata: { promptTokenCount: 10_000, cachedContentTokenCount: 8_000, candidatesTokenCount: 1_500, thoughtsTokenCount: 500 },
+    serviceTier: 'flex',
+  })
+  const proCachedFlexEur = schaetzeGeminiKostenEur(leseGeminiPipelineUsageReport())
+
+  resetGeminiPipelineUsage()
+  erfasseGeminiPipelineUsage({
+    schritt: 'Carbon Std',
     modell: 'gemini-4-carbon',
     rolle: 'deep',
-    usageMetadata: { promptTokenCount: 200_000, candidatesTokenCount: 10_000, thoughtsTokenCount: 5_000 },
+    usageMetadata: { promptTokenCount: 10_000, candidatesTokenCount: 1_500, thoughtsTokenCount: 500 },
+    serviceTier: 'standard',
   })
-  assert.ok(schaetzeGeminiKostenEur(leseGeminiPipelineUsageReport()) > fastEur * 10)
+  const carbonStdEur = schaetzeGeminiKostenEur(leseGeminiPipelineUsageReport())
+  assert.ok(carbonStdEur > proCachedFlexEur * 4, `Carbon Standard (€${carbonStdEur}) muss deutlich teurer als 3.1-Pro Cached+Flex (€${proCachedFlexEur}) sein`)
   resetGeminiPipelineUsage()
 
-  // 4. Wiring-Checks in Longform & Earnings-Extractor
+  // 4. Wiring-Checks in Longform, Earnings, Duel, Critic & lokalem Vision-QA
   const skriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'longform', 'longform-skript-server.ts'), 'utf8')
   assert.ok(skriptRaw.includes('quellenDigest'))
   assert.ok(skriptRaw.includes("rolle: 'klein'"))
+  assert.ok(skriptRaw.includes('useFastModel?: boolean'))
   const extractorRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'earnings', 'earnings-extractor-server.ts'), 'utf8')
   assert.ok(extractorRaw.includes('brauchtPdfInlineDaten'))
   assert.ok(extractorRaw.includes('pipelineFastModelle'))
-  assert.ok(extractorRaw.includes("thinkingLevel: 'low'"))
+  assert.ok(extractorRaw.includes("baueGeminiThinkingConfig(modell, 'low')"))
+
+  const earningsScriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'earnings', 'earnings-script-server.ts'), 'utf8')
+  assert.ok(earningsScriptRaw.includes('sharedContextPrefix'))
+  assert.ok(earningsScriptRaw.includes("rolle: 'fast'"))
+  const duelScriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'duel', 'duel-script-server.ts'), 'utf8')
+  assert.ok(duelScriptRaw.includes('sharedContextPrefix'))
+  assert.ok(duelScriptRaw.includes("modelRolle?: 'deep' | 'fast'"))
+
+  const criticRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'analyst-script-critic-server.ts'), 'utf8')
+  assert.ok(criticRaw.includes('const MAX_REVISIONS_RUNDEN = 1'))
+  assert.ok(criticRaw.includes("thinkingLevel: 'low'"))
+  assert.ok(criticRaw.includes('useFastModel: true'))
+  assert.ok(criticRaw.includes("modelRolle: 'fast'"))
+
+  const localVisionRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'agent', 'vision-qa-server.ts'), 'utf8')
+  assert.ok(localVisionRaw.includes('waehleAusgeduennteZeitpunkte'))
+  assert.ok(localVisionRaw.includes('MAX_LOCAL_VISION_FRAMES = 8'))
 })
 
 test('Systemische Moat-Kalibrierung: Intakter qualitativer Wide Moat wird durch CapEx-Scorecard nicht auf 6/10 gedrückt', () => {

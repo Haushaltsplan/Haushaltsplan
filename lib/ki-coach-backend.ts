@@ -1,5 +1,9 @@
 /** Gemeinsame KI-Aufrufe (Gemini/OpenAI) für Finanz-Coach und Rezept-Coach. */
-import { leseGeminiFlexConfig } from '@/lib/youtube/gemini-pipeline-config'
+import {
+  baueGeminiThinkingConfig,
+  leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
+} from '@/lib/youtube/gemini-pipeline-config'
 
 export const COACH_MAX_MESSAGES = 24
 export const COACH_MAX_CONTENT = 8000
@@ -531,9 +535,11 @@ export function formatCoachFehlerHint(hint: string, modelsVersucht = 1): string 
 
 export type CoachTokenUsage = {
   inputTokens: number
+  cachedInputTokens?: number
   outputTokens: number
   thoughtsTokens: number
   totalTokens: number
+  serviceTier?: 'flex' | 'standard'
 }
 
 type CallGeminiEinModellOptions = {
@@ -612,11 +618,11 @@ async function callGeminiEinModell(
   }
   if (!opts.disableThinkingConfig) {
     if (opts.thinkingLevelOverride) {
-      generationConfig.thinkingConfig = { thinkingLevel: opts.thinkingLevelOverride }
+      generationConfig.thinkingConfig = baueGeminiThinkingConfig(model, opts.thinkingLevelOverride)
     } else if (opts.thinkingMinimal || geminiMinimalThinkingNichtUnterstuetzt(model)) {
       // 3.7+/3.8 ohne thinkingLevel hängt bei JSON-Antworten bis zum Timeout, statt das
-      // leere Tageslimit sofort zu melden. Dann startet der Lite-Fallback nie.
-      generationConfig.thinkingConfig = geminiThinkingConfig(model)
+      // leere Tageslimit sofort zu melden. Gemini 2.5 nutzt automatisch thinkingBudget statt thinkingLevel.
+      generationConfig.thinkingConfig = baueGeminiThinkingConfig(model, 'minimal')
     }
   }
   if (opts.jsonResponse?.schema) {
@@ -629,7 +635,8 @@ async function callGeminiEinModell(
     contents,
     generationConfig,
   }
-  if (opts.geminiServiceTier === 'flex') {
+  const actualFlex = opts.geminiServiceTier === 'flex' && modellUnterstuetztFlex(model)
+  if (actualFlex) {
     body.service_tier = 'flex'
   }
   if (opts.geminiGoogleSearch) {
@@ -673,6 +680,7 @@ async function callGeminiEinModell(
     promptFeedback?: { blockReason?: string }
     usageMetadata?: {
       promptTokenCount?: number
+      cachedContentTokenCount?: number
       candidatesTokenCount?: number
       thoughtsTokenCount?: number
       totalTokenCount?: number
@@ -718,6 +726,7 @@ async function callGeminiEinModell(
   const usage: CoachTokenUsage | undefined = usageMeta
     ? {
         inputTokens: Math.max(0, Math.round(Number(usageMeta.promptTokenCount ?? 0) || 0)),
+        cachedInputTokens: Math.max(0, Math.round(Number(usageMeta.cachedContentTokenCount ?? 0) || 0)),
         outputTokens: Math.max(0, Math.round(Number(usageMeta.candidatesTokenCount ?? 0) || 0)),
         thoughtsTokens: Math.max(0, Math.round(Number(usageMeta.thoughtsTokenCount ?? 0) || 0)),
         totalTokens: Math.max(
@@ -731,6 +740,7 @@ async function callGeminiEinModell(
             ) || 0,
           ),
         ),
+        serviceTier: actualFlex ? 'flex' : 'standard',
       }
     : undefined
   return { ok: true, reply: text, ...(usage ? { usage } : {}) }
@@ -803,12 +813,17 @@ async function callGemini(
     // obwohl 3.5-Flash-Lite oft schon in wenigen Sekunden fertig wäre.
     const deckel = geminiHaengtBeiLast(model) && models[i + 1] ? 18_000 : perModelTimeout
     let thisTimeout = Math.min(perModelTimeout, deckel, Math.max(12_000, remaining - reserve))
-    // Flex-Tier schnell abbrechen (Standard 35 s), damit bei Warteschlangen-Stau sofort Standard-Tier einspringt.
-    if (useFlex) {
+    // Flex-Tier nur bei Modellen nutzen, die es unterstützen (vermeidet HTTP-400 bei Carbon/Argon).
+    const modelSupportsFlex = useFlex && modellUnterstuetztFlex(model)
+    if (modelSupportsFlex) {
       thisTimeout = Math.min(thisTimeout, flexCfg.flexTimeoutMs)
     }
     const modellKey = geminiKeyFuerModell(model, apiKey, { forcePaid: forcePaidKey, forceFree: forceFreeKey })
-    const optsMitTimeout = { ...effectiveCallOpts, timeoutMs: thisTimeout }
+    const optsMitTimeout = {
+      ...effectiveCallOpts,
+      geminiServiceTier: modelSupportsFlex ? ('flex' as const) : undefined,
+      timeoutMs: thisTimeout,
+    }
     let r = await callGeminiEinModell(modellKey, model, systemText, userMessages, optsMitTimeout)
 
     // thinkingLevel/thinkingConfig nicht unterstützt (z. B. gemini-helium oder 3.7+/3.8)
@@ -820,7 +835,7 @@ async function callGemini(
       if (thinkingAbgelehnt && callOpts.thinkingMinimal && callOpts.thinkingLevelOverride !== 'low') {
         console.warn(`[ki-coach] Gemini „${model}“ 400 (thinking) — Retry mit thinkingLevel=low.`)
         r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
-          ...effectiveCallOpts,
+          ...optsMitTimeout,
           thinkingLevelOverride: 'low',
           timeoutMs: Math.min(perModelTimeout, restMs()),
         })
@@ -828,7 +843,7 @@ async function callGemini(
       if (!r.ok && r.httpStatus === 400 && /thinking/i.test(r.hint) && !callOpts.disableThinkingConfig && restMs() > 10_000) {
         console.warn(`[ki-coach] Gemini „${model}“ 400 (thinkingConfig abgelehnt) — Retry ohne thinkingConfig.`)
         r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
-          ...effectiveCallOpts,
+          ...optsMitTimeout,
           disableThinkingConfig: true,
           thinkingMinimal: false,
           thinkingLevelOverride: undefined,
@@ -840,7 +855,7 @@ async function callGemini(
     // Flex-Tier Fast-Fail -> sofortiger Fallback auf Standard-Tier beim selben Modell (400 flex / Timeout 504 / 503 / 429)
     if (
       !r.ok &&
-      useFlex &&
+      modelSupportsFlex &&
       klassifiziereGeminiLimit(r.hint) !== 'per_day' &&
       restMs() > 10_000 &&
       ((r.httpStatus === 400 && /service_tier|flex/i.test(r.hint)) ||
@@ -850,7 +865,7 @@ async function callGemini(
     ) {
       console.warn(`[ki-coach] Gemini „${model}“ Flex (${r.httpStatus}) — sofortiger Fallback auf Standard-Tier.`)
       r = await callGeminiEinModell(modellKey, model, systemText, userMessages, {
-        ...effectiveCallOpts,
+        ...optsMitTimeout,
         geminiServiceTier: undefined,
         timeoutMs: Math.min(perModelTimeout, Math.max(15_000, restMs() - reserve)),
       })

@@ -9,7 +9,10 @@
  * Kein `server-only`, damit CLI & Unit-Tests es direkt nutzen können.
  */
 import {
+  baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
+  leseGeminiFlexConfig,
+  modellUnterstuetztFlex,
   pipelineDeepModelle,
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
@@ -528,36 +531,58 @@ ZERO FABRICATION RULES (NON-NEGOTIABLE):
 - Also pick ONE sharpest metricSpotlight for Chapter 4 (e.g., SBC as % of FCF, CapEx intensity, or ROIC vs. WACC spread) and 1–2 measurable thesisBreakers ("What breaks the thesis").`
 
   const modelle = pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN')
+  const flexCfg = leseGeminiFlexConfig()
+  const standardTimeoutMs = 90_000
   for (const modell of modelle) {
     try {
       const url = `${GEMINI_BASE}/${encodeURIComponent(modell)}:generateContent?key=${encodeURIComponent(apiKey)}`
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: `INPUT RESEARCH PAYLOAD:\n${JSON.stringify(payload)}` }] }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 4096,
-            responseMimeType: 'application/json',
-            responseSchema: DEEP_RESEARCH_SCHEMA,
-          },
-        }),
-        signal: AbortSignal.timeout(90_000),
-      })
+      const send = (useFlex: boolean, timeoutMs: number) =>
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: `INPUT RESEARCH PAYLOAD:\n${JSON.stringify(payload)}` }] }],
+            generationConfig: {
+              maxOutputTokens: 4096,
+              thinkingConfig: baueGeminiThinkingConfig(modell, 'low'),
+              responseMimeType: 'application/json',
+              responseSchema: DEEP_RESEARCH_SCHEMA,
+            },
+            ...(useFlex ? { service_tier: 'flex' } : {}),
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+      let useFlex = !flexCfg.flexDeaktiviert && modellUnterstuetztFlex(modell)
+      let res: Response
+      try {
+        res = await send(useFlex, useFlex ? flexCfg.flexTimeoutMs : standardTimeoutMs)
+      } catch (e) {
+        if (!useFlex) throw e
+        useFlex = false
+        res = await send(false, standardTimeoutMs)
+      }
+      if (!res.ok && useFlex && (res.status === 400 || res.status === 429 || res.status === 503 || res.status === 504)) {
+        useFlex = false
+        res = await send(false, standardTimeoutMs)
+      }
       if (!res.ok) continue
       const body = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[]
+        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
         usageMetadata?: GeminiUsageMetadataLike
       }
-      const raw = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      const raw = body.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim()
       if (!raw) continue
       erfasseGeminiPipelineUsage({
         schritt: 'Deep-Research-Check',
         modell,
         rolle: 'deep',
         usageMetadata: body.usageMetadata,
+        serviceTier: useFlex ? 'flex' : 'standard',
       })
       const parsed = parseLlmJsonRobust<Partial<DeepResearchBrief>>(raw)
       return verifiziereDeepResearchGrounding(

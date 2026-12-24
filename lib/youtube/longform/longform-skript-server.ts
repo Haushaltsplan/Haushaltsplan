@@ -413,7 +413,7 @@ begruendung: one German sentence for the creator (studio only) explaining why th
     nutzer,
     dokumente: opts.dokumente,
     schema,
-    denkstufe: opts.zustand.denkstufe ?? 'medium',
+    denkstufe: opts.zustand.denkstufe ?? 'low',
     maxTokens: 12_000,
   })
   return (daten.hooks ?? [])
@@ -1213,6 +1213,7 @@ export async function ueberarbeite(opts: {
   satzId: string | null
   anweisung: string
   dokumente: LongformDokument[]
+  useFastModel?: boolean
 }): Promise<LongformSatz[]> {
   const fb = opts.zustand.faktenblatt
   const abschnitt = opts.skript.abschnitte.find((a) => a.id === opts.abschnittId)
@@ -1234,7 +1235,7 @@ export async function ueberarbeite(opts: {
   ].join('\n\n')
   const schema = { type: 'object', properties: { saetze: { type: 'array', items: SATZ_SCHEMA } }, required: ['saetze'] }
   const { daten } = await frage<{ saetze: SatzRoh[] }>({
-    rolle: ziel ? 'klein' : 'schreiben',
+    rolle: ziel || opts.useFastModel ? 'klein' : 'schreiben',
     system: STIL,
     nutzer,
     dokumente: hasDigest || ziel || !kapitelMitDokumenten(opts.abschnittId) ? [] : opts.dokumente,

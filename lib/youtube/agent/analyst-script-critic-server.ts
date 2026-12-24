@@ -39,7 +39,7 @@ import {
   type LongformSkript,
 } from '@/lib/youtube/longform/longform-types'
 
-const MAX_REVISIONS_RUNDEN = 2
+const MAX_REVISIONS_RUNDEN = 1
 
 function normalisiereLongformKapitelId(raw: string): LongformAbschnittId | null {
   const s = raw.trim().toLowerCase()
@@ -260,10 +260,10 @@ IMPORTANT GROUNDING RULES FOR THIS REVIEW:
         geminiServiceTier: 'flex',
         jsonResponse: { schema: REVIEW_SCHEMA },
         skipMessageTrim: true,
-        thinkingLevel: 'medium',
+        thinkingLevel: 'low',
         timeoutMs: 80_000,
         geminiTotalBudgetMs: 120_000,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 4096,
       })
       if (!res.ok || !res.reply) {
         letzterGrund = res.ok ? 'Leere KI-Antwort' : res.hint || 'Gemini fehlgeschlagen'
@@ -422,6 +422,7 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
           satzId: null,
           anweisung: `Behebe exakt diese Prüfpunkte und verifiziere jede Zahl gegen das Faktenblatt:\n${probleme.slice(0, 6).join('\n')}`,
           dokumente: opts.dokumente,
+          useFastModel: true,
         })
         if (!neueSaetze.length) continue
         const abschnitte = z.skript!.abschnitte.map((a) =>
@@ -465,6 +466,7 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
           satzId: null,
           anweisung: 'Übersetze jedes verbliebene deutsche Wort restlos ins natürliche Englisch. Behalte alle verifizierten Zahlen exakt bei.',
           dokumente: opts.dokumente,
+          useFastModel: true,
         })
         if (neueSaetze.length > 0) {
           const abschnitte = z.skript!.abschnitte.map((x) => (x.id === a.id ? { ...x, saetze: neueSaetze } : x))
@@ -609,6 +611,7 @@ export async function pruefeUndPerfektioniereDuelSkript(opts: {
           chapter: ch,
           instruction: `Behebe diese Analysten-Befunde exakt auf Basis des verifizierten Fact Sheets:\n${probleme.slice(0, 6).join('\n')}`,
           openLoopQuestion: openLoop,
+          modelRolle: 'fast',
         })
         behobeneProbleme.push(`${ch.id}: ${probleme[0]}`)
       } catch {
@@ -753,6 +756,7 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
           owned: plan.owned,
           customAngle: combinedAngle,
           instruction: `Behebe diese Analysten-Befunde exakt auf Basis der extrahierten Fakten:\n${probleme.slice(0, 6).join('\n')}`,
+          modelRolle: 'fast',
         })
         behobeneProbleme.push(`${ch.id}: ${probleme[0]}`)
       } catch {

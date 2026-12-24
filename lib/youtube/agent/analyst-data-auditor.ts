@@ -317,6 +317,7 @@ export function auditiereFaktenblattAlsAnalyst(
         fb.forensicInsights.bullInsight ||
         fb.forensicInsights.riskInsight),
   )
+  const canAutoRefreshForensic = !hasForensic && (fb.forensicInsights === undefined || alterTage > 7)
   punkte.push({
     id: 'forensik_aktualitaet',
     kategorie: 'forensik',
@@ -328,8 +329,8 @@ export function auditiereFaktenblattAlsAnalyst(
         : hasForensic
           ? 'Aktuelle SEC-Filing-/Call-Forensik verifiziert.'
           : 'Keine quellenbelegten SEC-Forensik-Insights extrahiert.',
-    autoReparierbar: !hasForensic,
-    reparaturAktion: !hasForensic ? 'refresh_forensic' : undefined,
+    autoReparierbar: canAutoRefreshForensic,
+    reparaturAktion: canAutoRefreshForensic ? 'refresh_forensic' : undefined,
   })
 
   return bewerteAuditPunkte(punkte)
@@ -525,8 +526,8 @@ export function auditiereEarningsAlsAnalyst(ex: EarningsExtraction): AgentDatenA
     label: 'Wörtliche Quellen-Verifikation (Grounding)',
     severity: ratio > 0.6 ? 'warnung' : 'ok',
     detail: `${allStatuses.length - unverified}/${allStatuses.length} Belege wörtlich im Quellenkorpus/Screenshot verifiziert.`,
-    autoReparierbar: ratio > 0.65,
-    reparaturAktion: ratio > 0.65 ? 'reextract_earnings' : undefined,
+    autoReparierbar: ratio > 0.85,
+    reparaturAktion: ratio > 0.85 ? 'reextract_earnings' : undefined,
   })
 
   // 5. After-Hours Reaction Analysis (Hypothesen-Check, nicht blockierend)
