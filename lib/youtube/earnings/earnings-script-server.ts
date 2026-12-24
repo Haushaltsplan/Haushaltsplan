@@ -45,7 +45,7 @@ import {
   type EarningsVisualBeat,
   type EarningsVisualType,
 } from '@/lib/youtube/earnings/earnings-types'
-import { pruefeEarningsKapitel, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
+import { enthaeltEarningsKommentarHook, pruefeEarningsKapitel, zaehleEarningsWoerter } from '@/lib/youtube/earnings/earnings-validator'
 import {
   ELEVENLABS_V4_PROSODY_REGELN,
   YPP_ANTI_SCHABLONEN_REGELN,
@@ -262,7 +262,7 @@ NON-NEGOTIABLE RULES:
    - BANNED DRY LECTURE SIGNPOSTS: NEVER use "First,... Second,... Third,..." enumeration or textbook transitions ("Stepping into...", "Moving to...", "Turning to...", "On capital allocation,...", "Looking ahead,...", "In summary...", "To summarize...", "Let's dive in", "Welcome back", "Game changer", "Buckle up", cliché "If you liked this video so far", "Smash that like", "Notification bell"). Include ONE seamless, earned, value-first mid-roll Like & Subscribe bridge (12–20 words) ONLY at the very end of Chapter 2 (pivoting into Chapter 3 Margins & Cash Flow); never mention like/subscribe in Chapters 1, 4, or 5.
 6. INVESTOR PLAYBOOK & CONTRAST BRIDGES:
    - Translate jargon (bps, constant currency, working capital, GAAP vs. Non-GAAP, SBC offset, forward multiple) into plain-English intuition and weave 1–2 crisp transferable Investor Playbook moments across the full video (max 1 sentence each).
-   - Stay strictly inside each chapter's word budget (1-for-1 displacement rule). End Chapters 1–4 with ONE curiosity-driven contrast bridge sentence (zero new numbers).
+   - Stay strictly inside each chapter's word budget (1-for-1 displacement rule). End Chapters 1–4 with ONE curiosity-driven contrast bridge sentence (zero new numbers). In Chapter 5, place ONE short, polarizing either-or viewer comment question (1–2 short sentences) IMMEDIATELY before the closing ownership/not-financial-advice disclosure with zero pause or break between them.
 7. VISUAL PACING (ANTI-MONOTONY & VOICE-TO-VISUAL SYNC):
    - Return chronological visual beats every ~18–26 words (6–9 seconds) so the screen never sits static. Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the same visualType + focusTarget consecutively.
 
@@ -600,6 +600,16 @@ INSTRUCTIONS:
           ? `Compare Next-Quarter guidance (${g.periodLabel} ${g.metricLabel}: ${g.guidanceDisplay} vs consensus ${g.consensusDisplay}, delta: ${g.deltaDisplay ?? 'in-line'})${g.fullYearDisplay ? ` AND Full-Year outlook (${g.fullYearPeriodLabel ?? 'Full Year'}: ${g.fullYearDisplay} vs consensus ${g.fullYearConsensusDisplay ?? 'N/A'}, delta: ${g.fullYearDeltaDisplay ?? 'in-line'})` : ''}.`
           : `Guidance Status is ${g.guidanceStatus ?? 'QUALITATIVE_ONLY'} (no numeric range provided). Do NOT invent numeric guidance targets; accurately summarize management's qualitative outlook: "${g.summaryNote}".`
 
+      const reactionConflict =
+        ex.stockReactionPct != null
+          ? `this ${ex.stockReactionPct > 0 ? '+' : ''}${ex.stockReactionPct.toFixed(1)}% ${ex.stockReactionSession.toLowerCase()} move`
+          : 'this post-earnings move'
+      const primaryRiskHint =
+        ex.guidance.warningSignIf[0] ||
+        (ex.marginCashflow.fcfActualM != null && ex.marginCashflow.fcfActualM < 0
+          ? 'the negative free cash flow burn'
+          : 'the margin and execution risk')
+
       return {
         allowedVisuals: ['guidance_corridor', 'thesis_guardrails'],
         prompt: `${header}
@@ -611,13 +621,18 @@ ${ex.reactionAnalysis?.overreactionCheck ? `\nAFTER-HOURS OVERREACTION CHECK:\n$
 FACT SHEET (Ch 5):
 ${factBlock(ex, 'ch5.')}${priorQuarterPromptBlock(ex, 'ch05_guidance_thesis')}
 
+MANDATORY VIEWER COMMENT HOOK (DIRECTLY BEFORE CLOSING DISCLOSURE):
+- Directly BEFORE the closing ownership/not-financial-advice disclosure sentence (with ZERO pause and NO <break> tag between them), insert 1–2 short, polarizing either-or sentences asking viewers to take a side on this quarter's central conflict (${reactionConflict} vs. ${primaryRiskHint}).
+- Example pattern (adapt naturally to ${cleanName}'s verified numbers): "Are you buying ${reactionConflict}, or is ${primaryRiskHint} a dealbreaker for you? Let me know below."
+- Stay strictly inside ${spec.zielWoerterMin}–${spec.zielWoerterMax} words using 1-for-1 displacement in Part 2.
+
 CLOSING OWNERSHIP & RESEARCH DISCLOSURE (vary naturally — zero boilerplate):
 ${disclosureCue}
 
 INSTRUCTIONS:
 - Narrative Mission: "The Payoff: Tomorrow's Price Tag & Your Investor Checklist." Pay off Chapter 1's Master Question directly here! Never use "Looking ahead,..." or "In summary...".
-- Part 1 (~70–85 words): State the classified Guidance Verdict (${verdict}) concisely! ${guidancePromptDetail} Anchor the valuation (${g.forwardMultipleLabel ?? 'Forward Multiple'}: ${g.forwardMultipleValue != null ? `${g.forwardMultipleValue}x` : 'N/A'} — ${g.forwardMultipleNote || 'what expectations are priced in now'}) by answering clearly: **What must happen operationally for today's price to work?** Close Part 1 with ONE sharp sentence judging whether the after-hours move looks justified or an overreaction.
-- Part 2 (~65–80 words): ${guardrailOrder} Frame THESIS INTACT IF (${g.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${g.warningSignIf.join(' & ')}) concisely (briefly referencing earlier risks instead of re-explaining them), then close with a natural varied disclosure following the instruction above (NO like/subscribe, NO copy-paste disclaimer line).
+- Part 1 (~65–75 words): State the classified Guidance Verdict (${verdict}) concisely! ${guidancePromptDetail} Anchor the valuation (${g.forwardMultipleLabel ?? 'Forward Multiple'}: ${g.forwardMultipleValue != null ? `${g.forwardMultipleValue}x` : 'N/A'} — ${g.forwardMultipleNote || 'what expectations are priced in now'}) by answering clearly: **What must happen operationally for today's price to work?** Close Part 1 with ONE sharp sentence judging whether the after-hours move looks justified or an overreaction.
+- Part 2 (~70–85 words): ${guardrailOrder} Frame THESIS INTACT IF (${g.thesisIntactIf.join(' & ')}) vs WARNING SIGN IF (${g.warningSignIf.join(' & ')}) concisely (briefly referencing earlier risks instead of re-explaining them), then deliver the mandatory 1–2 sentence polarizing viewer comment hook immediately followed (no pause, no <break>) by a natural varied disclosure following the instruction above (NO like/subscribe, NO copy-paste disclaimer line).
 - Visual beats (4 to 6 beats, chronological):
   - First 2–3 beats: visualType "guidance_corridor" across "guidance_nq"${g.fullYearDisplay ? ', "guidance_fy"' : ''}, and "forward_multiple".
   - Next 2–3 beats: visualType "thesis_guardrails" across ${leadWarning ? '"warning_sign", "thesis_intact"' : '"thesis_intact", "warning_sign"'}, and "final_disclosure".`,
@@ -741,7 +756,9 @@ export async function generiereEarningsEinzelKapitel(opts: {
   const wc = zaehleEarningsWoerter(resp.scriptText)
   const needsLengthFix = wc < spec.zielWoerterMin * 0.85 || wc > spec.zielWoerterMax * 1.1
   const needsAboFix = spec.id === 'ch02_growth_kpis' && !enthaeltAboAufruf(resp.scriptText)
-  if (needsLengthFix || needsAboFix) {
+  const needsCommentHookFix =
+    spec.id === 'ch05_guidance_thesis' && !enthaeltEarningsKommentarHook(resp.scriptText)
+  if (needsLengthFix || needsAboFix || needsCommentHookFix) {
     const dir = needsLengthFix
       ? wc < spec.zielWoerterMin
         ? `EXPAND smoothly to ${spec.zielWoerterMin}–${spec.zielWoerterMax} words`
@@ -750,11 +767,14 @@ export async function generiereEarningsEinzelKapitel(opts: {
     const aboFixNote = needsAboFix
       ? ' ALSO REQUIRED: End this chapter with ONE short (12–20 word), natural, value-first transition sentence containing "like and subscribe" pivoting into Chapter 3 Margins & Cash Flow.'
       : ''
+    const commentHookFixNote = needsCommentHookFix
+      ? ' ALSO REQUIRED: Directly BEFORE the closing ownership/not-financial-advice disclosure (zero pause, NO <break> tag between them), insert 1–2 short polarizing either-or sentences asking viewers whether they are buying the move or see the main risk as a dealbreaker (e.g. "Are you buying this move, or is [biggest risk] a dealbreaker for you? Let me know below.").'
+      : ''
     // Chirurgischer Nachschliff auf MODEL_FAST statt komplettes Neu-Generieren auf MODEL_DEEP
     resp = await rufeGeminiJson<Resp>({
       system: EARNINGS_SYSTEM_PROMPT,
       sharedContextPrefix,
-      prompt: `${prompt}\n\nPREVIOUS DRAFT (${wc} WORDS — preserve its prose quality and verified facts):\n${resp.scriptText}\n\nSURGICAL FIX: ${dir}${aboFixNote} while keeping every number strictly grounded and all beat anchorPhrases exact.`,
+      prompt: `${prompt}\n\nPREVIOUS DRAFT (${wc} WORDS — preserve its prose quality and verified facts):\n${resp.scriptText}\n\nSURGICAL FIX: ${dir}${aboFixNote}${commentHookFixNote} while keeping every number strictly grounded and all beat anchorPhrases exact.`,
       rolle: 'fast',
       schema,
     })
@@ -830,12 +850,17 @@ export async function schreibeEarningsKapitelUm(opts: {
     spec.id === 'ch01_verdict'
       ? 'CRITICAL CH01 REWRITE LOCK: Keep the 3-part Earnings Quality Check in EXACT sentence order 1. GAAP vs. Non-GAAP Bridge ONLY -> 2. Reported vs. Constant Currency ONLY -> 3. Headline vs. Core EPS / One-Off ONLY, and express every amount >= 1,000 million in billions with 2 decimal places (e.g. "$1.91 billion").'
       : ''
+  const ch05RewriteLock =
+    spec.id === 'ch05_guidance_thesis'
+      ? 'CRITICAL CH05 REWRITE LOCK: Preserve (or add) the short 1–2 sentence polarizing either-or viewer comment question DIRECTLY BEFORE the closing ownership/not-financial-advice disclosure with zero pause and no <break> tag between them.'
+      : ''
 
   const blocks = [
     prompt,
     `CURRENT CHAPTER SCRIPT TO REVISE:\n${opts.chapter.scriptText}`,
     `REVISION INSTRUCTION (may be in German or English — output 100% ENGLISH scriptText):\n${opts.instruction.trim()}`,
     ch01RewriteLock,
+    ch05RewriteLock,
     `Rewrite this single chapter cleanly applying the revision instruction while keeping strict fact grounding, target word count (${spec.zielWoerterMin}–${spec.zielWoerterMax} words), punchy alternating sentence rhythm (mix short 4–10 word lines with clear explanations), plain-English investor clarity, zero dry transitions ("First/Second/Third", "Moving to", "Turning to"), and exact chronological VisualBeats.`,
   ]
     .filter(Boolean)

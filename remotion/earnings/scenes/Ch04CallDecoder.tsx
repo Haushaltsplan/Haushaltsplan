@@ -117,8 +117,8 @@ export function Ch04CallDecoder({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-                CHAPTER 04 · CREDIBILITY &amp; TONE SHIFT
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
+                CREDIBILITY &amp; TONE
               </div>
               <TimelineStepPills current={0} total={insights.length + 2} color={accent} />
             </div>
@@ -135,8 +135,8 @@ export function Ch04CallDecoder({
                 border: `1.5px solid ${mitAlpha(promColor, 0.55)}`,
                 fontFamily: LONG_MONO,
                 fontWeight: 900,
-                fontSize: 14,
-                letterSpacing: 1.4,
+                fontSize: 16,
+                letterSpacing: 1.1,
                 color: promColor,
                 flexShrink: 0,
               }}
@@ -168,17 +168,17 @@ export function Ch04CallDecoder({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <StaticStatusDot color={promColor} size={6} />
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: promColor, fontWeight: 800 }}>
-                    PRIOR QUARTER CREDIBILITY CHECK
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: promColor, fontWeight: 800 }}>
+                    PRIOR QUARTER
                   </span>
                 </div>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, color: LONG_MUTED }}>
-                  {firstProm?.priorQuarterLabel?.toUpperCase() || 'PRIOR QUARTER'}
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>
+                  {firstProm?.priorQuarterLabel?.toUpperCase() || 'PRIOR QTR'}
                 </span>
               </div>
 
               <div style={{ marginTop: 22, padding: '18px 22px', borderRadius: 16, background: 'rgba(243,241,236,0.03)', border: `1px solid ${EARNINGS_BORDER}` }}>
-                <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: LONG_MUTED }}>PROMISED</div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.1, color: LONG_MUTED }}>PROMISED</div>
                 <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 25, color: LONG_TEXT, marginTop: 6, lineHeight: 1.3 }}>
                   {promPromise}
                 </div>
@@ -189,8 +189,8 @@ export function Ch04CallDecoder({
               </div>
 
               <div style={{ padding: '18px 22px', borderRadius: 16, background: mitAlpha(promColor, 0.08), border: `1px solid ${mitAlpha(promColor, 0.4)}` }}>
-                <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: promColor, fontWeight: 800 }}>
-                  ACTUAL OUTCOME · {promStatus}
+                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.1, color: promColor, fontWeight: 800 }}>
+                  OUTCOME · {promStatus}
                 </div>
                 <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 25, color: LONG_TEXT, marginTop: 6, lineHeight: 1.3 }}>
                   {promOutcome}
@@ -223,8 +223,8 @@ export function Ch04CallDecoder({
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <StaticStatusDot color={accent} size={6} />
-                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: accent, fontWeight: 800 }}>
-                  MANAGEMENT TONE SHIFT
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.3, color: accent, fontWeight: 800 }}>
+                  TONE SHIFT
                 </span>
               </div>
               <div
@@ -242,11 +242,11 @@ export function Ch04CallDecoder({
               </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 14, borderTop: `1px solid ${EARNINGS_BORDER}` }}>
-              <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, color: LONG_MUTED }}>
-                {insights.length} CALL HIGHLIGHTS AHEAD
+              <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>
+                {insights.length} HIGHLIGHTS
               </span>
-              <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: accent, fontWeight: 800 }}>
-                NEXT: FIRST REMARK →
+              <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: accent, fontWeight: 800 }}>
+                NEXT →
               </span>
             </div>
           </div>
@@ -284,10 +284,10 @@ export function Ch04CallDecoder({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
                 {noTranscript
-                  ? `CHAPTER 04 · STRATEGIC RELEASE DECODER (${revealedCount}/${insights.length})`
-                  : `CHAPTER 04 · EARNINGS CALL DECODER (${revealedCount}/${insights.length})`}
+                  ? `RELEASE DECODER (${revealedCount}/${insights.length})`
+                  : `CALL DECODER (${revealedCount}/${insights.length})`}
               </div>
               <TimelineStepPills current={activeIdx} total={insights.length + 1} color={roleColor} />
             </div>
@@ -306,7 +306,7 @@ export function Ch04CallDecoder({
                 border: `1px solid ${mitAlpha(accent, 0.48)}`,
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 13.5,
+                fontSize: 16,
                 color: accent,
                 flexShrink: 0,
               }}
@@ -351,8 +351,8 @@ export function Ch04CallDecoder({
                       border: `1px solid ${mitAlpha(roleColor, 0.48)}`,
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
-                      fontSize: 13,
-                      letterSpacing: 1.3,
+                      fontSize: 16,
+                      letterSpacing: 1,
                       color: roleColor,
                     }}
                   >
@@ -369,20 +369,20 @@ export function Ch04CallDecoder({
                         border: `1px solid ${mitAlpha(accent, 0.5)}`,
                         fontFamily: LONG_MONO,
                         fontWeight: 900,
-                        fontSize: 13,
+                        fontSize: 16,
                         color: accent,
                       }}
                     >
                       {keyStatChip}
                     </span>
                   )}
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>
-                    {isQa ? 'ANALYST PUSHBACK' : 'PREPARED REMARKS'} · 0{activeIdx + 1}/0{insights.length}
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>
+                    0{activeIdx + 1} / 0{insights.length}
                   </span>
                 </div>
               </div>
 
-              <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 1.6, color: accent, marginTop: 18, fontWeight: 700 }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: accent, marginTop: 18, fontWeight: 700 }}>
                 {activeInsight.topic.toUpperCase()}
               </div>
 
@@ -423,8 +423,8 @@ export function Ch04CallDecoder({
                   transform: `translateY(${((1 - takeawayEnter) * 8).toFixed(2)}px)`,
                 }}
               >
-                <div style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.4, color: roleColor, fontWeight: 800 }}>
-                  SO WHAT? INVESTOR TAKEAWAY
+                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.1, color: roleColor, fontWeight: 800 }}>
+                  TAKEAWAY
                 </div>
                 <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 22, color: LONG_TEXT, marginTop: 6, lineHeight: 1.3 }}>
                   {conciseTakeaway}
@@ -436,8 +436,8 @@ export function Ch04CallDecoder({
 
           {/* Rechts: Call & Q&A Agenda (echte Themennamen mit UP NEXT statt THEME 02!) */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED, paddingLeft: 4 }}>
-              CALL &amp; Q&amp;A AGENDA · {revealedCount} / {insights.length}
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.3, color: LONG_MUTED, paddingLeft: 4 }}>
+              AGENDA · {revealedCount}/{insights.length}
             </div>
             {insights.map((item) => {
               const rf = sync.revealFrames[item.id] ?? 0
@@ -477,16 +477,17 @@ export function Ch04CallDecoder({
                     </span>
                     <span
                       style={{
-                        padding: '4px 11px',
+                        padding: '5px 12px',
                         borderRadius: 999,
                         background: 'rgba(243,241,236,0.05)',
                         border: `1px solid ${EARNINGS_BORDER}`,
                         fontFamily: LONG_MONO,
-                        fontSize: 11.5,
+                        fontSize: 16,
                         fontWeight: 700,
-                        letterSpacing: 1.1,
+                        letterSpacing: 0.8,
                         color: LONG_MUTED,
                         flexShrink: 0,
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       UP NEXT
@@ -514,9 +515,9 @@ export function Ch04CallDecoder({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       {isAct && <StaticStatusDot color={col} size={5} />}
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, color: col, fontWeight: 800 }}>{item.speakerRole}</span>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: col, fontWeight: 800 }}>{item.speakerRole}</span>
                     </div>
-                    {!isAct && <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_GRUEN, fontWeight: 800 }}>✓</span>}
+                    {!isAct && <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_GRUEN, fontWeight: 800 }}>✓</span>}
                   </div>
                   <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT, marginTop: 6, lineHeight: 1.26 }}>
                     {item.topic}
@@ -558,10 +559,8 @@ export function Ch04CallDecoder({
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-              {noTranscript
-                ? 'STRATEGIC RELEASE DECODER · EXECUTIVE SYNTHESIS'
-                : 'EARNINGS CALL DECODER · COMPLETE VERDICT'}
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
+              {noTranscript ? 'RELEASE SUMMARY' : 'CALL SUMMARY'}
             </div>
             <TimelineStepPills current={insights.length} total={insights.length + 1} color={accent} />
           </div>
@@ -580,7 +579,7 @@ export function Ch04CallDecoder({
               border: `1px solid ${mitAlpha(accent, 0.48)}`,
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 13.5,
+              fontSize: 16,
               color: accent,
             }}
           >
@@ -625,19 +624,19 @@ export function Ch04CallDecoder({
                 background: mitAlpha(accent, 0.16),
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 12.5,
-                letterSpacing: 1.3,
+                fontSize: 16,
+                letterSpacing: 1,
                 color: accent,
                 flexShrink: 0,
               }}
             >
-              {rawFooter ? 'TONE SHIFT / CREDIBILITY' : 'INVESTOR SIGNAL'}
+              {rawFooter ? 'TONE SHIFT' : 'SIGNAL'}
             </span>
-            <span style={{ fontFamily: LONG_SANS, fontSize: 18.5, color: LONG_TEXT }}>
+            <span style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT }}>
               {conciseFooter}
             </span>
           </div>
-          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, color: accent, flexShrink: 0 }}>
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: accent, flexShrink: 0 }}>
             NEXT: CHAPTER 05 →
           </span>
         </div>

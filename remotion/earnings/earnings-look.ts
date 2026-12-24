@@ -23,6 +23,17 @@ export const EARNINGS_BORDER = 'rgba(243, 241, 236, 0.09)'
 export const EARNINGS_BORDER_STRONG = 'rgba(243, 241, 236, 0.16)'
 export const EARNINGS_SILVER = 'rgba(220, 224, 234, 0.72)'
 
+/** Mobile-/TV-Mindestschriftgröße (~43 % Smartphone, ~41 % TV) für alle Labels, Badges & Sekundärtexte. */
+export const EARNINGS_MIN_FONT_SIZE = 16
+export const EARNINGS_TYPE = {
+  minLabel: 16,
+  eyebrow: 17,
+  bodyCompact: 19,
+  body: 21,
+  cardTitle: 26,
+  sectionTitle: 48,
+} as const
+
 /** Markenunabhängige semantische Farben (schützen vor roten Markenfarben wie ORCL #F80000). */
 export const EARNINGS_AMBER = '#F59E0B'
 export const EARNINGS_BLUE = '#38BDF8'

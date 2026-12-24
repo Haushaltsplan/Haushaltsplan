@@ -21,6 +21,11 @@ import {
   mitAlpha,
 } from '../earnings-look'
 
+function compactRoleLabel(role: string): string {
+  const cleaned = role.replace(/\s*[·-]\s*PREPARED\s+REMARKS/i, '').replace(/\s+TOPIC$/i, '').trim()
+  return cleaned || role
+}
+
 export function CallDecoderCard({
   insight,
   index,
@@ -49,8 +54,10 @@ export function CallDecoderCard({
   const roleColor = isQa ? EARNINGS_AMBER : EARNINGS_BLUE
   const borderColor = isFocused ? mitAlpha(roleColor, 0.78) : EARNINGS_BORDER
 
-  const conciseTakeaway = fitCleanBullet(insight.takeaway, insight.topic, { maxLen: 82 })
-  const conciseQuote = fitCleanBullet(insight.verbatimQuote, insight.takeaway, { maxLen: 112 })
+  const conciseTakeaway = fitCleanBullet(insight.takeaway, insight.topic, { maxLen: 115 })
+  const conciseQuote = fitCleanBullet(insight.verbatimQuote, insight.takeaway, { maxLen: 130 })
+
+  const shortRole = compactRoleLabel(insight.speakerRole)
 
   return (
     <div
@@ -86,23 +93,24 @@ export function CallDecoderCard({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <span
             style={{
-              padding: '5px 12px',
+              padding: '6px 14px',
               borderRadius: 999,
               background: mitAlpha(roleColor, 0.15),
               border: `1px solid ${mitAlpha(roleColor, 0.46)}`,
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 13,
-              letterSpacing: 1.2,
+              fontSize: 16,
+              letterSpacing: 0.9,
               color: roleColor,
+              whiteSpace: 'nowrap',
             }}
           >
-            {insight.speakerRole}
+            {shortRole}
           </span>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>0{index + 1}</span>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED, flexShrink: 0 }}>0{index + 1}</span>
         </div>
 
-        <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: LONG_MUTED, marginTop: 16 }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED, marginTop: 18 }}>
           {insight.topic.toUpperCase()}
         </div>
 
@@ -110,10 +118,10 @@ export function CallDecoderCard({
           style={{
             fontFamily: LONG_DISPLAY,
             fontWeight: 800,
-            fontSize: 23,
+            fontSize: 25,
             color: LONG_TEXT,
-            marginTop: 8,
-            lineHeight: 1.26,
+            marginTop: 10,
+            lineHeight: 1.28,
           }}
         >
           {conciseTakeaway}
@@ -123,27 +131,20 @@ export function CallDecoderCard({
       {/* Verifiziertes kompaktes Original-Zitat */}
       <div
         style={{
-          marginTop: 20,
-          paddingLeft: 16,
-          borderLeft: `2.5px solid ${mitAlpha(roleColor, 0.65)}`,
+          marginTop: 22,
+          paddingLeft: 18,
+          borderLeft: `3px solid ${mitAlpha(roleColor, 0.65)}`,
         }}
       >
         <div
           style={{
             fontFamily: LONG_SERIF_KURSIV,
-            fontSize: 21,
-            color: 'rgba(243, 241, 236, 0.88)',
-            lineHeight: 1.34,
+            fontSize: 22,
+            color: 'rgba(243, 241, 236, 0.9)',
+            lineHeight: 1.38,
           }}
         >
           “{conciseQuote}”
-        </div>
-        <div style={{ fontFamily: LONG_SANS, fontSize: 13.5, color: LONG_MUTED, marginTop: 8, letterSpacing: 0.4 }}>
-          {noTranscript
-            ? 'Earnings Release · Filing Signal'
-            : isQa
-              ? 'Earnings Call · Analyst Q&A'
-              : 'Earnings Call · Management Remarks'}
         </div>
       </div>
     </div>

@@ -30,6 +30,7 @@ import {
 import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
 import {
   EARNINGS_AMBER,
+  EARNINGS_MIN_FONT_SIZE,
   EARNINGS_SILVER,
   LONG_GRUEN,
   LONG_ROT,
@@ -67,6 +68,7 @@ import {
   resolveEarningsTempo,
 } from '@/lib/youtube/earnings/earnings-types'
 import {
+  enthaeltEarningsKommentarHook,
   pruefeEarningsAntiMonotonie,
   pruefeEarningsKapitel,
   pruefeEarningsVideoPlan,
@@ -1573,6 +1575,81 @@ test('Zero-Blackscreen & Zero-Overlap Guards (alle 5 Kapitel, Bumper, Outro, SVG
   // 5. Autonomer Agent Vision QA prüft Blackscreens & Banner-Überlappungen
   const visionSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/vision-qa-cloud-server.ts'), 'utf8')
   assert.ok(visionSrc.includes('blackscreens') && visionSrc.includes('Subscribe banner'), 'Vision QA muss Blackscreens und Banner-Überlappungen prüfen!')
+})
+
+test('Kommentar-Hook vor Disclaimer, Mobile/TV Mindestschriftgröße (>=16px) & Bumper-Logo-Layout', () => {
+  // 1. Kommentar-Hook-Erkennung
+  assert.equal(enthaeltEarningsKommentarHook(DEFAULT_EARNINGS_PLAN.chapters[4]!.scriptText), true)
+  assert.equal(
+    enthaeltEarningsKommentarHook(
+      'Are you buying this +10% move, or is the $24B cash burn a dealbreaker for you? Let me know below. I hold no shares, not financial advice.',
+    ),
+    true,
+  )
+  assert.equal(
+    enthaeltEarningsKommentarHook(
+      'Your thesis holds if margins stay above 50 percent. I hold no shares, not financial advice.',
+    ),
+    false,
+  )
+  assert.equal(
+    enthaeltEarningsKommentarHook(
+      'I hold no shares, not financial advice. Are you buying this move or passing?',
+    ),
+    false,
+  )
+
+  const noHookCh5 = structuredClone(DEFAULT_EARNINGS_PLAN.chapters[4]!)
+  noHookCh5.scriptText =
+    'Management guided nicely. Your thesis holds if orders stay strong. This breakdown is independent research, not financial advice.'
+  noHookCh5.displayText = noHookCh5.scriptText
+  const ch5Check = pruefeEarningsKapitel(noHookCh5, DEFAULT_EARNINGS_PLAN.extraction.facts)
+  assert.ok(ch5Check.warnings.some((w) => /Kommentar-Frage/i.test(w)), JSON.stringify(ch5Check.warnings))
+
+  // 2. Prompt & Autonomer Agent Lockstep
+  const scriptSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/earnings/earnings-script-server.ts'), 'utf8')
+  assert.ok(scriptSrc.includes('MANDATORY VIEWER COMMENT HOOK'), 'earnings-script-server muss Kommentar-Hook im Ch05-Prompt erzwingen!')
+  assert.ok(scriptSrc.includes('needsCommentHookFix'), 'earnings-script-server muss needsCommentHookFix ausführen!')
+  const criticSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/analyst-script-critic-server.ts'), 'utf8')
+  assert.ok(criticSrc.includes("w.includes('Kommentar-Frage')"), 'analyst-script-critic-server muss fehlende Kommentar-Frage reparieren!')
+
+  // 3. Kapitel-Trennfolie: 2-Spalten-Flex ohne Titel/Logo-Überlappung
+  const bumperSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsChapterBumper.tsx'), 'utf8')
+  assert.ok(bumperSrc.includes("flexDirection: 'row'"), 'EarningsChapterBumper muss 2-Spalten-Flex-Row nutzen!')
+  assert.ok(bumperSrc.includes('maxWidth: 1320'), 'EarningsChapterBumper Text-Container braucht maxWidth <= 1320!')
+  assert.ok(bumperSrc.includes('flexShrink: 0'), 'EarningsChapterBumper Logo-Container braucht flexShrink: 0!')
+  assert.ok(bumperSrc.includes("overflowWrap: 'break-word'"), 'EarningsChapterBumper Titel braucht overflowWrap!')
+  assert.equal(bumperSrc.includes('maxWidth: 1620'), false, 'EarningsChapterBumper darf kein überlappendes maxWidth: 1620 mehr haben!')
+
+  // 4. Statischer Mobile/TV Mindestschriftgrößen-Guard (>= 16px in allen Earnings-UI-Dateien)
+  const uiFiles = [
+    'remotion/earnings/QuarterlyEarnings.tsx',
+    'remotion/earnings/components/EarningsChapterBumper.tsx',
+    'remotion/earnings/components/EarningsDisclaimerOutro.tsx',
+    'remotion/earnings/components/EstimateVsActualCard.tsx',
+    'remotion/earnings/components/CallDecoderCard.tsx',
+    'remotion/earnings/components/KeyKpiSpotlight.tsx',
+    'remotion/earnings/scenes/Ch01VerdictBeatMiss.tsx',
+    'remotion/earnings/scenes/Ch02GrowthDrivers.tsx',
+    'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx',
+    'remotion/earnings/scenes/Ch04CallDecoder.tsx',
+    'remotion/earnings/scenes/Ch05GuidanceThesis.tsx',
+  ]
+  const minFloor = EARNINGS_MIN_FONT_SIZE
+  assert.equal(minFloor, 16)
+  const offenders: string[] = []
+  for (const rel of uiFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    const re = /fontSize\s*[:=]\s*\{?\s*(\d+(?:\.\d+)?)/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(src)) !== null) {
+      const val = Number(m[1])
+      if (val < minFloor) {
+        offenders.push(`${rel}: fontSize=${val}`)
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `Schriftgrößen unter ${minFloor}px gefunden:\n${offenders.join('\n')}`)
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

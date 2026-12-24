@@ -58,6 +58,24 @@ function toneColor(tone: 'green' | 'red' | 'amber' | 'neutral'): string {
   return resolveSemanticToneColor(tone)
 }
 
+function shortQualityAxisLabel(raw: string): string {
+  const up = raw.trim().toUpperCase()
+  if (up.includes('CORE EPS')) return 'CORE EPS'
+  if (up.includes('HEADLINE')) return 'HEADLINE'
+  if (up.includes('NON-GAAP')) return 'NON-GAAP'
+  if (up.includes('GAAP')) return 'GAAP'
+  if (up.includes('CONSTANT')) return 'CONST. FX'
+  return up
+}
+
+function shortWeightBadge(raw: string): string {
+  const up = raw.trim().toUpperCase()
+  if (up.includes('PRIMARY')) return 'PRIMARY'
+  if (up.includes('SECONDARY')) return 'SECONDARY'
+  if (up.includes('OVERHANG')) return 'OVERHANG'
+  return up.split(/\s+/).slice(0, 2).join(' ')
+}
+
 /**
  * Ruhiger, institutioneller After-Hours-Reaktionschart (ohne Oszillation oder Dauer-Pulsieren).
  */
@@ -148,11 +166,11 @@ function HeroReactionChart({
       ))}
 
       <line x1={275} y1={24} x2={275} y2={326} stroke="rgba(243,241,236,0.34)" strokeDasharray="4 4" strokeWidth={1.5} />
-      <text x={44} y={baseY - 12} fill="rgba(243,241,236,0.55)" fontFamily={LONG_MONO} fontSize={12}>
-        REGULAR CLOSE
+      <text x={44} y={baseY - 12} fill="rgba(243,241,236,0.62)" fontFamily={LONG_MONO} fontSize={16} fontWeight={700}>
+        CLOSE
       </text>
-      <text x={286} y={36} fill={color} fontFamily={LONG_MONO} fontSize={12} fontWeight={700}>
-        EARNINGS RELEASE
+      <text x={288} y={36} fill={color} fontFamily={LONG_MONO} fontSize={16} fontWeight={800}>
+        RELEASE
       </text>
 
       <path d={areaD} fill="url(#heroReactGrad)" opacity={Math.max(0, Math.min(1, (clampedProg - 0.12) / 0.85))} />
@@ -197,8 +215,8 @@ function HeroReactionChart({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <StaticStatusDot color={color} size={6} />
-          <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED }}>
-            {session.toUpperCase()} PRICE REACTION
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: LONG_MUTED }}>
+            {session.toUpperCase()} REACTION
           </span>
         </div>
         <div
@@ -299,11 +317,11 @@ function VerticalComparisonChartSvg({
 
   const cols: Array<{ key: string; label: string; display: string; value: number | null; fill: string; x: number }> = []
   if (metric.priorYearValue != null) {
-    cols.push({ key: 'prior', label: 'PRIOR YEAR', display: metric.priorYearValue.toFixed(Math.abs(metric.priorYearValue) >= 100 ? 0 : 2), value: metric.priorYearValue, fill: 'rgba(243,241,236,0.22)', x: 85 })
-    cols.push({ key: 'cons', label: 'CONSENSUS', display: metric.consensusDisplay, value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 250 })
+    cols.push({ key: 'prior', label: 'PRIOR', display: metric.priorYearValue.toFixed(Math.abs(metric.priorYearValue) >= 100 ? 0 : 2), value: metric.priorYearValue, fill: 'rgba(243,241,236,0.22)', x: 85 })
+    cols.push({ key: 'cons', label: 'EST.', display: metric.consensusDisplay, value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 250 })
     cols.push({ key: 'act', label: 'ACTUAL', display: metric.actualDisplay, value: metric.actualValue, fill: color, x: 415 })
   } else {
-    cols.push({ key: 'cons', label: 'CONSENSUS', display: metric.consensusDisplay, value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 145 })
+    cols.push({ key: 'cons', label: 'EST.', display: metric.consensusDisplay, value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 145 })
     cols.push({ key: 'act', label: 'ACTUAL', display: metric.actualDisplay, value: metric.actualValue, fill: color, x: 365 })
   }
 
@@ -368,12 +386,12 @@ function VerticalComparisonChartSvg({
               </text>
               <text
                 x={c.x + 48}
-                y={isNeg ? zeroY - 12 : zeroY + 24}
+                y={isNeg ? zeroY - 12 : zeroY + 26}
                 textAnchor="middle"
-                fill={c.key === 'act' ? color : 'rgba(243,241,236,0.72)'}
+                fill={c.key === 'act' ? color : 'rgba(243,241,236,0.78)'}
                 fontFamily={LONG_MONO}
-                fontSize={14}
-                fontWeight={c.key === 'act' ? 800 : 600}
+                fontSize={16}
+                fontWeight={c.key === 'act' ? 800 : 700}
               >
                 {c.label}
               </text>
@@ -385,17 +403,17 @@ function VerticalComparisonChartSvg({
           <g opacity={grow}>
             <line x1={48} y1={consY} x2={552} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.6} opacity={0.55} />
             <rect
-              x={418}
-              y={10}
-              width={150}
-              height={30}
-              rx={15}
+              x={402}
+              y={8}
+              width={166}
+              height={34}
+              rx={17}
               fill={mitAlpha(color, 0.2)}
               stroke={color}
               strokeWidth={1.3}
               opacity={badgePop}
             />
-            <text x={493} y={30} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={15} fontWeight={800} opacity={badgePop}>
+            <text x={485} y={31} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={17} fontWeight={800} opacity={badgePop}>
               {metric.deltaDisplay}
             </text>
           </g>
@@ -447,12 +465,12 @@ function VerticalComparisonChartSvg({
             </text>
             <text
               x={c.x + 48}
-              y={baseY + 26}
+              y={baseY + 28}
               textAnchor="middle"
-              fill={c.key === 'act' ? color : 'rgba(243,241,236,0.68)'}
+              fill={c.key === 'act' ? color : 'rgba(243,241,236,0.74)'}
               fontFamily={LONG_MONO}
-              fontSize={14}
-              fontWeight={c.key === 'act' ? 800 : 600}
+              fontSize={16}
+              fontWeight={c.key === 'act' ? 800 : 700}
             >
               {c.label}
             </text>
@@ -464,23 +482,23 @@ function VerticalComparisonChartSvg({
         <g opacity={grow}>
           <line x1={48} y1={consY} x2={552} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.8} opacity={0.55} />
           <rect
-            x={418}
+            x={402}
             y={8}
-            width={150}
-            height={30}
-            rx={15}
+            width={166}
+            height={34}
+            rx={17}
             fill={mitAlpha(color, 0.2)}
             stroke={color}
             strokeWidth={1.4}
             opacity={badgePop}
           />
           <text
-            x={493}
-            y={28}
+            x={485}
+            y={31}
             textAnchor="middle"
             fill={color}
             fontFamily={LONG_MONO}
-            fontSize={15}
+            fontSize={17}
             fontWeight={800}
             opacity={badgePop}
           >
@@ -535,8 +553,8 @@ function BulletGaugeChartSvg({
         <g>
           <rect x={x0} y={108} width={Math.max(8, (xPri - x0) * grow)} height={18} rx={6} fill="rgba(243,241,236,0.18)" />
           <line x1={xPri} y1={82} x2={xPri} y2={152} stroke="rgba(243,241,236,0.45)" strokeWidth={2} strokeDasharray="3 3" />
-          <text x={Math.min(522, Math.max(78, xPri))} y={178} textAnchor="middle" fill="rgba(243,241,236,0.65)" fontFamily={LONG_MONO} fontSize={14}>
-            PRIOR YEAR
+          <text x={Math.min(522, Math.max(78, xPri))} y={180} textAnchor="middle" fill="rgba(243,241,236,0.72)" fontFamily={LONG_MONO} fontSize={16} fontWeight={700}>
+            PRIOR
           </text>
         </g>
       )}
@@ -547,8 +565,8 @@ function BulletGaugeChartSvg({
       {xCon != null && (
         <g>
           <line x1={xCon} y1={64} x2={xCon} y2={164} stroke="#F3F1EC" strokeWidth={3} />
-          <text x={Math.min(482, Math.max(118, xCon))} y={48} textAnchor="middle" fill="#F3F1EC" fontFamily={LONG_MONO} fontSize={15} fontWeight={700}>
-            CONSENSUS: {metric.consensusDisplay}
+          <text x={Math.min(482, Math.max(118, xCon))} y={48} textAnchor="middle" fill="#F3F1EC" fontFamily={LONG_MONO} fontSize={17} fontWeight={800}>
+            EST: {metric.consensusDisplay}
           </text>
         </g>
       )}
@@ -620,15 +638,15 @@ function RadialArcGaugeSvg({
 
       <g opacity={pop}>
         <rect x={342} y={40} width={232} height={160} rx={16} fill="rgba(243,241,236,0.03)" stroke="rgba(243,241,236,0.1)" />
-        <text x={364} y={70} fill="rgba(243,241,236,0.62)" fontFamily={LONG_MONO} fontSize={14}>
-          CONSENSUS TARGET
+        <text x={364} y={70} fill="rgba(243,241,236,0.7)" fontFamily={LONG_MONO} fontSize={16} fontWeight={700}>
+          CONSENSUS
         </text>
         <text x={364} y={102} fill="#F3F1EC" fontFamily={LONG_DISPLAY} fontSize={28} fontWeight={800}>
           {metric.consensusDisplay}
         </text>
         <line x1={364} y1={120} x2={554} y2={120} stroke="rgba(243,241,236,0.1)" />
-        <text x={364} y={148} fill="rgba(243,241,236,0.62)" fontFamily={LONG_MONO} fontSize={14}>
-          SURPRISE &amp; YOY
+        <text x={364} y={148} fill="rgba(243,241,236,0.7)" fontFamily={LONG_MONO} fontSize={16} fontWeight={700}>
+          SURPRISE
         </text>
         <text x={364} y={179} fill={color} fontFamily={LONG_MONO} fontSize={21} fontWeight={800}>
           {metric.deltaDisplay}
@@ -696,8 +714,8 @@ function WaterfallDeltaSvg({
       <text x={120} y={con >= 0 ? conTop - 10 : Math.min(224, conTop + conH + 20)} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={20} fontWeight={800}>
         {metric.consensusDisplay}
       </text>
-      <text x={120} y={248} textAnchor="middle" fill="rgba(243,241,236,0.68)" fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
-        CONSENSUS
+      <text x={120} y={248} textAnchor="middle" fill="rgba(243,241,236,0.74)" fontFamily={LONG_MONO} fontSize={16} fontWeight={700}>
+        EST.
       </text>
 
       {/* Connector 1 */}
@@ -709,7 +727,7 @@ function WaterfallDeltaSvg({
         {diff >= 0 ? '▲ ' : '▼ '}
         {metric.deltaDisplay}
       </text>
-      <text x={300} y={248} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+      <text x={300} y={248} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={16} fontWeight={800}>
         SURPRISE
       </text>
 
@@ -721,7 +739,7 @@ function WaterfallDeltaSvg({
       <text x={480} y={act >= 0 ? actTop - 10 : Math.min(224, actTop + actH + 20)} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900} opacity={g3}>
         {metric.actualDisplay}
       </text>
-      <text x={480} y={248} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+      <text x={480} y={248} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={16} fontWeight={800}>
         ACTUAL
       </text>
     </svg>
@@ -760,16 +778,16 @@ function GaapBridgeSvg({
       <text x={117} y={baseY - h1 - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.gaapDisplay}
       </text>
-      <text x={117} y={baseY + 26} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
-        {data.gaapLabel.toUpperCase()}
+      <text x={117} y={baseY + 28} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={17} fontWeight={700}>
+        {shortQualityAxisLabel(data.gaapLabel)}
       </text>
 
       {/* Bridge-Connector bei Abweichung */}
       {hasGap && (
         <g opacity={grow}>
           <line x1={166} y1={baseY - h1} x2={274} y2={baseY - h2} stroke={EARNINGS_AMBER} strokeDasharray="4 4" strokeWidth={1.8} />
-          <rect x={174} y={Math.max(8, baseY - Math.max(h1, h2) - 34)} width={92} height={24} rx={12} fill={mitAlpha(EARNINGS_AMBER, 0.2)} stroke={EARNINGS_AMBER} strokeWidth={1} />
-          <text x={220} y={Math.max(8, baseY - Math.max(h1, h2) - 34) + 17} textAnchor="middle" fill={EARNINGS_AMBER} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
+          <rect x={168} y={Math.max(8, baseY - Math.max(h1, h2) - 36)} width={104} height={28} rx={14} fill={mitAlpha(EARNINGS_AMBER, 0.2)} stroke={EARNINGS_AMBER} strokeWidth={1.2} />
+          <text x={220} y={Math.max(8, baseY - Math.max(h1, h2) - 36) + 20} textAnchor="middle" fill={EARNINGS_AMBER} fontFamily={LONG_MONO} fontSize={16} fontWeight={800}>
             {nVal! >= gVal! ? '+' : '-'}${diff.toFixed(2)}
           </text>
         </g>
@@ -780,8 +798,8 @@ function GaapBridgeSvg({
       <text x={323} y={baseY - h2 - 12} textAnchor="middle" fill={hasGap ? EARNINGS_AMBER : LONG_GRUEN} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.nonGaapDisplay}
       </text>
-      <text x={323} y={baseY + 26} textAnchor="middle" fill={hasGap ? EARNINGS_AMBER : LONG_GRUEN} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
-        {data.nonGaapLabel.toUpperCase()}
+      <text x={323} y={baseY + 28} textAnchor="middle" fill={hasGap ? EARNINGS_AMBER : LONG_GRUEN} fontFamily={LONG_MONO} fontSize={17} fontWeight={800}>
+        {shortQualityAxisLabel(data.nonGaapLabel)}
       </text>
     </svg>
   )
@@ -817,7 +835,7 @@ function FxComparisonSvg({
       <text x={127} y={baseY - hRep - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={27} fontWeight={900}>
         {data.reportedDisplay}
       </text>
-      <text x={127} y={baseY + 26} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
+      <text x={127} y={baseY + 28} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={17} fontWeight={700}>
         REPORTED
       </text>
 
@@ -825,8 +843,8 @@ function FxComparisonSvg({
       <text x={313} y={baseY - hCc - 12} textAnchor="middle" fill={statusColor} fontFamily={LONG_DISPLAY} fontSize={27} fontWeight={900}>
         {data.constantCurrencyDisplay}
       </text>
-      <text x={313} y={baseY + 26} textAnchor="middle" fill={statusColor} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
-        CONSTANT FX
+      <text x={313} y={baseY + 28} textAnchor="middle" fill={statusColor} fontFamily={LONG_MONO} fontSize={17} fontWeight={800}>
+        CONST. FX
       </text>
     </svg>
   )
@@ -873,8 +891,8 @@ function OneOffContrastSvg({
         >
           {data.headlineDisplay}
         </text>
-        <text x={116} y={hVal < 0 ? zeroY - 12 : zeroY + 24} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
-          {data.headlineLabel.toUpperCase()}
+        <text x={116} y={hVal < 0 ? zeroY - 12 : zeroY + 26} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={17} fontWeight={700}>
+          {shortQualityAxisLabel(data.headlineLabel)}
         </text>
 
         <rect x={272} y={y2} width={104} height={Math.max(0, h2)} rx={8} fill={cVal >= 0 ? LONG_GRUEN : LONG_ROT} />
@@ -889,8 +907,8 @@ function OneOffContrastSvg({
         >
           {data.coreDisplay}
         </text>
-        <text x={324} y={cVal < 0 ? zeroY - 12 : zeroY + 24} textAnchor="middle" fill={cVal >= 0 ? LONG_GRUEN : LONG_ROT} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
-          {data.coreLabel.toUpperCase()}
+        <text x={324} y={cVal < 0 ? zeroY - 12 : zeroY + 26} textAnchor="middle" fill={cVal >= 0 ? LONG_GRUEN : LONG_ROT} fontFamily={LONG_MONO} fontSize={17} fontWeight={800}>
+          {shortQualityAxisLabel(data.coreLabel)}
         </text>
       </svg>
     )
@@ -911,16 +929,16 @@ function OneOffContrastSvg({
       <text x={116} y={baseY - h1 - 12} textAnchor="middle" fill={hVal != null && hVal < 0 ? LONG_ROT : LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.headlineDisplay}
       </text>
-      <text x={116} y={baseY + 26} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
-        {data.headlineLabel.toUpperCase()}
+      <text x={116} y={baseY + 28} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={17} fontWeight={700}>
+        {shortQualityAxisLabel(data.headlineLabel)}
       </text>
 
       <rect x={272} y={baseY - h2} width={104} height={Math.max(0, h2)} rx={9} fill={cBarColor} />
       <text x={324} y={baseY - h2 - 12} textAnchor="middle" fill={cBarColor} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.coreDisplay}
       </text>
-      <text x={324} y={baseY + 26} textAnchor="middle" fill={cBarColor} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
-        {data.coreLabel.toUpperCase()}
+      <text x={324} y={baseY + 28} textAnchor="middle" fill={cBarColor} fontFamily={LONG_MONO} fontSize={17} fontWeight={800}>
+        {shortQualityAxisLabel(data.coreLabel)}
       </text>
     </svg>
   )
@@ -994,8 +1012,8 @@ export function Ch01VerdictBeatMiss({
               />
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.8, color: reactionColor, fontWeight: 800 }}>
-                    WHY THE MARKET REACTED · {ex.stockReactionSession.toUpperCase()}
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: reactionColor, fontWeight: 800 }}>
+                    {ex.stockReactionSession.toUpperCase()} DRIVERS
                   </span>
                   <TimelineStepPills current={1} total={4} color={accent} />
                 </div>
@@ -1013,8 +1031,8 @@ export function Ch01VerdictBeatMiss({
                 border: `1.5px solid ${mitAlpha(reactionColor, 0.55)}`,
                 fontFamily: LONG_MONO,
                 fontWeight: 900,
-                fontSize: 14,
-                letterSpacing: 1.4,
+                fontSize: 16,
+                letterSpacing: 1.1,
                 color: reactionColor,
                 flexShrink: 0,
               }}
@@ -1041,8 +1059,8 @@ export function Ch01VerdictBeatMiss({
             >
               <AccentSheenOverlay localFrame={rxLocalF} startFrame={2} durationFrames={28} color={reactionColor} />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.5, color: LONG_MUTED }}>
-                  INITIAL MARKET SIGNAL
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: LONG_MUTED }}>
+                  MARKET SIGNAL
                 </span>
                 <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: reactionColor }}>
                   {reactionText}
@@ -1067,10 +1085,10 @@ export function Ch01VerdictBeatMiss({
             {/* Rechts: 2–3 gestaffelte Hypothesen-Karten */}
             <div style={{ flex: 1.28, display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 4px' }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.8, color: LONG_MUTED }}>
-                  ANALYST HYPOTHESES · KEY DRIVERS
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: LONG_MUTED }}>
+                  KEY DRIVERS
                 </span>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: accent, fontWeight: 700 }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: accent, fontWeight: 700 }}>
                   {hyps.length} FORCES
                 </span>
               </div>
@@ -1105,37 +1123,19 @@ export function Ch01VerdictBeatMiss({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                         <span
                           style={{
-                            width: 26,
-                            height: 26,
-                            borderRadius: 8,
-                            background: mitAlpha(hColor, 0.18),
-                            border: `1px solid ${mitAlpha(hColor, 0.52)}`,
-                            fontFamily: LONG_MONO,
-                            fontSize: 12,
-                            fontWeight: 900,
-                            color: hColor,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
-                          }}
-                        >
-                          0{idx + 1}
-                        </span>
-                        <span
-                          style={{
-                            padding: '4px 10px',
+                            padding: '5px 12px',
                             borderRadius: 999,
                             background: mitAlpha(hColor, 0.16),
                             border: `1px solid ${mitAlpha(hColor, 0.5)}`,
                             fontFamily: LONG_MONO,
-                            fontSize: 11.5,
+                            fontSize: 16,
                             fontWeight: 800,
                             color: hColor,
                             flexShrink: 0,
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          {arrow} {h.weightLabel}
+                          {arrow} {shortWeightBadge(h.weightLabel)}
                         </span>
                         <span
                           style={{
@@ -1159,10 +1159,11 @@ export function Ch01VerdictBeatMiss({
                           background: 'rgba(243,241,236,0.06)',
                           border: `1px solid ${EARNINGS_BORDER}`,
                           fontFamily: LONG_MONO,
-                          fontSize: 12.5,
+                          fontSize: 16,
                           fontWeight: 800,
                           color: hColor,
                           flexShrink: 0,
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {h.evidenceAnchor}
@@ -1215,18 +1216,18 @@ export function Ch01VerdictBeatMiss({
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <span
                   style={{
-                    padding: '4px 12px',
+                    padding: '5px 14px',
                     borderRadius: 999,
                     background: mitAlpha(accent, 0.14),
                     border: `1px solid ${mitAlpha(accent, 0.45)}`,
                     fontFamily: LONG_MONO,
-                    fontSize: 12,
-                    letterSpacing: 1.8,
+                    fontSize: 16,
+                    letterSpacing: 1.4,
                     color: accent,
                     fontWeight: 800,
                   }}
                 >
-                  BREAKING EARNINGS · {ex.quarterLabel.toUpperCase()}
+                  {ex.quarterLabel.toUpperCase()} EARNINGS
                 </span>
                 <TimelineStepPills current={0} total={4} color={accent} />
               </div>
@@ -1288,7 +1289,7 @@ export function Ch01VerdictBeatMiss({
             <AccentSheenOverlay localFrame={frame} startFrame={6} durationFrames={30} color={accent} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <StaticStatusDot color={accent} size={6} />
-              <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: accent, fontWeight: 800 }}>
+              <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.3, color: accent, fontWeight: 800 }}>
                 {hookContrast.eyebrow}
               </span>
             </div>
@@ -1305,18 +1306,19 @@ export function Ch01VerdictBeatMiss({
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED, fontWeight: 700 }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: LONG_MUTED, fontWeight: 700 }}>
                   {hookContrast.metricLabel}
                 </span>
                 <span
                   style={{
-                    padding: '4px 10px',
+                    padding: '5px 12px',
                     borderRadius: 999,
                     background: mitAlpha(metricColor, 0.18),
                     color: metricColor,
                     fontFamily: LONG_MONO,
                     fontWeight: 800,
-                    fontSize: 11,
+                    fontSize: 16,
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {hookContrast.metricBadge}
@@ -1341,14 +1343,14 @@ export function Ch01VerdictBeatMiss({
               <div style={{ flex: 1, height: 1, background: EARNINGS_BORDER }} />
               <span
                 style={{
-                  padding: '4px 12px',
+                  padding: '5px 14px',
                   borderRadius: 999,
                   border: `1px solid ${EARNINGS_BORDER}`,
                   fontFamily: LONG_MONO,
-                  fontSize: 12,
+                  fontSize: 16,
                   fontWeight: 800,
                   color: LONG_MUTED,
-                  letterSpacing: 1.6,
+                  letterSpacing: 1.4,
                 }}
               >
                 VS
@@ -1367,7 +1369,7 @@ export function Ch01VerdictBeatMiss({
                 transform: `translateY(${((1 - tile2Reveal) * 14).toFixed(2)}px)`,
               }}
             >
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED, fontWeight: 700 }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: LONG_MUTED, fontWeight: 700 }}>
                 {hookContrast.reactionLabel}
               </div>
               <div
@@ -1398,11 +1400,11 @@ export function Ch01VerdictBeatMiss({
             border: `1px solid ${EARNINGS_BORDER}`,
           }}
         >
-          <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accent, fontWeight: 700 }}>
-            {reactionAnalysis.marketSignalBadge} · {metrics.length} HEADLINE METRICS
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: accent, fontWeight: 700 }}>
+            {reactionAnalysis.marketSignalBadge}
           </span>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.2, color: LONG_MUTED }}>
-            NEXT: WHY {ex.ticker} MOVED →
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED }}>
+            NEXT: {ex.ticker} DRIVERS →
           </span>
         </div>
       </AbsoluteFill>
@@ -1457,8 +1459,8 @@ export function Ch01VerdictBeatMiss({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-                {ex.quarterLabel.toUpperCase()} · HEADLINE SCORECARD ({displayStep}/{orderedMetrics.length})
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
+                {ex.quarterLabel.toUpperCase()} SCORECARD ({displayStep}/{orderedMetrics.length})
               </div>
               <TimelineStepPills current={1} total={4} color={accent} />
             </div>
@@ -1492,7 +1494,7 @@ export function Ch01VerdictBeatMiss({
           >
             <MiniReactionSparkline pct={reaction} color={reactionColor} progress={miniSparkProg} />
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 10, letterSpacing: 1.4, color: LONG_MUTED }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED }}>
                 {ex.stockReactionSession.toUpperCase()}
               </div>
               <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color: reactionColor }}>{reactionText}</div>
@@ -1525,8 +1527,8 @@ export function Ch01VerdictBeatMiss({
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <StaticStatusDot color={mColor} size={6} />
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: mColor, fontWeight: 700 }}>
-                      METRIC {displayStep}/{orderedMetrics.length} · {activeMetric.accountingBasis.toUpperCase()}
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: mColor, fontWeight: 700 }}>
+                      {displayStep}/{orderedMetrics.length} · {activeMetric.accountingBasis.toUpperCase()}
                     </span>
                   </div>
                   <div style={{ fontFamily: LONG_SERIF, fontSize: 40, color: LONG_TEXT, marginTop: 6 }}>{activeMetric.label}</div>
@@ -1534,7 +1536,7 @@ export function Ch01VerdictBeatMiss({
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>ACTUAL PRINT</div>
+                    <div style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>ACTUAL</div>
                     <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 44, color: LONG_TEXT, lineHeight: 1 }}>
                       {formatAnimatedDisplay(activeMetric.actualDisplay, Math.min(1, metricLocalF / 10))}
                     </div>
@@ -1547,7 +1549,7 @@ export function Ch01VerdictBeatMiss({
                       border: `1.5px solid ${mitAlpha(mColor, 0.6)}`,
                       fontFamily: LONG_MONO,
                       fontWeight: 900,
-                      fontSize: 15,
+                      fontSize: 16,
                       color: mColor,
                     }}
                   >
@@ -1598,8 +1600,8 @@ export function Ch01VerdictBeatMiss({
 
             {/* Rechte Scoreboard-Schiene (Zero Spoilers vor Sprachnennung!) */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: LONG_MUTED, paddingLeft: 4 }}>
-                LIVE SCOREBOARD · {displayStep} / {orderedMetrics.length}
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.3, color: LONG_MUTED, paddingLeft: 4 }}>
+                SCOREBOARD · {displayStep}/{orderedMetrics.length}
               </div>
               {orderedMetrics.map((m) => {
                 const rf = sync.metricRevealFrames[m.id] ?? sync.scoreboardStartFrame
@@ -1640,16 +1642,17 @@ export function Ch01VerdictBeatMiss({
                       </span>
                       <span
                         style={{
-                          padding: '3px 10px',
+                          padding: '4px 12px',
                           borderRadius: 999,
                           background: 'rgba(243,241,236,0.05)',
                           border: `1px solid ${EARNINGS_BORDER}`,
                           fontFamily: LONG_MONO,
-                          fontSize: 11,
+                          fontSize: 16,
                           fontWeight: 700,
-                          letterSpacing: 1.1,
+                          letterSpacing: 0.8,
                           color: LONG_MUTED,
                           flexShrink: 0,
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         UP NEXT
@@ -1693,14 +1696,15 @@ export function Ch01VerdictBeatMiss({
                       </div>
                       <span
                         style={{
-                          padding: '3px 10px',
+                          padding: '4px 12px',
                           borderRadius: 999,
                           background: mitAlpha(col, 0.16),
                           color: col,
                           fontFamily: LONG_MONO,
                           fontWeight: 800,
-                          fontSize: 12,
+                          fontSize: 16,
                           flexShrink: 0,
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {mStatus}
@@ -1710,7 +1714,7 @@ export function Ch01VerdictBeatMiss({
                       <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: LONG_TEXT }}>
                         {formatAnimatedDisplay(m.actualDisplay, Math.min(1, (frame - rf) / 10))}
                       </span>
-                      <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 15, color: col }}>{m.deltaDisplay}</span>
+                      <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 17, color: col }}>{m.deltaDisplay}</span>
                     </div>
                     {isActive && <BeatProgressTrack progress={metricProgress} color={col} height={2.5} />}
                   </div>
@@ -1747,22 +1751,22 @@ export function Ch01VerdictBeatMiss({
 
     return (
       <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: qEnter }}>
-        {/* Header + kompakte Headline-Leiste */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        {/* Header (reduziert, ohne überflüssige Mikro-Recap-Pills) */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: qColor, fontWeight: 800 }}>
-              EARNINGS QUALITY CHECK
+            <span style={{ fontFamily: LONG_MONO, fontSize: 17, letterSpacing: 1.4, color: qColor, fontWeight: 800 }}>
+              EARNINGS QUALITY
             </span>
             <TimelineStepPills current={2} total={4} color={qColor} />
             <span
               style={{
-                padding: '4px 12px',
+                padding: '5px 14px',
                 borderRadius: 999,
                 background: mitAlpha(qColor, 0.16),
                 border: `1px solid ${mitAlpha(qColor, 0.5)}`,
                 fontFamily: LONG_MONO,
-                fontSize: 12,
+                fontSize: 16,
                 fontWeight: 800,
                 color: qColor,
               }}
@@ -1771,38 +1775,16 @@ export function Ch01VerdictBeatMiss({
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {orderedMetrics.map((m) => {
-              const mStatus = resolveMetricBeatMissStatus(m)
-              const col = metricStatusColor(mStatus)
-              return (
-                <span
-                  key={m.id}
-                  style={{
-                    padding: '5px 11px',
-                    borderRadius: 8,
-                    background: EARNINGS_CARD,
-                    border: `1px solid ${mitAlpha(col, 0.4)}`,
-                    fontFamily: LONG_MONO,
-                    fontSize: 12,
-                    color: LONG_TEXT,
-                  }}
-                >
-                  {m.label}: <strong style={{ color: col }}>{m.actualDisplay}</strong>
-                </span>
-              )
-            })}
-          </div>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED, letterSpacing: 1.2, fontWeight: 700 }}>
+            CHECK 0{activeCardIdx + 1} / 03
+          </span>
         </div>
 
         {/* Sektionstitel */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 40, color: LONG_TEXT, lineHeight: 1.1 }}>
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 44, color: LONG_TEXT, lineHeight: 1.1 }}>
             Looking Beneath the Headline Numbers
           </div>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.4 }}>
-            CHECK 0{activeCardIdx + 1} / 03
-          </span>
         </div>
 
         {/* 3 kompakte visuelle Daten-Karten */}
@@ -1831,7 +1813,7 @@ export function Ch01VerdictBeatMiss({
               >
                 {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={EARNINGS_AMBER} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? EARNINGS_AMBER : LONG_MUTED, fontWeight: 800 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 17, letterSpacing: 1, color: isActive ? EARNINGS_AMBER : LONG_MUTED, fontWeight: 800 }}>
                     01 · {qualityCards.gaapBridge.title}
                   </span>
                   {isActive && <StaticStatusDot color={EARNINGS_AMBER} size={5} />}
@@ -1853,7 +1835,7 @@ export function Ch01VerdictBeatMiss({
                             background: 'rgba(243,241,236,0.05)',
                             border: `1px solid ${EARNINGS_BORDER}`,
                             fontFamily: LONG_MONO,
-                            fontSize: 14.5,
+                            fontSize: 16,
                             color: LONG_TEXT,
                             fontWeight: 700,
                           }}
@@ -1863,7 +1845,7 @@ export function Ch01VerdictBeatMiss({
                       ))}
                     </div>
                   )}
-                  <div style={{ fontFamily: LONG_SANS, fontSize: 20, color: LONG_MUTED, lineHeight: 1.38 }}>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 21, color: LONG_MUTED, lineHeight: 1.38 }}>
                     • {qualityCards.gaapBridge.bullet}
                   </div>
                 </div>
@@ -1895,7 +1877,7 @@ export function Ch01VerdictBeatMiss({
               >
                 {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={fxStatusColor} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? fxStatusColor : LONG_MUTED, fontWeight: 800 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 17, letterSpacing: 1, color: isActive ? fxStatusColor : LONG_MUTED, fontWeight: 800 }}>
                     02 · {qualityCards.fxComparison.title}
                   </span>
                   {isActive && <StaticStatusDot color={fxStatusColor} size={5} />}
@@ -1920,7 +1902,7 @@ export function Ch01VerdictBeatMiss({
                         background: mitAlpha(fxStatusColor, 0.16),
                         border: `1px solid ${mitAlpha(fxStatusColor, 0.5)}`,
                         fontFamily: LONG_MONO,
-                        fontSize: 14.5,
+                        fontSize: 16,
                         fontWeight: 800,
                         color: fxStatusColor,
                       }}
@@ -1928,7 +1910,7 @@ export function Ch01VerdictBeatMiss({
                       {qualityCards.fxComparison.statusBadge}
                     </span>
                   </div>
-                  <div style={{ fontFamily: LONG_SANS, fontSize: 20, color: LONG_MUTED, lineHeight: 1.38 }}>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 21, color: LONG_MUTED, lineHeight: 1.38 }}>
                     • {qualityCards.fxComparison.bullet}
                   </div>
                 </div>
@@ -1960,7 +1942,7 @@ export function Ch01VerdictBeatMiss({
               >
                 {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={oneOffStatusColor} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? oneOffStatusColor : LONG_MUTED, fontWeight: 800 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 17, letterSpacing: 1, color: isActive ? oneOffStatusColor : LONG_MUTED, fontWeight: 800 }}>
                     03 · {qualityCards.oneOffComparison.title}
                   </span>
                   {isActive && <StaticStatusDot color={oneOffStatusColor} size={5} />}
@@ -1980,7 +1962,7 @@ export function Ch01VerdictBeatMiss({
                         background: mitAlpha(oneOffStatusColor, 0.16),
                         border: `1px solid ${mitAlpha(oneOffStatusColor, 0.5)}`,
                         fontFamily: LONG_MONO,
-                        fontSize: 14.5,
+                        fontSize: 16,
                         fontWeight: 800,
                         color: oneOffStatusColor,
                       }}
@@ -1988,7 +1970,7 @@ export function Ch01VerdictBeatMiss({
                       {qualityCards.oneOffComparison.statusBadge}
                     </span>
                   </div>
-                  <div style={{ fontFamily: LONG_SANS, fontSize: 20, color: LONG_MUTED, lineHeight: 1.38 }}>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 21, color: LONG_MUTED, lineHeight: 1.38 }}>
                     • {qualityCards.oneOffComparison.bullet}
                   </div>
                 </div>
@@ -2017,8 +1999,8 @@ export function Ch01VerdictBeatMiss({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-              {ex.quarterLabel.toUpperCase()} · FULL SCORECARD
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
+              {ex.quarterLabel.toUpperCase()} SCORECARD
             </div>
             <TimelineStepPills current={3} total={4} color={accent} />
           </div>
@@ -2052,7 +2034,7 @@ export function Ch01VerdictBeatMiss({
         >
           <MiniReactionSparkline pct={reaction} color={reactionColor} progress={miniSparkProg} />
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 10, letterSpacing: 1.4, color: LONG_MUTED }}>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED }}>
               {ex.stockReactionSession.toUpperCase()}
             </div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 30, color: reactionColor }}>{reactionText}</div>
@@ -2102,14 +2084,14 @@ export function Ch01VerdictBeatMiss({
             <StaticStatusDot color={accent} size={6} />
             <span
               style={{
-                padding: '4px 10px',
+                padding: '5px 12px',
                 borderRadius: 8,
                 background: mitAlpha(accent, 0.15),
                 border: `1px solid ${mitAlpha(accent, 0.4)}`,
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 11,
-                letterSpacing: 1.4,
+                fontSize: 16,
+                letterSpacing: 1,
                 color: accent,
                 flexShrink: 0,
               }}
@@ -2133,13 +2115,13 @@ export function Ch01VerdictBeatMiss({
 
           <span
             style={{
-              padding: '6px 14px',
+              padding: '7px 16px',
               borderRadius: 999,
               background: mitAlpha(accent, 0.16),
               border: `1px solid ${mitAlpha(accent, 0.45)}`,
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 12,
+              fontSize: 16,
               color: accent,
               whiteSpace: 'nowrap',
               flexShrink: 0,

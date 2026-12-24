@@ -69,8 +69,8 @@ export function KeyKpiSpotlight({
     >
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accentColor }}>
-            FOCUS KPI · 0{index + 1}
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: accentColor }}>
+            KPI · 0{index + 1}
           </span>
           {kpi.status && kpi.surprisePct != null && (
             <span
@@ -82,7 +82,7 @@ export function KeyKpiSpotlight({
                 color: kpi.status === 'BEAT' ? LONG_GRUEN : kpi.status === 'MISS' ? LONG_ROT : EARNINGS_SILVER,
                 fontFamily: LONG_MONO,
                 fontWeight: 700,
-                fontSize: 12,
+                fontSize: 16,
               }}
             >
               {kpi.surprisePct > 0 ? '+' : ''}
@@ -131,7 +131,7 @@ export function KeyKpiSpotlight({
             borderTop: `1px solid ${EARNINGS_BORDER}`,
           }}
         >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.5, color: accentColor }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: accentColor }}>
             FILING NOTE
           </div>
           <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: 'rgba(243,241,236,0.82)', marginTop: 5, lineHeight: 1.35 }}>

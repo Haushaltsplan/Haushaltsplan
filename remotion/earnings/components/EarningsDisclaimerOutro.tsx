@@ -73,8 +73,8 @@ export function EarningsDisclaimerOutro({
           <div
             style={{
               fontFamily: LONG_MONO,
-              fontSize: 16,
-              letterSpacing: 3.5,
+              fontSize: 18,
+              letterSpacing: 3,
               color: mitAlpha(accentColor, 0.92),
               fontWeight: 700,
             }}
@@ -84,8 +84,8 @@ export function EarningsDisclaimerOutro({
           <div
             style={{
               fontFamily: LONG_MONO,
-              fontSize: 13.5,
-              letterSpacing: 2,
+              fontSize: 17,
+              letterSpacing: 1.8,
               color: LONG_MUTED,
               marginTop: 4,
             }}
@@ -130,7 +130,7 @@ export function EarningsDisclaimerOutro({
             paddingTop: 18,
             borderTop: `1px solid ${EARNINGS_BORDER}`,
             fontFamily: LONG_MONO,
-            fontSize: 18,
+            fontSize: 20,
             color: LONG_MUTED,
             opacity: 0.5 + 0.5 * ein(frame, 6, 10),
           }}

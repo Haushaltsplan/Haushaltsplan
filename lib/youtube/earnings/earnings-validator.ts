@@ -46,6 +46,66 @@ export function zaehleEarningsWoerter(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length
 }
 
+const EARNINGS_DISCLOSURE_RE =
+  /\b(?:not\s+financial\s+advice|financial\s+advice|personal\s+advice|own\s+shares|hold\s+(?:no\s+)?shares|independent\s+research|disclosure)\b/i
+
+const EARNINGS_COMMENT_HOOK_RE =
+  /\b(?:are\s+you|would\s+you|do\s+you|buying|holding|passing|sitting\s+out|dealbreaker|worth\s+the\s+risk|let\s+me\s+know|in\s+the\s+comments?|below)\b/i
+
+/**
+ * Prüft, ob Kapitel 5 direkt vor dem abschließenden Disclaimer eine kurze, polarisierende
+ * Entweder-oder-Kommentarfrage an die Zuschauer enthält (unterstützt getrennte Sätze
+ * sowie fließende Em-Dash-Übergänge ohne Pause).
+ */
+export function enthaeltEarningsKommentarHook(text: string): boolean {
+  const clean = bereinigeDisplayText(text).trim()
+  if (!clean || !clean.includes('?')) return false
+
+  const saetze = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!saetze.length) return false
+
+  let discIdx = -1
+  for (let i = saetze.length - 1; i >= 0; i--) {
+    if (EARNINGS_DISCLOSURE_RE.test(saetze[i]!)) {
+      discIdx = i
+      break
+    }
+  }
+
+  const endSearch = discIdx >= 0 ? discIdx : saetze.length - 1
+  const startSearch = Math.max(0, endSearch - 3)
+  const discMatch = EARNINGS_DISCLOSURE_RE.exec(clean)
+  const discPos = discMatch ? clean.lastIndexOf(discMatch[0]) : -1
+
+  for (let i = startSearch; i <= endSearch; i++) {
+    const s = saetze[i]!
+    const qPosInSentence = s.indexOf('?')
+    if (qPosInSentence < 0) continue
+
+    const isLastDisclosureSentence = i === discIdx
+    const beforeQ = s.slice(0, qPosInSentence + 1)
+    if (isLastDisclosureSentence && EARNINGS_DISCLOSURE_RE.test(beforeQ)) {
+      // Frage steht erst NACH dem Disclaimer-Satzteil -> ungültig
+      continue
+    }
+
+    const qMatch = EARNINGS_COMMENT_HOOK_RE.test(beforeQ) || /\bor\b[^.?]{2,90}\?/i.test(beforeQ)
+    if (!qMatch) continue
+
+    if (discPos >= 0) {
+      const sentenceStartPos = clean.lastIndexOf(s)
+      const qGlobalPos = sentenceStartPos >= 0 ? sentenceStartPos + qPosInSentence : -1
+      if (qGlobalPos >= 0 && qGlobalPos > discPos) continue
+    }
+    return true
+  }
+
+  return false
+}
+
 function istNahe(a: number, b: number): boolean {
   const x = Math.abs(a)
   const y = Math.abs(b)
@@ -129,6 +189,11 @@ export function pruefeEarningsKapitel(
   if (ch.id === 'ch02_growth_kpis' && words > 0 && !enthaeltAboAufruf(cleanScript)) {
     warnings.push(
       `${prefix}: Kurzer Mid-Roll Like-&-Subscribe-Übergang fehlt — bitte am Kapitelende einfügen.`,
+    )
+  }
+  if (ch.id === 'ch05_guidance_thesis' && words > 0 && !enthaeltEarningsKommentarHook(cleanScript)) {
+    warnings.push(
+      `${prefix}: Polarisierende Kommentar-Frage (Entweder-oder-Hook) direkt vor dem Disclaimer fehlt — bitte als 1–2 kurze Sätze ohne Pause vor dem Schluss-Disclaimer einfügen.`,
     )
   }
 

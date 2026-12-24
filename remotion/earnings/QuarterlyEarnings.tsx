@@ -114,11 +114,12 @@ function EarningsTopStatusBar({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '14px 96px 0',
+          padding: '12px 96px 0',
           opacity: 0.94,
+          gap: 20,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
           <EarningsCompanyLogo
             ticker={plan.ticker}
             companyName={plan.companyName}
@@ -131,28 +132,30 @@ function EarningsTopStatusBar({
             style={{
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 13,
+              fontSize: 16,
               color: badgeTextColor(accent),
               background: accent,
-              padding: '3px 9px',
+              padding: '3px 10px',
               borderRadius: 6,
-              letterSpacing: 1,
+              letterSpacing: 0.8,
+              flexShrink: 0,
             }}
           >
             {plan.ticker}
           </span>
-          <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 15, color: LONG_TEXT }}>
+          <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 18, color: LONG_TEXT, whiteSpace: 'nowrap' }}>
             {bereinigeFirmenname(plan.companyName)}
           </span>
           <span
             style={{
               fontFamily: LONG_MONO,
-              fontSize: 12,
+              fontSize: 16,
               color: LONG_MUTED,
-              border: '1px solid rgba(243,241,236,0.12)',
-              padding: '2px 8px',
+              border: '1px solid rgba(243,241,236,0.14)',
+              padding: '2px 10px',
               borderRadius: 6,
-              letterSpacing: 0.8,
+              letterSpacing: 0.6,
+              flexShrink: 0,
             }}
           >
             {plan.quarterLabel.toUpperCase()}
@@ -160,20 +163,31 @@ function EarningsTopStatusBar({
         </div>
 
         {isOutro ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: mitAlpha(accent, 0.92), letterSpacing: 1.5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: mitAlpha(accent, 0.92), letterSpacing: 1.2 }}>
               OUTRO
             </span>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED, letterSpacing: 1 }}>
               DISCLAIMER
             </span>
           </div>
         ) : active ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: mitAlpha(accent, 0.92), letterSpacing: 1.5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexShrink: 1 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: mitAlpha(accent, 0.92), letterSpacing: 1.2, flexShrink: 0 }}>
               0{active.nummer} / 05
             </span>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontSize: 16,
+                color: LONG_MUTED,
+                letterSpacing: 0.8,
+                maxWidth: 620,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
               {active.titel.toUpperCase()}
             </span>
           </div>

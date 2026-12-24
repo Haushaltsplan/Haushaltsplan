@@ -93,9 +93,8 @@ export function EstimateVsActualCard({
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontFamily: LONG_MONO, fontSize: compact ? 11 : 12, letterSpacing: 1.5, color: isFocused ? statusColor : LONG_MUTED }}>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.1, color: isFocused ? statusColor : LONG_MUTED }}>
             {metric.accountingBasis.toUpperCase()}
-            {isFocused ? ' · ACTIVE' : ''}
             {qualityFlag ? (
               <span style={{ marginLeft: 8, color: accentColor }}>· {qualityFlag}</span>
             ) : null}
@@ -116,15 +115,15 @@ export function EstimateVsActualCard({
 
         <div
           style={{
-            padding: compact ? '5px 11px' : '7px 14px',
+            padding: compact ? '5px 12px' : '7px 15px',
             borderRadius: 999,
             background: mitAlpha(statusColor, 0.16),
             border: `1px solid ${mitAlpha(statusColor, 0.55)}`,
             color: statusColor,
             fontFamily: LONG_MONO,
             fontWeight: 800,
-            fontSize: compact ? 12 : 14,
-            letterSpacing: 1.3,
+            fontSize: 16,
+            letterSpacing: 1,
             flexShrink: 0,
           }}
         >
@@ -144,7 +143,7 @@ export function EstimateVsActualCard({
       >
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compact ? 10 : 16 }}>
           <div>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED }}>CONSENSUS</div>
             <div
               style={{
                 fontFamily: LONG_DISPLAY,
@@ -160,7 +159,7 @@ export function EstimateVsActualCard({
           </div>
 
           <div style={{ borderLeft: `1px solid ${EARNINGS_BORDER}`, paddingLeft: compact ? 10 : 16 }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: statusColor }}>ACTUAL</div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: statusColor }}>ACTUAL</div>
             <div
               style={{
                 fontFamily: LONG_DISPLAY,
@@ -180,7 +179,7 @@ export function EstimateVsActualCard({
         {metric.consensusValue != null && metric.actualValue != null && (
           <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 7 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 34, fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, fontWeight: 700 }}>EST</span>
+              <span style={{ width: 44, fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED, fontWeight: 700 }}>EST</span>
               <div style={{ flex: 1, height: 7, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                 <div
                   style={{
@@ -193,7 +192,7 @@ export function EstimateVsActualCard({
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 34, fontFamily: LONG_MONO, fontSize: 12, color: statusColor, fontWeight: 800 }}>ACT</span>
+              <span style={{ width: 44, fontFamily: LONG_MONO, fontSize: 16, color: statusColor, fontWeight: 800 }}>ACT</span>
               <div style={{ flex: 1, height: 9, borderRadius: 4, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                 <div
                   style={{
@@ -220,7 +219,7 @@ export function EstimateVsActualCard({
         }}
       >
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>SURPRISE</div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED }}>SURPRISE</div>
           <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: compact ? 21 : 25, color: statusColor, marginTop: 2 }}>
             {metric.deltaDisplay}
           </div>
@@ -228,7 +227,7 @@ export function EstimateVsActualCard({
 
         {metric.yoyDisplay && (
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>YEAR OVER YEAR</div>
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1, color: LONG_MUTED }}>YOY</div>
             <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: compact ? 18 : 21, color: LONG_TEXT, marginTop: 2 }}>
               {metric.yoyDisplay}
             </div>

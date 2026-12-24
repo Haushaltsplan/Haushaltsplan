@@ -97,8 +97,8 @@ export async function bewerteGeladeneFrames(opts: {
 
   const system = `You are a strict visual QA reviewer for a high-end finance YouTube channel (${opts.firmenname} / ${opts.ticker}, format: ${opts.typ}).
 Inspect EVERY attached frame critically for:
-1. Overlapping chart labels, values, badges, top status bar, Subscribe banner, or gridlines — including SVG numbers colliding with YoY/Surprise pills, axis labels, or bottom-right banners ("ueberlappung").
-2. Truncated/clipped text ("..." where full sentences should appear or text cut off at edges) ("abgeschnitten").
+1. Overlapping chart labels, values, badges, top status bar, Subscribe banner, Chapter Bumper titles colliding with the right-hand company logo box, or gridlines — including SVG numbers colliding with YoY/Surprise pills, axis labels, or bottom-right banners ("ueberlappung").
+2. Truncated/clipped text ("..." where full sentences should appear or text cut off at edges) or unreadable tiny micro-labels in 3-column mobile/TV views ("abgeschnitten").
 3. Empty, black, near-black fade-in/fade-out frames (blackscreens between chapters, acts, bumpers, or outro), or missing charts/cards ("leerer_frame").
 4. Duplicate axis/year labels, broken placeholders like "NaN", "undefined", or "?" where an actual score/number is expected, or crushed chart axes from outliers ("doppeltes_label").
 5. Clear contradiction between the spoken text shown for that timestamp and the numbers/verdict displayed on screen ("zahlen_widerspruch").

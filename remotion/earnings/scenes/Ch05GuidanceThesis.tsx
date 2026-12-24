@@ -84,7 +84,7 @@ function GuidanceRangeCorridorSvg({
 
   return (
     <div style={{ marginTop: 12 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, marginBottom: 4 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED, marginBottom: 4 }}>
         <span>{label} RANGE</span>
         {mid != null && (
           <span style={{ color, fontWeight: 800 }}>MID: {formatAnimatedDisplay(formatMetricValue(mid, unit, currency), progress)}</span>
@@ -235,8 +235,8 @@ export function Ch05GuidanceThesis({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-                CHAPTER 05 · FORWARD OUTLOOK &amp; VALUATION
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
+                OUTLOOK &amp; VALUATION
               </div>
               <TimelineStepPills current={focusValuation ? 1 : 0} total={3} color={accent} />
             </div>
@@ -291,8 +291,8 @@ export function Ch05GuidanceThesis({
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <div>
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.6, color: LONG_MUTED }}>
-                    {g.periodLabel.toUpperCase()} · {g.metricLabel.toUpperCase()} OUTLOOK
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.1, color: LONG_MUTED }}>
+                    {g.periodLabel.toUpperCase()} · {g.metricLabel.toUpperCase()}
                   </div>
                   <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 40, color: LONG_TEXT, marginTop: 6 }}>
                     {hasNumericNq ? g.guidanceDisplay : g.direction}
@@ -301,7 +301,7 @@ export function Ch05GuidanceThesis({
 
                 {g.consensusValue != null && (
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED }}>CONSENSUS</div>
+                    <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.1, color: LONG_MUTED }}>CONSENSUS</div>
                     <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 30, color: 'rgba(243,241,236,0.82)', marginTop: 4 }}>
                       {g.consensusDisplay}
                     </div>
@@ -331,11 +331,11 @@ export function Ch05GuidanceThesis({
               {hasNumericFy && (
                 <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${EARNINGS_BORDER}`, opacity: Math.max(0.35, fyReveal) }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_TEXT, fontWeight: 700 }}>
-                      {(g.fullYearPeriodLabel ?? 'FULL YEAR').toUpperCase()}: {g.fullYearDisplay}
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_TEXT, fontWeight: 700 }}>
+                      {(g.fullYearPeriodLabel ?? 'FY').toUpperCase()}: {g.fullYearDisplay}
                     </span>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: fyDirColor, fontWeight: 700 }}>
-                      {g.fullYearConsensusDisplay ? `Consensus ${g.fullYearConsensusDisplay}` : ''}
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: fyDirColor, fontWeight: 700 }}>
+                      {g.fullYearConsensusDisplay ? `Est. ${g.fullYearConsensusDisplay}` : ''}
                       {g.fullYearDeltaDisplay ? ` (${g.fullYearDeltaDisplay})` : ''}
                     </span>
                   </div>
@@ -368,8 +368,8 @@ export function Ch05GuidanceThesis({
                   }}
                 >
                   {focusCredibility && <StaticStatusDot color={accent} size={5} />}
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 11.5, letterSpacing: 1.2, color: focusCredibility ? accent : LONG_MUTED, fontWeight: 800, flexShrink: 0 }}>
-                    GUIDANCE CREDIBILITY
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 0.9, color: focusCredibility ? accent : LONG_MUTED, fontWeight: 800, flexShrink: 0 }}>
+                    TRACK RECORD
                   </span>
                   <span style={{ fontFamily: LONG_SANS, fontSize: 16, color: focusCredibility ? LONG_TEXT : LONG_MUTED, lineHeight: 1.25 }}>
                     {credTrackRecord}
@@ -412,8 +412,8 @@ export function Ch05GuidanceThesis({
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {focusValuation && <StaticStatusDot color={EARNINGS_BLUE} size={5} />}
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: focusValuation ? EARNINGS_BLUE : LONG_MUTED, fontWeight: 700 }}>
-                      {(g.forwardMultipleLabel || 'FORWARD VALUATION').toUpperCase()}
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: focusValuation ? EARNINGS_BLUE : LONG_MUTED, fontWeight: 700 }}>
+                      {(g.forwardMultipleLabel || 'VALUATION').toUpperCase()}
                     </span>
                   </div>
 
@@ -435,18 +435,19 @@ export function Ch05GuidanceThesis({
                     gap: 6,
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>AFTER-HOURS VERDICT</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: LONG_MUTED }}>REACTION</span>
                     <span
                       style={{
-                        padding: '3px 9px',
+                        padding: '4px 12px',
                         borderRadius: 999,
                         background: mitAlpha(accent, 0.16),
                         border: `1px solid ${mitAlpha(accent, 0.45)}`,
                         fontFamily: LONG_MONO,
-                        fontSize: 11,
+                        fontSize: 16,
                         fontWeight: 800,
                         color: accent,
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {reactionVerdict.marketSignalBadge}
@@ -462,8 +463,8 @@ export function Ch05GuidanceThesis({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {focusValuation && <StaticStatusDot color={rxTone} size={5} />}
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: focusValuation ? rxTone : LONG_MUTED, fontWeight: 700 }}>
-                      AFTER-HOURS VERDICT
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.2, color: focusValuation ? rxTone : LONG_MUTED, fontWeight: 700 }}>
+                      MARKET VERDICT
                     </span>
                   </div>
                   <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={rxTone} size={34} variant="badge" />
@@ -481,9 +482,9 @@ export function Ch05GuidanceThesis({
                       background: mitAlpha(rxTone, 0.16),
                       border: `1px solid ${mitAlpha(rxTone, 0.5)}`,
                       fontFamily: LONG_MONO,
-                      fontSize: 12,
+                      fontSize: 16,
                       fontWeight: 800,
-                      letterSpacing: 1.3,
+                      letterSpacing: 1,
                       color: rxTone,
                     }}
                   >
@@ -517,7 +518,7 @@ export function Ch05GuidanceThesis({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>{banner.detail}</span>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: bannerColor, fontWeight: 800 }}>GUIDANCE: {g.direction}</span>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 16, color: bannerColor, fontWeight: 800, flexShrink: 0 }}>GUIDANCE: {g.direction}</span>
           </div>
           <BeatProgressTrack progress={stageProg} color={bannerColor} height={3} />
         </div>
@@ -548,8 +549,8 @@ export function Ch05GuidanceThesis({
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
-            <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
-              THESIS GUARDRAILS · WHAT TO WATCH NEXT
+            <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 1.4, color: accent, fontWeight: 700 }}>
+              THESIS GUARDRAILS
             </div>
             <TimelineStepPills current={2} total={3} color={accent} />
           </div>
@@ -565,8 +566,8 @@ export function Ch05GuidanceThesis({
             color: '#0A0A0C',
             fontFamily: LONG_MONO,
             fontWeight: 900,
-            fontSize: 14.5,
-            letterSpacing: 1.4,
+            fontSize: 16,
+            letterSpacing: 1.1,
           }}
         >
           {banner.badge}
@@ -715,12 +716,13 @@ export function Ch05GuidanceThesis({
             alignItems: 'center',
             paddingTop: 8,
             fontFamily: LONG_MONO,
-            fontSize: 14.5,
+            fontSize: 16,
             color: isFinalDisclosure ? LONG_TEXT : LONG_MUTED,
+            gap: 18,
           }}
         >
           <span>{disclosureText}</span>
-          <span>{(plan.kanalName || 'DailyMoat').toUpperCase()} · QUARTERLY EARNINGS</span>
+          <span style={{ flexShrink: 0 }}>{(plan.kanalName || 'DailyMoat').toUpperCase()}</span>
         </div>
       </div>
     </AbsoluteFill>

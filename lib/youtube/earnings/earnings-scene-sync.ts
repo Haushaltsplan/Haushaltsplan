@@ -1527,6 +1527,15 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
         ? `Core EPS rose ${formatPctOneDecimal(cVal)} YoY with clean quality.`
         : 'Core earnings match reported operating momentum.'
 
+    const cleanFlagBadge = (() => {
+      const rawFlag = (eq?.flagLabel ?? '').replace(/\s+/g, ' ').trim().toUpperCase()
+      if (!rawFlag) return eq?.status === 'CLEAN' ? 'CLEAN CORE PRINT' : 'CLEAN CORE EPS'
+      if (rawFlag.length <= 28) return rawFlag
+      const cut = rawFlag.slice(0, 28)
+      const sp = cut.lastIndexOf(' ')
+      return (sp >= 12 ? cut.slice(0, sp) : cut).replace(/[&·,\-]+$/, '').trim()
+    })()
+
     oneOffComparison = {
       title: 'HEADLINE VS. CORE EARNINGS',
       headlineLabel: 'HEADLINE EPS YOY',
@@ -1535,7 +1544,7 @@ export function deriveCh01QualityCards(plan: EarningsVideoPlan): Ch01QualityCard
       coreLabel: 'CORE EPS (EX-ONE-OFF)',
       coreDisplay: cVal != null ? formatPctOneDecimal(cVal) : (epsMetricForCard3?.actualDisplay ?? 'N/A'),
       coreValue: cVal,
-      statusBadge: eq?.flagLabel ? eq.flagLabel.slice(0, 22) : eq?.status === 'CLEAN' ? 'CLEAN CORE PRINT' : 'CLEAN CORE EPS',
+      statusBadge: cleanFlagBadge,
       badgeTone: eq?.status === 'CLEAN' ? 'green' : eq?.status === 'DISTORTED' ? 'red' : 'amber',
       bullet: fitCleanBullet(eq?.summary, fallbackBullet, { excludeRe: FX_EXCLUDE_RE }),
     }
