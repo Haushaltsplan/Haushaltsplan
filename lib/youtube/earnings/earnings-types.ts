@@ -8,10 +8,12 @@ export const EARNINGS_WIDTH = 1920
 export const EARNINGS_HEIGHT = 1080
 export const EARNINGS_CHAPTER_GAP_MS = 400
 /** Dauerhafter Standard für Quarterly-Earnings-Exporte (identisch zu Aktienanalyse & StockDuel). Takes bleiben 1.0. */
-export const EARNINGS_STANDARD_TEMPO: 1 | 1.1 = 1.1
+export const EARNINGS_STANDARD_TEMPO: 1 | 1.1 | 1.12 = 1.1
 
-export function resolveEarningsTempo(tempo?: number | null): 1 | 1.1 {
-  return tempo === 1 ? 1 : EARNINGS_STANDARD_TEMPO
+export function resolveEarningsTempo(tempo?: number | null): 1 | 1.1 | 1.12 {
+  if (tempo === 1) return 1
+  if (tempo === 1.12) return 1.12
+  return EARNINGS_STANDARD_TEMPO
 }
 
 export const EARNINGS_WORT_BUDGET = {
@@ -480,7 +482,7 @@ export type EarningsVideoPlan = {
   /** Optionale dezente UI-Soundeffekte (-26..-20 dB) auf Szenenwechseln (KEINE Musik). */
   uiSfxEnabled?: boolean
   uiSfxGainDb?: number
-  wiedergabeTempo?: 1 | 1.1
+  wiedergabeTempo?: 1 | 1.1 | 1.12
   activeChapterId?: EarningsKapitelId
   approvedChapters?: EarningsKapitelId[]
   customAngle?: string

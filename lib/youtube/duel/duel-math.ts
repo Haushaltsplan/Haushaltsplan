@@ -935,7 +935,7 @@ const DUEL_CHAPTER_BUMPER_MS = 1500
 
 export function berechneDuelYoutubeChapters(
   chapters: DuelChapterPlan[],
-  wiedergabeTempo?: 1 | 1.1,
+  wiedergabeTempo?: 1 | 1.1 | 1.12,
 ): { timestamp: string; title: string }[] {
   const tempo = resolveDuelTempo(wiedergabeTempo)
   let cursorMs = 0

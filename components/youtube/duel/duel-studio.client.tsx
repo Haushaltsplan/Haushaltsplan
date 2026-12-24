@@ -4,6 +4,12 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER } from '@/components/youtube/longform/longform-api'
+import {
+  ELEVENLABS_V4_SIMILARITY_DEFAULT,
+  ELEVENLABS_V4_STABILITY_DEFAULT,
+  ELEVENLABS_V4_STABILITY_MAX,
+  ELEVENLABS_V4_STABILITY_MIN,
+} from '@/lib/youtube/elevenlabs-modell'
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   aktualisiereDuelBeschreibung,
@@ -245,9 +251,10 @@ export function DuelStudio() {
   const [voiceCacheFlags, setVoiceCacheFlags] = useState<Record<string, boolean>>({})
   const [stimmeKonfiguriert, setStimmeKonfiguriert] = useState(true)
 
-  // Stimm-Parameter (ElevenLabs eleven_v4: Stability + Similarity)
-  const [stability, setStability] = useState(0.44)
-  const [similarity, setSimilarity] = useState(0.8)
+  // Stimm-Parameter (identisch zu Aktienanalyse / ElevenLabs eleven_v4)
+  const [stability, setStability] = useState(ELEVENLABS_V4_STABILITY_DEFAULT)
+  const [similarity, setSimilarity] = useState(ELEVENLABS_V4_SIMILARITY_DEFAULT)
+  const [hookTestAudioUrl, setHookTestAudioUrl] = useState<string | null>(null)
 
   // Skript-Werkstatt States
   const [chatInput, setChatInput] = useState<Record<string, string>>({})
@@ -870,6 +877,11 @@ export function DuelStudio() {
           nextTtsText: nextPlan.chapters[i + 1]?.ttsText,
           stability,
           similarity,
+          atempo: resolveDuelTempo(nextPlan.wiedergabeTempo),
+          tickerMap: {
+            [nextPlan.tickerA]: nextPlan.companyAName,
+            [nextPlan.tickerB]: nextPlan.companyBName,
+          },
           force,
         }),
       })
@@ -906,6 +918,52 @@ export function DuelStudio() {
     setPinnedComment(nextPlan.youtubeMeta.pinnedComment ?? '')
     persistPlan(nextPlan)
     return { updatedPlan: nextPlan, urls: nextUrls }
+  }
+
+  async function hookTestSprechen() {
+    if (!plan) return
+    const ch = plan.chapters[0]
+    if (!ch || !ch.scriptText.trim()) {
+      toast.error('Bitte zuerst Kapitel 1 schreiben, bevor du den Hook testest.')
+      return
+    }
+    setBusyLabel('Erzeuge 30s Hook-Stimmtest via ElevenLabs…')
+    try {
+      const res = await fetch('/api/youtube/duel/voice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: plan.projectId,
+          chapter: ch,
+          stability,
+          similarity,
+          atempo: resolveDuelTempo(plan.wiedergabeTempo),
+          tickerMap: {
+            [plan.tickerA]: plan.companyAName,
+            [plan.tickerB]: plan.companyBName,
+          },
+          hookTest: true,
+        }),
+      })
+      const j = (await res.json()) as {
+        ok?: boolean
+        fehler?: string
+        audioBase64?: string
+        audioUrl?: string | null
+      }
+      if (!res.ok || !j.ok || (!j.audioBase64 && !j.audioUrl)) {
+        throw new Error(j.fehler || 'Hook-Test fehlgeschlagen.')
+      }
+      setHookTestAudioUrl((prev) => {
+        if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev)
+        return j.audioBase64 ? base64ZuMp3Url(j.audioBase64) : j.audioUrl!
+      })
+      toast.success('Hook-Test bereit.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Hook-Test fehlgeschlagen.')
+    } finally {
+      setBusyLabel(null)
+    }
   }
 
   async function einzelKapitelMp4Laden(chapterId: DuelKapitelId) {
@@ -1233,9 +1291,16 @@ export function DuelStudio() {
           <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)]">
             Export
             <select
-              value={resolveDuelTempo(plan.wiedergabeTempo) === 1.1 ? '1.1' : '1'}
+              value={
+                resolveDuelTempo(plan.wiedergabeTempo) === 1.12
+                  ? '1.12'
+                  : resolveDuelTempo(plan.wiedergabeTempo) === 1.1
+                    ? '1.1'
+                    : '1'
+              }
               onChange={(e) => {
-                const wiedergabeTempo = e.target.value === '1.1' ? DUEL_STANDARD_TEMPO : (1 as const)
+                const wiedergabeTempo =
+                  e.target.value === '1.12' ? (1.12 as const) : e.target.value === '1.1' ? DUEL_STANDARD_TEMPO : (1 as const)
                 const next = structuredClone(plan)
                 next.wiedergabeTempo = wiedergabeTempo
                 next.youtubeChapters = computeDuelRemotionYoutubeChapters(next)
@@ -1245,10 +1310,11 @@ export function DuelStudio() {
                 setDirty(true)
               }}
               className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[var(--app-text)]"
-              title="Nur beim Rendern/Vorschau. ElevenLabs-Takes bleiben bei 1,0."
+              title="Nur beim Rendern bzw. Vorab-atempo."
             >
               <option value="1">1,0×</option>
               <option value="1.1">1,1×</option>
+              <option value="1.12">1,12×</option>
             </select>
           </label>
 
@@ -2083,6 +2149,14 @@ export function DuelStudio() {
             </h2>
             <button
               type="button"
+              disabled={Boolean(busyLabel) || !stimmeKonfiguriert || !plan.chapters[0]?.scriptText.trim()}
+              onClick={() => void hookTestSprechen()}
+              className={`${LF_KNOPF} ml-auto`}
+            >
+              Hook testen (~30s)
+            </button>
+            <button
+              type="button"
               disabled={Boolean(busyLabel) || !stimmeKonfiguriert}
               onClick={() => {
                 const openIds = plan.chapters
@@ -2094,7 +2168,7 @@ export function DuelStudio() {
                 }
                 void kapitelVertonen(openIds).finally(() => setBusyLabel(null))
               }}
-              className={`${LF_KNOPF} ml-auto`}
+              className={LF_KNOPF}
             >
               Alle fehlenden sprechen
             </button>
@@ -2105,31 +2179,42 @@ export function DuelStudio() {
 
           <div className="space-y-4 p-5">
             {/* ElevenLabs v4 Regler */}
-            <div className="grid gap-4 rounded-xl border border-[var(--app-border)] p-4 sm:grid-cols-2">
-              <label className="text-xs text-[var(--app-text-muted)]">
-                Stability ({stability.toFixed(2)})
-                <input
-                  type="range"
-                  min={0.2}
-                  max={0.85}
-                  step={0.02}
-                  value={stability}
-                  onChange={(e) => setStability(Number(e.target.value))}
-                  className="mt-1 block w-full"
-                />
-              </label>
-              <label className="text-xs text-[var(--app-text-muted)]">
-                Similarity ({similarity.toFixed(2)})
-                <input
-                  type="range"
-                  min={0.5}
-                  max={0.95}
-                  step={0.02}
-                  value={similarity}
-                  onChange={(e) => setSimilarity(Number(e.target.value))}
-                  className="mt-1 block w-full"
-                />
-              </label>
+            <div className="space-y-2 rounded-xl border border-[var(--app-border)] p-4">
+              <p className="text-[11px] text-[var(--app-text-muted)]">
+                Eleven v4 · Default 0.35 / 0.72 · Speaker Boost aktiv (Audio-Tags steuern Prosodie)
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-xs text-[var(--app-text-muted)]">
+                  Stabilität (0.30–0.42) <span className="font-mono">{stability.toFixed(2)}</span>
+                  <input
+                    type="range"
+                    min={ELEVENLABS_V4_STABILITY_MIN}
+                    max={ELEVENLABS_V4_STABILITY_MAX}
+                    step={0.01}
+                    value={stability}
+                    onChange={(e) => setStability(Number(e.target.value))}
+                    className="mt-1 block w-full accent-red-500"
+                  />
+                </label>
+                <label className="text-xs text-[var(--app-text-muted)]">
+                  Ähnlichkeit <span className="font-mono">{similarity.toFixed(2)}</span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={0.95}
+                    step={0.01}
+                    value={similarity}
+                    onChange={(e) => setSimilarity(Number(e.target.value))}
+                    className="mt-1 block w-full accent-red-500"
+                  />
+                </label>
+              </div>
+              {hookTestAudioUrl && (
+                <div className="pt-2">
+                  <div className="mb-1 text-[11px] font-medium text-[var(--app-text-muted)]">Hook-Test (~30s)</div>
+                  <audio controls src={hookTestAudioUrl} className="w-full" />
+                </div>
+              )}
             </div>
 
             {!activeChapter.scriptText.trim() ? (

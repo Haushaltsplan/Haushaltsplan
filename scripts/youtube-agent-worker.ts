@@ -68,12 +68,12 @@ import { loadDuelComparisonData } from '@/lib/youtube/duel/duel-loader-server'
 import { aktualisiereDuelBeschreibung, detectExcludeGrossMarginFromNotes } from '@/lib/youtube/duel/duel-math'
 import { computeDuelRemotionYoutubeChapters } from '@/lib/youtube/duel/duel-packaging'
 import { generiereDuelVideoPlan, schreibeDuelKapitelPerChatUm } from '@/lib/youtube/duel/duel-script-server'
-import type { DuelKapitelId, DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
+import { resolveDuelTempo, type DuelKapitelId, type DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import { safeDuelProjectDir, vertoneDuelKapitelMitCache } from '@/lib/youtube/duel/duel-voice-server'
 import { aktualisiereEarningsBeschreibung } from '@/lib/youtube/earnings/earnings-math'
 import { computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import { generiereEarningsVideoPlan, schreibeEarningsKapitelUm } from '@/lib/youtube/earnings/earnings-script-server'
-import type { EarningsKapitelId, EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { resolveEarningsTempo, type EarningsKapitelId, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { safeEarningsProjectDir, vertoneEarningsKapitelMitCache } from '@/lib/youtube/earnings/earnings-voice-server'
 import { pruefeDatenQualitaetFaktenblatt } from '@/lib/youtube/longform-v2/data-quality-gate'
 import {
@@ -288,20 +288,53 @@ async function bereiteStimmenFuerLongform(id: string, zustand: LongformProjektZu
   let z = zustand
   const saetze = z.skript?.abschnitte.flatMap((a) => a.saetze) ?? []
   const offen = saetze
-    .map((s, i) => ({ s, vorher: saetze[i - 1]?.text ?? '', nachher: saetze[i + 1]?.text ?? '' }))
-    .filter(({ s, vorher, nachher }) => {
+    .map((s, i) => ({
+      s,
+      vorher: saetze[i - 1]?.text ?? '',
+      vorherTts: saetze[i - 1]?.ttsText,
+      nachher: saetze[i + 1]?.text ?? '',
+      nachherTts: saetze[i + 1]?.ttsText,
+    }))
+    .filter(({ s, vorher, vorherTts, nachher, nachherTts }) => {
       const st = z.stimme.saetze[s.id]
       const aktiv = st?.takes.find((t) => t.id === st.aktiv)
       const e = st?.einstellungen ?? z.stimme.global
-      return !aktiv || aktiv.fp !== stimmeFingerprint(s.text, e, { vorher, nachher })
+      return (
+        !aktiv ||
+        aktiv.fp !==
+          stimmeFingerprint(s.text, e, {
+            vorher,
+            vorherTts,
+            nachher,
+            nachherTts,
+            ttsText: s.ttsText,
+            ticker: z.faktenblatt.ticker,
+            companyName: z.faktenblatt.firmenname,
+            tempo: z.wiedergabeTempo,
+          })
+      )
     })
 
   for (let i = 0; i < offen.length; i++) {
-    const { s, vorher, nachher } = offen[i]!
+    const { s, vorher, vorherTts, nachher, nachherTts } = offen[i]!
     const alt: LongformSatzStimme = z.stimme.saetze[s.id] ?? { aktiv: null, takes: [] }
     const einstellungen = alt.einstellungen ?? z.stimme.global
     const take = await mitRetry(
-      () => sprichSatz({ projektId: id, satzId: s.id, text: s.text, vorher, nachher, einstellungen }),
+      () =>
+        sprichSatz({
+          projektId: id,
+          satzId: s.id,
+          text: s.text,
+          ttsText: s.ttsText,
+          vorher,
+          vorherTts,
+          nachher,
+          nachherTts,
+          ticker: z.faktenblatt.ticker,
+          companyName: z.faktenblatt.firmenname,
+          tempo: z.wiedergabeTempo,
+          einstellungen,
+        }),
       { versuche: 3, basisMs: 3000, label: `ElevenLabs Satz ${s.id}` },
     )
     const takes = [take, ...alt.takes].slice(0, 5)
@@ -848,6 +881,11 @@ async function verarbeiteAktienduell(
           chapter: ch,
           prevTtsText: prev,
           nextTtsText: next,
+          atempo: resolveDuelTempo(plan.wiedergabeTempo),
+          tickerMap: {
+            [plan.tickerA]: plan.companyAName,
+            [plan.tickerB]: plan.companyBName,
+          },
         }),
       { versuche: 3, basisMs: 3000, label: `Duel TTS Kap ${ch.nummer}` },
     )
@@ -903,7 +941,15 @@ async function verarbeiteAktienduell(
           chapter: ch,
           instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
         })
-        const voiced = await vertoneDuelKapitelMitCache({ projectId, chapter: fixedCh })
+        const voiced = await vertoneDuelKapitelMitCache({
+          projectId,
+          chapter: fixedCh,
+          atempo: resolveDuelTempo(plan.wiedergabeTempo),
+          tickerMap: {
+            [plan.tickerA]: plan.companyAName,
+            [plan.tickerB]: plan.companyBName,
+          },
+        })
         plan = {
           ...plan,
           chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),
@@ -1169,6 +1215,8 @@ async function verarbeiteQuarterlyEarnings(
           chapter: ch,
           prevTtsText: prev,
           nextTtsText: next,
+          atempo: resolveEarningsTempo(plan.wiedergabeTempo),
+          tickerMap: { [plan.ticker]: plan.companyName },
         }),
       { versuche: 3, basisMs: 3000, label: `Earnings TTS Kap ${ch.nummer}` },
     )
@@ -1224,7 +1272,12 @@ async function verarbeiteQuarterlyEarnings(
           customAngle: combinedAngle,
           instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
         })
-        const voiced = await vertoneEarningsKapitelMitCache({ projectId, chapter: fixedCh })
+        const voiced = await vertoneEarningsKapitelMitCache({
+          projectId,
+          chapter: fixedCh,
+          atempo: resolveEarningsTempo(plan.wiedergabeTempo),
+          tickerMap: { [plan.ticker]: plan.companyName },
+        })
         plan = {
           ...plan,
           chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),

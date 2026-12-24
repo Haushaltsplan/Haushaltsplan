@@ -54,6 +54,7 @@ import {
   EARNINGS_KAPITEL_SPECS,
   EARNINGS_STANDARD_TEMPO,
   EARNINGS_WORT_BUDGET,
+  resolveEarningsTempo,
 } from '@/lib/youtube/earnings/earnings-types'
 import {
   pruefeEarningsAntiMonotonie,
@@ -1037,6 +1038,41 @@ test('ElevenLabs v4 Parität Earnings: displayText vs ttsText, Dictionary (E-bit
     'ASML-Q4',
   )
   assert.notEqual(nextHook, 'A')
+
+  // Einheits-Check: Tempo 1.0 / 1.1 / 1.12, Studio-Defaults 0.35 / 0.72, Hook-Test, clone_strength-Fallback & Agent-Parität
+  assert.equal(resolveEarningsTempo(1), 1)
+  assert.equal(resolveEarningsTempo(1.1), 1.1)
+  assert.equal(resolveEarningsTempo(1.12), 1.12)
+  assert.equal(resolveEarningsTempo(undefined), 1.1)
+
+  for (const studioRel of [
+    ['components', 'youtube', 'earnings', 'earnings-studio.client.tsx'],
+    ['components', 'youtube', 'duel', 'duel-studio.client.tsx'],
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), ...studioRel), 'utf8')
+    assert.ok(src.includes('ELEVENLABS_V4_STABILITY_DEFAULT'), `${studioRel.join('/')} muss ELEVENLABS_V4_STABILITY_DEFAULT nutzen`)
+    assert.ok(src.includes('ELEVENLABS_V4_SIMILARITY_DEFAULT'), `${studioRel.join('/')} muss ELEVENLABS_V4_SIMILARITY_DEFAULT nutzen`)
+    assert.ok(src.includes('Hook testen (~30s)'), `${studioRel.join('/')} muss Hook testen (~30s) bieten`)
+    assert.ok(src.includes('1.12'), `${studioRel.join('/')} muss 1.12× Export-Tempo unterstützen`)
+    assert.ok(src.includes('atempo:'), `${studioRel.join('/')} muss atempo an Voice-API senden`)
+  }
+  for (const voiceRel of [
+    ['lib', 'youtube', 'earnings', 'earnings-voice-server.ts'],
+    ['lib', 'youtube', 'duel', 'duel-voice-server.ts'],
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), ...voiceRel), 'utf8')
+    assert.ok(src.includes("'clone_strength' in voiceSettings"), `${voiceRel.join('/')} muss clone_strength-Fallback haben`)
+    assert.ok(src.includes('ELEVENLABS_V4_SIMILARITY_DEFAULT'), `${voiceRel.join('/')} muss ELEVENLABS_V4_SIMILARITY_DEFAULT nutzen`)
+  }
+  for (const agentRel of [
+    ['lib', 'youtube', 'agent', 'cloud-runner-server.ts'],
+    ['scripts', 'youtube-agent-worker.ts'],
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), ...agentRel), 'utf8')
+    assert.ok(src.includes('resolveEarningsTempo'), `${agentRel.join('/')} muss resolveEarningsTempo nutzen`)
+    assert.ok(src.includes('resolveDuelTempo'), `${agentRel.join('/')} muss resolveDuelTempo nutzen`)
+    assert.ok(src.includes('tickerMap:'), `${agentRel.join('/')} muss tickerMap an Voice-Generator übergeben`)
+  }
 })
 
 test('After-Hours Reaction Analysis, reactionDriversFrame, Logo-Pipeline & 8-Min-Warnung', () => {

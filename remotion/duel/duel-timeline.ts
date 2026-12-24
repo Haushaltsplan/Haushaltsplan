@@ -257,7 +257,7 @@ export function adjustWordTimingsForCuts(
 export function buildChapterAudioSegments(opts: {
   rawEndMs: number
   cutsMs: AudioStutterCutMs[]
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   audioTrimAfterFrames?: number
 }): { segments: TimedDuelAudioSegment[]; totalDurationFrames: number } {
   const { rawEndMs, cutsMs, tempo, audioTrimAfterFrames } = opts
@@ -341,7 +341,7 @@ export function buildChapterAudioSegments(opts: {
 
 function estimateChapterMs(
   ch: DuelChapterPlan,
-  tempo: 1 | 1.1,
+  tempo: 1 | 1.1 | 1.12,
   allowEmptyPreview = false,
 ): { durationMs: number; rawEndMs: number; rawTrimEndMs: number | null } {
   const words = ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length
@@ -407,7 +407,7 @@ function matchTokensAt(
 export function findPhraseMatchInWordTimings(opts: {
   wordTimings: DuelWordTiming[]
   phrase: string
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   minWordIdx?: number
   maxWordIdx?: number
   minFrame?: number
@@ -473,7 +473,7 @@ export function findPhraseMatchInWordTimings(opts: {
 export function splitSentencesWithFrames(
   ch: Pick<DuelChapterPlan, 'scriptText' | 'wordTimings'>,
   durationInFrames: number,
-  tempo: 1 | 1.1 = 1,
+  tempo: 1 | 1.1 | 1.12 = 1,
 ): TimedScriptSentence[] {
   const script = ch.scriptText || ''
   if (!script.trim()) return []
@@ -602,7 +602,7 @@ function findSentenceContainingAnchor(
 export function resolveDuelChapterBeats(
   ch: DuelChapterPlan,
   totalFrames: number,
-  tempo: 1 | 1.1 = 1,
+  tempo: 1 | 1.1 | 1.12 = 1,
 ): TimedDuelBeat[] {
   if (!ch.beats.length) return []
   const sentences = splitSentencesWithFrames(ch, totalFrames, tempo)
@@ -712,7 +712,7 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
     const bumperFrom = cursor
     const bumperDurationInFrames = DUEL_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
-    const chTempo: 1 | 1.1 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
+    const chTempo: 1 | 1.1 | 1.12 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
     const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, chTempo, isSinglePreview)
     const audioTrimAfterFrames =
       rawTrimEndMs != null ? Math.max(DUEL_FPS, Math.ceil((rawTrimEndMs / 1000) * DUEL_FPS)) : undefined

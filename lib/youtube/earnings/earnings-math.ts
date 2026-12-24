@@ -1255,7 +1255,7 @@ const BUMPER_DURATION_MS = 1500 // 45 Frames @ 30fps
 
 export function berechneEarningsYoutubeChapters(
   chapters: EarningsChapterPlan[],
-  wiedergabeTempo?: 1 | 1.1,
+  wiedergabeTempo?: 1 | 1.1 | 1.12,
 ): { timestamp: string; title: string }[] {
   const tempo = resolveEarningsTempo(wiedergabeTempo)
   let cursorMs = 0

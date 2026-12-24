@@ -9,10 +9,12 @@ export const DUEL_WIDTH = 1920
 export const DUEL_HEIGHT = 1080
 export const DUEL_CHAPTER_GAP_MS = 400
 /** Dauerhafter Standard für Stock-Duel-Exporte (identisch zu Aktienanalyse). Takes bleiben 1.0. */
-export const DUEL_STANDARD_TEMPO: 1 | 1.1 = 1.1
+export const DUEL_STANDARD_TEMPO: 1 | 1.1 | 1.12 = 1.1
 
-export function resolveDuelTempo(tempo?: number | null): 1 | 1.1 {
-  return tempo === 1 ? 1 : DUEL_STANDARD_TEMPO
+export function resolveDuelTempo(tempo?: number | null): 1 | 1.1 | 1.12 {
+  if (tempo === 1) return 1
+  if (tempo === 1.12) return 1.12
+  return DUEL_STANDARD_TEMPO
 }
 
 export const DUEL_COLOR_A = '#38BDF8' // Cyan / Blau für Ticker A
@@ -371,7 +373,7 @@ export type DuelVideoPlan = {
   uiSfxEnabled?: boolean
   uiSfxGainDb?: number
   /** Export-/Vorschau-Tempo: 1 = normal, 1.1 = etwas knapper (Stimme+Bild). ElevenLabs-Takes bleiben 1.0. */
-  wiedergabeTempo?: 1 | 1.1
+  wiedergabeTempo?: 1 | 1.1 | 1.12
   singleChapterPreview?: boolean
   comparison: DuelComparisonData
   chapters: DuelChapterPlan[]

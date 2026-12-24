@@ -771,7 +771,7 @@ function normWordToken(s: string): string {
 function buildCh04TimedWords(
   ch: Pick<DuelVideoPlan['chapters'][number], 'scriptText' | 'wordTimings'> | undefined,
   durationInFrames: number,
-  tempo: 1 | 1.1,
+  tempo: 1 | 1.1 | 1.12,
 ): Ch04TimedWord[] {
   if (!ch) return []
   const maxFrame = Math.max(0, durationInFrames - 1)

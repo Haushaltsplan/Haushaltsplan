@@ -253,7 +253,7 @@ export function adjustEarningsWordTimingsForCuts(
 export function buildEarningsChapterAudioSegments(opts: {
   rawEndMs: number
   cutsMs: EarningsAudioStutterCutMs[]
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   audioTrimAfterFrames?: number
 }): { segments: TimedEarningsAudioSegment[]; totalDurationFrames: number } {
   const { rawEndMs, cutsMs, tempo, audioTrimAfterFrames } = opts
@@ -336,7 +336,7 @@ export function buildEarningsChapterAudioSegments(opts: {
 
 function estimateChapterMs(
   ch: EarningsChapterPlan,
-  tempo: 1 | 1.1,
+  tempo: 1 | 1.1 | 1.12,
   allowEmptyPreview = false,
 ): { durationMs: number; rawEndMs: number; rawTrimEndMs: number | null } {
   const words = ch.wordCount || ch.scriptText.split(/\s+/).filter(Boolean).length
@@ -397,7 +397,7 @@ function matchTokensAt(
 export function findEarningsPhraseMatchInWordTimings(opts: {
   wordTimings: EarningsWordTiming[]
   phrase: string
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   minWordIdx?: number
   maxWordIdx?: number
   minFrame?: number
@@ -461,7 +461,7 @@ export function findEarningsPhraseMatchInWordTimings(opts: {
 export function splitEarningsSentencesWithFrames(
   ch: Pick<EarningsChapterPlan, 'scriptText' | 'wordTimings'>,
   durationInFrames: number,
-  tempo: 1 | 1.1 = 1,
+  tempo: 1 | 1.1 | 1.12 = 1,
 ): TimedEarningsScriptSentence[] {
   const script = ch.scriptText || ''
   if (!script.trim()) return []
@@ -590,7 +590,7 @@ function findSentenceContainingAnchor(
 export function resolveEarningsChapterBeats(
   ch: EarningsChapterPlan,
   totalFrames: number,
-  tempo: 1 | 1.1 = 1,
+  tempo: 1 | 1.1 | 1.12 = 1,
 ): TimedEarningsBeat[] {
   if (!ch.beats.length) return []
   const sentences = splitEarningsSentencesWithFrames(ch, totalFrames, tempo)
@@ -700,7 +700,7 @@ export function computeEarningsTimeline(plan: EarningsVideoPlan): EarningsTimeli
     const bumperFrom = cursor
     const bumperDurationInFrames = ch.id === 'ch01_verdict' ? 0 : EARNINGS_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
-    const chTempo: 1 | 1.1 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
+    const chTempo: 1 | 1.1 | 1.12 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
     const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, chTempo, isSinglePreview)
     const audioTrimAfterFrames =
       rawTrimEndMs != null ? Math.max(EARNINGS_FPS, Math.ceil((rawTrimEndMs / 1000) * EARNINGS_FPS)) : undefined

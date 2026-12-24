@@ -13,6 +13,7 @@ import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { duelKapitelStabilityV4, formatiereDuelFuerElevenLabs } from '@/lib/youtube/duel/duel-tts'
 import type { DuelChapterPlan, DuelWordTiming } from '@/lib/youtube/duel/duel-types'
 import {
+  ELEVENLABS_V4_SIMILARITY_DEFAULT,
   elevenLabsModell,
   elevenLabsVoiceSettings,
   pruefePvcVoiceKompatibilitaet,
@@ -30,7 +31,7 @@ import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/
 import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
-const DEFAULT_SIMILARITY = 0.72
+const DEFAULT_SIMILARITY = ELEVENLABS_V4_SIMILARITY_DEFAULT
 
 export { duelKapitelStabilityV4 }
 
@@ -108,14 +109,15 @@ async function rufeElevenLabsChunk(opts: {
   similarity: number
   cloneStrength?: number | null
 }): Promise<{ mp3: Buffer; durationMs: number; wordTimings: DuelWordTiming[] }> {
+  const voiceSettings = elevenLabsVoiceSettings({
+    stability: opts.stability,
+    similarity: opts.similarity,
+    cloneStrength: opts.cloneStrength,
+  })
   const body: Record<string, unknown> = {
     text: opts.text,
     model_id: opts.modelId,
-    voice_settings: elevenLabsVoiceSettings({
-      stability: opts.stability,
-      similarity: opts.similarity,
-      cloneStrength: opts.cloneStrength,
-    }),
+    voice_settings: voiceSettings,
     language_code: 'en',
   }
   if (opts.previousText?.trim()) body.previous_text = opts.previousText.trim().slice(-600)
@@ -125,6 +127,10 @@ async function rufeElevenLabsChunk(opts: {
   const headers = { 'xi-api-key': opts.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' }
 
   let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  if (!res.ok && res.status === 400 && 'clone_strength' in voiceSettings) {
+    delete voiceSettings.clone_strength
+    res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  }
   if (!res.ok && res.status === 400) {
     delete body.language_code
     res = await fetch(url.replace('mp3_44100_192', 'mp3_44100_128'), {

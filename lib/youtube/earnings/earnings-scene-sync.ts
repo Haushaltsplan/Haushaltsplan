@@ -1536,7 +1536,7 @@ function findFirstPhraseFrame(opts: {
   adjustedWordTimings: ReturnType<typeof adjustEarningsWordTimingsForCuts>
   sentences: TimedEarningsScriptSentence[]
   phrases: string[]
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   minFrame: number
   maxFrame: number
   sentIdx?: number

@@ -11,6 +11,7 @@ import path from 'node:path'
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import {
+  ELEVENLABS_V4_SIMILARITY_DEFAULT,
   elevenLabsModell,
   elevenLabsVoiceSettings,
   pruefePvcVoiceKompatibilitaet,
@@ -30,7 +31,7 @@ import { earningsKapitelStabilityV4, formatiereEarningsFuerElevenLabs } from '@/
 import type { EarningsChapterPlan, EarningsWordTiming } from '@/lib/youtube/earnings/earnings-types'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
-const DEFAULT_SIMILARITY = 0.72
+const DEFAULT_SIMILARITY = ELEVENLABS_V4_SIMILARITY_DEFAULT
 
 export { earningsKapitelStabilityV4 }
 
@@ -118,14 +119,15 @@ async function rufeElevenLabsChunk(opts: {
   similarity: number
   cloneStrength?: number | null
 }): Promise<{ mp3: Buffer; durationMs: number; wordTimings: EarningsWordTiming[] }> {
+  const voiceSettings = elevenLabsVoiceSettings({
+    stability: opts.stability,
+    similarity: opts.similarity,
+    cloneStrength: opts.cloneStrength,
+  })
   const body: Record<string, unknown> = {
     text: opts.text,
     model_id: opts.modelId,
-    voice_settings: elevenLabsVoiceSettings({
-      stability: opts.stability,
-      similarity: opts.similarity,
-      cloneStrength: opts.cloneStrength,
-    }),
+    voice_settings: voiceSettings,
     language_code: 'en',
   }
   if (opts.previousText?.trim()) body.previous_text = opts.previousText.trim().slice(-600)
@@ -135,6 +137,10 @@ async function rufeElevenLabsChunk(opts: {
   const headers = { 'xi-api-key': opts.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' }
 
   let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  if (!res.ok && res.status === 400 && 'clone_strength' in voiceSettings) {
+    delete voiceSettings.clone_strength
+    res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+  }
   if (!res.ok && res.status === 400) {
     delete body.language_code
     res = await fetch(url.replace('mp3_44100_192', 'mp3_44100_128'), {

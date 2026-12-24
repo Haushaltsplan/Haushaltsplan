@@ -54,12 +54,12 @@ import { loadDuelComparisonData } from '@/lib/youtube/duel/duel-loader-server'
 import { aktualisiereDuelBeschreibung, detectExcludeGrossMarginFromNotes } from '@/lib/youtube/duel/duel-math'
 import { computeDuelRemotionYoutubeChapters } from '@/lib/youtube/duel/duel-packaging'
 import { generiereDuelVideoPlan, schreibeDuelKapitelPerChatUm } from '@/lib/youtube/duel/duel-script-server'
-import type { DuelKapitelId, DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
+import { resolveDuelTempo, type DuelKapitelId, type DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import { vertoneDuelKapitelMitCache } from '@/lib/youtube/duel/duel-voice-server'
 import { aktualisiereEarningsBeschreibung } from '@/lib/youtube/earnings/earnings-math'
 import { computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import { generiereEarningsVideoPlan, schreibeEarningsKapitelUm } from '@/lib/youtube/earnings/earnings-script-server'
-import type { EarningsKapitelId, EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { resolveEarningsTempo, type EarningsKapitelId, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { vertoneEarningsKapitelMitCache } from '@/lib/youtube/earnings/earnings-voice-server'
 import { pruefeDatenQualitaetFaktenblatt } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { ladeVideoVonUrlAufYoutubeHoch, pruefeDepotPositionCli } from '@/lib/youtube/longform-v2/youtube-cli-upload'
@@ -842,7 +842,18 @@ async function phaseVertonungUndMusik(
       const prev = updated[i - 1]?.ttsText
       const next = updated[i + 1]?.ttsText
       const res = await mitRetry(
-        () => vertoneDuelKapitelMitCache({ projectId, chapter: ch, prevTtsText: prev, nextTtsText: next }),
+        () =>
+          vertoneDuelKapitelMitCache({
+            projectId,
+            chapter: ch,
+            prevTtsText: prev,
+            nextTtsText: next,
+            atempo: resolveDuelTempo(plan.wiedergabeTempo),
+            tickerMap: {
+              [plan.tickerA]: plan.companyAName,
+              [plan.tickerB]: plan.companyBName,
+            },
+          }),
         { versuche: 3, basisMs: 2500, label: `Duel TTS Kap ${ch.nummer}` },
       )
       updated[i] = res.chapter
@@ -896,7 +907,15 @@ async function phaseVertonungUndMusik(
     const prev = updated[i - 1]?.ttsText
     const next = updated[i + 1]?.ttsText
     const res = await mitRetry(
-      () => vertoneEarningsKapitelMitCache({ projectId, chapter: ch, prevTtsText: prev, nextTtsText: next }),
+      () =>
+        vertoneEarningsKapitelMitCache({
+          projectId,
+          chapter: ch,
+          prevTtsText: prev,
+          nextTtsText: next,
+          atempo: resolveEarningsTempo(plan.wiedergabeTempo),
+          tickerMap: { [plan.ticker]: plan.companyName },
+        }),
       { versuche: 3, basisMs: 2500, label: `Earnings TTS Kap ${ch.nummer}` },
     )
     updated[i] = res.chapter
@@ -1176,7 +1195,15 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
             chapter: ch,
             instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
           })
-          const voiced = await vertoneDuelKapitelMitCache({ projectId: plan.projectId, chapter: fixedCh })
+          const voiced = await vertoneDuelKapitelMitCache({
+            projectId: plan.projectId,
+            chapter: fixedCh,
+            atempo: resolveDuelTempo(plan.wiedergabeTempo),
+            tickerMap: {
+              [plan.tickerA]: plan.companyAName,
+              [plan.tickerB]: plan.companyBName,
+            },
+          })
           plan = await baueSignedDuelProps({
             ...plan,
             chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),
@@ -1277,7 +1304,12 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
           customAngle: cp.combinedAngle,
           instruction: `Behebe exakt diesen Zahlen-/Text-Widerspruch zum eingeblendeten Chart (${widerspruch.beschreibung}).`,
         })
-        const voiced = await vertoneEarningsKapitelMitCache({ projectId: plan.projectId, chapter: fixedCh })
+        const voiced = await vertoneEarningsKapitelMitCache({
+          projectId: plan.projectId,
+          chapter: fixedCh,
+          atempo: resolveEarningsTempo(plan.wiedergabeTempo),
+          tickerMap: { [plan.ticker]: plan.companyName },
+        })
         plan = await baueSignedEarningsProps({
           ...plan,
           chapters: plan.chapters.map((c) => (c.id === ch.id ? voiced.chapter : c)),

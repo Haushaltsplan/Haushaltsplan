@@ -359,7 +359,7 @@ function findPhraseFrame(opts: {
   scriptText: string
   phrases: string[]
   durationInFrames: number
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   minFrame?: number
   maxFrame?: number
 }): number | null {
@@ -479,7 +479,7 @@ function distributeSegmentFrames(opts: {
   segments: DuelSegmentSlice[]
   wordTimings: DuelWordTiming[]
   scriptText: string
-  tempo: 1 | 1.1
+  tempo: 1 | 1.1 | 1.12
   durationInFrames: number
   windowStart: number
   windowEnd: number
