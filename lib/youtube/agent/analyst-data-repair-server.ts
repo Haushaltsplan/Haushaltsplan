@@ -565,15 +565,21 @@ export async function repariereUndVertiefeEarnings(opts: {
   }
 
   const auditNachher = auditiereEarningsAlsAnalyst(ex)
+  const rxLine = ex.reactionAnalysis
+    ? `After-Hours Reaction: ${ex.reactionAnalysis.marketSignalBadge} — ${ex.reactionAnalysis.verdictSummary}`
+    : ''
   const summary = [
     `${ex.companyName} (${ex.ticker}) ${ex.quarterLabel} (${ex.currency}, ${ex.accountingBasisDefault})`,
     `Headlines: ${ex.headlineMetrics.map((m) => `${m.label}: ${m.actualDisplay} vs ${m.consensusDisplay} (${m.status})`).join(' | ')}`,
     `Focus KPIs: ${ex.focusKpis.map((k) => `${k.name}: ${k.actualDisplay}`).join(' | ')}`,
     `Guidance: ${ex.guidance.guidanceVerdict ?? ex.guidance.direction} (${ex.guidance.guidanceDisplay} vs ${ex.guidance.consensusDisplay})`,
-  ].join('\n')
+    rxLine,
+  ]
+    .filter(Boolean)
+    .join('\n')
 
   const analystBriefing = await generierePreScriptBriefing({
-    modellLabel: 'Quarterly Earnings (6,5–8 Min)',
+    modellLabel: 'Quarterly Earnings (6–8 Min, 740–900 Wörter)',
     thema: opts.thema,
     hinweise: opts.hinweise,
     zusammenfassung: summary,

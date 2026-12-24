@@ -529,5 +529,19 @@ export function auditiereEarningsAlsAnalyst(ex: EarningsExtraction): AgentDatenA
     reparaturAktion: ratio > 0.65 ? 'reextract_earnings' : undefined,
   })
 
+  // 5. After-Hours Reaction Analysis (Hypothesen-Check, nicht blockierend)
+  const rxCount = ex.reactionAnalysis?.hypotheses?.length ?? 0
+  punkte.push({
+    id: 'earnings_reaction_analysis',
+    kategorie: 'earnings',
+    label: 'After-Hours Reaktions-Hypothesen',
+    severity: rxCount >= 2 ? 'ok' : 'warnung',
+    detail:
+      rxCount >= 2
+        ? `${rxCount} Hypothesen extrahiert (${ex.reactionAnalysis!.marketSignalBadge}).`
+        : 'Keine explizite reactionAnalysis extrahiert — deterministischer Fallback greift in Szene 1 & 5.',
+    autoReparierbar: false,
+  })
+
   return bewerteAuditPunkte(punkte)
 }

@@ -291,11 +291,11 @@ export function bewerteAudioMessung(messung: AgentAudioMessung, typ: AgentLongfo
   if (istEarnings) {
     if (messung.dauerSek < 120) {
       kritischeFehler.push(`Quarterly-Earnings-Video ist viel zu kurz (${(messung.dauerSek / 60).toFixed(1)} Min.).`)
-    } else if (messung.dauerSek > 900) {
-      kritischeFehler.push(`Quarterly-Earnings-Video ist zu lang (${(messung.dauerSek / 60).toFixed(1)} Min. > 15 Min.).`)
-    } else if (messung.dauerSek < 300 || messung.dauerSek > 600) {
+    } else if (messung.dauerSek > 540) {
+      kritischeFehler.push(`Quarterly-Earnings-Video ist zu lang (${(messung.dauerSek / 60).toFixed(1)} Min. > 9 Min.).`)
+    } else if (messung.dauerSek < 330 || messung.dauerSek > 495) {
       warnungen.push(
-        `Laufzeit liegt außerhalb des 5–10-Minuten-Zielkorridors (${(messung.dauerSek / 60).toFixed(1)} Min.).`,
+        `Laufzeit liegt außerhalb des 6–8-Minuten-Zielkorridors (${(messung.dauerSek / 60).toFixed(1)} Min.).`,
       )
     }
   } else {

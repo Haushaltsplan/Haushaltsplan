@@ -21,7 +21,7 @@ import type { DuelKapitelId, DuelVideoPlan } from '@/lib/youtube/duel/duel-types
 import { pruefeDuelKapitel, pruefeDuelVideoPlan } from '@/lib/youtube/duel/duel-validator'
 import { aktualisiereEarningsBeschreibung } from '@/lib/youtube/earnings/earnings-math'
 import { schreibeEarningsKapitelUm } from '@/lib/youtube/earnings/earnings-script-server'
-import type { EarningsKapitelId, EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import { EARNINGS_WORT_BUDGET, type EarningsKapitelId, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
 import { forensicZahlenTexte } from '@/lib/youtube/longform/longform-forensic-logik'
@@ -222,7 +222,7 @@ Think like a veteran buy-side Wall Street analyst and broadcast editor. Score 0�
 1. zahlenIntegritaet: Every number matches the verified Fact Sheet without invented metrics or contradictions.
 2. boersenTiefe: Sector-specific analytical focus (no generic template!), Chart-vs.-Voice discipline (max 1–2 anchor numbers per chart followed immediately by a "So What?" shareholder takeaway rather than reading out tables/segments/years), honest contradiction-free verdict (conservative valuation with little margin of safety must be called out openly), and zero cross-chapter repetition of the same risk.
 3. themaHinweise: Creator's Topic and Optional Hints + Pre-Script Analyst Briefing are genuinely woven into the thesis.
-4. spannungsbogen: Hard Hook conflict in the first 15 seconds (Deep-Dive & Stock Duel: compact 1,550–1,750 words / 12–13 min; Quarterly Earnings: strictly max 820–1,020 words / 6–8 min calibrated for a calm cloned voice), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in"), ZERO clumsy/cliché Like & Subscribe begging ("if you liked this video so far", "smash that like", "notification bell") or Like & Subscribe outside the designated mid-roll bridge (end of Moat chapter for Deep Dive & Stock Duel; end of Chapter 2 for Quarterly Earnings) — note that ONE organic, value-first Like & Subscribe bridge at that exact mid-roll spot is REQUIRED and must NEVER be penalized, and no premature spoiler in Moat/Scorecard/Ch1.
+4. spannungsbogen: Hard Hook conflict in the first 15 seconds (Deep-Dive & Stock Duel: compact 1,550–1,750 words / 12–13 min; Quarterly Earnings: strictly max ${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words / 6–8 min calibrated for a calm slower cloned voice, including fact-anchored after-hours market-reaction hypotheses in Chapter 1 and overreaction check in Chapter 5), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in"), ZERO clumsy/cliché Like & Subscribe begging ("if you liked this video so far", "smash that like", "notification bell") or Like & Subscribe outside the designated mid-roll bridge (end of Moat chapter for Deep Dive & Stock Duel; end of Chapter 2 for Quarterly Earnings) — note that ONE short (12–20 words for Quarterly Earnings), organic, value-first Like & Subscribe bridge at that exact mid-roll spot is REQUIRED and must NEVER be penalized, and no premature spoiler in Moat/Scorecard/Ch1.
 5. ttsSprechbarkeit: Clean spoken English flow, zero German tokens, no raw abbreviations/unspoken symbols.
 6. visualSync: Chapter transitions, anchor phrases, and visual focus align naturally with the narrative.
 
@@ -672,15 +672,21 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
 
     const val = pruefeEarningsVideoPlan(plan)
     detKritischGesamt = val.errors.length
+    const excludeGm = Boolean(plan.extraction.excludeGrossMargin || plan.extraction.directives?.excludeGrossMargin)
     const kapitelHinweise = new Map<EarningsKapitelId, string[]>()
     for (const ch of plan.chapters) {
-      const r = pruefeEarningsKapitel(ch, plan.extraction.facts)
+      const r = pruefeEarningsKapitel(ch, plan.extraction.facts, excludeGm)
       kapitelHinweise.set(ch.id, [...r.errors.map((e) => `[ERR] ${e}`), ...r.warnings])
     }
 
-    const faktenVoll = Object.values(plan.extraction.facts)
-      .map((f) => `${f.id}: ${f.label} = ${f.text}`)
-      .join('\n')
+    const rx = plan.extraction.reactionAnalysis
+    const rxBlock = rx
+      ? `\n\nAFTER-HOURS REACTION ANALYSIS:\n- Signal: ${rx.marketSignalBadge}\n- Verdict: ${rx.verdictSummary}\n${rx.hypotheses.map((h) => `- [${h.impact}] ${h.weightLabel}: ${h.driverTitle} — ${h.explanation} (${h.evidenceAnchor})`).join('\n')}\n- Overreaction Check: ${rx.overreactionCheck}`
+      : ''
+    const faktenVoll =
+      Object.values(plan.extraction.facts)
+        .map((f) => `${f.id}: ${f.label} = ${f.text}`)
+        .join('\n') + rxBlock
 
     const review = await bewerteSkriptMitAnalyst({
       modellLabel: `Quarterly Earnings ${plan.ticker} ${plan.quarterLabel}`,
@@ -699,8 +705,14 @@ export async function pruefeUndPerfektioniereEarningsSkript(opts: {
 
     const zuFixen = new Map<EarningsKapitelId, string[]>()
     for (const ch of plan.chapters) {
-      const r = pruefeEarningsKapitel(ch, plan.extraction.facts)
-      const schwereWarn = r.warnings.filter((w) => w.includes('TTS') || w.includes('nicht exakt gefunden'))
+      const r = pruefeEarningsKapitel(ch, plan.extraction.facts, excludeGm)
+      const schwereWarn = r.warnings.filter(
+        (w) =>
+          w.includes('TTS') ||
+          w.includes('nicht exakt gefunden') ||
+          w.includes('Like-&-Subscribe-Übergang fehlt') ||
+          w.includes('8-Minuten-Limit'),
+      )
       if (r.errors.length > 0 || schwereWarn.length > 0) {
         zuFixen.set(ch.id, [...r.errors, ...schwereWarn])
       }

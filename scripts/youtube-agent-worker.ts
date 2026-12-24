@@ -1038,7 +1038,7 @@ async function verarbeiteAktienduell(
 }
 
 /* -------------------------------------------------------------------------- */
-/* MODELL 3: QUARTERLY EARNINGS (6,5–8 Min)                                   */
+/* MODELL 3: QUARTERLY EARNINGS (6–8 Min)                                     */
 /* -------------------------------------------------------------------------- */
 async function verarbeiteQuarterlyEarnings(
   auftrag: AgentAuftrag | null,
@@ -1118,7 +1118,7 @@ async function verarbeiteQuarterlyEarnings(
   const projectDir = safeEarningsProjectDir(projectId)
   const combinedAngle = formatKombinierterFokus(params.thema, params.hinweise, repairRes.analystBriefing)
 
-  await schrittUpdate(aid, `Generiere 4-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, {
+  await schrittUpdate(aid, `Generiere 5-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, {
     analyst_bericht: analystBericht,
   })
   let plan: EarningsVideoPlan = await generiereEarningsVideoPlan({
@@ -1156,7 +1156,7 @@ async function verarbeiteQuarterlyEarnings(
     return
   }
 
-  await schrittUpdate(aid, 'Vertone alle 4 Earnings-Kapitel per ElevenLabs (Hash-Cache)…', 55)
+  await schrittUpdate(aid, 'Vertone alle 5 Earnings-Kapitel per ElevenLabs (Hash-Cache)…', 55)
   const vertonteKapitel = []
   for (let i = 0; i < plan.chapters.length; i++) {
     const ch = plan.chapters[i]!
@@ -1192,7 +1192,7 @@ async function verarbeiteQuarterlyEarnings(
     youtubeChapters: plan.youtubeChapters,
   }
 
-  let zeitpunkte = waehleEarningsQaZeitpunkte(plan, 12)
+  let zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
   let vorabVisionQa: AgentVisionQaBericht | null = null
   if (!params.skipVision) {
     await schrittUpdate(aid, 'Vorab Vision-QA (QuarterlyEarnings Keyframes)…', 65)
@@ -1231,7 +1231,7 @@ async function verarbeiteQuarterlyEarnings(
         }
         plan.youtubeChapters = computeRemotionYoutubeChapters(plan)
         plan.youtubeMeta.description = aktualisiereEarningsBeschreibung(plan)
-        zeitpunkte = waehleEarningsQaZeitpunkte(plan, 12)
+        zeitpunkte = waehleEarningsQaZeitpunkte(plan, 15)
         const recheckProps = {
           ...plan,
           backgroundMusicSrc: null,

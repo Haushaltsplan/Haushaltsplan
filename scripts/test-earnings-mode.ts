@@ -66,6 +66,7 @@ import {
   waehleEinstiegsPerspektive,
   waehleVariiertenDisclaimerHinweis,
 } from '@/lib/youtube/longform/longform-storytelling-regeln'
+import { auditiereEarningsAlsAnalyst } from '@/lib/youtube/agent/analyst-data-auditor'
 import { istMoatShortDateiname } from '@/lib/youtube/moat-short-render-server'
 import { DEFAULT_EARNINGS_PLAN } from '@/remotion/earnings/demo-earnings-plan'
 import {
@@ -1096,6 +1097,25 @@ test('After-Hours Reaction Analysis, reactionDriversFrame, Logo-Pipeline & 8-Min
   assert.ok(previewSrc.includes('logoUrl: normalizeBrowserMediaSrc(plan.logoUrl)'), 'earnings-preview normalisiert logoUrl nicht!')
   const webRenderSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/earnings/earnings-render-web.ts'), 'utf8')
   assert.ok(webRenderSrc.includes('logoUrl: absolut(plan.logoUrl)'), 'earnings-render-web normalisiert logoUrl nicht!')
+})
+
+test('Autonomer Agent Drift-Guard: Budget, 5 Kapitel, reactionAnalysis & excludeGrossMargin synchron', () => {
+  const criticSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/analyst-script-critic-server.ts'), 'utf8')
+  assert.ok(criticSrc.includes('EARNINGS_WORT_BUDGET'), 'Critic nutzt EARNINGS_WORT_BUDGET nicht dynamisch!')
+  assert.equal(/820[–-]1,?020/.test(criticSrc), false, 'Critic enthält noch veraltetes 820–1,020 Budget!')
+  assert.ok(criticSrc.includes('excludeGm'), 'Critic leitet excludeGrossMargin nicht an pruefeEarningsKapitel weiter!')
+
+  const runnerSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/cloud-runner-server.ts'), 'utf8')
+  assert.equal(runnerSrc.includes('4-Kapitel-Earnings'), false, 'cloud-runner enthält noch 4-Kapitel-Earnings!')
+
+  const workerSrc = fs.readFileSync(path.join(process.cwd(), 'scripts/youtube-agent-worker.ts'), 'utf8')
+  assert.equal(workerSrc.includes('4-Kapitel-Earnings'), false, 'agent-worker enthält noch 4-Kapitel-Earnings!')
+  assert.equal(workerSrc.includes('alle 4 Earnings-Kapitel'), false, 'agent-worker enthält noch alle 4 Earnings-Kapitel!')
+
+  const audit = auditiereEarningsAlsAnalyst(DEFAULT_EARNINGS_PLAN.extraction)
+  const rxPunkt = audit.punkte.find((p) => p.id === 'earnings_reaction_analysis')
+  assert.ok(rxPunkt, 'Audit-Punkt earnings_reaction_analysis fehlt!')
+  assert.equal(rxPunkt.severity, 'ok', rxPunkt.detail)
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

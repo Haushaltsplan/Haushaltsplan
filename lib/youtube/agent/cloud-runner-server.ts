@@ -485,7 +485,7 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
   }
   const projectId = `${ex.ticker}-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
   const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, repairRes.analystBriefing)
-  await schritt(auftrag.id, `Generiere 4-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, { analyst_bericht: analystBericht })
+  await schritt(auftrag.id, `Generiere 5-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, { analyst_bericht: analystBericht })
   const plan = await mitRetry(
     () =>
       generiereEarningsVideoPlan({
