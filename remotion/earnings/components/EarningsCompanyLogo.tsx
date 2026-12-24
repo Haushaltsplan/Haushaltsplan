@@ -10,9 +10,10 @@
  *  - `watermark`: Ultrafeines Hintergrund-Markenwasserzeichen in freien Karten-Ecken.
  */
 import { useState } from 'react'
-import { staticFile } from 'remotion'
+import { Img, staticFile } from 'remotion'
 import { badgeTextColor } from '../../../lib/youtube/duel/duel-colors'
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
+import { originaleLogoQuelle } from '../../../lib/youtube/moat-short-media-src'
 import { DuelBrandLogo } from '../../duel/components/DuelBrandLogo'
 import { LONG_MONO, mitAlpha } from '../earnings-look'
 
@@ -22,6 +23,23 @@ function resolvePlanLogoSrc(logoUrl: string | null | undefined): string | null {
   if (!logoUrl?.trim()) return null
   const trimmed = logoUrl.trim()
   if (/^(https?:|blob:|data:)/i.test(trimmed)) return trimmed
+
+  const inBrowserPreview =
+    typeof window !== 'undefined' &&
+    !('remotion_staticBase' in window && Boolean((window as { remotion_staticBase?: unknown }).remotion_staticBase))
+
+  if (trimmed.startsWith('/api/youtube/logo')) {
+    if (inBrowserPreview) {
+      return `${window.location.origin}${trimmed}`
+    }
+    const unwrapped = originaleLogoQuelle(trimmed)
+    return /^https?:\/\//i.test(unwrapped) ? unwrapped : null
+  }
+
+  if (trimmed.startsWith('/')) {
+    return inBrowserPreview ? `${window.location.origin}${trimmed}` : staticFile(trimmed.replace(/^\/+/, ''))
+  }
+
   return staticFile(trimmed.replace(/^\/+/, ''))
 }
 
@@ -57,11 +75,10 @@ export function EarningsCompanyLogo({
   const cleanTicker = (ticker || 'TICK').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '') || 'TICK'
   const altText = bereinigeFirmenname(companyName || cleanTicker)
   const planLogoSrc = resolvePlanLogoSrc(logoUrl)
-  const fallbackPngSrc = staticFile(`youtube-logos/${cleanTicker}.png`)
   const inlineBrand = hasKnownInlineBrand(cleanTicker, companyName)
 
-  type Stage = 'planLogo' | 'publicPng' | 'inlineSvg' | 'monogram'
-  const initialStage: Stage = planLogoSrc ? 'planLogo' : inlineBrand ? 'inlineSvg' : 'publicPng'
+  type Stage = 'planLogo' | 'inlineSvg' | 'monogram'
+  const initialStage: Stage = planLogoSrc ? 'planLogo' : inlineBrand ? 'inlineSvg' : 'monogram'
 
   const [stage, setStage] = useState<Stage>(initialStage)
   const currentKey = `${cleanTicker}|${logoUrl ?? ''}`
@@ -73,14 +90,6 @@ export function EarningsCompanyLogo({
 
   const advanceOnError = () => {
     if (stage === 'planLogo') {
-      if (inlineBrand) {
-        setStage('inlineSvg')
-      } else if (fallbackPngSrc !== planLogoSrc) {
-        setStage('publicPng')
-      } else {
-        setStage('monogram')
-      }
-    } else if (stage === 'publicPng') {
       setStage(inlineBrand ? 'inlineSvg' : 'monogram')
     } else {
       setStage('monogram')
@@ -99,7 +108,7 @@ export function EarningsCompanyLogo({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: 0.055,
+        opacity: 0.12,
         filter: 'grayscale(25%)',
         pointerEvents: 'none',
         flexShrink: 0,
@@ -108,7 +117,7 @@ export function EarningsCompanyLogo({
       ? {
           height: size,
           minWidth: size,
-          padding: pad,
+          padding: '8px 14px',
           borderRadius: radius,
           background: stage === 'inlineSvg' || stage === 'monogram' ? mitAlpha(color, 0.14) : 'rgba(255,255,255,0.96)',
           border: `1.5px solid ${mitAlpha(color, 0.65)}`,
@@ -122,7 +131,7 @@ export function EarningsCompanyLogo({
       : {
           height: size,
           minWidth: size,
-          padding: pad,
+          padding: '4px 9px',
           borderRadius: radius,
           background: stage === 'inlineSvg' || stage === 'monogram' ? mitAlpha(color, 0.16) : 'rgba(255,255,255,0.95)',
           border: `1px solid ${mitAlpha(color, 0.45)}`,
@@ -139,32 +148,14 @@ export function EarningsCompanyLogo({
   if (stage === 'planLogo' && planLogoSrc) {
     return (
       <div style={containerStyle}>
-        <img
+        <Img
           src={planLogoSrc}
           alt={altText}
           onError={advanceOnError}
           style={{
             height: innerImgSize,
             width: isWatermark ? innerImgSize : 'auto',
-            maxWidth: isWatermark ? innerImgSize : Math.round(innerImgSize * 2.2),
-            objectFit: 'contain',
-            display: 'block',
-          }}
-        />
-      </div>
-    )
-  }
-
-  if (stage === 'publicPng') {
-    return (
-      <div style={containerStyle}>
-        <img
-          src={fallbackPngSrc}
-          alt={altText}
-          onError={advanceOnError}
-          style={{
-            height: innerImgSize,
-            width: innerImgSize,
+            maxWidth: isWatermark ? innerImgSize : Math.round(innerImgSize * 2.6),
             objectFit: 'contain',
             display: 'block',
           }}

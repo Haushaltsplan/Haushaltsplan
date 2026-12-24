@@ -28,6 +28,16 @@ import {
   verifyEvidenceQuote,
 } from '@/lib/youtube/earnings/earnings-math'
 import { computeRemotionYoutubeChapters, formatYoutubeMetaTxt } from '@/lib/youtube/earnings/earnings-packaging'
+import {
+  EARNINGS_AMBER,
+  EARNINGS_SILVER,
+  LONG_GRUEN,
+  LONG_ROT,
+  resolveGuidanceDirectionColor,
+  resolveKpiSemanticColor,
+  resolveMarginDeltaColor,
+  resolveSemanticToneColor,
+} from '../remotion/earnings/earnings-look'
 import { easeOutCubic, formatAnimatedDisplay } from '../remotion/earnings/components/EarningsMotion'
 import {
   computeEarningsCh01Sync,
@@ -1122,9 +1132,13 @@ test('After-Hours Reaction Analysis, reactionDriversFrame, Logo-Pipeline & 8-Min
   const longRep = pruefeEarningsVideoPlan(tooLongPlan)
   assert.ok(longRep.warnings.some((w) => /8-Minuten-Limit/i.test(w)), JSON.stringify(longRep.warnings))
 
-  // 5. Logo-Pipeline-Guard (kein Frame-0-404 auf assets/logos/*.svg, End-to-End logoUrl)
+  // 5. Logo-Pipeline-Guard (kein Frame-0-404 auf assets/logos/*.svg, Remotion <Img>, Proxy-Fix, Auto-Backfill & Agent-Lambda)
   const logoCompSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsCompanyLogo.tsx'), 'utf8')
   assert.equal(logoCompSrc.includes('assets/logos/${'), false, 'EarningsCompanyLogo lädt noch assets/logos/*.svg!')
+  assert.ok(logoCompSrc.includes('<Img'), 'EarningsCompanyLogo muss Remotion <Img> statt rohem <img> nutzen!')
+  assert.equal(/<img\b/.test(logoCompSrc), false, 'EarningsCompanyLogo darf kein rohes <img> mehr enthalten!')
+  assert.ok(logoCompSrc.includes('/api/youtube/logo'), 'EarningsCompanyLogo muss /api/youtube/logo proxy-safe auflösen!')
+  assert.ok(logoCompSrc.includes('originaleLogoQuelle'), 'EarningsCompanyLogo muss Proxy-URLs auf Lambda entpacken!')
   const bumperSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsChapterBumper.tsx'), 'utf8')
   assert.ok(bumperSrc.includes('logoUrl'), 'EarningsChapterBumper akzeptiert kein logoUrl!')
   const outroSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsDisclaimerOutro.tsx'), 'utf8')
@@ -1132,7 +1146,13 @@ test('After-Hours Reaction Analysis, reactionDriversFrame, Logo-Pipeline & 8-Min
   const previewSrc = fs.readFileSync(path.join(process.cwd(), 'components/youtube/earnings/earnings-preview.client.tsx'), 'utf8')
   assert.ok(previewSrc.includes('logoUrl: normalizeBrowserMediaSrc(plan.logoUrl)'), 'earnings-preview normalisiert logoUrl nicht!')
   const webRenderSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/earnings/earnings-render-web.ts'), 'utf8')
-  assert.ok(webRenderSrc.includes('logoUrl: absolut(plan.logoUrl)'), 'earnings-render-web normalisiert logoUrl nicht!')
+  assert.ok(webRenderSrc.includes('alsDataUriOderAbsolut(plan.logoUrl)'), 'earnings-render-web inlined logoUrl nicht als data: URI!')
+  const studioSrc = fs.readFileSync(path.join(process.cwd(), 'components/youtube/earnings/earnings-studio.client.tsx'), 'utf8')
+  assert.ok(studioSrc.includes('/api/youtube/logo?ticker='), 'earnings-studio muss fehlende logoUrl automatisch nachladen!')
+  assert.ok(studioSrc.includes('logoUrl: loaded.logoUrl ?? null'), 'oeffneGespeichertes muss logoUrl beim 4->5 Upgrade erhalten!')
+  const cloudRunnerSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/cloud-runner-server.ts'), 'utf8')
+  assert.ok(cloudRunnerSrc.includes('loeseLambdaLogoUrl'), 'cloud-runner-server muss Lambda-taugliche logoUrl auflösen!')
+  assert.ok(cloudRunnerSrc.includes('originaleLogoQuelle'), 'cloud-runner-server muss /api/youtube/logo URLs entpacken!')
 })
 
 test('Autonomer Agent Drift-Guard: Budget, 5 Kapitel, reactionAnalysis & excludeGrossMargin synchron', () => {
@@ -1152,6 +1172,356 @@ test('Autonomer Agent Drift-Guard: Budget, 5 Kapitel, reactionAnalysis & exclude
   const rxPunkt = audit.punkte.find((p) => p.id === 'earnings_reaction_analysis')
   assert.ok(rxPunkt, 'Audit-Punkt earnings_reaction_analysis fehlt!')
   assert.equal(rxPunkt.severity, 'ok', rxPunkt.detail)
+})
+
+test('Oracle Q2 FY27 Real-Transcript Sync, Zero-Verbatim Guard, tempoApplied Double-Division & Agent Vision QA', () => {
+  // 1. Statischer Guard: kein sichtbares "Verbatim" in UI-Strings und kein 'VERIFIED' Fallback in Ch02
+  for (const rel of [
+    'remotion/earnings/components/CallDecoderCard.tsx',
+    'remotion/earnings/scenes/Ch01VerdictBeatMiss.tsx',
+    'remotion/earnings/scenes/Ch02GrowthDrivers.tsx',
+    'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx',
+    'remotion/earnings/scenes/Ch04CallDecoder.tsx',
+    'remotion/earnings/scenes/Ch05GuidanceThesis.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    const stripped = src.replace(/\.verbatimQuote\b/g, '.quoteField')
+    assert.equal(/\bverbatim\b/i.test(stripped), false, `${rel} enthält noch sichtbares "Verbatim"!`)
+    assert.equal(src.includes("'VERIFIED'"), false, `${rel} enthält noch 'VERIFIED' Fallback!`)
+  }
+
+  // 2. Hilfsfunktion für synthetische Wort-Timings exakt an echten Satzstart-Sekunden
+  const makeTimedChapter = (sents: { text: string; startSec: number; endSec: number }[]) => {
+    const wordTimings = sents.flatMap((s) => {
+      const words = s.text.split(/\s+/).filter(Boolean)
+      const stepMs = ((s.endSec - s.startSec) * 1000) / Math.max(1, words.length)
+      return words.map((w, idx) => ({
+        text: w,
+        startMs: Math.round(s.startSec * 1000 + idx * stepMs),
+        endMs: Math.round(s.startSec * 1000 + (idx + 0.9) * stepMs),
+      }))
+    })
+    return {
+      scriptText: sents.map((s) => s.text).join(' '),
+      wordTimings,
+      durationMs: Math.round(sents[sents.length - 1]!.endSec * 1000),
+    }
+  }
+
+  const orclPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  orclPlan.ticker = 'ORCL'
+  orclPlan.companyName = 'Oracle'
+  orclPlan.quarterLabel = 'Q2 FY27'
+  orclPlan.wiedergabeTempo = 1.12
+  orclPlan.extraction.ticker = 'ORCL'
+  orclPlan.extraction.companyName = 'Oracle'
+  orclPlan.extraction.stockReactionPct = 10.0
+  orclPlan.extraction.headlineMetrics = [
+    {
+      id: 'revenue',
+      label: 'Total Revenue',
+      unit: 'money_b',
+      accountingBasis: 'GAAP',
+      consensusValue: 21.32,
+      actualValue: 22.09,
+      priorYearValue: 16.05,
+      surprisePct: 3.6,
+      surpriseAbs: 0.77,
+      surpriseBps: null,
+      yoyPct: 37.6,
+      status: 'BEAT',
+      consensusDisplay: '$21.32B',
+      actualDisplay: '$22.09B',
+      deltaDisplay: '+3.6%',
+      yoyDisplay: '+37.6% YoY',
+      sourceDoc: 'release',
+      evidenceQuote: 'Total revenue hit $22.09B',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'eps',
+      label: 'Non-GAAP Diluted EPS',
+      unit: 'eps',
+      accountingBasis: 'Non-GAAP',
+      consensusValue: 1.89,
+      actualValue: 2.04,
+      priorYearValue: 1.53,
+      surprisePct: 7.9,
+      surpriseAbs: 0.15,
+      surpriseBps: null,
+      yoyPct: 33.0,
+      status: 'BEAT',
+      consensusDisplay: '$1.89',
+      actualDisplay: '$2.04',
+      deltaDisplay: '+$0.15',
+      yoyDisplay: '+33.0% YoY',
+      sourceDoc: 'release',
+      evidenceQuote: 'Non-GAAP diluted EPS reached $2.04',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'operating_income',
+      label: 'Non-GAAP Operating Income',
+      unit: 'money_b',
+      accountingBasis: 'Non-GAAP',
+      consensusValue: 8.57,
+      actualValue: 9.34,
+      priorYearValue: 6.74,
+      surprisePct: 8.9,
+      surpriseAbs: 0.77,
+      surpriseBps: null,
+      yoyPct: 38.6,
+      status: 'BEAT',
+      consensusDisplay: '$8.57B',
+      actualDisplay: '$9.34B',
+      deltaDisplay: '+8.9%',
+      yoyDisplay: '+38.6% YoY',
+      sourceDoc: 'release',
+      evidenceQuote: 'Non-GAAP operating income hit $9.34B',
+      groundingStatus: 'verified',
+    },
+    {
+      id: 'fcf',
+      label: 'Free Cash Flow',
+      unit: 'money_b',
+      accountingBasis: 'GAAP',
+      consensusValue: -14.38,
+      actualValue: -24.42,
+      priorYearValue: -1.5,
+      surprisePct: -69.8,
+      surpriseAbs: -10.04,
+      surpriseBps: null,
+      yoyPct: null,
+      status: 'MISS',
+      consensusDisplay: '-$14.38B',
+      actualDisplay: '-$24.42B',
+      deltaDisplay: '-$10.04B',
+      yoyDisplay: null,
+      sourceDoc: 'release',
+      evidenceQuote: 'Free cash flow was -$24.42B',
+      groundingStatus: 'verified',
+    },
+  ]
+
+  // Oracle Ch01 (bereits @1.12x atempo skaliert -> tempoApplied = 1.12)
+  const ch1Data = makeTimedChapter([
+    { text: "The AI data center race is software's ultimate bottleneck, and Oracle's 10 point 0 percent after-hours rally suggests they just broke through.", startSec: 0.0, endSec: 8.7 },
+    { text: 'Why did traders react so violently?', startSec: 8.7, endSec: 11.1 },
+    { text: 'Two forces likely drove the move — massive top-line acceleration overpowering a brutal free cash flow miss.', startSec: 11.1, endSec: 17.6 },
+    { text: 'Total revenue hit 22.09 billion dollars, beating the 21.32 billion dollars consensus and soaring 37 point 6 percent year-over-year.', startSec: 17.6, endSec: 27.3 },
+    { text: 'non-gap diluted earnings per share reached 2.04 dollars, clearing the 1.89 dollars estimate.', startSec: 27.3, endSec: 33.4 },
+    { text: 'non-gap operating income hit 9.34 billion dollars, beating the 8.57 billion dollars consensus by 8 point 9 percent.', startSec: 33.4, endSec: 42.2 },
+    { text: 'Yet, free cash flow missed severely at negative 24.42 billion dollars versus the negative 14.38 billion dollars expectation — showing exactly what this infrastructure build-out costs.', startSec: 42.2, endSec: 54.5 },
+    { text: 'Looking beneath the numbers, gap earnings per share of 1.58 dollars versus 2.04 dollars non-gap reflects 1.91 billion dollars in pre-tax adjustments, largely 1.14 billion dollars in stock-based compensation.', startSec: 54.5, endSec: 68.7 },
+    { text: 'Performance was perfectly clean regarding currency, with reported revenue growth matching constant currency exactly.', startSec: 68.7, endSec: 74.7 },
+    { text: "While headline earnings per share dropped 9 point 7 percent year-over-year, excluding last year's Ampere gain, core earnings per share actually grew 33 percent.", startSec: 74.7, endSec: 83.6 },
+    { text: 'In infrastructure transitions, near-term cash burn funds long-term moats.', startSec: 83.6, endSec: 88.2 },
+    { text: 'So, does this staggering capital outlay guarantee cloud dominance, or is Oracle digging an inescapable crater?', startSec: 88.2, endSec: 94.9 },
+  ])
+  orclPlan.chapters[0]! = { ...orclPlan.chapters[0]!, ...ch1Data, tempoApplied: 1.12, beats: [] }
+
+  // Oracle Ch02
+  orclPlan.extraction.focusKpis = [
+    { id: 'oci', name: 'Cloud Infrastructure (OCI)', actualValue: 10.04, priorYearValue: 4.08, consensusValue: null, unit: 'money_b', actualDisplay: '$10.04B', yoyPct: 146, yoyDisplay: '+146% YoY', status: 'BEAT', whyItMovesStock: 'Core AI engine.', filingNote: 'Accelerated QoQ.', sourceDoc: 'release', evidenceQuote: '$10.04B', groundingStatus: 'verified' },
+    { id: 'rpo', name: 'Remaining Performance Obligations', actualValue: 638, priorYearValue: 523, consensusValue: null, unit: 'money_b', actualDisplay: '$638B', yoyPct: 22, yoyDisplay: '+22% YoY', status: 'IN-LINE', whyItMovesStock: 'Multi-year backlog.', filingNote: 'Sequential dip.', sourceDoc: 'release', evidenceQuote: '$638B', groundingStatus: 'verified' },
+  ]
+  orclPlan.extraction.segments = [
+    { id: 'seg_oci', name: 'OCI Cloud', actualValue: 10.04, priorYearValue: 4.08, unit: 'money_b', actualDisplay: '$10.04B', sharePct: 45.4, yoyPct: 146, yoyDisplay: '+146% YoY', note: '', sourceDoc: 'release', evidenceQuote: '', groundingStatus: 'verified' },
+    { id: 'seg_sw', name: 'Legacy Software', actualValue: 5.64, priorYearValue: 5.88, unit: 'money_b', actualDisplay: '$5.64B', sharePct: 25.5, yoyPct: -4.1, yoyDisplay: '-4.1% YoY', note: '', sourceDoc: 'release', evidenceQuote: '', groundingStatus: 'verified' },
+    { id: 'seg_hw', name: 'Hardware', actualValue: 0.72, priorYearValue: 0.75, unit: 'money_b', actualDisplay: '$0.72B', sharePct: 3.3, yoyPct: -4.0, yoyDisplay: '-4.0% YoY', note: '', sourceDoc: 'release', evidenceQuote: '', groundingStatus: 'verified' },
+  ]
+  const ch2Data = makeTimedChapter([
+    { text: 'To answer that, we must isolate the core operational engines.', startSec: 0.0, endSec: 4.1 },
+    { text: "Cloud Infrastructure didn't just grow — it exploded by a hundred and forty-six percent year-over-year to ten point zero four billion dollars.", startSec: 4.1, endSec: 12.6 },
+    { text: 'This is a massive acceleration from the one hundred twenty-one percent growth in first quarter fiscal year 2027.', startSec: 12.6, endSec: 18.6 },
+    { text: 'Wall Street cheered because this proves Oracle can execute.', startSec: 18.6, endSec: 22.7 },
+    { text: 'Remaining Performance Obligations reached six hundred thirty-eight billion dollars.', startSec: 22.7, endSec: 26.9 },
+    { text: 'While up twenty-two percent year-over-year, this backlog dipped sequentially from first quarter due to aggressive revenue conversion.', startSec: 26.9, endSec: 33.8 },
+    { text: 'To fuel this, the net cash outlay for capital expenditures hit twenty-five point four nine billion dollars.', startSec: 33.8, endSec: 39.9 },
+    { text: 'Now look at the revenue mix.', startSec: 39.9, endSec: 41.5 },
+    { text: 'OCI now commands forty-five point four percent of total sales, while legacy Software contracted four point one percent to five point six four billion dollars.', startSec: 41.5, endSec: 50.6 },
+    { text: 'Here is the analytical trade-off.', startSec: 50.6, endSec: 52.4 },
+    { text: 'While early capacity completion pulled massive cloud revenue forward into second quarter, the catch is that it dragged the associated capital expenditures bill right alongside it.', startSec: 52.4, endSec: 61.5 },
+    { text: "Before we stress-test whether this accelerated spending broke Oracle's cash flow, tap like and subscribe for calm, filing-backed analysis.", startSec: 61.5, endSec: 68.8 },
+  ])
+  orclPlan.chapters[1]! = { ...orclPlan.chapters[1]!, ...ch2Data, tempoApplied: 1.12, beats: [] }
+
+  // Oracle Ch03
+  orclPlan.extraction.marginCashflow.margins = [
+    { id: 'gross_margin', label: 'Gross Margin', accountingBasis: 'GAAP', actualPct: 68.0, priorYearPct: 70.0, diffBps: -200, diffBpsDisplay: '-200 bps YoY', note: '', sourceDoc: 'release', evidenceQuote: '', groundingStatus: 'verified' },
+    { id: 'net_margin', label: 'GAAP Net Margin', accountingBasis: 'GAAP', actualPct: 22.0, priorYearPct: 38.0, diffBps: -1600, diffBpsDisplay: '-1600 bps YoY', note: '', sourceDoc: 'release', evidenceQuote: '', groundingStatus: 'verified' },
+    { id: 'operating_margin', label: 'Non-GAAP Operating Margin', accountingBasis: 'Non-GAAP', actualPct: 42.0, priorYearPct: 42.0, diffBps: 0, diffBpsDisplay: '0 bps YoY', note: '', sourceDoc: 'release', evidenceQuote: '', groundingStatus: 'verified' },
+  ]
+  const ch3Data = makeTimedChapter([
+    { text: "Let's scrutinize how efficiently that revenue drops to the bottom line.", startSec: 0.0, endSec: 4.0 },
+    { text: 'gap net margins compressed 1,600 basis points year-over-year to 22 point 0 percent.', startSec: 4.0, endSec: 10.6 },
+    { text: 'Why the steep drop?', startSec: 10.6, endSec: 12.1 },
+    { text: 'Last year included a massive one-time gain from an Ampere stake sale.', startSec: 12.1, endSec: 16.3 },
+    { text: 'Strip that out, and the core engine remains steady — non-gap operating margins held perfectly flat at 42 point 0 percent.', startSec: 16.3, endSec: 24.1 },
+    { text: 'While Oracle is maintaining its core profitability percentage, the catch is the sheer capital required to sustain it right now.', startSec: 24.1, endSec: 30.8 },
+    { text: 'Look closely at the cash flow.', startSec: 30.8, endSec: 32.6 },
+    { text: 'Total capital expenditures hit a staggering 30.82 billion dollars — a 156 point 2 percent year-over-year surge driven by early data center deliveries.', startSec: 32.6, endSec: 43.3 },
+    { text: 'This aggression pulled free cash flow deep into the red at negative 24.42 billion dollars, resulting in a negative 492 point 5 percent conversion rate.', startSec: 43.3, endSec: 53.8 },
+    { text: 'Here is your investor playbook rule: negative cash flow forces dilution when funding generational build-outs.', startSec: 53.8, endSec: 60.1 },
+    { text: 'With zero buybacks to offset 1.14 billion dollars in stock-based compensation, diluted shares outstanding rose 5 point 8 percent.', startSec: 60.1, endSec: 68.5 },
+    { text: 'Carrying 134.85 billion dollars in total debt, management is betting everything on future yields.', startSec: 68.5, endSec: 75.6 },
+    { text: "Let's see if leadership defended this massive spend on the earnings call.", startSec: 75.6, endSec: 78.8 },
+  ])
+  orclPlan.chapters[2]! = { ...orclPlan.chapters[2]!, ...ch3Data, tempoApplied: 1.12, beats: [] }
+
+  // Oracle Ch04 (mit priorQuarterContext -> Act 0)
+  orclPlan.extraction.priorQuarterContext = {
+    quartersIncluded: ['Q1 FY27'],
+    priorQuarterTrajectory: [],
+    sequentialTrendSummary: 'Execution accelerated QoQ.',
+    toneShiftNote: 'Tone shifted from Q1 bookings celebrations to hardcore physical execution.',
+    promiseVsDelivery: [
+      { priorQuarterLabel: 'Q1 FY27', promise: '30%–34% revenue growth', deliveryStatus: 'EXCEEDED', outcomeDetail: 'Delivered nearly 38% growth.' },
+    ],
+    guidanceTrackRecord: 'Oracle sandbagged Q1 outlook for Q2 EPS of $1.93 before delivering $2.04.',
+  }
+  orclPlan.extraction.callInsights = [
+    { id: 'c1', speakerRole: 'CEO Prepared', topic: 'Abilene Campus Delivery', verbatimQuote: 'The Abilene campus is fully delivered with 455,000 GPUs and under 35 days power-to-revenue.', takeaway: 'Returned cluster resold at 12% premium.', sourceDoc: 'transcript', groundingStatus: 'verified' },
+    { id: 'c2', speakerRole: 'CFO Q&A', topic: 'Cash Burn & Funding', verbatimQuote: 'With our $20B capital raise complete and $110B prepayments, we need zero additional capital raises.', takeaway: 'CapEx pulled forward from Q3 into Q2.', sourceDoc: 'transcript', groundingStatus: 'verified' },
+    { id: 'c3', speakerRole: 'Analyst Q&A', topic: 'RPO China Rules', verbatimQuote: 'New U.S. Commerce Department rules removed $26B in China-linked RPO contracts.', takeaway: 'Removed backlog quickly replaced.', sourceDoc: 'transcript', groundingStatus: 'verified' },
+  ]
+  const ch4Data = makeTimedChapter([
+    { text: "Management certainly defended it, shifting their tone entirely from first quarter's booking celebrations to hardcore physical execution.", startSec: 0.0, endSec: 8.2 },
+    { text: 'They crushed their first quarter promise of 30 to 34 percent revenue growth, delivering nearly 38 percent.', startSec: 8.2, endSec: 14.9 },
+    { text: 'The CEO highlighted that the massive Abilene campus is fully delivered with 455,000 GPUs.', startSec: 14.9, endSec: 21.6 },
+    { text: 'They cut power-to-revenue time to under 35 days.', startSec: 21.6, endSec: 25.4 },
+    { text: 'When a client returned a cluster, Oracle resold it in hours at a 12 percent premium.', startSec: 25.4, endSec: 30.5 },
+    { text: 'Analysts naturally questioned the severe cash burn.', startSec: 30.5, endSec: 33.6 },
+    { text: 'The CFO explained that deployments pulled capital expenditures forward from third quarter into second quarter.', startSec: 33.6, endSec: 39.4 },
+    { text: 'The vital takeaway for shareholders?', startSec: 39.4, endSec: 41.4 },
+    { text: 'With their 20 billion dollars capital raise complete and 110 billion dollars in prepayments contracted, Oracle needs zero additional capital raises.', startSec: 41.4, endSec: 50.0 },
+    { text: 'Yet Wall Street pressed hard on a glaring anomaly.', startSec: 50.0, endSec: 53.1 },
+    { text: 'Why did R P O drop by 26 billion dollars sequentially?', startSec: 53.1, endSec: 57.1 },
+    { text: 'The culprit was new U.S. Commerce Department rules forcing the removal of China-linked contracts — though management noted they were quickly replaced.', startSec: 57.1, endSec: 64.6 },
+    { text: 'That regulatory friction is real, but if funding is truly secured, the forward outlook changes entirely.', startSec: 64.6, endSec: 70.5 },
+  ])
+  orclPlan.chapters[3]! = { ...orclPlan.chapters[3]!, ...ch4Data, tempoApplied: 1.12, beats: [] }
+
+  // Oracle Ch05
+  orclPlan.extraction.guidance.forwardMultipleValue = null
+  const ch5Data = makeTimedChapter([
+    { text: 'That capital directly serves a massive beat-and-raise forecast.', startSec: 0.0, endSec: 4.0 },
+    { text: 'third quarter non-gap earnings per share is guided between 2.03 dollars and 2.11 dollars, decisively clearing the 2.02 dollars consensus.', startSec: 4.0, endSec: 13.5 },
+    { text: 'For the full year, management reaffirmed fiscal year 2027 earnings per share at 8.10 dollars or higher.', startSec: 13.5, endSec: 20.4 },
+    { text: 'Keep in mind, Oracle sandbagged last quarter, guiding first quarter for a second quarter earnings per share peak of 1.93 dollars before delivering 2.04 dollars.', startSec: 20.4, endSec: 30.9 },
+    { text: 'Does this validate their infrastructure pivot?', startSec: 30.9, endSec: 33.5 },
+    { text: 'Yes — the after-hours surge proves Wall Street believes this aggressive capital expenditures cycle cements real cloud dominance, not dead capacity.', startSec: 33.5, endSec: 42.1 },
+    { text: 'The thesis holds if OCI IaaS sustains over 100 percent growth as the Shackelford site ramps, and second-half free cash flow burn moderates to roughly negative 5 billion dollars via prepayments.', startSec: 42.1, endSec: 54.5 },
+    { text: 'The warning sign?', startSec: 54.5, endSec: 55.7 },
+    { text: 'The narrative fractures if permitting delays stall the Doña Ana or Port Washington sites, or if gross capital expenditures breaches 95 billion dollars.', startSec: 55.7, endSec: 64.9 },
+    { text: 'I hold no shares in Oracle, and this breakdown strictly frames the corporate thesis, not financial advice.', startSec: 64.9, endSec: 70.7 },
+  ])
+  orclPlan.chapters[4]! = { ...orclPlan.chapters[4]!, ...ch5Data, tempoApplied: 1.12, beats: [] }
+
+  const tlOrcl = computeEarningsTimeline(orclPlan)
+
+  // Assert Ch01 exact sync: Act 1B ~8.7s, Scoreboard ~17.6s, Order rev -> eps -> op_inc -> fcf
+  const s1 = computeEarningsCh01Sync({ plan: orclPlan, beats: tlOrcl.chapters[0]!.beats, durationInFrames: tlOrcl.chapters[0]!.durationInFrames })
+  assert.ok(s1.reactionDriversFrame != null && Math.abs(s1.reactionDriversFrame / 30 - 8.7) <= 0.8, `ch01 reactionDriversFrame=${s1.reactionDriversFrame! / 30}s`)
+  assert.ok(Math.abs(s1.scoreboardStartFrame / 30 - 17.6) <= 1.0, `ch01 scoreboardStartFrame=${s1.scoreboardStartFrame / 30}s`)
+  assert.deepEqual(s1.orderedMetricIds, ['revenue', 'eps', 'operating_income', 'fcf'])
+  assert.ok(s1.qualityCardFrames[0] < s1.qualityCardFrames[1] && s1.qualityCardFrames[1] < s1.qualityCardFrames[2])
+
+  // Assert Ch02 exact sync: segmentsStart ~39.9s, unmentioned Hardware doesn't hijack focus
+  const s2 = computeEarningsCh02Sync({ plan: orclPlan, beats: tlOrcl.chapters[1]!.beats, durationInFrames: tlOrcl.chapters[1]!.durationInFrames })
+  assert.ok(Math.abs(s2.segmentsStart / 30 - 39.9) <= 1.0, `ch02 segmentsStart=${s2.segmentsStart / 30}s`)
+  assert.equal(Number.isFinite(s2.segmentRevealFrames['seg_hw']!), false, 'Unmentioned Hardware segment darf keinen Fokus kapern!')
+  assert.ok(Math.abs(s2.pullForwardFrame / 30 - 50.6) <= 2.2, `ch02 pullForwardFrame=${s2.pullForwardFrame / 30}s`)
+
+  // Assert Ch03 exact sync: cashPhaseStart ~30.8s, unmentioned gross_margin doesn't hijack, accountingNoteEndFrame returns focus
+  const s3 = computeEarningsCh03Sync({ plan: orclPlan, beats: tlOrcl.chapters[2]!.beats, durationInFrames: tlOrcl.chapters[2]!.durationInFrames })
+  assert.ok(Math.abs(s3.cashPhaseStart / 30 - 30.8) <= 1.0, `ch03 cashPhaseStart=${s3.cashPhaseStart / 30}s`)
+  assert.equal(Number.isFinite(s3.marginRevealFrames['gross_margin']!), false, 'Unmentioned Gross Margin darf keinen Fokus kapern!')
+  assert.ok(s3.accountingNoteEndFrame > s3.accountingNoteFrame && s3.accountingNoteEndFrame <= s3.cashPhaseStart)
+
+  // Assert Ch04 exact sync: Act 0 Intro, CEO ~14.9s, CFO ~30.5s, RPO ~50.0s, Summary ~64.6s
+  const s4 = computeEarningsCh04Sync({ plan: orclPlan, beats: tlOrcl.chapters[3]!.beats, durationInFrames: tlOrcl.chapters[3]!.durationInFrames })
+  assert.equal(s4.hasIntroContextAct, true, 'Ch04 muss Act 0 (Credibility & Tone Shift) aktivieren')
+  assert.ok(Math.abs(s4.firstInsightFrame / 30 - 14.9) <= 1.0, `ch04 firstInsightFrame=${s4.firstInsightFrame / 30}s`)
+  assert.ok(Math.abs(s4.revealFrames['c2']! / 30 - 30.5) <= 1.2, `ch04 c2=${s4.revealFrames['c2']! / 30}s`)
+  assert.ok(Math.abs(s4.revealFrames['c3']! / 30 - 50.0) <= 1.2, `ch04 c3=${s4.revealFrames['c3']! / 30}s`)
+  assert.ok(Math.abs(s4.qaSummaryFrame / 30 - 64.6) <= 1.0, `ch04 qaSummaryFrame=${s4.qaSummaryFrame / 30}s`)
+
+  // Assert Ch05 exact sync: credibility ~20.4s, valuation ~30.9s, guardrails ~42.1s, warning ~54.5s, disclosure ~64.9s
+  const s5 = computeEarningsCh05Sync({ plan: orclPlan, beats: tlOrcl.chapters[4]!.beats, durationInFrames: tlOrcl.chapters[4]!.durationInFrames })
+  assert.ok(s5.credibilityFrame != null && Math.abs(s5.credibilityFrame / 30 - 20.4) <= 1.0, `ch05 credibilityFrame=${(s5.credibilityFrame ?? -1) / 30}s`)
+  assert.ok(Math.abs(s5.valuationFrame / 30 - 30.9) <= 1.2, `ch05 valuationFrame=${s5.valuationFrame / 30}s`)
+  assert.ok(Math.abs(s5.guardrailsStart / 30 - 42.1) <= 1.0, `ch05 guardrailsStart=${s5.guardrailsStart / 30}s`)
+  assert.ok(Math.abs(s5.warningSignFrame / 30 - 54.5) <= 1.0, `ch05 warningSignFrame=${s5.warningSignFrame / 30}s`)
+  assert.ok(Math.abs(s5.disclosureFrame / 30 - 64.9) <= 1.0, `ch05 disclosureFrame=${s5.disclosureFrame / 30}s`)
+
+  // 3. Double-Tempo Guard: tempoApplied = 1.12 mit vor-skalierten Timings === tempoApplied = undefined mit Roh-Timings @ 1.12x
+  const rawPlan = structuredClone(orclPlan)
+  rawPlan.chapters[0]!.tempoApplied = undefined
+  rawPlan.chapters[0]!.durationMs = Math.round(orclPlan.chapters[0]!.durationMs! * 1.12)
+  rawPlan.chapters[0]!.wordTimings = orclPlan.chapters[0]!.wordTimings.map((w) => ({
+    text: w.text,
+    startMs: Math.round(w.startMs * 1.12),
+    endMs: Math.round(w.endMs * 1.12),
+  }))
+  const tlRaw = computeEarningsTimeline(rawPlan)
+  const s1Raw = computeEarningsCh01Sync({ plan: rawPlan, beats: tlRaw.chapters[0]!.beats, durationInFrames: tlRaw.chapters[0]!.durationInFrames })
+  assert.ok(Math.abs(s1Raw.scoreboardStartFrame - s1.scoreboardStartFrame) <= 2, `Double-Tempo Drift: ${s1Raw.scoreboardStartFrame} vs ${s1.scoreboardStartFrame}`)
+  assert.ok(Math.abs(s1Raw.reactionDriversFrame! - s1.reactionDriversFrame!) <= 2, `Double-Tempo Drift Rx: ${s1Raw.reactionDriversFrame} vs ${s1.reactionDriversFrame}`)
+
+  // 4. Visual Guards: negative FCF/Conversion nutzt Rot, kein N/A Arc Gauge bei null, Agent Vision QA Regeln
+  const ch3Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx'), 'utf8')
+  assert.ok(ch3Src.includes('isNegFcf') && ch3Src.includes('isNegConv') && ch3Src.includes('CASH BURN'), 'Ch03 muss negative FCF/Conversion rot darstellen')
+  const ch5Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch05GuidanceThesis.tsx'), 'utf8')
+  assert.ok(ch5Src.includes('g.forwardMultipleValue != null ?'), 'Ch05 darf kein riesiges N/A Arc Gauge rendern')
+  const visionSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/vision-qa-cloud-server.ts'), 'utf8')
+  assert.ok(visionSrc.includes('"Verbatim"') && visionSrc.includes('negative Free Cash Flow'), 'Autonomous Agent Vision QA muss Verbatim & negative FCF-Farbprüfung enthalten')
+})
+
+test('Semantische Rot/Grün-Farbdisziplin (schützt vor roten Markenfarben wie ORCL #F80000 & invertierten Kosten-KPIs)', () => {
+  // 1. Markenunabhängige Tokens
+  assert.equal(resolveSemanticToneColor('green'), LONG_GRUEN)
+  assert.equal(resolveSemanticToneColor('red'), LONG_ROT)
+  assert.equal(resolveSemanticToneColor('amber'), EARNINGS_AMBER)
+  assert.notEqual(resolveSemanticToneColor('amber'), '#F80000')
+  assert.equal(resolveSemanticToneColor('neutral'), EARNINGS_SILVER)
+
+  // 2. Margen-Veränderung in Basispunkten (Expansion = Grün, Kompression = Rot, Flat = Silber)
+  assert.equal(resolveMarginDeltaColor(-1600), LONG_ROT)
+  assert.equal(resolveMarginDeltaColor(0), EARNINGS_SILVER)
+  assert.equal(resolveMarginDeltaColor(10), EARNINGS_SILVER)
+  assert.equal(resolveMarginDeltaColor(150), LONG_GRUEN)
+
+  // 3. KPI-Richtung (Wachstum = Grün, Schrumpfen/Miss = Rot, steigende Kosten/CapEx = Amber/Rot)
+  assert.equal(resolveKpiSemanticColor({ name: 'Cloud Infrastructure (OCI)', yoyPct: 146, status: 'BEAT' }), LONG_GRUEN)
+  assert.equal(resolveKpiSemanticColor({ name: 'CapEx', yoyPct: 156.2, status: 'IN-LINE' }), EARNINGS_AMBER)
+  assert.notEqual(resolveKpiSemanticColor({ name: 'CapEx', yoyPct: 156.2, status: 'IN-LINE' }), LONG_GRUEN)
+  assert.equal(resolveKpiSemanticColor({ name: 'Legacy Software', yoyPct: -4.1, status: 'IN-LINE' }), LONG_ROT)
+  assert.equal(resolveKpiSemanticColor({ name: 'Free Cash Flow', yoyPct: 20, status: 'MISS' }), LONG_ROT)
+  assert.equal(resolveKpiSemanticColor({ name: 'Total Debt', yoyPct: 28, status: 'IN-LINE' }), LONG_ROT)
+  assert.equal(resolveKpiSemanticColor({ name: 'Operating Expenses', yoyPct: -6.5, status: 'BEAT' }), LONG_GRUEN)
+
+  // 4. Guidance-Richtung
+  assert.equal(resolveGuidanceDirectionColor('RAISED'), LONG_GRUEN)
+  assert.equal(resolveGuidanceDirectionColor('LOWERED'), LONG_ROT)
+  assert.equal(resolveGuidanceDirectionColor('REAFFIRMED'), EARNINGS_AMBER)
+  assert.equal(resolveGuidanceDirectionColor('UNKNOWN'), EARNINGS_SILVER)
+
+  // 5. Statische Guards gegen alte Farbfehler
+  const ch2Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch02GrowthDrivers.tsx'), 'utf8')
+  assert.equal(ch2Src.includes('idx === 0 ? accent'), false, 'Ch02 Segment-Mix darf Segment #0 nicht mit roter Markenfarbe färben!')
+  assert.ok(ch2Src.includes('EARNINGS_DONUT_PALETTE'), 'Ch02 Donut muss kategoriale Palette nutzen!')
+
+  const ch3Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx'), 'utf8')
+  assert.equal(ch3Src.includes('bps >= 0 ? LONG_GRUEN : accent'), false, 'Ch03 Margin-Kompression muss Rot statt accent nutzen!')
+  assert.ok(ch3Src.includes('resolveMarginDeltaColor'), 'Ch03 muss resolveMarginDeltaColor nutzen!')
+  assert.ok(ch3Src.includes('unOffsetDilution'), 'Ch03 muss 0 Buybacks + SBC als un-offset dilution rot markieren!')
+
+  const ch4Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch04CallDecoder.tsx'), 'utf8')
+  assert.equal(ch4Src.includes('isQa ? accent : LONG_GRUEN'), false, 'Ch04 Call Decoder darf keine Markenfarbe/Grün als Sprecherfarbe nutzen!')
+
+  const ch5Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch05GuidanceThesis.tsx'), 'utf8')
+  assert.ok(ch5Src.includes('fyDirColor'), 'Ch05 Full-Year Guidance muss eigene Richtungsfarbe nutzen!')
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

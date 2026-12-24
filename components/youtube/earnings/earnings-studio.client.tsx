@@ -269,9 +269,12 @@ export function EarningsStudio() {
   const [chatInput, setChatInput] = useState<Record<string, string>>({})
   const [showTtsPreview, setShowTtsPreview] = useState(false)
 
-  // Cloud-Stimmen-Restore
+  // Cloud-Stimmen-Restore & Logo-Auto-Backfill
   const [voiceRestoreRunning, setVoiceRestoreRunning] = useState(false)
   const autoVoiceRestoredRef = useRef<string | null>(null)
+  const autoLogoBackfillRef = useRef<string | null>(null)
+  const [logoBusy, setLogoBusy] = useState(false)
+  const logoUploadInputRef = useRef<HTMLInputElement | null>(null)
 
   // Vorschau & Render
   const [previewMode, setPreviewMode] = useState<'chapter' | 'full'>('chapter')
@@ -382,6 +385,44 @@ export function EarningsStudio() {
     setSavedProjects(next)
     setDirty(false)
   }, [])
+
+  const ladeFirmenlogoNeu = useCallback(
+    async (mitToast = false) => {
+      if (!plan?.ticker) return
+      setLogoBusy(true)
+      try {
+        const res = await fetch(
+          `/api/youtube/logo?ticker=${encodeURIComponent(plan.ticker)}&company=${encodeURIComponent(plan.companyName || plan.ticker)}`,
+          { cache: 'no-store' },
+        )
+        const j = (await res.json()) as { ok?: boolean; logoUrl?: string | null }
+        if (j.logoUrl) {
+          setPlan((prev) => {
+            if (!prev || prev.projectId !== plan.projectId) return prev
+            const next: EarningsVideoPlan = { ...prev, logoUrl: j.logoUrl! }
+            persistPlan(next)
+            return next
+          })
+          if (mitToast) toast.success(`Logo für ${plan.ticker} geladen.`)
+        } else if (mitToast) {
+          toast.error(`Kein automatisches Logo für ${plan.ticker} gefunden — du kannst es per „Logo ↑“ hochladen.`)
+        }
+      } catch {
+        if (mitToast) toast.error(`Logo-Abruf für ${plan.ticker} fehlgeschlagen.`)
+      } finally {
+        setLogoBusy(false)
+      }
+    },
+    [plan?.projectId, plan?.ticker, plan?.companyName, persistPlan],
+  )
+
+  useEffect(() => {
+    if (!plan?.ticker || plan.logoUrl) return
+    const key = `${plan.projectId}|${plan.ticker}`
+    if (autoLogoBackfillRef.current === key) return
+    autoLogoBackfillRef.current = key
+    void ladeFirmenlogoNeu(false)
+  }, [plan?.projectId, plan?.ticker, plan?.logoUrl, ladeFirmenlogoNeu])
 
   const stelleGecachteStimmenWiederHer = useCallback(
     async (targetPlan: EarningsVideoPlan): Promise<Record<string, string>> => {
@@ -581,6 +622,7 @@ export function EarningsStudio() {
         projectId: loaded.projectId,
         extraction: recalculateAndGroundExtraction(loaded.extraction),
         owned: loaded.owned,
+        logoUrl: loaded.logoUrl ?? null,
         customAngle: loaded.customAngle,
       })
       setPlan(upgraded)
@@ -638,6 +680,7 @@ export function EarningsStudio() {
         fehler?: string
         chapter?: EarningsChapterPlan
         verdictHeadline?: string
+        logoUrl?: string | null
       }
       if (!res.ok || !j.ok || !j.chapter) throw new Error(j.fehler || 'Kapitel konnte nicht geschrieben werden.')
 
@@ -645,6 +688,7 @@ export function EarningsStudio() {
       nextPlan.chapters[idx] = j.chapter
       nextPlan.activeChapterId = chapterId
       if (j.verdictHeadline) nextPlan.verdictHeadline = j.verdictHeadline
+      if (!nextPlan.logoUrl && j.logoUrl) nextPlan.logoUrl = j.logoUrl
       nextPlan.youtubeChapters = computeRemotionYoutubeChapters(nextPlan)
       nextPlan.youtubeMeta.titleOptions = buildEarningsTitleOptions(nextPlan)
       nextPlan.youtubeMeta.title = nextPlan.youtubeMeta.titleOptions[0]
@@ -690,10 +734,12 @@ export function EarningsStudio() {
           fehler?: string
           chapter?: EarningsChapterPlan
           verdictHeadline?: string
+          logoUrl?: string | null
         }
         if (!res.ok || !j.ok || !j.chapter) throw new Error(j.fehler || `Kapitel ${i + 1} fehlgeschlagen.`)
         current.chapters[i] = j.chapter
         if (j.verdictHeadline) current.verdictHeadline = j.verdictHeadline
+        if (!current.logoUrl && j.logoUrl) current.logoUrl = j.logoUrl
         setPlan(structuredClone(current))
       } catch (e) {
         toast.error(e instanceof Error ? e.message : `Kapitel ${i + 1} abgebrochen.`)
@@ -1146,7 +1192,15 @@ export function EarningsStudio() {
       {plan && schritt !== 'input' && (
         <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-2.5 text-sm">
           <span className="flex items-center gap-2 font-semibold text-[var(--app-text)]">
-            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: plan.accentColor }} />
+            {plan.logoUrl ? (
+              <img
+                src={plan.logoUrl.startsWith('/') || /^(https?:|data:|blob:)/i.test(plan.logoUrl) ? plan.logoUrl : `/${plan.logoUrl}`}
+                alt={plan.companyName}
+                className="h-6 w-auto max-w-[54px] rounded bg-white/95 object-contain px-1 py-0.5 shadow-sm"
+              />
+            ) : (
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: plan.accentColor }} />
+            )}
             <span>{plan.ticker}</span>
             <span className="font-mono text-xs text-[var(--app-text-muted)]">{plan.quarterLabel}</span>
             {plan.extraction.guidance.guidanceVerdict && (
@@ -1154,6 +1208,52 @@ export function EarningsStudio() {
                 {plan.extraction.guidance.guidanceVerdict}
               </span>
             )}
+            <button
+              type="button"
+              disabled={logoBusy || Boolean(busyLabel)}
+              onClick={() => void ladeFirmenlogoNeu(true)}
+              title="Firmenlogo automatisch neu laden"
+              className="rounded-md border border-[var(--app-border)] px-1.5 py-0.5 text-[11px] font-normal text-[var(--app-text-muted)] transition hover:bg-[var(--app-surface-muted)] disabled:opacity-40"
+            >
+              {logoBusy ? '…' : 'Logo neu'}
+            </button>
+            <button
+              type="button"
+              disabled={logoBusy || Boolean(busyLabel)}
+              onClick={() => logoUploadInputRef.current?.click()}
+              title="Eigenes Firmenlogo (PNG/SVG/WEBP) hochladen"
+              className="rounded-md border border-[var(--app-border)] px-1.5 py-0.5 text-[11px] font-normal text-[var(--app-text-muted)] transition hover:bg-[var(--app-surface-muted)] disabled:opacity-40"
+            >
+              Logo ↑
+            </button>
+            <input
+              ref={logoUploadInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (!file) return
+                if (file.size > 500_000) {
+                  toast.error('Logo zu groß (max. 500 KB). Bitte komprimiertes PNG/SVG wählen.')
+                  return
+                }
+                const reader = new FileReader()
+                reader.onload = () => {
+                  const dataUrl = typeof reader.result === 'string' ? reader.result : null
+                  if (!dataUrl) return
+                  setPlan((prev) => {
+                    if (!prev) return prev
+                    const next: EarningsVideoPlan = { ...prev, logoUrl: dataUrl }
+                    persistPlan(next)
+                    return next
+                  })
+                  toast.success(`Logo für ${plan.ticker} übernommen.`)
+                }
+                reader.readAsDataURL(file)
+              }}
+            />
           </span>
 
           {/* 5 Kapitel-Pills */}

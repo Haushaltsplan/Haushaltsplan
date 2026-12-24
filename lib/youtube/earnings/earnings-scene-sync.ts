@@ -250,6 +250,27 @@ function earliestFrame(candidates: (number | null | undefined)[]): number | null
   return best
 }
 
+function resolveEffectiveChapterTempo(
+  plan: EarningsVideoPlan,
+  ch?: EarningsVideoPlan['chapters'][number] | null,
+): 1 | 1.1 | 1.12 {
+  return ch?.tempoApplied && ch.tempoApplied > 1 ? 1 : resolveEarningsTempo(plan.wiedergabeTempo)
+}
+
+const SPOKEN_NUM_WORD_RE =
+  /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion)\b/i
+
+const SPOKEN_UNIT_WORD_RE =
+  /\b(?:billion|million|trillion|thousand|percent|percentage|dollars?|euros?|pounds?|yen|point|basis\s+points?|times)\b/i
+
+function sentenceHasNumericEvidence(sentence: string): boolean {
+  if (/\d/.test(sentence)) return true
+  return SPOKEN_NUM_WORD_RE.test(sentence) && SPOKEN_UNIT_WORD_RE.test(sentence)
+}
+
+const REACTION_TEASER_RE =
+  /\b(?:why\s+did|why\s+are|what\s+drove|drivers?\s+behind|forces?\s+likely|explain\s+the\s+move|reacted\s+so|after[-\s]?hours\s+(?:traders|buyers|sellers|reaction|rally|surge|drop|sell[-\s]?off))\b/i
+
 function sentenceAtFrame(sentences: TimedEarningsScriptSentence[], frame: number): TimedEarningsScriptSentence | null {
   for (let i = sentences.length - 1; i >= 0; i--) {
     if (frame >= sentences[i]!.startFrame) return sentences[i]!
@@ -295,8 +316,8 @@ export function computeEarningsCh01Sync(opts: {
   durationInFrames: number
 }): EarningsCh01Sync {
   const { plan, beats, durationInFrames } = opts
-  const tempo = resolveEarningsTempo(plan.wiedergabeTempo)
   const ch = plan.chapters.find((c) => c.id === 'ch01_verdict')
+  const tempo = resolveEffectiveChapterTempo(plan, ch)
   const isSinglePreview = plan.singleChapterPreview === true
   const adjustedWordTimings =
     ch && ch.wordTimings.length > 0 && !isSinglePreview
@@ -306,9 +327,9 @@ export function computeEarningsCh01Sync(opts: {
   const sentences = effectiveCh ? splitEarningsSentencesWithFrames(effectiveCh, durationInFrames, tempo) : []
   const metrics = plan.extraction.headlineMetrics.slice(0, 4)
 
-  // 1. Breaking-Earnings Hook Window (~8–13s am Anfang, nie über ~28% bei normalen Kapiteln)
+  // 1. Breaking-Earnings Hook Window (~8–22s am Anfang, nie über ~34% bei normalen Kapiteln)
   const hookMin = Math.min(Math.max(30, Math.round(durationInFrames * 0.1)), 240)
-  const hookMax = Math.min(Math.max(hookMin + 30, Math.round(durationInFrames * 0.28)), 405)
+  const hookMax = Math.min(Math.max(hookMin + 60, Math.round(durationInFrames * 0.34)), 660)
 
   const transitionBeat = beats.find((b, idx) => {
     if (idx === 0) return false
@@ -323,8 +344,28 @@ export function computeEarningsCh01Sync(opts: {
     )
   })
 
+  const rxDriverBeat = beats.find((b) => normalizeFocusId(b.focusTarget ?? '') === 'reaction_drivers')
+  const rxDriverSent = sentences.find(
+    (s) =>
+      s.startFrame >= 36 &&
+      s.startFrame < hookMax - 36 &&
+      /\b(?:why\s+did|why\s+are|why\s+(?:the\s+market|traders)|reacted\s+so|what\s+drove|drivers?\s+behind|forces?\s+likely|two\s+forces|three\s+forces|explain\s+the\s+move|after[-\s]?hours\s+(?:traders|buyers|sellers|reaction)|market\s+reacted)\b/i.test(
+        s.text,
+      ),
+  )
+
   const firstWalkthroughSent = sentences.find((s) => {
     if (s.startFrame < hookMin) return false
+    const hasEvidence =
+      sentenceHasNumericEvidence(s.text) ||
+      metrics.some((m) => sentenceContainsNumericValue(s.text, m.actualValue, m.actualDisplay, m.unit))
+    if (!hasEvidence) return false
+    if (
+      REACTION_TEASER_RE.test(s.text) &&
+      !metrics.some((m) => sentenceContainsNumericValue(s.text, m.actualValue, m.actualDisplay, m.unit))
+    ) {
+      return false
+    }
     return metrics.some((m) => scoreMetricMentionInText(s.text, m) >= 6)
   })
 
@@ -333,28 +374,25 @@ export function computeEarningsCh01Sync(opts: {
       ? transitionBeat.localFrom
       : null
 
-  const rawHookEnd = earliestFrame([transitionBeatFrame, firstWalkthroughSent?.startFrame]) ?? Math.round(durationInFrames * 0.18)
+  const validTransitionBeatFrame =
+    rxDriverSent && firstWalkthroughSent && transitionBeatFrame != null && transitionBeatFrame < firstWalkthroughSent.startFrame - 24
+      ? null
+      : transitionBeatFrame
+
+  const rawHookEnd = earliestFrame([validTransitionBeatFrame, firstWalkthroughSent?.startFrame]) ?? Math.round(durationInFrames * 0.18)
+  const rxFloor = rxDriverSent ? Math.min(hookMax, rxDriverSent.startFrame + 90) : hookMin
   const scoreboardStartFrame = Math.min(
     Math.max(30, durationInFrames - 120),
-    Math.max(hookMin, Math.min(hookMax, rawHookEnd)),
+    Math.max(hookMin, Math.min(hookMax, Math.max(rxFloor, rawHookEnd))),
   )
 
   // 1B. After-Hours Reaction Drivers Sub-Act (zwischen Breaking Hook und Scoreboard-Start)
-  const rxDriverBeat = beats.find((b) => normalizeFocusId(b.focusTarget ?? '') === 'reaction_drivers')
-  const rxDriverSent = sentences.find(
-    (s) =>
-      s.startFrame >= 36 &&
-      s.startFrame < scoreboardStartFrame - 36 &&
-      /\b(?:why\s+did|why\s+are|what\s+drove|drivers?\s+behind|forces?\s+likely|explain\s+the\s+move|after[-\s]?hours\s+(?:traders|buyers|sellers|reaction)|market\s+reacted)\b/i.test(
-        s.text,
-      ),
-  )
   let reactionDriversFrame: number | null = null
   const candidateRxFrame =
     (rxDriverBeat && rxDriverBeat.localFrom >= 36 && rxDriverBeat.localFrom < scoreboardStartFrame - 36
       ? rxDriverBeat.localFrom
       : null) ??
-    rxDriverSent?.startFrame ??
+    (rxDriverSent && rxDriverSent.startFrame < scoreboardStartFrame - 36 ? rxDriverSent.startFrame : null) ??
     null
   if (candidateRxFrame != null) {
     reactionDriversFrame = candidateRxFrame
@@ -392,10 +430,30 @@ export function computeEarningsCh01Sync(opts: {
     const beatMatch = beats.find((x) => normalizeFocusId(x.focusTarget ?? '') === idLow)
 
     const metricSentences = sentences
-      .map((s, sIdx) => ({ s, sIdx, score: scoreMetricMentionInText(s.text, m) }))
+      .map((s, sIdx) => {
+        const baseScore = scoreMetricMentionInText(s.text, m)
+        if (baseScore <= 0) return { s, sIdx, score: 0 }
+        const hasMetricNum = sentenceContainsNumericValue(s.text, m.actualValue, m.actualDisplay, m.unit)
+        const hasAnyNum = sentenceHasNumericEvidence(s.text)
+        let score = baseScore
+        if (hasMetricNum) {
+          score += 10
+        } else if (
+          hasAnyNum &&
+          /\b(?:beat|beats|beating|miss|missed|missing|consensus|estimate|estimates|expectation|expectations|hit|reached|landed|climbed|rose|fell|came\s+in|printed|clearing|versus)\b/i.test(
+            s.text,
+          )
+        ) {
+          score += 4
+        }
+        if (REACTION_TEASER_RE.test(s.text) && !hasMetricNum) {
+          score -= 8
+        }
+        return { s, sIdx, score }
+      })
       .filter((x) => x.s.startFrame >= scoreboardStartFrame && x.s.startFrame < maxMetricSearchFrame && x.score > 0)
 
-    const bestStrong = metricSentences.find((x) => x.score >= 6)
+    const bestStrong = metricSentences.find((x) => x.score >= 10) ?? metricSentences.find((x) => x.score >= 6)
     const bestAny = metricSentences.reduce<(typeof metricSentences)[number] | null>(
       (best, cur) => (!best || cur.score > best.score ? cur : best),
       null,
@@ -1513,8 +1571,8 @@ function getChapterSentences(opts: {
   chapterId: EarningsVideoPlan['chapters'][number]['id']
   durationInFrames: number
 }) {
-  const tempo = resolveEarningsTempo(opts.plan.wiedergabeTempo)
   const ch = opts.plan.chapters.find((c) => c.id === opts.chapterId)
+  const tempo = resolveEffectiveChapterTempo(opts.plan, ch)
   const isSinglePreview = opts.plan.singleChapterPreview === true
   const adjustedWordTimings =
     ch && ch.wordTimings.length > 0 && !isSinglePreview
@@ -1603,19 +1661,29 @@ export function computeEarningsCh02Sync(opts: {
   const segments = (plan.extraction.segments ?? []).slice(0, 6)
 
   const segBeat = beats.find((b) => b.visualType === 'segment_mix_panel')
-  const segTokens = segments.flatMap((seg) => significantTokens(seg.name)).slice(0, 8)
-  const segSent = sentences.find((s) => {
-    if (s.startFrame < Math.round(durationInFrames * 0.34)) return false
-    if (/\b(?:segment|revenue\s+mix|mix|division|geograph\w*|region\w*|across\s+regions|product\s+line)\b/i.test(s.text)) {
-      return true
-    }
-    const low = s.text.toLowerCase()
-    return segTokens.some((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(low))
+  const kpiTokens = new Set(kpis.flatMap((k) => significantTokens(k.name)))
+  const segTokens = segments
+    .flatMap((seg) => significantTokens(seg.name))
+    .filter((t) => !kpiTokens.has(t))
+    .slice(0, 8)
+  const segSentExplicit = sentences.find((s) => {
+    if (s.startFrame < Math.round(durationInFrames * 0.28)) return false
+    return /\b(?:revenue\s+mix|segment\s+mix|segment\s+breakdown|look\s+at\s+the\s+(?:revenue\s+)?mix|by\s+segment|across\s+segments|geograph\w*|region\w*|division\w*|product\s+line)\b/i.test(
+      s.text,
+    )
   })
+  const segSentTokenFallback = segSentExplicit
+    ? undefined
+    : sentences.find((s) => {
+        if (s.startFrame < Math.round(durationInFrames * 0.45)) return false
+        const low = s.text.toLowerCase()
+        return segTokens.some((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(low))
+      })
+  const segSent = segSentExplicit ?? segSentTokenFallback
   const segmentsStart = Math.max(
-    Math.round(durationInFrames * 0.36),
+    Math.round(durationInFrames * 0.30),
     Math.min(
-      Math.round(durationInFrames * 0.78),
+      Math.round(durationInFrames * 0.82),
       segSent?.startFrame ?? segBeat?.localFrom ?? Math.round(durationInFrames * 0.54),
     ),
   )
@@ -1694,7 +1762,7 @@ export function computeEarningsCh02Sync(opts: {
   const pfSent = sentences.find(
     (s) =>
       s.startFrame >= segmentsStart &&
-      /\b(?:pull-forward|pull\s+forward|tariff|seasonality|calendar|53rd|durable|durability|sustainable|organic)\b/i.test(
+      /\b(?:pull-forward|pull\s+forward|pulled\s+[^.]{0,30}forward|analytical\s+trade[-\s]?off|dragged\s+[^.]{0,25}alongside|tariff|seasonality|calendar|53rd|durable|durability|sustainable|organic)\b/i.test(
         s.text,
       ),
   )
@@ -1705,6 +1773,8 @@ export function computeEarningsCh02Sync(opts: {
 
   const segSpanEnd = Math.max(segmentsStart + 36, pullForwardFrame - 8)
   const segmentRevealFrames: Record<string, number> = {}
+  const matchedSegHits = new Set<string>()
+  const rawSegFrames: Record<string, number> = {}
   segments.forEach((seg, idx) => {
     const toks = significantTokens(seg.name)
     const segHitSent = sentences.find(
@@ -1723,8 +1793,20 @@ export function computeEarningsCh02Sync(opts: {
       maxFrame: segSpanEnd,
       sentIdx: segHitSent ? sentences.indexOf(segHitSent) : undefined,
     })
-    const fallback = segmentsStart + Math.round((idx / Math.max(1, segments.length)) * Math.max(24, segSpanEnd - segmentsStart) * 0.82)
-    segmentRevealFrames[seg.id] = idx === 0 ? segmentsStart : Math.max(segmentsStart, Math.min(segSpanEnd, wordHit ?? segHitSent?.startFrame ?? fallback))
+    if (wordHit != null || segHitSent) {
+      matchedSegHits.add(seg.id)
+      rawSegFrames[seg.id] = Math.max(segmentsStart, Math.min(segSpanEnd, wordHit ?? segHitSent!.startFrame))
+    } else {
+      rawSegFrames[seg.id] = segmentsStart + Math.round((idx / Math.max(1, segments.length)) * Math.max(24, segSpanEnd - segmentsStart) * 0.82)
+    }
+  })
+  const hasAnySegMatch = matchedSegHits.size > 0
+  segments.forEach((seg, idx) => {
+    if (hasAnySegMatch && !matchedSegHits.has(seg.id)) {
+      segmentRevealFrames[seg.id] = Number.POSITIVE_INFINITY
+    } else {
+      segmentRevealFrames[seg.id] = idx === 0 && !hasAnySegMatch ? segmentsStart : rawSegFrames[seg.id] ?? segmentsStart
+    }
   })
 
   const orderedKpis = orderedKpiIds.map((id) => ({ id, startFrame: kpiRevealFrames[id] ?? 0 }))
@@ -1763,16 +1845,19 @@ export function computeEarningsCh02Sync(opts: {
       const beatIdx = segments.findIndex((s) => s.id.toLowerCase() === bf)
       if (beatIdx >= 0 && sentences.length === 0) return beatIdx
     }
-    let activeIdx = 0
+    let activeIdx = -1
     let latestF = -1
     segments.forEach((seg, idx) => {
       const rf = segmentRevealFrames[seg.id] ?? segmentsStart
+      if (!Number.isFinite(rf)) return
       if (frame >= rf && rf >= latestF) {
         latestF = rf
         activeIdx = idx
       }
     })
-    return activeIdx
+    if (activeIdx >= 0) return activeIdx
+    const firstMatchedIdx = segments.findIndex((seg) => Number.isFinite(segmentRevealFrames[seg.id] ?? segmentsStart))
+    return firstMatchedIdx >= 0 ? firstMatchedIdx : 0
   }
 
   const showSegmentsAt = (frame: number, beatVisualType?: string): boolean => {
@@ -1800,6 +1885,7 @@ export type EarningsCh03Sync = {
   orderedMarginIds: string[]
   marginRevealFrames: Record<string, number>
   accountingNoteFrame: number
+  accountingNoteEndFrame: number
   cashPhaseStart: number
   capitalAllocationFrame: number
   balanceSheetFrame: number
@@ -1825,22 +1911,23 @@ export function computeEarningsCh03Sync(opts: {
   const cashBeat = beats.find((b) => b.visualType === 'cash_capital_panel')
   const cashSent = sentences.find(
     (s) =>
-      s.startFrame >= Math.round(durationInFrames * 0.34) &&
-      /\b(?:cash\s+conversion|free\s+cash\s+flow|\bfcf\b|operating\s+cash\s+flow|working\s+capital|capex|capital\s+expenditure|buyback|repurchase|stock-based|diluted\s+share)\b/i.test(
+      s.startFrame >= Math.round(durationInFrames * 0.30) &&
+      /\b(?:cash\s+flow|cash\s+conversion|free\s+cash\s+flow|\bfcf\b|operating\s+cash\s+flow|working\s+capital|capex|capital\s+expenditure|buyback|repurchase|stock-based|diluted\s+share)\b/i.test(
         s.text,
       ),
   )
   const cashPhaseStart = Math.max(
-    Math.round(durationInFrames * 0.34),
+    Math.round(durationInFrames * 0.30),
     Math.min(
       Math.round(durationInFrames * 0.66),
       cashSent?.startFrame ?? cashBeat?.localFrom ?? Math.round(durationInFrames * 0.46),
     ),
   )
 
-  // Margen 1:1 synchronisieren
+  // Margen 1:1 synchronisieren (nur wirklich erwähnte Margen übernehmen den aktiven Fokus)
   const maxMarginFrame = Math.max(30, cashPhaseStart - 18)
   const rawMarginFrames: Record<string, number> = {}
+  const matchedMarginIds = new Set<string>()
   visibleMargins.forEach((m, idx) => {
     const idLow = m.id.toLowerCase()
     const toks = significantTokens(m.label)
@@ -1866,12 +1953,21 @@ export function computeEarningsCh03Sync(opts: {
         })
       : null
     const beatHit = beats.find((b) => normalizeFocusId(b.focusTarget ?? '') === idLow)
-    const fallback = Math.round((idx / Math.max(1, visibleMargins.length)) * maxMarginFrame * 0.8)
-    rawMarginFrames[m.id] = Math.max(0, Math.min(maxMarginFrame, wordHit ?? mSent?.startFrame ?? beatHit?.localFrom ?? fallback))
+    if (mSent) {
+      matchedMarginIds.add(m.id)
+      rawMarginFrames[m.id] = Math.max(0, Math.min(maxMarginFrame, wordHit ?? mSent.startFrame))
+    } else if (beatHit && beatHit.localFrom < cashPhaseStart && sentences.length === 0) {
+      matchedMarginIds.add(m.id)
+      rawMarginFrames[m.id] = Math.max(0, Math.min(maxMarginFrame, beatHit.localFrom))
+    } else {
+      const fallback = Math.round((idx / Math.max(1, visibleMargins.length)) * maxMarginFrame * 0.8)
+      rawMarginFrames[m.id] = Math.max(0, Math.min(maxMarginFrame, fallback))
+    }
   })
 
+  const hasAnyMarginMatch = matchedMarginIds.size > 0
   const sortedMargins = visibleMargins
-    .map((m, origIdx) => ({ id: m.id, origIdx, frame: rawMarginFrames[m.id] ?? 0 }))
+    .map((m, origIdx) => ({ id: m.id, origIdx, frame: rawMarginFrames[m.id] ?? 0, matched: matchedMarginIds.has(m.id) }))
     .sort((a, b) => (a.frame !== b.frame ? a.frame - b.frame : a.origIdx - b.origIdx))
 
   const marginRevealFrames: Record<string, number> = {}
@@ -1880,9 +1976,9 @@ export function computeEarningsCh03Sync(opts: {
   for (let i = 0; i < sortedMargins.length; i++) {
     const item = sortedMargins[i]!
     const f = i === 0 ? 0 : Math.max(prevMarginF + 14, Math.min(maxMarginFrame, item.frame))
-    marginRevealFrames[item.id] = f
+    marginRevealFrames[item.id] = hasAnyMarginMatch && !item.matched ? Number.POSITIVE_INFINITY : f
     orderedMarginIds.push(item.id)
-    prevMarginF = f
+    if (!hasAnyMarginMatch || item.matched) prevMarginF = f
   }
 
   const accBeat = beats.find((b) => normalizeFocusId(b.focusTarget ?? '').includes('accounting'))
@@ -1896,6 +1992,14 @@ export function computeEarningsCh03Sync(opts: {
   const accountingNoteFrame = Math.min(
     maxMarginFrame,
     Math.max(12, accSent?.startFrame ?? accBeat?.localFrom ?? Math.round(cashPhaseStart * 0.55)),
+  )
+  const nextMarginAfterAcc = orderedMarginIds
+    .map((id) => marginRevealFrames[id] ?? Number.POSITIVE_INFINITY)
+    .filter((f) => Number.isFinite(f) && f > accountingNoteFrame + 12)
+    .sort((a, b) => a - b)[0]
+  const accountingNoteEndFrame = Math.max(
+    accountingNoteFrame + 24,
+    Math.min(cashPhaseStart, nextMarginAfterAcc ?? cashPhaseStart),
   )
 
   const capBeat = beats.find((b) => (b.focusTarget ?? '').toLowerCase().includes('capital_allocation'))
@@ -1931,11 +2035,12 @@ export function computeEarningsCh03Sync(opts: {
       const beatHit = visibleMargins.find((m) => m.id.toLowerCase() === f)
       if (beatHit) return beatHit.id
     }
-    for (let i = orderedMarginIds.length - 1; i >= 0; i--) {
-      const id = orderedMarginIds[i]!
+    const playableIds = orderedMarginIds.filter((id) => Number.isFinite(marginRevealFrames[id] ?? 0))
+    for (let i = playableIds.length - 1; i >= 0; i--) {
+      const id = playableIds[i]!
       if (frame >= (marginRevealFrames[id] ?? 0)) return id
     }
-    return orderedMarginIds[0] ?? null
+    return playableIds[0] ?? orderedMarginIds[0] ?? null
   }
 
   const showCashPhaseAt = (frame: number, beatVisualType?: string): boolean => {
@@ -1947,6 +2052,7 @@ export function computeEarningsCh03Sync(opts: {
     orderedMarginIds,
     marginRevealFrames,
     accountingNoteFrame,
+    accountingNoteEndFrame,
     cashPhaseStart,
     capitalAllocationFrame,
     balanceSheetFrame,
@@ -1959,6 +2065,8 @@ export function computeEarningsCh03Sync(opts: {
 // Kapitel 4: Earnings Call Decoder
 // ---------------------------------------------------------------------------
 export type EarningsCh04Sync = {
+  hasIntroContextAct: boolean
+  firstInsightFrame: number
   orderedInsightIds: string[]
   revealFrames: Record<string, number>
   qaSummaryFrame: number
@@ -1967,6 +2075,20 @@ export type EarningsCh04Sync = {
     frame: number,
     beatFocus: string,
   ) => { id: string; startFrame: number; endFrame: number; progress: number } | null
+}
+
+function collapseSpacedAcronyms(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\b(?:([a-z])\s+){2,4}([a-z])\b/g, (full) => full.replace(/\s+/g, ''))
+}
+
+function isCh04LeadInSentence(text: string): boolean {
+  const wc = text.split(/\s+/).filter(Boolean).length
+  if (wc > 18) return false
+  return /\b(?:analyst\w*|wall\s+street|question\w*|press\w*|pushed\s+back|anomaly|cfo|ceo|management|leadership|defend\w*|explain\w*|why\s+did|culprit\s+was)\b/i.test(
+    text,
+  )
 }
 
 export function computeEarningsCh04Sync(opts: {
@@ -1987,15 +2109,18 @@ export function computeEarningsCh04Sync(opts: {
     .reverse()
     .find(
       (s) =>
-        s.startFrame >= Math.round(durationInFrames * 0.68) &&
-        /\b(?:overall|bottom\s+line|tone|credibility|takeaway|sets\s+up|next\s+chapter|guidance)\b/i.test(s.text),
+        s.startFrame >= Math.round(durationInFrames * 0.72) &&
+        /\b(?:overall|bottom\s+line|takeaway|sets?\s+(?:up|the\s+stage)|brings?\s+us\s+to|next\s+chapter|forward\s+outlook|changes?\s+entirely|regulatory\s+friction|if\s+funding|pivot\s+to\s+guidance|valuation\s+next)\b/i.test(
+          s.text,
+        ),
     )
 
   const summaryFloor = Math.round(durationInFrames * 0.72)
-  const rawSummaryFrame = sumSent?.startFrame ?? sumBeat?.localFrom ?? Math.round(durationInFrames * 0.82)
+  const rawSummaryFrame = sumSent?.startFrame ?? sumBeat?.localFrom ?? Math.round(durationInFrames * 0.86)
   const initialSummaryCap = Math.max(summaryFloor, Math.min(durationInFrames - 45, rawSummaryFrame))
 
   const rawReveals: Record<string, number> = {}
+  const scoredByInsight: Record<string, Map<number, number>> = {}
   insights.forEach((item, idx) => {
     const toks = [
       ...significantTokens(item.topic),
@@ -2003,10 +2128,11 @@ export function computeEarningsCh04Sync(opts: {
       ...significantTokens(item.verbatimQuote).slice(0, 4),
     ]
     const uniqueToks = [...new Set(toks)]
+    const scoreMap = new Map<number, number>()
     const scoredSents = sentences
       .map((s, sIdx) => {
         if (s.startFrame >= initialSummaryCap) return { s, sIdx, score: 0 }
-        const low = s.text.toLowerCase()
+        const low = collapseSpacedAcronyms(s.text)
         let score = 0
         if (low.includes(item.topic.toLowerCase())) score += 6
         for (const t of uniqueToks) {
@@ -2014,10 +2140,12 @@ export function computeEarningsCh04Sync(opts: {
         }
         if (item.speakerRole.includes('CFO') && /\bcfo\b/i.test(low)) score += 2
         if (item.speakerRole.includes('CEO') && /\bceo\b/i.test(low)) score += 2
-        if (item.speakerRole.includes('Q&A') && /\banalyst|question|q&a|pushback\b/i.test(low)) score += 2
+        if (item.speakerRole.includes('Q&A') && /\banalyst|question|q&a|pushback|wall\s+street|why\s+did\b/i.test(low)) score += 2
+        scoreMap.set(sIdx, score)
         return { s, sIdx, score }
       })
       .filter((x) => x.score > 0)
+    scoredByInsight[item.id] = scoreMap
 
     const bestSent =
       scoredSents.find((x) => x.score >= 6) ??
@@ -2035,6 +2163,29 @@ export function computeEarningsCh04Sync(opts: {
         sentIdx: bestSent.sIdx,
       })
       if (hitF != null && idx > 0) exactF = Math.min(exactF ?? hitF, hitF)
+
+      // Speaker-/Analyst-Lead-In-Snap für Insight #2 und #3 (inkl. mehrteiliger Kurz-Fragen / "U.S." Splits)
+      if (idx > 0 && bestSent.sIdx > 0) {
+        const prevInsight = insights[idx - 1]!
+        const prevInsightFrame = rawReveals[prevInsight.id] ?? 0
+        for (let step = 1; step <= 3 && bestSent.sIdx - step >= 0; step++) {
+          const candIdx = bestSent.sIdx - step
+          const candSent = sentences[candIdx]!
+          if (candSent.startFrame < prevInsightFrame + 30) break
+          const candScoreForPrev = scoredByInsight[prevInsight.id]?.get(candIdx) ?? 0
+          if (candScoreForPrev >= 6) break
+          const candLow = collapseSpacedAcronyms(candSent.text)
+          const sharesInsightTok = uniqueToks.some((t) =>
+            new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(candLow),
+          )
+          const isShortQ = candSent.text.trim().endsWith('?') && candSent.text.split(/\s+/).filter(Boolean).length <= 18
+          if (isCh04LeadInSentence(candSent.text) || (isShortQ && sharesInsightTok)) {
+            exactF = candSent.startFrame
+          } else {
+            break
+          }
+        }
+      }
     }
 
     const b = beats.find((x) => normalizeFocusId(x.focusTarget ?? '') === item.id.toLowerCase())
@@ -2046,22 +2197,31 @@ export function computeEarningsCh04Sync(opts: {
     .map((item, origIdx) => ({ id: item.id, origIdx, frame: rawReveals[item.id] ?? 0 }))
     .sort((a, b) => (a.frame !== b.frame ? a.frame - b.frame : a.origIdx - b.origIdx))
 
+  const pqc = plan.extraction.priorQuarterContext
+  const hasPriorContext = Boolean(pqc && (pqc.toneShiftNote?.trim() || (pqc.promiseVsDelivery?.length ?? 0) > 0))
+  const firstSortedFrame = sortedInsights[0]?.frame ?? 0
+  const hasIntroContextAct = hasPriorContext && firstSortedFrame >= 105
+  const firstInsightFrame = hasIntroContextAct ? firstSortedFrame : 0
+
   const revealFrames: Record<string, number> = {}
   const orderedInsightIds: string[] = []
-  let prevInsightF = -24
+  let prevInsightF = firstInsightFrame - 24
   for (let i = 0; i < sortedInsights.length; i++) {
     const item = sortedInsights[i]!
-    const f = i === 0 ? 0 : Math.max(prevInsightF + 24, Math.min(initialSummaryCap - 18, item.frame))
+    const f = i === 0 ? firstInsightFrame : Math.max(prevInsightF + 24, Math.min(initialSummaryCap - 18, item.frame))
     revealFrames[item.id] = f
     orderedInsightIds.push(item.id)
     prevInsightF = f
   }
 
   const maxReveal = Math.max(0, ...Object.values(revealFrames))
-  const qaSummaryFrame = Math.min(durationInFrames - 45, Math.max(maxReveal + 36, initialSummaryCap))
+  const minTailForLastInsight = maxReveal + Math.min(240, Math.round(Math.max(0, durationInFrames - maxReveal) * 0.55))
+  const qaSummaryFrame = sumSent
+    ? Math.min(durationInFrames - 45, Math.max(maxReveal + 36, sumSent.startFrame))
+    : Math.min(durationInFrames - 45, Math.max(minTailForLastInsight, initialSummaryCap))
 
   const activeInsightIdAt = (frame: number, beatFocus: string): string | null => {
-    if (frame >= qaSummaryFrame) return null
+    if (frame < firstInsightFrame || frame >= qaSummaryFrame) return null
     if (sentences.length === 0) {
       const f = normalizeFocusId(beatFocus)
       if (f === 'qa_summary') return null
@@ -2092,7 +2252,15 @@ export function computeEarningsCh04Sync(opts: {
     return { id: activeId, startFrame, endFrame, progress }
   }
 
-  return { orderedInsightIds, revealFrames, qaSummaryFrame, activeInsightIdAt, activeInsightRangeAt }
+  return {
+    hasIntroContextAct,
+    firstInsightFrame,
+    orderedInsightIds,
+    revealFrames,
+    qaSummaryFrame,
+    activeInsightIdAt,
+    activeInsightRangeAt,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2101,6 +2269,7 @@ export function computeEarningsCh04Sync(opts: {
 export type EarningsCh05Sync = {
   guidanceNqFrame: number
   guidanceFyFrame: number
+  credibilityFrame: number | null
   valuationFrame: number
   guardrailsStart: number
   thesisIntactFrame: number
@@ -2129,14 +2298,14 @@ export function computeEarningsCh05Sync(opts: {
   const grSent = sentences.find(
     (s) =>
       s.startFrame >= Math.round(durationInFrames * 0.36) &&
-      /\b(?:thesis\s+intact|warning\s+sign|guardrail|bull\s+case|watch\s+next|what\s+to\s+watch|break\s+the\s+thesis|monitor)\b/i.test(
+      /\b(?:thesis\s+(?:holds|intact|stands|remains|works|breaks)|warning\s+sign|narrative\s+(?:holds|fractures|breaks)|guardrail|bull\s+case|watch\s+next|what\s+to\s+watch|break\s+the\s+thesis|monitor)\b/i.test(
         s.text,
       ),
   )
   const guardrailsStart = Math.max(
     Math.round(durationInFrames * 0.38),
     Math.min(
-      Math.round(durationInFrames * 0.7),
+      Math.round(durationInFrames * 0.78),
       grSent?.startFrame ?? grBeat?.localFrom ?? Math.round(durationInFrames * 0.5),
     ),
   )
@@ -2154,6 +2323,15 @@ export function computeEarningsCh05Sync(opts: {
     Math.max(12, fySent?.startFrame ?? fyBeat?.localFrom ?? Math.round(guardrailsStart * 0.32)),
   )
 
+  const credSent = sentences.find(
+    (s) =>
+      s.startFrame < guardrailsStart &&
+      /\b(?:sandbag\w*|last\s+quarter|prior\s+quarter|track\s+record|guiding\s+(?:first|second|third|fourth|q[1-4]))\b/i.test(
+        s.text,
+      ),
+  )
+  const credibilityFrame = credSent ? credSent.startFrame : null
+
   const valBeat = beats.find((b) => {
     const f = normalizeFocusId(b.focusTarget ?? '')
     return f.includes('multiple') || f.includes('valuation')
@@ -2161,14 +2339,16 @@ export function computeEarningsCh05Sync(opts: {
   const valSentIdx = sentences.findIndex(
     (s) =>
       s.startFrame < guardrailsStart &&
-      /\b(?:multiple|times\s+forward|p\/e|ev\/ebitda|valuation|priced\s+(?:in|for)|forward\s+earnings)\b/i.test(s.text),
+      /\b(?:multiple|times\s+forward|p\/e|ev\/ebitda|valuation|priced\s+(?:in|for)|forward\s+earnings|after[-\s]?hours|validate\w*|overreaction|market\s+(?:believes|pricing|reaction)|proves?\s+wall\s+street)\b/i.test(
+        s.text,
+      ),
   )
   const valSent = valSentIdx >= 0 ? sentences[valSentIdx] : undefined
   const valWordHit = valSent
     ? findFirstPhraseFrame({
         adjustedWordTimings,
         sentences,
-        phrases: ['valuation', 'multiple', 'forward', 'priced'],
+        phrases: ['valuation', 'multiple', 'forward', 'priced', 'validate', 'after-hours'],
         tempo,
         minFrame: 18,
         maxFrame: guardrailsStart,
@@ -2184,7 +2364,9 @@ export function computeEarningsCh05Sync(opts: {
   const tiSent = sentences.find(
     (s) =>
       s.startFrame >= guardrailsStart &&
-      /\b(?:thesis\s+intact|bull|upside|stays?\s+intact|green\s+light|keep\s+watching)\b/i.test(s.text),
+      /\b(?:thesis\s+(?:holds|intact|stands|remains|works)|bull|upside|stays?\s+intact|green\s+light|keep\s+watching)\b/i.test(
+        s.text,
+      ),
   )
   const thesisIntactFrame = Math.max(
     guardrailsStart,
@@ -2195,7 +2377,9 @@ export function computeEarningsCh05Sync(opts: {
   const wsSent = sentences.find(
     (s) =>
       s.startFrame >= guardrailsStart &&
-      /\b(?:warning\s+sign|red\s+flag|bear|risk|break\s+the\s+thesis|watch\s+out|slip)\b/i.test(s.text),
+      /\b(?:warning\s+sign|narrative\s+(?:fractures|breaks)|breaks?\s+if|fractures?\s+if|red\s+flag|bear|risk|break\s+the\s+thesis|watch\s+out|slip)\b/i.test(
+        s.text,
+      ),
   )
   const warningSignFrame = Math.min(
     durationInFrames - 24,
@@ -2228,6 +2412,7 @@ export function computeEarningsCh05Sync(opts: {
   return {
     guidanceNqFrame,
     guidanceFyFrame,
+    credibilityFrame,
     valuationFrame,
     guardrailsStart,
     thesisIntactFrame,

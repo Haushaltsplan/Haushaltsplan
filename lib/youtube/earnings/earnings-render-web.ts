@@ -20,6 +20,26 @@ function absolut(src: string | null | undefined): string | null {
   return absolutWebMediaUrl(src)
 }
 
+async function alsDataUriOderAbsolut(src: string | null | undefined): Promise<string | null> {
+  const url = absolut(src)
+  if (!url) return null
+  if (/^(data:|blob:)/i.test(url)) return url
+  try {
+    const res = await fetch(url, { credentials: 'same-origin', cache: 'force-cache' })
+    if (!res.ok) return url
+    const blob = await res.blob()
+    if (!blob.type.startsWith('image/') && blob.size < 100) return url
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : url)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return url
+  }
+}
+
 function pcmWav(audio: AudioBuffer): ArrayBuffer {
   const channels = audio.numberOfChannels
   const rate = audio.sampleRate
@@ -131,14 +151,19 @@ export async function rendereQuarterlyEarningsImBrowser(
       }),
     )
 
+    const [resolvedLogoUrl, resolvedKanalLogoUrl] = await Promise.all([
+      alsDataUriOderAbsolut(plan.logoUrl),
+      alsDataUriOderAbsolut(plan.kanalLogoUrl),
+    ])
+
     const webPlan: EarningsVideoPlan = {
       ...plan,
       musicEnabled: false,
       musicVolume: 0,
       backgroundMusicSrc: null,
       musicTracks: undefined,
-      logoUrl: absolut(plan.logoUrl),
-      kanalLogoUrl: absolut(plan.kanalLogoUrl),
+      logoUrl: resolvedLogoUrl,
+      kanalLogoUrl: resolvedKanalLogoUrl,
       chapters,
     }
 

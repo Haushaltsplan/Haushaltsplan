@@ -16,7 +16,11 @@ import { computeEarningsTimeline } from '@/remotion/earnings/earnings-timeline'
 function normalizeBrowserMediaSrc(src: string | null | undefined): string | null {
   if (!src) return null
   if (/^(https?:|blob:|data:)/i.test(src)) return src
-  return src.startsWith('/') ? src : `/${src}`
+  const rel = src.startsWith('/') ? src : `/${src}`
+  if (rel.startsWith('/api/') && typeof window !== 'undefined') {
+    return `${window.location.origin}${rel}`
+  }
+  return rel
 }
 
 export default function EarningsPreview({
@@ -85,8 +89,8 @@ export default function EarningsPreview({
       />
       <p className="mt-2 text-xs text-[var(--app-text-muted)]">
         {mode === 'chapter' && aktivesKap
-          ? `Aktives Kapitel ${aktivesKap.nummer}/5 (${aktivesKap.titel}) · ${Math.floor(sek / 60)}:${String(sek % 60).padStart(2, '0')} Min. (${tempo === 1.1 ? '1,1×' : '1,0×'}) · ${chapterBlobUrls[aktivesKap.id] ? 'mit Stimme' : 'stumm (noch nicht vertont)'}`
-          : `Ganzes Video · ${Math.floor(sek / 60)}:${String(sek % 60).padStart(2, '0')} Min. (${tempo === 1.1 ? '1,1×' : '1,0×'}) · ${vertont}/5 Kapitel vertont`}
+          ? `Aktives Kapitel ${aktivesKap.nummer}/5 (${aktivesKap.titel}) · ${Math.floor(sek / 60)}:${String(sek % 60).padStart(2, '0')} Min. (${tempo === 1.12 ? '1,12×' : tempo === 1.1 ? '1,1×' : '1,0×'}) · ${chapterBlobUrls[aktivesKap.id] ? 'mit Stimme' : 'stumm (noch nicht vertont)'}`
+          : `Ganzes Video · ${Math.floor(sek / 60)}:${String(sek % 60).padStart(2, '0')} Min. (${tempo === 1.12 ? '1,12×' : tempo === 1.1 ? '1,1×' : '1,0×'}) · ${vertont}/5 Kapitel vertont`}
       </p>
     </div>
   )

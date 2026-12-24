@@ -102,6 +102,8 @@ Inspect EVERY attached frame critically for:
 3. Empty/black/broken scenes or missing charts/cards ("leerer_frame").
 4. Duplicate axis/year labels, broken placeholders like "NaN", "undefined", or "?" where an actual score/number is expected, or crushed chart axes from outliers ("doppeltes_label").
 5. Clear contradiction between the spoken text shown for that timestamp and the numbers/verdict displayed on screen ("zahlen_widerspruch").
+6. Any leftover internal/debug labels on screen (such as "Verbatim", "Grounding", "PENDING", or a giant "N/A" inside a hero gauge) ("doppeltes_label").
+7. Any color/sign contradiction (e.g., negative Free Cash Flow, negative FCF conversion, margin compression, shrinking segments, or share dilution rendered in green/upward, OR positive growth/beats/reaffirmed guidance rendered in red from a red brand accent) ("zahlen_widerspruch").
 
 Be strict on real visual defects (status "fehler"), use "warnung" only for minor polish issues, and "ok" when crisp, legible and high-end. Respond in concise German.`
 

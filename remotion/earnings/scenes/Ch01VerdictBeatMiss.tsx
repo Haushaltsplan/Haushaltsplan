@@ -31,6 +31,8 @@ import {
 } from '../components/EarningsMotion'
 import { EstimateVsActualCard } from '../components/EstimateVsActualCard'
 import {
+  EARNINGS_AMBER,
+  EARNINGS_BLUE,
   EARNINGS_BORDER,
   EARNINGS_CARD,
   EARNINGS_SILVER,
@@ -43,6 +45,7 @@ import {
   LONG_SERIF,
   LONG_TEXT,
   mitAlpha,
+  resolveSemanticToneColor,
 } from '../earnings-look'
 import { activeEarningsBeatAt, type TimedEarningsBeat } from '../earnings-timeline'
 
@@ -50,11 +53,8 @@ function metricStatusColor(status: BeatMissStatus): string {
   return status === 'BEAT' ? LONG_GRUEN : status === 'MISS' ? LONG_ROT : EARNINGS_SILVER
 }
 
-function toneColor(tone: 'green' | 'red' | 'amber' | 'neutral', accent: string): string {
-  if (tone === 'green') return LONG_GRUEN
-  if (tone === 'red') return LONG_ROT
-  if (tone === 'amber') return accent
-  return EARNINGS_SILVER
+function toneColor(tone: 'green' | 'red' | 'amber' | 'neutral'): string {
+  return resolveSemanticToneColor(tone)
 }
 
 /**
@@ -288,19 +288,29 @@ function VerticalComparisonChartSvg({
   const maxVal = Math.max(...vals.map((v) => Math.abs(v)), 0.0001)
   const badgePop = easeOutCubic(localF, 5, 8)
 
-  const cols: Array<{ key: string; label: string; value: number | null; fill: string; x: number }> = []
+  const cols: Array<{ key: string; label: string; display: string; value: number | null; fill: string; x: number }> = []
   if (metric.priorYearValue != null) {
-    cols.push({ key: 'prior', label: 'PRIOR YEAR', value: metric.priorYearValue, fill: 'rgba(243,241,236,0.22)', x: 85 })
-    cols.push({ key: 'cons', label: 'CONSENSUS', value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 250 })
-    cols.push({ key: 'act', label: 'ACTUAL', value: metric.actualValue, fill: color, x: 415 })
+    cols.push({ key: 'prior', label: 'PRIOR YEAR', display: metric.priorYearValue.toFixed(Math.abs(metric.priorYearValue) >= 100 ? 0 : 2), value: metric.priorYearValue, fill: 'rgba(243,241,236,0.22)', x: 85 })
+    cols.push({ key: 'cons', label: 'CONSENSUS', display: metric.consensusDisplay, value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 250 })
+    cols.push({ key: 'act', label: 'ACTUAL', display: metric.actualDisplay, value: metric.actualValue, fill: color, x: 415 })
   } else {
-    cols.push({ key: 'cons', label: 'CONSENSUS', value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 145 })
-    cols.push({ key: 'act', label: 'ACTUAL', value: metric.actualValue, fill: color, x: 365 })
+    cols.push({ key: 'cons', label: 'CONSENSUS', display: metric.consensusDisplay, value: metric.consensusValue, fill: 'rgba(243,241,236,0.44)', x: 145 })
+    cols.push({ key: 'act', label: 'ACTUAL', display: metric.actualDisplay, value: metric.actualValue, fill: color, x: 365 })
+  }
+
+  // Vorheriges Jahr sauber mit Vorzeichen/Einheit aus actualDisplay ableiten (ohne Mathe)
+  const formatPriorDisplay = (v: number): string => {
+    const unitPrefix = metric.actualDisplay.match(/^[-+]?([$€£¥])/)?.[1] ?? ''
+    const unitSuffix = metric.actualDisplay.match(/([BMK%])$/)?.[1] ?? ''
+    const sign = v < 0 ? '-' : ''
+    const abs = Math.abs(v)
+    const numStr = unitSuffix === '%' ? abs.toFixed(1) : abs >= 100 ? abs.toFixed(0) : abs.toFixed(2)
+    return `${sign}${unitPrefix}${numStr}${unitSuffix}`
   }
 
   if (hasNegative) {
     const zeroY = 148
-    const halfH = 92
+    const halfH = 82
     const hOf = (v: number | null | undefined) =>
       v != null && Number.isFinite(v) ? Math.max(14, (Math.abs(v) / maxVal) * halfH) : 0
     const consY =
@@ -330,16 +340,30 @@ function VerticalComparisonChartSvg({
           const h = hOf(val) * grow
           const isNeg = val < 0
           const y = isNeg ? zeroY : zeroY - h
+          const barValLabel = c.key === 'prior' && c.value != null ? formatPriorDisplay(c.value) : c.display
+          const valY = isNeg ? Math.min(262, zeroY + h + 22) : Math.max(24, zeroY - h - 10)
           return (
             <g key={c.key}>
               <rect x={c.x} y={y} width={96} height={Math.max(0, h)} rx={8} fill={c.fill} />
+              <text
+                x={c.x + 48}
+                y={valY}
+                textAnchor="middle"
+                fill={c.key === 'act' ? LONG_TEXT : 'rgba(243,241,236,0.82)'}
+                fontFamily={LONG_DISPLAY}
+                fontSize={c.key === 'act' ? 20 : 17}
+                fontWeight={c.key === 'act' ? 900 : 700}
+                opacity={Math.min(1, grow * 1.15)}
+              >
+                {barValLabel}
+              </text>
               <text
                 x={c.x + 48}
                 y={isNeg ? zeroY - 12 : zeroY + 24}
                 textAnchor="middle"
                 fill={c.key === 'act' ? color : 'rgba(243,241,236,0.72)'}
                 fontFamily={LONG_MONO}
-                fontSize={15}
+                fontSize={14}
                 fontWeight={c.key === 'act' ? 800 : 600}
               >
                 {c.label}
@@ -353,7 +377,7 @@ function VerticalComparisonChartSvg({
             <line x1={48} y1={consY} x2={552} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.6} opacity={0.55} />
             <rect
               x={418}
-              y={14}
+              y={10}
               width={150}
               height={30}
               rx={15}
@@ -362,7 +386,7 @@ function VerticalComparisonChartSvg({
               strokeWidth={1.3}
               opacity={badgePop}
             />
-            <text x={493} y={34} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={15} fontWeight={800} opacity={badgePop}>
+            <text x={493} y={30} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={15} fontWeight={800} opacity={badgePop}>
               {metric.deltaDisplay}
             </text>
           </g>
@@ -372,7 +396,7 @@ function VerticalComparisonChartSvg({
   }
 
   const baseY = 230
-  const maxH = 175
+  const maxH = 152
   const hOf = (v: number | null | undefined) =>
     v != null && Number.isFinite(v) ? Math.max(18, (Math.abs(v) / maxVal) * maxH) : 0
   const consH = hOf(metric.consensusValue)
@@ -396,16 +420,29 @@ function VerticalComparisonChartSvg({
       {cols.map((c) => {
         const h = hOf(c.value) * grow
         const y = baseY - h
+        const barValLabel = c.key === 'prior' && c.value != null ? formatPriorDisplay(c.value) : c.display
         return (
           <g key={c.key}>
             <rect x={c.x} y={y} width={96} height={Math.max(0, h)} rx={10} fill={c.fill} />
+            <text
+              x={c.x + 48}
+              y={Math.max(44, y - 10)}
+              textAnchor="middle"
+              fill={c.key === 'act' ? LONG_TEXT : 'rgba(243,241,236,0.82)'}
+              fontFamily={LONG_DISPLAY}
+              fontSize={c.key === 'act' ? 21 : 18}
+              fontWeight={c.key === 'act' ? 900 : 700}
+              opacity={Math.min(1, grow * 1.15)}
+            >
+              {barValLabel}
+            </text>
             <text
               x={c.x + 48}
               y={baseY + 26}
               textAnchor="middle"
               fill={c.key === 'act' ? color : 'rgba(243,241,236,0.68)'}
               fontFamily={LONG_MONO}
-              fontSize={15}
+              fontSize={14}
               fontWeight={c.key === 'act' ? 800 : 600}
             >
               {c.label}
@@ -419,7 +456,7 @@ function VerticalComparisonChartSvg({
           <line x1={48} y1={consY} x2={552} y2={consY} stroke="#F3F1EC" strokeDasharray="5 5" strokeWidth={1.8} opacity={0.55} />
           <rect
             x={418}
-            y={Math.max(8, consY - 36)}
+            y={8}
             width={150}
             height={30}
             rx={15}
@@ -430,7 +467,7 @@ function VerticalComparisonChartSvg({
           />
           <text
             x={493}
-            y={Math.max(28, consY - 16)}
+            y={28}
             textAnchor="middle"
             fill={color}
             fontFamily={LONG_MONO}
@@ -721,20 +758,20 @@ function GaapBridgeSvg({
       {/* Bridge-Connector bei Abweichung */}
       {hasGap && (
         <g opacity={grow}>
-          <line x1={166} y1={baseY - h1} x2={274} y2={baseY - h2} stroke={accent} strokeDasharray="4 4" strokeWidth={1.8} />
-          <rect x={180} y={baseY - Math.max(h1, h2) - 6} width={80} height={24} rx={12} fill={mitAlpha(accent, 0.2)} stroke={accent} strokeWidth={1} />
-          <text x={220} y={baseY - Math.max(h1, h2) + 11} textAnchor="middle" fill={accent} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
+          <line x1={166} y1={baseY - h1} x2={274} y2={baseY - h2} stroke={EARNINGS_AMBER} strokeDasharray="4 4" strokeWidth={1.8} />
+          <rect x={180} y={baseY - Math.max(h1, h2) - 6} width={80} height={24} rx={12} fill={mitAlpha(EARNINGS_AMBER, 0.2)} stroke={EARNINGS_AMBER} strokeWidth={1} />
+          <text x={220} y={baseY - Math.max(h1, h2) + 11} textAnchor="middle" fill={EARNINGS_AMBER} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
             {nVal! >= gVal! ? '+' : '-'}${diff.toFixed(2)}
           </text>
         </g>
       )}
 
       {/* Non-GAAP / Reported Säule */}
-      <rect x={274} y={baseY - h2} width={98} height={Math.max(0, h2)} rx={9} fill={hasGap ? accent : LONG_GRUEN} />
-      <text x={323} y={baseY - h2 - 12} textAnchor="middle" fill={hasGap ? accent : LONG_GRUEN} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
+      <rect x={274} y={baseY - h2} width={98} height={Math.max(0, h2)} rx={9} fill={hasGap ? EARNINGS_AMBER : LONG_GRUEN} />
+      <text x={323} y={baseY - h2 - 12} textAnchor="middle" fill={hasGap ? EARNINGS_AMBER : LONG_GRUEN} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
         {data.nonGaapDisplay}
       </text>
-      <text x={323} y={baseY + 26} textAnchor="middle" fill={hasGap ? accent : LONG_GRUEN} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+      <text x={323} y={baseY + 26} textAnchor="middle" fill={hasGap ? EARNINGS_AMBER : LONG_GRUEN} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
         {data.nonGaapLabel.toUpperCase()}
       </text>
     </svg>
@@ -767,7 +804,7 @@ function FxComparisonSvg({
     <svg width="100%" height={214} viewBox="0 0 440 216" style={{ display: 'block' }}>
       <line x1={26} y1={baseY} x2={414} y2={baseY} stroke="rgba(243,241,236,0.22)" strokeWidth={1.4} />
 
-      <rect x={78} y={baseY - hRep} width={98} height={Math.max(0, hRep)} rx={9} fill={accent} />
+      <rect x={78} y={baseY - hRep} width={98} height={Math.max(0, hRep)} rx={9} fill={EARNINGS_BLUE} />
       <text x={127} y={baseY - hRep - 12} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={27} fontWeight={900}>
         {data.reportedDisplay}
       </text>
@@ -843,7 +880,7 @@ function OneOffContrastSvg({
         >
           {data.coreDisplay}
         </text>
-        <text x={324} y={cVal < 0 ? zeroY - 12 : zeroY + 24} textAnchor="middle" fill={LONG_GRUEN} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
+        <text x={324} y={cVal < 0 ? zeroY - 12 : zeroY + 24} textAnchor="middle" fill={cVal >= 0 ? LONG_GRUEN : LONG_ROT} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
           {data.coreLabel.toUpperCase()}
         </text>
       </svg>
@@ -854,7 +891,7 @@ function OneOffContrastSvg({
   const maxH = 112
   const h1 = Math.max(22, (Math.abs(hVal ?? 12) / maxAbs) * maxH) * grow
   const h2 = Math.max(22, (Math.abs(cVal ?? 14) / maxAbs) * maxH) * grow
-  const hBarColor = hVal != null && hVal < 0 ? LONG_ROT : accent
+  const hBarColor = hVal != null && hVal < 0 ? LONG_ROT : EARNINGS_BLUE
   const cBarColor = cVal != null && cVal < 0 ? LONG_ROT : LONG_GRUEN
 
   return (
@@ -943,7 +980,7 @@ export function Ch01VerdictBeatMiss({
                 companyName={cleanCompany}
                 logoUrl={plan.logoUrl}
                 color={accent}
-                size={52}
+                size={56}
                 variant="hero"
               />
               <div style={{ minWidth: 0 }}>
@@ -1029,9 +1066,10 @@ export function Ch01VerdictBeatMiss({
               </div>
 
               {hyps.map((h, idx) => {
-                const startStagger = idx * Math.max(18, Math.round(rxSpan * 0.24))
-                const hEnter = easeOutCubic(rxLocalF, startStagger, 14)
-                const hColor = h.impact === 'BULLISH' ? LONG_GRUEN : h.impact === 'BEARISH' ? LONG_ROT : accent
+                const startStagger = idx * Math.min(28, Math.max(12, Math.round(rxSpan * 0.18)))
+                const hEnter = easeOutCubic(rxLocalF, startStagger, 12)
+                const isCardActive = rxLocalF >= startStagger && (idx === hyps.length - 1 || rxLocalF < (idx + 1) * Math.min(28, Math.max(12, Math.round(rxSpan * 0.18))))
+                const hColor = h.impact === 'BULLISH' ? LONG_GRUEN : h.impact === 'BEARISH' ? LONG_ROT : EARNINGS_AMBER
                 const arrow = h.impact === 'BULLISH' ? '▲' : h.impact === 'BEARISH' ? '▼' : '◆'
                 return (
                   <div
@@ -1039,21 +1077,41 @@ export function Ch01VerdictBeatMiss({
                     style={{
                       flex: 1,
                       background: EARNINGS_CARD,
-                      border: `1.5px solid ${mitAlpha(hColor, hEnter > 0.2 ? 0.68 : 0.16)}`,
+                      border: `1.5px solid ${mitAlpha(hColor, isCardActive ? 0.88 : hEnter > 0.2 ? 0.56 : 0.16)}`,
                       borderRadius: 18,
                       padding: '18px 24px',
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
-                      opacity: 0.2 + 0.8 * hEnter,
-                      transform: `translateX(${((1 - hEnter) * 26).toFixed(2)}px)`,
+                      opacity: 0.25 + 0.75 * hEnter,
+                      transform: `translateX(${((1 - hEnter) * 20).toFixed(2)}px)`,
+                      boxShadow: isCardActive ? `0 16px 40px ${mitAlpha(hColor, 0.14)}` : 'none',
                       position: 'relative',
                       overflow: 'hidden',
                     }}
                   >
-                    <AccentSheenOverlay localFrame={rxLocalF} startFrame={startStagger + 2} durationFrames={24} color={hColor} />
+                    <AccentSheenOverlay localFrame={rxLocalF} startFrame={startStagger + 1} durationFrames={22} color={hColor} />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 8,
+                            background: mitAlpha(hColor, 0.18),
+                            border: `1px solid ${mitAlpha(hColor, 0.52)}`,
+                            fontFamily: LONG_MONO,
+                            fontSize: 12,
+                            fontWeight: 900,
+                            color: hColor,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          0{idx + 1}
+                        </span>
                         <span
                           style={{
                             padding: '4px 10px',
@@ -1120,8 +1178,8 @@ export function Ch01VerdictBeatMiss({
     const tile1Reveal = easeOutCubic(frame, 6, 12)
     const vsReveal = easeOutCubic(frame, 14, 10)
     const tile2Reveal = easeOutCubic(frame, 20, 12)
-    const metricColor = toneColor(hookContrast.metricTone, accent)
-    const reactBadgeColor = toneColor(hookContrast.reactionTone, accent)
+    const metricColor = toneColor(hookContrast.metricTone)
+    const reactBadgeColor = toneColor(hookContrast.reactionTone)
     const headlineSize = headlineText.length > 46 ? 44 : 52
 
     return (
@@ -1140,7 +1198,7 @@ export function Ch01VerdictBeatMiss({
               companyName={cleanCompany}
               logoUrl={plan.logoUrl}
               color={accent}
-              size={58}
+              size={62}
               variant="hero"
             />
             <div style={{ minWidth: 0, flex: 1 }}>
@@ -1388,7 +1446,7 @@ export function Ch01VerdictBeatMiss({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 {ex.quarterLabel.toUpperCase()} · HEADLINE SCORECARD ({displayStep}/{orderedMetrics.length})
               </div>
@@ -1584,7 +1642,7 @@ export function Ch01VerdictBeatMiss({
                           flexShrink: 0,
                         }}
                       >
-                        PENDING
+                        UP NEXT
                       </span>
                     </div>
                   )
@@ -1661,7 +1719,7 @@ export function Ch01VerdictBeatMiss({
   if (isQualityStage) {
     const qLocalF = Math.max(0, frame - sync.qualityFlagFrame)
     const qEnter = easeOutCubic(qLocalF, 0, 9)
-    const qColor = eq?.status === 'DISTORTED' ? LONG_ROT : eq?.status === 'MIXED' ? accent : LONG_GRUEN
+    const qColor = eq?.status === 'DISTORTED' ? LONG_ROT : eq?.status === 'MIXED' ? EARNINGS_AMBER : LONG_GRUEN
     const activeCardIdx = sync.activeQualityCardAt(frame)
 
     const cardOpacity = (idx: 0 | 1 | 2): number => {
@@ -1674,15 +1732,15 @@ export function Ch01VerdictBeatMiss({
       return baseEnter * 0.48
     }
 
-    const fxStatusColor = toneColor(qualityCards.fxComparison.badgeTone, accent)
-    const oneOffStatusColor = toneColor(qualityCards.oneOffComparison.badgeTone, accent)
+    const fxStatusColor = toneColor(qualityCards.fxComparison.badgeTone)
+    const oneOffStatusColor = toneColor(qualityCards.oneOffComparison.badgeTone)
 
     return (
       <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: qEnter }}>
         {/* Header + kompakte Headline-Leiste */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: qColor, fontWeight: 800 }}>
               EARNINGS QUALITY CHECK
             </span>
@@ -1742,7 +1800,7 @@ export function Ch01VerdictBeatMiss({
           {/* Karte 1: GAAP vs Non-GAAP Bridge */}
           {(() => {
             const isActive = activeCardIdx === 0
-            const borderCol = isActive ? mitAlpha(accent, 0.85) : EARNINGS_BORDER
+            const borderCol = isActive ? mitAlpha(EARNINGS_AMBER, 0.85) : EARNINGS_BORDER
             const cardF = Math.max(0, frame - sync.qualityCardFrames[0])
             const grow = isActive ? easeOutCubic(cardF, 0, 26) : easeOutCubic(qLocalF, 2, 20)
             return (
@@ -1758,15 +1816,15 @@ export function Ch01VerdictBeatMiss({
                   position: 'relative',
                   overflow: 'hidden',
                   opacity: cardOpacity(0),
-                  boxShadow: isActive ? `0 20px 54px ${mitAlpha(accent, 0.14)}` : 'none',
+                  boxShadow: isActive ? `0 20px 54px ${mitAlpha(EARNINGS_AMBER, 0.14)}` : 'none',
                 }}
               >
-                {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={accent} />}
+                {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={EARNINGS_AMBER} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? accent : LONG_MUTED, fontWeight: 800 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? EARNINGS_AMBER : LONG_MUTED, fontWeight: 800 }}>
                     01 · {qualityCards.gaapBridge.title}
                   </span>
-                  {isActive && <StaticStatusDot color={accent} size={5} />}
+                  {isActive && <StaticStatusDot color={EARNINGS_AMBER} size={5} />}
                 </div>
 
                 <div style={{ margin: '6px 0' }}>
@@ -1948,7 +2006,7 @@ export function Ch01VerdictBeatMiss({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
             <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
               {ex.quarterLabel.toUpperCase()} · FULL SCORECARD
             </div>

@@ -66,7 +66,7 @@ export function EarningsDisclaimerOutro({
           companyName={cleanName}
           logoUrl={logoUrl}
           color={accentColor}
-          size={52}
+          size={60}
           variant="hero"
         />
         <div>

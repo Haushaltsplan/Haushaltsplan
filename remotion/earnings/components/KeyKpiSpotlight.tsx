@@ -17,6 +17,7 @@ import {
   LONG_SANS,
   LONG_TEXT,
   mitAlpha,
+  resolveKpiSemanticColor,
 } from '../earnings-look'
 
 export function KeyKpiSpotlight({
@@ -47,8 +48,7 @@ export function KeyKpiSpotlight({
       })
     : 0
 
-  const yoyUp = kpi.yoyPct != null ? kpi.yoyPct >= 0 : true
-  const yoyColor = kpi.yoyPct == null ? EARNINGS_SILVER : yoyUp ? LONG_GRUEN : LONG_ROT
+  const yoyColor = resolveKpiSemanticColor(kpi)
   const borderColor = isFocused ? mitAlpha(accentColor, 0.78) : EARNINGS_BORDER
 
   return (

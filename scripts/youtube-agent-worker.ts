@@ -63,6 +63,7 @@ import type {
   AgentVisionQaBericht,
 } from '@/lib/youtube/agent/types'
 import { formatCountdown } from '@/lib/youtube/agent/zeitplan'
+import { originaleLogoQuelle } from '@/lib/youtube/moat-short-media-src'
 import { pruefeCompositionVorabVisuell, pruefeVideoVisuell } from '@/lib/youtube/agent/vision-qa-server'
 import { loadDuelComparisonData } from '@/lib/youtube/duel/duel-loader-server'
 import { aktualisiereDuelBeschreibung, detectExcludeGrossMarginFromNotes } from '@/lib/youtube/duel/duel-math'
@@ -1167,11 +1168,16 @@ async function verarbeiteQuarterlyEarnings(
   await schrittUpdate(aid, `Generiere 5-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, {
     analyst_bericht: analystBericht,
   })
+  const cliSafeLogoUrl =
+    collected.logoUrl && collected.logoUrl.includes('/api/youtube/logo')
+      ? originaleLogoQuelle(collected.logoUrl)
+      : collected.logoUrl
+
   let plan: EarningsVideoPlan = await generiereEarningsVideoPlan({
     projectId,
     extraction: ex,
     owned: collected.owned,
-    logoUrl: collected.logoUrl,
+    logoUrl: cliSafeLogoUrl,
     customAngle: combinedAngle || undefined,
   })
 

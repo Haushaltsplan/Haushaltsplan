@@ -67,7 +67,7 @@ export function EarningsChapterBumper({
           companyName={companyName}
           logoUrl={logoUrl}
           color={accentColor}
-          size={300}
+          size={320}
           variant="watermark"
         />
       </div>
@@ -86,7 +86,7 @@ export function EarningsChapterBumper({
             companyName={companyName}
             logoUrl={logoUrl}
             color={accentColor}
-            size={56}
+            size={64}
             variant="hero"
           />
           <span

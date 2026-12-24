@@ -3,7 +3,7 @@
  * Cleanes Dark-UI (#0A0A0C / EARNINGS_CARD) im exakten Stil von Kapitel 1:
  * - Ruhige Ease-Out-Transitions (250–350ms), kein Wackeln, kein Dauer-Pulsieren.
  * - Akt 1: 1:1 synchronisierter KPI-Spotlight (abwechselnd Trajectory-Bars & Radial-Arc-Gauge)
- *          + Anti-Spoiler Live-Driver-Rail (echte KPI-Namen mit PENDING statt DRIVER 02).
+ *          + Anti-Spoiler Live-Driver-Rail (echte KPI-Namen mit UP NEXT statt DRIVER 02).
  * - Akt 2: Segment-Donut + horizontale Mix-Balken mit Live-Stimmen-Highlight pro Segment.
  * - Akt 3: Kompakter Demand-Durability-/Pull-Forward-Check (2 knappe Bullets + Chapter-03-Bridge).
  */
@@ -23,8 +23,10 @@ import {
   formatAnimatedDisplay,
 } from '../components/EarningsMotion'
 import {
+  EARNINGS_BLUE,
   EARNINGS_BORDER,
   EARNINGS_CARD,
+  EARNINGS_DONUT_PALETTE,
   EARNINGS_SILVER,
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -35,6 +37,8 @@ import {
   LONG_SERIF,
   LONG_TEXT,
   mitAlpha,
+  resolveKpiSemanticColor,
+  resolveYoYGrowthColor,
 } from '../earnings-look'
 import { activeEarningsBeatAt, type TimedEarningsBeat } from '../earnings-timeline'
 
@@ -172,7 +176,7 @@ function KpiMomentumArcSvg({ kpi, grow, localF, color, currency }: { kpi: Earnin
           {consDisp ? 'VS. CONSENSUS' : priorDisp ? 'VS. PRIOR YEAR' : 'DRIVER SIGNAL'}
         </text>
         <text x={346} y={102} fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={28} fontWeight={900}>
-          {consDisp || priorDisp || kpi.status || 'VERIFIED'}
+          {consDisp || priorDisp || kpi.status || 'KEY DRIVER'}
         </text>
 
         <rect x={326} y={138} width={246} height={96} rx={16} fill="rgba(243,241,236,0.035)" stroke={mitAlpha(color, 0.35)} />
@@ -279,7 +283,7 @@ function SegmentMixDonutSvg({
   const cx = 148
   const cy = 148
   const circ = 2 * Math.PI * r
-  const palette = [accent, LONG_GRUEN, '#60A5FA', '#C084FC', EARNINGS_SILVER]
+  const palette = EARNINGS_DONUT_PALETTE
   const totalShare = segments.reduce((s, x) => s + Math.max(0, x.sharePct ?? 0), 0)
   const totalVal = segments.reduce((s, x) => s + Math.max(0, Math.abs(x.actualValue ?? 0)), 0) || 1
 
@@ -376,8 +380,7 @@ export function Ch02GrowthDrivers({
     const grow = easeOutCubic(localF, 2, 28)
     const noteReveal = easeOutCubic(localF, 16, 12)
     const kpiProg = activeRange?.progress ?? Math.min(1, localF / 85)
-    const yoyUp = activeKpi?.yoyPct != null ? activeKpi.yoyPct >= 0 : true
-    const kColor = activeKpi?.yoyPct == null ? accent : yoyUp ? LONG_GRUEN : LONG_ROT
+    const kColor = activeKpi ? resolveKpiSemanticColor(activeKpi) : EARNINGS_BLUE
     const conciseKpiNote = activeKpi
       ? fitCleanBullet(
           activeKpi.filingNote || activeKpi.whyItMovesStock,
@@ -391,7 +394,7 @@ export function Ch02GrowthDrivers({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 CHAPTER 02 · OPERATIONAL DRIVERS ({revealedCount}/{kpis.length})
               </div>
@@ -507,7 +510,7 @@ export function Ch02GrowthDrivers({
                 const rf = sync.kpiRevealFrames[k.id] ?? 0
                 const revealed = frame >= rf
                 const isAct = k.id === activeKpi.id
-                const col = k.yoyPct == null ? accent : k.yoyPct >= 0 ? LONG_GRUEN : LONG_ROT
+                const col = resolveKpiSemanticColor(k)
                 const ent = revealed ? easeOutCubic(frame - rf, 0, 9) : 0
 
                 if (!revealed) {
@@ -553,7 +556,7 @@ export function Ch02GrowthDrivers({
                           flexShrink: 0,
                         }}
                       >
-                        PENDING
+                        UP NEXT
                       </span>
                     </div>
                   )
@@ -602,7 +605,7 @@ export function Ch02GrowthDrivers({
                         {formatAnimatedDisplay(k.actualDisplay, Math.min(1, (frame - rf) / 10))}
                       </span>
                       <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 12.5, color: isAct ? col : LONG_MUTED }}>
-                        {isAct ? 'SPEAKING' : 'LOGGED'}
+                        {isAct ? 'IN FOCUS' : '✓ COVERED'}
                       </span>
                     </div>
                     {isAct && <BeatProgressTrack progress={kpiProg} color={col} height={2.5} />}
@@ -648,7 +651,7 @@ export function Ch02GrowthDrivers({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 18 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: pfColor, fontWeight: 700 }}>
                 DEMAND DURABILITY · PULL-FORWARD CHECK
               </div>
@@ -819,7 +822,7 @@ export function Ch02GrowthDrivers({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
             <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
               REVENUE ENGINE &amp; SEGMENT MIX
             </div>
@@ -866,9 +869,26 @@ export function Ch02GrowthDrivers({
               REVENUE MIX SHARE
             </div>
             <SegmentMixDonutSvg segments={segments} accent={accent} progress={donutProg} activeIdx={activeSegIdx} />
-            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
               <span>{segments.length} SEGMENTS</span>
-              <span style={{ color: accent }}>{segments[activeSegIdx]?.name?.toUpperCase() || 'ACTIVE MIX'}</span>
+              <span
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  background: mitAlpha(accent, 0.14),
+                  border: `1px solid ${mitAlpha(accent, 0.4)}`,
+                  color: accent,
+                  fontWeight: 800,
+                  fontSize: 12,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: 210,
+                }}
+              >
+                {segments[activeSegIdx]?.name?.toUpperCase() || 'ACTIVE MIX'}
+                {segments[activeSegIdx]?.yoyDisplay ? ` · ${segments[activeSegIdx]!.yoyDisplay}` : ''}
+              </span>
             </div>
           </div>
         )}
@@ -897,8 +917,15 @@ export function Ch02GrowthDrivers({
                 seg.sharePct != null
                   ? Math.max(10, (seg.sharePct / maxSegShare) * 100)
                   : Math.max(10, (Math.abs(seg.actualValue ?? 0) / maxSegVal) * 100)
-              const yoyUp = seg.yoyPct != null ? seg.yoyPct >= 0 : true
-              const yoyColor = seg.yoyPct == null ? EARNINGS_SILVER : yoyUp ? LONG_GRUEN : LONG_ROT
+              const yoyColor = resolveYoYGrowthColor(seg.yoyPct)
+              const segBarColor =
+                seg.yoyPct == null
+                  ? EARNINGS_BLUE
+                  : seg.yoyPct > 0.1
+                    ? LONG_GRUEN
+                    : seg.yoyPct < -0.1
+                      ? LONG_ROT
+                      : EARNINGS_SILVER
               const isSegFocused = activeSegIdx === idx
 
               return (
@@ -948,7 +975,7 @@ export function Ch02GrowthDrivers({
                         width: `${Math.min(100, ratio * barGrow)}%`,
                         height: '100%',
                         borderRadius: 5,
-                        background: idx === 0 ? accent : yoyUp ? LONG_GRUEN : EARNINGS_SILVER,
+                        background: segBarColor,
                       }}
                     />
                   </div>

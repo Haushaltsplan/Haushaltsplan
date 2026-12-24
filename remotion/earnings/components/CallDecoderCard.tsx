@@ -8,10 +8,11 @@ import { fitCleanBullet } from '../../../lib/youtube/earnings/earnings-scene-syn
 import type { EarningsCallInsight } from '../../../lib/youtube/earnings/earnings-types'
 import { easeOutCubic } from './EarningsMotion'
 import {
+  EARNINGS_AMBER,
+  EARNINGS_BLUE,
   EARNINGS_BORDER,
   EARNINGS_CARD,
   LONG_DISPLAY,
-  LONG_GRUEN,
   LONG_MONO,
   LONG_MUTED,
   LONG_SANS,
@@ -27,6 +28,7 @@ export function CallDecoderCard({
   isFocused,
   isDimmed,
   accentColor,
+  noTranscript = false,
 }: {
   insight: EarningsCallInsight
   index: number
@@ -34,6 +36,7 @@ export function CallDecoderCard({
   isFocused: boolean
   isDimmed: boolean
   accentColor: string
+  noTranscript?: boolean
 }) {
   const frame = useCurrentFrame()
 
@@ -43,7 +46,7 @@ export function CallDecoderCard({
   const enter = isRevealed ? easeOutCubic(localFrame, safeReveal === 0 ? index * 2 : 0, 9) : 0
 
   const isQa = insight.speakerRole.includes('Q&A')
-  const roleColor = isQa ? accentColor : LONG_GRUEN
+  const roleColor = isQa ? EARNINGS_AMBER : EARNINGS_BLUE
   const borderColor = isFocused ? mitAlpha(roleColor, 0.78) : EARNINGS_BORDER
 
   const conciseTakeaway = fitCleanBullet(insight.takeaway, insight.topic, { maxLen: 82 })
@@ -136,7 +139,11 @@ export function CallDecoderCard({
           “{conciseQuote}”
         </div>
         <div style={{ fontFamily: LONG_SANS, fontSize: 13.5, color: LONG_MUTED, marginTop: 8, letterSpacing: 0.4 }}>
-          {insight.groundingStatus === 'verified' ? '✓ Verbatim Transcript Quote' : 'Filing / Transcript Excerpt'}
+          {noTranscript
+            ? 'Earnings Release · Filing Signal'
+            : isQa
+              ? 'Earnings Call · Analyst Q&A'
+              : 'Earnings Call · Management Remarks'}
         </div>
       </div>
     </div>

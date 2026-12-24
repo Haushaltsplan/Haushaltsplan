@@ -55,18 +55,30 @@ export async function POST(req: Request) {
         if (!body.chapterId) {
           return { ok: false as const, fehler: 'chapterId fehlt.' }
         }
-        const res = await generiereEarningsEinzelKapitel({
-          extraction: cleanExtraction,
-          chapterId: body.chapterId,
-          owned: body.owned ?? null,
-          customAngle: body.customAngle,
-          previousChapterEnding: body.previousChapterEnding,
-        })
+        const [res, resolvedLogoUrl] = await Promise.all([
+          generiereEarningsEinzelKapitel({
+            extraction: cleanExtraction,
+            chapterId: body.chapterId,
+            owned: body.owned ?? null,
+            customAngle: body.customAngle,
+            previousChapterEnding: body.previousChapterEnding,
+          }),
+          body.logoUrl?.trim()
+            ? Promise.resolve(body.logoUrl.trim())
+            : findeMoatShortLogo({
+                ticker: cleanExtraction.ticker,
+                firmenname: cleanExtraction.companyName,
+                isin: null,
+                website: null,
+                symbolYahoo: cleanExtraction.ticker,
+              }).catch(() => null),
+        ])
         const validation = pruefeEarningsKapitel(res.chapter, cleanExtraction.facts, excludeGm)
         return {
           ok: true as const,
           chapter: res.chapter,
           verdictHeadline: res.verdictHeadline,
+          logoUrl: resolvedLogoUrl,
           validation,
         }
       }

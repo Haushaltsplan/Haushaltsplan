@@ -124,7 +124,7 @@ function EarningsTopStatusBar({
             companyName={plan.companyName}
             logoUrl={plan.logoUrl}
             color={accent}
-            size={34}
+            size={38}
             variant="badge"
           />
           <span

@@ -513,9 +513,10 @@ export function splitEarningsSentencesWithFrames(
       wordIdx = totalWords > 0 ? 0 : null
       if (totalWords > 0) cursorWordIdx = 1
     } else if (totalWords > 0) {
-      const openerWords = s.text.split(/\s+/).slice(0, 5).join(' ')
+      const sWords = s.text.split(/\s+/).filter(Boolean)
+      const openerWords = sWords.slice(0, 5).join(' ')
       const forwardEnd = Math.min(totalWords - 1, cursorWordIdx + 90)
-      const match =
+      let match =
         findEarningsPhraseMatchInWordTimings({
           wordTimings,
           phrase: openerWords,
@@ -534,6 +535,33 @@ export function splitEarningsSentencesWithFrames(
           minFrame: 0,
           maxFrame,
         })
+      if (!match && sWords.length >= 4) {
+        const shiftedOpener = sWords.slice(1, 5).join(' ')
+        const shifted =
+          findEarningsPhraseMatchInWordTimings({
+            wordTimings,
+            phrase: shiftedOpener,
+            tempo,
+            minWordIdx: cursorWordIdx,
+            maxWordIdx: forwardEnd,
+            minFrame: 0,
+            maxFrame,
+          }) ??
+          findEarningsPhraseMatchInWordTimings({
+            wordTimings,
+            phrase: shiftedOpener,
+            tempo,
+            minWordIdx: cursorWordIdx,
+            maxWordIdx: totalWords - 1,
+            minFrame: 0,
+            maxFrame,
+          })
+        if (shifted) {
+          const adjIdx = Math.max(cursorWordIdx, shifted.wordIdx - 1)
+          const adjFrame = Math.round(((wordTimings[adjIdx]!.startMs / tempo) / 1000) * EARNINGS_FPS)
+          match = { wordIdx: adjIdx, frame: Math.max(0, Math.min(maxFrame, adjFrame)) }
+        }
+      }
       if (match) {
         wordIdx = match.wordIdx
         frame = match.frame

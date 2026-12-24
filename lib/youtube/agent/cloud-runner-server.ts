@@ -63,6 +63,8 @@ import { resolveEarningsTempo, type EarningsKapitelId, type EarningsVideoPlan } 
 import { vertoneEarningsKapitelMitCache } from '@/lib/youtube/earnings/earnings-voice-server'
 import { pruefeDatenQualitaetFaktenblatt } from '@/lib/youtube/longform-v2/data-quality-gate'
 import { ladeVideoVonUrlAufYoutubeHoch, pruefeDepotPositionCli } from '@/lib/youtube/longform-v2/youtube-cli-upload'
+import { findeMoatShortLogo } from '@/lib/youtube/moat-short-logo-server'
+import { originaleLogoQuelle } from '@/lib/youtube/moat-short-media-src'
 import {
   ladeHerunter,
   ladeHoch,
@@ -248,9 +250,49 @@ async function baueSignedDuelProps(plan: DuelVideoPlan): Promise<DuelVideoPlan> 
   }
 }
 
+async function loeseLambdaLogoUrl(
+  logoUrl: string | null | undefined,
+  ticker: string,
+  companyName: string,
+): Promise<string | null> {
+  let raw = logoUrl?.trim() || ''
+  if (!raw) {
+    raw =
+      (await findeMoatShortLogo({
+        ticker,
+        firmenname: companyName,
+        isin: null,
+        website: null,
+        symbolYahoo: ticker,
+      }).catch(() => null)) || ''
+  }
+  if (!raw) return null
+  if (/^data:/i.test(raw)) return raw
+  const unwrapped = raw.includes('/api/youtube/logo') ? originaleLogoQuelle(raw) : raw
+  if (/^https?:\/\//i.test(unwrapped)) {
+    try {
+      const res = await fetch(unwrapped, { redirect: 'follow', signal: AbortSignal.timeout(6_000) })
+      if (res.ok) {
+        const typ = (res.headers.get('content-type') ?? 'image/png').split(';')[0]!.trim()
+        const buf = Buffer.from(await res.arrayBuffer())
+        if (buf.length >= 200 && buf.length <= 120_000 && typ.startsWith('image/')) {
+          return `data:${typ};base64,${buf.toString('base64')}`
+        }
+      }
+    } catch {
+      /* Fallback auf direkte HTTPS-URL */
+    }
+    return unwrapped
+  }
+  return raw
+}
+
 async function baueSignedEarningsProps(plan: EarningsVideoPlan): Promise<EarningsVideoPlan> {
   const pfade = plan.chapters.map((c) => c.audioStoragePath).filter((p): p is string => Boolean(p))
-  const urls = pfade.length ? await signiereUrls(pfade) : {}
+  const [urls, resolvedLogoUrl] = await Promise.all([
+    pfade.length ? signiereUrls(pfade) : Promise.resolve({} as Record<string, string>),
+    loeseLambdaLogoUrl(plan.logoUrl, plan.ticker, plan.companyName),
+  ])
 
   const chapters = plan.chapters.map((ch) => {
     const signed = ch.audioStoragePath ? urls[ch.audioStoragePath] ?? null : null
@@ -262,6 +304,7 @@ async function baueSignedEarningsProps(plan: EarningsVideoPlan): Promise<Earning
 
   return {
     ...plan,
+    logoUrl: resolvedLogoUrl,
     musicEnabled: false,
     musicVolume: 0,
     backgroundMusicSrc: null,

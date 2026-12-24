@@ -25,6 +25,8 @@ import {
   formatAnimatedDisplay,
 } from '../components/EarningsMotion'
 import {
+  EARNINGS_AMBER,
+  EARNINGS_BLUE,
   EARNINGS_BORDER,
   EARNINGS_CARD,
   EARNINGS_SILVER,
@@ -37,6 +39,8 @@ import {
   LONG_SERIF,
   LONG_TEXT,
   mitAlpha,
+  resolveGuidanceDirectionColor,
+  resolveSemanticToneColor,
 } from '../earnings-look'
 import { activeEarningsBeatAt, type TimedEarningsBeat } from '../earnings-timeline'
 
@@ -176,14 +180,8 @@ export function Ch05GuidanceThesis({
   const reactionVerdict = useMemo(() => deriveCh01ReactionAnalysis(ex), [ex])
   const showGuardrails = sync.showGuardrailsAt(frame, beat?.visualType, focus)
 
-  const dirColor =
-    g.direction === 'RAISED'
-      ? LONG_GRUEN
-      : g.direction === 'LOWERED'
-        ? LONG_ROT
-        : g.direction === 'REAFFIRMED'
-          ? accent
-          : EARNINGS_SILVER
+  const dirColor = resolveGuidanceDirectionColor(g.direction)
+  const fyDirColor = resolveGuidanceDirectionColor(g.fullYearDirection ?? g.direction)
 
   const verdict =
     g.guidanceVerdict ??
@@ -195,7 +193,7 @@ export function Ch05GuidanceThesis({
       fullYearDeltaPct: g.fullYearDeltaPct ?? null,
     })
   const banner = getGuidanceBannerPresentation(verdict, g.direction, g.fullYearDirection)
-  const bannerColor = banner.tone === 'green' ? LONG_GRUEN : banner.tone === 'red' ? LONG_ROT : accent
+  const bannerColor = resolveSemanticToneColor(banner.tone)
 
   // =========================================================================
   // AKT 1: GUIDANCE CORRIDOR + VALUATION ARC GAUGE (1:1 FOCUS SWITCH)
@@ -208,7 +206,15 @@ export function Ch05GuidanceThesis({
     const hasNumericFy = g.fullYearLow != null || g.fullYearHigh != null
     const focusValuation =
       frame >= sync.valuationFrame || focus.includes('multiple') || focus.includes('valuation')
+    const focusCredibility =
+      !focusValuation && sync.credibilityFrame != null && frame >= sync.credibilityFrame
     const stageProg = Math.min(1, frame / Math.max(1, sync.guardrailsStart))
+    const credTrackRecord = ex.priorQuarterContext?.guidanceTrackRecord
+      ? fitCleanBullet(ex.priorQuarterContext.guidanceTrackRecord, ex.priorQuarterContext.guidanceTrackRecord, { maxLen: 92 })
+      : null
+    const rxPct = ex.stockReactionPct
+    const rxText = rxPct != null ? `${rxPct > 0 ? '+' : ''}${rxPct.toFixed(1)}%` : 'PRINT'
+    const rxTone = rxPct == null ? EARNINGS_SILVER : rxPct > 0.2 ? LONG_GRUEN : rxPct < -0.2 ? LONG_ROT : EARNINGS_SILVER
 
     const conciseGuidanceNote = fitCleanBullet(
       g.summaryNote,
@@ -226,7 +232,7 @@ export function Ch05GuidanceThesis({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={42} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 CHAPTER 05 · FORWARD OUTLOOK &amp; VALUATION
               </div>
@@ -277,6 +283,9 @@ export function Ch05GuidanceThesis({
             }}
           >
             {!focusValuation && <AccentSheenOverlay localFrame={frame} startFrame={2} durationFrames={28} color={dirColor} />}
+            <div style={{ position: 'absolute', right: 24, bottom: 52, pointerEvents: 'none' }}>
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={dirColor} size={118} variant="watermark" />
+            </div>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <div>
@@ -323,7 +332,7 @@ export function Ch05GuidanceThesis({
                     <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_TEXT, fontWeight: 700 }}>
                       {(g.fullYearPeriodLabel ?? 'FULL YEAR').toUpperCase()}: {g.fullYearDisplay}
                     </span>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: dirColor, fontWeight: 700 }}>
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: fyDirColor, fontWeight: 700 }}>
                       {g.fullYearConsensusDisplay ? `Consensus ${g.fullYearConsensusDisplay}` : ''}
                       {g.fullYearDeltaDisplay ? ` (${g.fullYearDeltaDisplay})` : ''}
                     </span>
@@ -336,24 +345,47 @@ export function Ch05GuidanceThesis({
                     consensus={g.fullYearConsensus ?? null}
                     unit={g.unit}
                     currency={ex.currency}
-                    color={dirColor}
+                    color={fyDirColor}
                     progress={Math.max(enter * 0.4, fyReveal)}
                   />
                 </div>
               )}
             </div>
 
-            <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 12, fontFamily: LONG_SANS, fontSize: 18.5, color: LONG_MUTED, lineHeight: 1.36 }}>
-              • {conciseGuidanceNote}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {credTrackRecord && (
+                <div
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: 12,
+                    background: focusCredibility ? mitAlpha(accent, 0.14) : 'rgba(243,241,236,0.03)',
+                    border: `1.5px solid ${focusCredibility ? mitAlpha(accent, 0.72) : EARNINGS_BORDER}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  {focusCredibility && <StaticStatusDot color={accent} size={5} />}
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 11.5, letterSpacing: 1.2, color: focusCredibility ? accent : LONG_MUTED, fontWeight: 800, flexShrink: 0 }}>
+                    GUIDANCE CREDIBILITY
+                  </span>
+                  <span style={{ fontFamily: LONG_SANS, fontSize: 16, color: focusCredibility ? LONG_TEXT : LONG_MUTED, lineHeight: 1.25 }}>
+                    {credTrackRecord}
+                  </span>
+                </div>
+              )}
+              <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 12, fontFamily: LONG_SANS, fontSize: 18.5, color: LONG_MUTED, lineHeight: 1.36 }}>
+                • {conciseGuidanceNote}
+              </div>
             </div>
           </div>
 
-          {/* Rechte Karte: Valuation Arc Gauge */}
+          {/* Rechte Karte: Valuation Arc Gauge ODER After-Hours Market Verdict (kein riesiges N/A!) */}
           <div
             style={{
               flex: 0.78,
               background: EARNINGS_CARD,
-              border: `1.5px solid ${focusValuation ? mitAlpha(accent, 0.85) : EARNINGS_BORDER}`,
+              border: `1.5px solid ${focusValuation ? mitAlpha(g.forwardMultipleValue != null ? EARNINGS_BLUE : rxTone, 0.85) : EARNINGS_BORDER}`,
               borderRadius: 20,
               padding: '24px 28px',
               display: 'flex',
@@ -370,56 +402,103 @@ export function Ch05GuidanceThesis({
                 localFrame={Math.max(0, frame - sync.valuationFrame)}
                 startFrame={0}
                 durationFrames={28}
-                color={accent}
+                color={g.forwardMultipleValue != null ? EARNINGS_BLUE : rxTone}
               />
             )}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {focusValuation && <StaticStatusDot color={accent} size={5} />}
-                <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: focusValuation ? accent : LONG_MUTED, fontWeight: 700 }}>
-                  {(g.forwardMultipleLabel || 'FORWARD VALUATION').toUpperCase()}
-                </span>
-              </div>
+            {g.forwardMultipleValue != null ? (
+              <>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {focusValuation && <StaticStatusDot color={EARNINGS_BLUE} size={5} />}
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: focusValuation ? EARNINGS_BLUE : LONG_MUTED, fontWeight: 700 }}>
+                      {(g.forwardMultipleLabel || 'FORWARD VALUATION').toUpperCase()}
+                    </span>
+                  </div>
 
-              <div style={{ marginTop: 16 }}>
-                <ValuationArcGaugeSvg multiple={g.forwardMultipleValue} color={accent} progress={focusValuation ? valProg : enter * 0.5} />
-              </div>
+                  <div style={{ marginTop: 16 }}>
+                    <ValuationArcGaugeSvg multiple={g.forwardMultipleValue} color={EARNINGS_BLUE} progress={focusValuation ? valProg : enter * 0.5} />
+                  </div>
 
-              <div style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT, marginTop: 14, lineHeight: 1.4 }}>
-                • {conciseValuationNote}
-              </div>
-            </div>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT, marginTop: 14, lineHeight: 1.4 }}>
+                    • {conciseValuationNote}
+                  </div>
+                </div>
 
-            <div
-              style={{
-                borderTop: `1px solid ${EARNINGS_BORDER}`,
-                paddingTop: 12,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>AFTER-HOURS VERDICT</span>
-                <span
+                <div
                   style={{
-                    padding: '3px 9px',
-                    borderRadius: 999,
-                    background: mitAlpha(accent, 0.16),
-                    border: `1px solid ${mitAlpha(accent, 0.45)}`,
-                    fontFamily: LONG_MONO,
-                    fontSize: 11,
-                    fontWeight: 800,
-                    color: accent,
+                    borderTop: `1px solid ${EARNINGS_BORDER}`,
+                    paddingTop: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
                   }}
                 >
-                  {reactionVerdict.marketSignalBadge}
-                </span>
-              </div>
-              <div style={{ fontFamily: LONG_SANS, fontSize: 16.5, color: 'rgba(243,241,236,0.88)', lineHeight: 1.3 }}>
-                {reactionVerdict.overreactionCheck}
-              </div>
-            </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>AFTER-HOURS VERDICT</span>
+                    <span
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: 999,
+                        background: mitAlpha(accent, 0.16),
+                        border: `1px solid ${mitAlpha(accent, 0.45)}`,
+                        fontFamily: LONG_MONO,
+                        fontSize: 11,
+                        fontWeight: 800,
+                        color: accent,
+                      }}
+                    >
+                      {reactionVerdict.marketSignalBadge}
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 16.5, color: 'rgba(243,241,236,0.88)', lineHeight: 1.3 }}>
+                    {reactionVerdict.overreactionCheck}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {focusValuation && <StaticStatusDot color={rxTone} size={5} />}
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: focusValuation ? rxTone : LONG_MUTED, fontWeight: 700 }}>
+                      AFTER-HOURS VERDICT
+                    </span>
+                  </div>
+                  <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={rxTone} size={34} variant="badge" />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', margin: '10px 0' }}>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 64, color: rxTone, lineHeight: 1 }}>
+                    {formatAnimatedDisplay(rxText, focusValuation ? Math.max(0.25, valProg) : 0.9)}
+                  </div>
+                  <span
+                    style={{
+                      marginTop: 12,
+                      padding: '5px 14px',
+                      borderRadius: 999,
+                      background: mitAlpha(rxTone, 0.16),
+                      border: `1px solid ${mitAlpha(rxTone, 0.5)}`,
+                      fontFamily: LONG_MONO,
+                      fontSize: 12,
+                      fontWeight: 800,
+                      letterSpacing: 1.3,
+                      color: rxTone,
+                    }}
+                  >
+                    {reactionVerdict.marketSignalBadge}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 14 }}>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 19, color: LONG_TEXT, lineHeight: 1.32 }}>
+                    {reactionVerdict.overreactionCheck}
+                  </div>
+                  <div style={{ fontFamily: LONG_SANS, fontSize: 16.5, color: LONG_MUTED, lineHeight: 1.34 }}>
+                    • {reactionVerdict.verdictSummary}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -516,7 +595,9 @@ export function Ch05GuidanceThesis({
             </span>
           </div>
           {g.thesisIntactIf.slice(0, 2).map((item, i) => {
-            const bEnter = easeOutCubic(frame, sync.thesisIntactFrame + i * 16, 14)
+            const tiSpan = Math.max(30, sync.warningSignFrame - sync.thesisIntactFrame)
+            const staggerTi = Math.min(90, Math.max(18, Math.round(tiSpan * 0.42)))
+            const bEnter = easeOutCubic(frame, sync.thesisIntactFrame + i * staggerTi, 14)
             const conciseItem = fitCleanBullet(item, item, { maxLen: 88 })
             return (
               <div
@@ -579,7 +660,9 @@ export function Ch05GuidanceThesis({
             </span>
           </div>
           {g.warningSignIf.slice(0, 2).map((item, i) => {
-            const bEnter = easeOutCubic(frame, sync.warningSignFrame + i * 16, 14)
+            const wsSpan = Math.max(30, sync.disclosureFrame - sync.warningSignFrame)
+            const staggerWs = Math.min(90, Math.max(18, Math.round(wsSpan * 0.42)))
+            const bEnter = easeOutCubic(frame, sync.warningSignFrame + i * staggerWs, 14)
             const conciseItem = fitCleanBullet(item, item, { maxLen: 88 })
             return (
               <div
