@@ -15,6 +15,8 @@ import {
   type BeatMissStatus,
   type EarningsExtraction,
   type EarningsMetricRow,
+  type EarningsReactionAnalysis,
+  type EarningsReactionHypothesis,
   type EarningsVideoPlan,
 } from './earnings-types'
 
@@ -259,6 +261,7 @@ function sentenceAtFrame(sentences: TimedEarningsScriptSentence[], frame: number
 // Kapitel 1: The Verdict: Beat, Miss & Market Reaction
 // ---------------------------------------------------------------------------
 export type EarningsCh01Sync = {
+  reactionDriversFrame: number | null
   scoreboardStartFrame: number
   orderedMetricIds: string[]
   metricRevealFrames: Record<string, number>
@@ -310,7 +313,14 @@ export function computeEarningsCh01Sync(opts: {
   const transitionBeat = beats.find((b, idx) => {
     if (idx === 0) return false
     const f = normalizeFocusId(b.focusTarget ?? '')
-    return Boolean(f && f !== 'reaction_hero' && !f.includes('quality') && !f.includes('verdict') && !f.includes('summary'))
+    return Boolean(
+      f &&
+        f !== 'reaction_hero' &&
+        f !== 'reaction_drivers' &&
+        !f.includes('quality') &&
+        !f.includes('verdict') &&
+        !f.includes('summary'),
+    )
   })
 
   const firstWalkthroughSent = sentences.find((s) => {
@@ -328,6 +338,29 @@ export function computeEarningsCh01Sync(opts: {
     Math.max(30, durationInFrames - 120),
     Math.max(hookMin, Math.min(hookMax, rawHookEnd)),
   )
+
+  // 1B. After-Hours Reaction Drivers Sub-Act (zwischen Breaking Hook und Scoreboard-Start)
+  const rxDriverBeat = beats.find((b) => normalizeFocusId(b.focusTarget ?? '') === 'reaction_drivers')
+  const rxDriverSent = sentences.find(
+    (s) =>
+      s.startFrame >= 36 &&
+      s.startFrame < scoreboardStartFrame - 36 &&
+      /\b(?:why\s+did|why\s+are|what\s+drove|drivers?\s+behind|forces?\s+likely|explain\s+the\s+move|after[-\s]?hours\s+(?:traders|buyers|sellers|reaction)|market\s+reacted)\b/i.test(
+        s.text,
+      ),
+  )
+  let reactionDriversFrame: number | null = null
+  const candidateRxFrame =
+    (rxDriverBeat && rxDriverBeat.localFrom >= 36 && rxDriverBeat.localFrom < scoreboardStartFrame - 36
+      ? rxDriverBeat.localFrom
+      : null) ??
+    rxDriverSent?.startFrame ??
+    null
+  if (candidateRxFrame != null) {
+    reactionDriversFrame = candidateRxFrame
+  } else if (scoreboardStartFrame >= 165) {
+    reactionDriversFrame = Math.round(scoreboardStartFrame * 0.46)
+  }
 
   // 2. Final Recap Window (~letzte 10 Sekunden, möglichst exakt auf abschließender Leitfrage)
   const sumBeat = beats.find((x) => {
@@ -597,6 +630,7 @@ export function computeEarningsCh01Sync(opts: {
   }
 
   return {
+    reactionDriversFrame,
     scoreboardStartFrame,
     orderedMetricIds,
     metricRevealFrames,
@@ -606,6 +640,210 @@ export function computeEarningsCh01Sync(opts: {
     activeMetricIdAt,
     activeMetricRangeAt,
     activeQualityCardAt,
+  }
+}
+
+export function deriveCh01ReactionAnalysis(ex: EarningsExtraction): EarningsReactionAnalysis {
+  if (ex.reactionAnalysis && ex.reactionAnalysis.hypotheses?.length > 0) {
+    return {
+      marketSignalBadge: (ex.reactionAnalysis.marketSignalBadge || 'MARKET REACTION').trim().toUpperCase(),
+      verdictSummary: fitCleanBullet(
+        ex.reactionAnalysis.verdictSummary,
+        ex.stockReactionSummary || 'Post-earnings reaction driven by print surprise and outlook.',
+        { maxLen: 92 },
+      ),
+      hypotheses: ex.reactionAnalysis.hypotheses.slice(0, 3).map((h, idx) => ({
+        id: h.id || `rx_${idx + 1}`,
+        driverTitle: h.driverTitle.trim() || `Driver ${idx + 1}`,
+        impact: h.impact === 'BULLISH' || h.impact === 'BEARISH' ? h.impact : 'MIXED',
+        weightLabel:
+          h.weightLabel?.trim().toUpperCase() ||
+          (idx === 0 ? 'PRIMARY CATALYST' : idx === 1 ? 'SECONDARY DRIVER' : 'MARKET OVERHANG'),
+        explanation: fitCleanBullet(h.explanation, h.driverTitle, { maxLen: 82 }),
+        evidenceAnchor: fitCleanBullet(h.evidenceAnchor, ex.quarterLabel, { maxLen: 40 }),
+      })),
+      overreactionCheck: fitCleanBullet(
+        ex.reactionAnalysis.overreactionCheck,
+        'Forward guidance and valuation determine whether the initial move holds.',
+        { maxLen: 85 },
+      ),
+    }
+  }
+
+  const pct = ex.stockReactionPct
+  const up = pct != null && pct > 0.2
+  const down = pct != null && pct < -0.2
+  const gDir = ex.guidance.direction
+  const gVerdict = ex.guidance.guidanceVerdict
+  const metrics = ex.headlineMetrics.slice(0, 4)
+  const topBeat = [...metrics]
+    .filter((m) => resolveMetricBeatMissStatus(m) === 'BEAT')
+    .sort((a, b) => Math.abs(b.surprisePct ?? 0) - Math.abs(a.surprisePct ?? 0))[0]
+  const topMiss = [...metrics]
+    .filter((m) => resolveMetricBeatMissStatus(m) === 'MISS')
+    .sort((a, b) => Math.abs(b.surprisePct ?? 0) - Math.abs(a.surprisePct ?? 0))[0]
+  const topKpi = ex.focusKpis[0]
+
+  const marketSignalBadge = up
+    ? topMiss
+      ? 'RELIEF RALLY'
+      : gVerdict === 'BEAT & RAISE' || gDir === 'RAISED'
+        ? 'BEAT & RALLY'
+        : 'BULLISH REACTION'
+    : down
+      ? topBeat && (gDir === 'LOWERED' || gVerdict === 'BEAT & LOWER')
+        ? 'GUIDANCE RESET'
+        : topBeat
+          ? 'SELL-THE-NEWS'
+          : 'EXPECTATION RESET'
+      : 'BALANCED PRINT'
+
+  const hypotheses: EarningsReactionHypothesis[] = []
+
+  if (up && topKpi) {
+    hypotheses.push({
+      id: 'rx_kpi',
+      driverTitle: topKpi.name,
+      impact: 'BULLISH',
+      weightLabel: 'PRIMARY CATALYST',
+      explanation: fitCleanBullet(
+        topKpi.whyItMovesStock,
+        `${topKpi.name} beat models and boosted forward visibility.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: topKpi.yoyDisplay || topKpi.actualDisplay,
+    })
+  } else if (down && (gDir === 'LOWERED' || gVerdict === 'BEAT & LOWER')) {
+    hypotheses.push({
+      id: 'rx_guidance',
+      driverTitle: 'Forward Guidance Caution',
+      impact: 'BEARISH',
+      weightLabel: 'PRIMARY CATALYST',
+      explanation: fitCleanBullet(
+        ex.guidance.summaryNote,
+        `Outlook came in ${ex.guidance.deltaDisplay || 'below consensus'}.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: ex.guidance.deltaDisplay || ex.guidance.guidanceDisplay,
+    })
+  } else if (topBeat && up) {
+    hypotheses.push({
+      id: 'rx_beat',
+      driverTitle: `${topBeat.label} Upside`,
+      impact: 'BULLISH',
+      weightLabel: 'PRIMARY CATALYST',
+      explanation: fitCleanBullet(
+        `${topBeat.label} beat estimates by ${topBeat.deltaDisplay}.`,
+        `${topBeat.label} beat Wall Street consensus.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: `${topBeat.actualDisplay} vs ${topBeat.consensusDisplay}`,
+    })
+  } else if (topMiss && down) {
+    hypotheses.push({
+      id: 'rx_miss',
+      driverTitle: `${topMiss.label} Shortfall`,
+      impact: 'BEARISH',
+      weightLabel: 'PRIMARY CATALYST',
+      explanation: fitCleanBullet(
+        `${topMiss.label} missed estimates by ${topMiss.deltaDisplay}.`,
+        `${topMiss.label} trailed Wall Street consensus.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: `${topMiss.actualDisplay} vs ${topMiss.consensusDisplay}`,
+    })
+  } else {
+    hypotheses.push({
+      id: 'rx_headline',
+      driverTitle: `${ex.quarterLabel} Headline Print`,
+      impact: up ? 'BULLISH' : down ? 'BEARISH' : 'MIXED',
+      weightLabel: 'PRIMARY CATALYST',
+      explanation: fitCleanBullet(
+        ex.stockReactionSummary,
+        'Initial reaction weighed headline numbers against expectations.',
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: pct != null ? `${pct > 0 ? '+' : ''}${pct.toFixed(1)}% move` : ex.quarterLabel,
+    })
+  }
+
+  // Hypothesis 2: Guidance or KPI complement
+  if (hypotheses[0]?.id !== 'rx_guidance' && ex.guidance.periodLabel) {
+    const gImpact: 'BULLISH' | 'BEARISH' | 'MIXED' =
+      gDir === 'RAISED' ? 'BULLISH' : gDir === 'LOWERED' ? 'BEARISH' : 'MIXED'
+    hypotheses.push({
+      id: 'rx_guidance_2',
+      driverTitle: `${ex.guidance.periodLabel} ${ex.guidance.metricLabel} Outlook`,
+      impact: gImpact,
+      weightLabel: 'SECONDARY DRIVER',
+      explanation: fitCleanBullet(
+        ex.guidance.summaryNote,
+        `Management ${gDir.toLowerCase()} guidance versus consensus.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: ex.guidance.deltaDisplay || ex.guidance.direction,
+    })
+  } else if (hypotheses[0]?.id !== 'rx_kpi' && topKpi) {
+    hypotheses.push({
+      id: 'rx_kpi_2',
+      driverTitle: topKpi.name,
+      impact: topKpi.status === 'MISS' ? 'BEARISH' : topKpi.status === 'BEAT' ? 'BULLISH' : 'MIXED',
+      weightLabel: 'SECONDARY DRIVER',
+      explanation: fitCleanBullet(
+        topKpi.filingNote || topKpi.whyItMovesStock,
+        `${topKpi.name} printed ${topKpi.actualDisplay}.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: topKpi.yoyDisplay || topKpi.actualDisplay,
+    })
+  }
+
+  // Hypothesis 3: Overhang / Watch Item (Miss, Cash/CapEx, or Valuation)
+  if (topMiss && hypotheses.every((h) => h.id !== 'rx_miss')) {
+    hypotheses.push({
+      id: 'rx_overhang_miss',
+      driverTitle: `${topMiss.label} Overhang`,
+      impact: 'BEARISH',
+      weightLabel: 'MARKET OVERHANG',
+      explanation: fitCleanBullet(
+        `Investors still watch ${topMiss.label} at ${topMiss.actualDisplay} vs ${topMiss.consensusDisplay}.`,
+        `${topMiss.label} lagged consensus expectations.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: topMiss.deltaDisplay,
+    })
+  } else if (ex.guidance.forwardMultipleValue != null) {
+    hypotheses.push({
+      id: 'rx_overhang_val',
+      driverTitle: 'Valuation Expectations Bar',
+      impact: ex.guidance.forwardMultipleValue >= 32 ? 'MIXED' : 'BULLISH',
+      weightLabel: 'MARKET OVERHANG',
+      explanation: fitCleanBullet(
+        ex.guidance.forwardMultipleNote,
+        `Trading at ${ex.guidance.forwardMultipleValue.toFixed(1)}x forward earnings leaves little room for error.`,
+        { maxLen: 82 },
+      ),
+      evidenceAnchor: `${ex.guidance.forwardMultipleValue.toFixed(1)}x ${ex.guidance.forwardMultipleLabel || 'Fwd P/E'}`,
+    })
+  }
+
+  const overreactionCheck = up && (gDir === 'RAISED' || gVerdict === 'BEAT & RAISE')
+    ? 'Reaction looks grounded while forward guidance backs the thesis.'
+    : down && topBeat && gDir !== 'LOWERED'
+      ? 'Sell-off may overshoot if core demand holds next quarter.'
+      : down && gDir === 'LOWERED'
+        ? 'Caution appears warranted until guidance stabilizes again.'
+        : 'Move reflects expectations resetting to updated forward numbers.'
+
+  return {
+    marketSignalBadge,
+    verdictSummary: fitCleanBullet(
+      ex.stockReactionSummary,
+      'After-hours traders repriced expectations on print quality and guidance.',
+      { maxLen: 92 },
+    ),
+    hypotheses: hypotheses.slice(0, 3),
+    overreactionCheck,
   }
 }
 

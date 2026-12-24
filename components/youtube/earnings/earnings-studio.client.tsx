@@ -518,6 +518,7 @@ export function EarningsStudio() {
         fehler?: string
         projectId?: string
         extraction?: EarningsExtraction
+        logoUrl?: string | null
       }
       if (!res.ok || !j.ok || !j.extraction) {
         throw new Error(j.fehler || `HTTP ${res.status}`)
@@ -526,6 +527,7 @@ export function EarningsStudio() {
         projectId: j.projectId || `${j.extraction.ticker}-QE`,
         extraction: j.extraction,
         owned: ownedParam(),
+        logoUrl: j.logoUrl ?? null,
         customAngle: customNotes.trim() || undefined,
       })
       autoVoiceRestoredRef.current = null

@@ -137,6 +137,7 @@ export async function rendereQuarterlyEarningsImBrowser(
       musicVolume: 0,
       backgroundMusicSrc: null,
       musicTracks: undefined,
+      logoUrl: absolut(plan.logoUrl),
       kanalLogoUrl: absolut(plan.kanalLogoUrl),
       chapters,
     }

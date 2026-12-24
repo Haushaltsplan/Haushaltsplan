@@ -13,7 +13,13 @@ import type { EarningsCallInsight, EarningsVideoPlan } from '../../../lib/youtub
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
 import { CallDecoderCard } from '../components/CallDecoderCard'
 import { EarningsCompanyLogo } from '../components/EarningsCompanyLogo'
-import { BeatProgressTrack, StaticStatusDot, easeOutCubic } from '../components/EarningsMotion'
+import {
+  AccentSheenOverlay,
+  BeatProgressTrack,
+  StaticStatusDot,
+  TimelineStepPills,
+  easeOutCubic,
+} from '../components/EarningsMotion'
 import {
   EARNINGS_BORDER,
   EARNINGS_CARD,
@@ -70,9 +76,9 @@ export function Ch04CallDecoder({
 
     const startF = sync.revealFrames[activeInsight.id] ?? 0
     const localF = Math.max(0, frame - startF)
-    const cardEnter = easeOutCubic(localF, 0, 9)
-    const takeawayEnter = easeOutCubic(localF, 5, 9)
+    const cardEnter = easeOutCubic(localF, 0, 11)
     const progress = activeRange?.progress ?? Math.min(1, localF / 95)
+    const takeawayEnter = easeOutCubic(progress, 0.36, 0.22)
 
     const isQa = activeInsight.speakerRole.includes('Q&A')
     const roleColor = isQa ? accent : LONG_GRUEN
@@ -86,12 +92,13 @@ export function Ch04CallDecoder({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 {noTranscript
                   ? `CHAPTER 04 · STRATEGIC RELEASE DECODER (${revealedCount}/${insights.length})`
                   : `CHAPTER 04 · EARNINGS CALL DECODER (${revealedCount}/${insights.length})`}
               </div>
+              <TimelineStepPills current={activeIdx} total={insights.length + 1} color={roleColor} />
             </div>
             <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               {noTranscript
@@ -133,8 +140,14 @@ export function Ch04CallDecoder({
               opacity: cardEnter,
               transform: `translateY(${((1 - cardEnter) * 10).toFixed(2)}px) scale(1)`,
               boxShadow: '0 24px 64px rgba(0, 0, 0, 0.42)',
+              position: 'relative',
+              overflow: 'hidden',
             }}
           >
+            <AccentSheenOverlay localFrame={localF} startFrame={0} durationFrames={26} color={roleColor} />
+            <div style={{ position: 'absolute', right: 26, bottom: 90, pointerEvents: 'none' }}>
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={roleColor} size={118} variant="watermark" />
+            </div>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -156,7 +169,7 @@ export function Ch04CallDecoder({
                   </span>
                 </div>
                 <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>
-                  TOPIC 0{activeIdx + 1} / 0{insights.length}
+                  {isQa ? 'ANALYST PUSHBACK' : 'PREPARED REMARKS'} · 0{activeIdx + 1}/0{insights.length}
                 </span>
               </div>
 
@@ -313,8 +326,9 @@ export function Ch04CallDecoder({
   // AKT 2: ALLE 3 KARTEN IM ÜBERBLICK + KOMPAKTER TONE SHIFT FOOTER
   // =========================================================================
   const sumLocalF = Math.max(0, frame - sync.qaSummaryFrame)
-  const sumEnter = easeOutCubic(sumLocalF, 0, 9)
+  const sumEnter = easeOutCubic(sumLocalF, 0, 11)
   const sweep = Math.min(1, sumLocalF / Math.max(24, durationInFrames - sync.qaSummaryFrame))
+  const sweepCardIdx = insights.length > 0 ? Math.min(insights.length - 1, Math.floor(sweep * insights.length)) : 0
 
   const pqc = ex.priorQuarterContext
   const firstPromise = pqc?.promiseVsDelivery?.[0]
@@ -334,12 +348,13 @@ export function Ch04CallDecoder({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
             <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
               {noTranscript
                 ? 'STRATEGIC RELEASE DECODER · EXECUTIVE SYNTHESIS'
                 : 'EARNINGS CALL DECODER · COMPLETE VERDICT'}
             </div>
+            <TimelineStepPills current={insights.length} total={insights.length + 1} color={accent} />
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
             {noTranscript
@@ -372,7 +387,7 @@ export function Ch04CallDecoder({
             insight={item}
             index={idx}
             revealFrame={sync.qaSummaryFrame}
-            isFocused={false}
+            isFocused={idx === sweepCardIdx}
             isDimmed={false}
             accentColor={accent}
           />

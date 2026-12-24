@@ -35,8 +35,19 @@ export function buildEarningsTitleOptions(plan: EarningsVideoPlan): [string, str
     ex.stockReactionPct != null
       ? `${ex.stockReactionPct > 0 ? '+' : ''}${ex.stockReactionPct.toFixed(1)}%`
       : null
+  const reactionVerb =
+    ex.stockReactionPct != null
+      ? ex.stockReactionPct > 0.2
+        ? 'Jumped'
+        : ex.stockReactionPct < -0.2
+          ? 'Dropped'
+          : 'Moved'
+      : null
 
-  const t1 = `${ex.companyName} (${ex.ticker}) ${ex.quarterLabel} Earnings: ${plan.verdictHeadline}`
+  const t1 =
+    reaction && reactionVerb
+      ? `Why ${ex.companyName} (${ex.ticker}) ${reactionVerb} ${reaction} After Hours — ${ex.quarterLabel} Earnings`
+      : `${ex.companyName} (${ex.ticker}) ${ex.quarterLabel} Earnings: ${plan.verdictHeadline}`
   const t2 = reaction
     ? `${ex.ticker} ${ex.quarterLabel} (${reaction}): Why ${topKpi} Moved the Stock`
     : `${ex.ticker} ${ex.quarterLabel}: What Wall Street Missed Behind the Headline`
@@ -54,7 +65,7 @@ export function buildEarningsPinnedComment(plan: EarningsVideoPlan): string {
     `Want the full 10-year competitive moat, ROIC & fair-value corridor on ${plan.companyName} (${plan.ticker})?`,
     `Watch our complete 15-minute ${plan.ticker} Deep Dive here: [LINK_TO_15_MIN_DEEP_DIVE]`,
     ``,
-    `Which ${plan.quarterLabel} metric stood out most to you — ${plan.extraction.focusKpis[0]?.name ?? 'core growth'} or the updated guidance?`,
+    `Do you think the after-hours reaction is justified or an overreaction? Which ${plan.quarterLabel} metric mattered most to you — ${plan.extraction.focusKpis[0]?.name ?? 'core growth'} or guidance?`,
   ].join('\n')
 }
 

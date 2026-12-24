@@ -12,13 +12,15 @@ import {
   formatMetricValue,
   getGuidanceBannerPresentation,
 } from '../../../lib/youtube/earnings/earnings-math'
-import { computeEarningsCh05Sync, fitCleanBullet } from '../../../lib/youtube/earnings/earnings-scene-sync'
+import { computeEarningsCh05Sync, deriveCh01ReactionAnalysis, fitCleanBullet } from '../../../lib/youtube/earnings/earnings-scene-sync'
 import type { EarningsVideoPlan, MetricUnit } from '../../../lib/youtube/earnings/earnings-types'
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
 import { EarningsCompanyLogo } from '../components/EarningsCompanyLogo'
 import {
+  AccentSheenOverlay,
   BeatProgressTrack,
   StaticStatusDot,
+  TimelineStepPills,
   easeOutCubic,
   formatAnimatedDisplay,
 } from '../components/EarningsMotion'
@@ -171,6 +173,7 @@ export function Ch05GuidanceThesis({
     () => computeEarningsCh05Sync({ plan, beats, durationInFrames }),
     [plan, beats, durationInFrames],
   )
+  const reactionVerdict = useMemo(() => deriveCh01ReactionAnalysis(ex), [ex])
   const showGuardrails = sync.showGuardrailsAt(frame, beat?.visualType, focus)
 
   const dirColor =
@@ -198,9 +201,9 @@ export function Ch05GuidanceThesis({
   // AKT 1: GUIDANCE CORRIDOR + VALUATION ARC GAUGE (1:1 FOCUS SWITCH)
   // =========================================================================
   if (!showGuardrails) {
-    const enter = easeOutCubic(frame, 0, 9)
-    const fyReveal = easeOutCubic(frame, sync.guidanceFyFrame, 9)
-    const valProg = easeOutCubic(frame, sync.valuationFrame, 10)
+    const enter = easeOutCubic(frame, 0, 26)
+    const fyReveal = easeOutCubic(frame, sync.guidanceFyFrame, 24)
+    const valProg = easeOutCubic(frame, sync.valuationFrame, 30)
     const hasNumericNq = g.guidanceLow != null || g.guidanceHigh != null
     const hasNumericFy = g.fullYearLow != null || g.fullYearHigh != null
     const focusValuation =
@@ -223,10 +226,11 @@ export function Ch05GuidanceThesis({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 CHAPTER 05 · FORWARD OUTLOOK &amp; VALUATION
               </div>
+              <TimelineStepPills current={focusValuation ? 1 : 0} total={3} color={accent} />
             </div>
             <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               Guidance Range vs. Wall Street Consensus
@@ -268,8 +272,11 @@ export function Ch05GuidanceThesis({
               justifyContent: 'space-between',
               opacity: focusValuation ? 0.45 : 1,
               transform: 'scale(1)',
+              position: 'relative',
+              overflow: 'hidden',
             }}
           >
+            {!focusValuation && <AccentSheenOverlay localFrame={frame} startFrame={2} durationFrames={28} color={dirColor} />}
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <div>
@@ -354,8 +361,18 @@ export function Ch05GuidanceThesis({
               justifyContent: 'space-between',
               opacity: !focusValuation ? 0.56 : 1,
               transform: 'scale(1)',
+              position: 'relative',
+              overflow: 'hidden',
             }}
           >
+            {focusValuation && (
+              <AccentSheenOverlay
+                localFrame={Math.max(0, frame - sync.valuationFrame)}
+                startFrame={0}
+                durationFrames={28}
+                color={accent}
+              />
+            )}
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {focusValuation && <StaticStatusDot color={accent} size={5} />}
@@ -373,8 +390,35 @@ export function Ch05GuidanceThesis({
               </div>
             </div>
 
-            <div style={{ borderTop: `1px solid ${EARNINGS_BORDER}`, paddingTop: 12, fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
-              POST-PRINT EXPECTATION CHECK
+            <div
+              style={{
+                borderTop: `1px solid ${EARNINGS_BORDER}`,
+                paddingTop: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>AFTER-HOURS VERDICT</span>
+                <span
+                  style={{
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    background: mitAlpha(accent, 0.16),
+                    border: `1px solid ${mitAlpha(accent, 0.45)}`,
+                    fontFamily: LONG_MONO,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: accent,
+                  }}
+                >
+                  {reactionVerdict.marketSignalBadge}
+                </span>
+              </div>
+              <div style={{ fontFamily: LONG_SANS, fontSize: 16.5, color: 'rgba(243,241,236,0.88)', lineHeight: 1.3 }}>
+                {reactionVerdict.overreactionCheck}
+              </div>
             </div>
           </div>
         </div>
@@ -422,10 +466,11 @@ export function Ch05GuidanceThesis({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
             <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
               THESIS GUARDRAILS · WHAT TO WATCH NEXT
             </div>
+            <TimelineStepPills current={2} total={3} color={accent} />
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
             Two-Sided Execution Checklist For {ex.ticker}
@@ -471,7 +516,7 @@ export function Ch05GuidanceThesis({
             </span>
           </div>
           {g.thesisIntactIf.slice(0, 2).map((item, i) => {
-            const bEnter = easeOutCubic(frame, sync.thesisIntactFrame + i * 5, 9)
+            const bEnter = easeOutCubic(frame, sync.thesisIntactFrame + i * 16, 14)
             const conciseItem = fitCleanBullet(item, item, { maxLen: 88 })
             return (
               <div
@@ -534,7 +579,7 @@ export function Ch05GuidanceThesis({
             </span>
           </div>
           {g.warningSignIf.slice(0, 2).map((item, i) => {
-            const bEnter = easeOutCubic(frame, sync.warningSignFrame + i * 5, 9)
+            const bEnter = easeOutCubic(frame, sync.warningSignFrame + i * 16, 14)
             const conciseItem = fitCleanBullet(item, item, { maxLen: 88 })
             return (
               <div

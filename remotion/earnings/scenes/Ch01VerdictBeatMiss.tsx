@@ -13,6 +13,7 @@ import {
   computeEarningsCh01Sync,
   deriveCh01HookContrast,
   deriveCh01QualityCards,
+  deriveCh01ReactionAnalysis,
   extractCh01GuidingQuestion,
   resolveMetricBeatMissStatus,
   type Ch01QualityCardsData,
@@ -20,7 +21,14 @@ import {
 import type { BeatMissStatus, EarningsMetricRow, EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-types'
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
 import { EarningsCompanyLogo } from '../components/EarningsCompanyLogo'
-import { BeatProgressTrack, StaticStatusDot, easeOutCubic, formatAnimatedDisplay } from '../components/EarningsMotion'
+import {
+  AccentSheenOverlay,
+  BeatProgressTrack,
+  StaticStatusDot,
+  TimelineStepPills,
+  easeOutCubic,
+  formatAnimatedDisplay,
+} from '../components/EarningsMotion'
 import { EstimateVsActualCard } from '../components/EstimateVsActualCard'
 import {
   EARNINGS_BORDER,
@@ -585,6 +593,96 @@ function RadialArcGaugeSvg({
 }
 
 /**
+ * Spotlight-Visualisierung 3: Wasserfall-Delta-Bridge (Consensus -> Surprise -> Actual).
+ */
+function WaterfallDeltaSvg({
+  metric,
+  grow,
+  localF,
+  color,
+}: {
+  metric: EarningsMetricRow
+  grow: number
+  localF: number
+  color: string
+}) {
+  const con = metric.consensusValue ?? 0
+  const act = metric.actualValue ?? 0
+  const diff = act - con
+  const minV = Math.min(0, con, act)
+  const maxV = Math.max(0, con, act)
+  const span = Math.max(maxV - minV, Math.abs(maxV) * 0.2, 0.01)
+  const topY = 48
+  const botY = 210
+  const toY = (v: number) => botY - ((v - minV) / span) * (botY - topY)
+  const zeroY = toY(0)
+  const conY = toY(con)
+  const actY = toY(act)
+
+  const g1 = easeOutCubic(localF, 0, 14)
+  const g2 = easeOutCubic(localF, 8, 14)
+  const g3 = easeOutCubic(localF, 16, 14)
+  const conH = Math.max(8, Math.abs(zeroY - conY)) * g1
+  const conTop = con >= 0 ? zeroY - conH : zeroY
+  const bridgeTop = Math.min(conY, actY)
+  const bridgeH = Math.max(10, Math.abs(actY - conY)) * g2
+  const actH = Math.max(8, Math.abs(zeroY - actY)) * g3
+  const actTop = act >= 0 ? zeroY - actH : zeroY
+  const badgePop = easeOutCubic(localF, 14, 12)
+
+  return (
+    <svg width="100%" height={260} viewBox="0 0 600 260" style={{ display: 'block' }}>
+      {[0.25, 0.5, 0.75, 1].map((r) => (
+        <line
+          key={r}
+          x1={34}
+          y1={botY - (botY - topY) * r}
+          x2={566}
+          y2={botY - (botY - topY) * r}
+          stroke="rgba(243,241,236,0.06)"
+          strokeWidth={1}
+        />
+      ))}
+      <line x1={34} y1={zeroY} x2={566} y2={zeroY} stroke="rgba(243,241,236,0.28)" strokeWidth={1.6} />
+
+      {/* Consensus */}
+      <rect x={68} y={conTop} width={104} height={conH} rx={8} fill="rgba(243,241,236,0.34)" />
+      <text x={120} y={con >= 0 ? conTop - 10 : conTop + conH + 20} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={20} fontWeight={800}>
+        {metric.consensusDisplay}
+      </text>
+      <text x={120} y={240} textAnchor="middle" fill="rgba(243,241,236,0.68)" fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
+        CONSENSUS
+      </text>
+
+      {/* Connector 1 */}
+      <line x1={172} y1={conY} x2={248} y2={conY} stroke="rgba(243,241,236,0.45)" strokeDasharray="4 4" strokeWidth={1.6} opacity={g2} />
+
+      {/* Delta Bridge */}
+      <rect x={248} y={bridgeTop} width={104} height={bridgeH} rx={8} fill={color} opacity={0.92 * grow + 0.08} />
+      <text x={300} y={Math.max(28, bridgeTop - 12)} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={16} fontWeight={900} opacity={badgePop}>
+        {diff >= 0 ? '▲ ' : '▼ '}
+        {metric.deltaDisplay}
+      </text>
+      <text x={300} y={240} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+        SURPRISE
+      </text>
+
+      {/* Connector 2 */}
+      <line x1={352} y1={actY} x2={428} y2={actY} stroke={color} strokeDasharray="4 4" strokeWidth={1.6} opacity={g3} />
+
+      {/* Actual */}
+      <rect x={428} y={actTop} width={104} height={actH} rx={8} fill={color} />
+      <text x={480} y={act >= 0 ? actTop - 10 : actTop + actH + 20} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900} opacity={g3}>
+        {metric.actualDisplay}
+      </text>
+      <text x={480} y={240} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+        ACTUAL
+      </text>
+    </svg>
+  )
+}
+
+/**
  * Akt 3 Visual 1: GAAP vs. Non-GAAP Bridge Stufen-/Säulenvergleich.
  */
 function GaapBridgeSvg({
@@ -803,6 +901,7 @@ export function Ch01VerdictBeatMiss({
     [plan, beats, durationInFrames],
   )
   const hookContrast = useMemo(() => deriveCh01HookContrast(ex), [ex])
+  const reactionAnalysis = useMemo(() => deriveCh01ReactionAnalysis(ex), [ex])
   const qualityCards = useMemo(() => deriveCh01QualityCards(plan), [plan])
   const guidingQuestion = useMemo(() => extractCh01GuidingQuestion(plan), [plan])
 
@@ -821,12 +920,206 @@ export function Ch01VerdictBeatMiss({
   const headlineText = plan.verdictHeadline || `${cleanCompany} ${ex.quarterLabel} Results`
 
   // =========================================================================
-  // AKT 1: BREAKING-EARNINGS SCREEN SOFORT AB FRAME 0 (ohne Intro-Card / Textwand)
+  // AKT 1A & 1B: BREAKING-EARNINGS HOOK -> AFTER-HOURS REACTION DECODER
   // =========================================================================
   if (frame < sync.scoreboardStartFrame) {
-    const enter = easeOutCubic(frame, 0, 9)
-    const chartProgress = easeOutCubic(frame, 1, 20)
-    const rightReveal = easeOutCubic(frame, 3, 9)
+    const inReactionDrivers =
+      sync.reactionDriversFrame != null && frame >= sync.reactionDriversFrame
+
+    if (inReactionDrivers && sync.reactionDriversFrame != null) {
+      const rxLocalF = Math.max(0, frame - sync.reactionDriversFrame)
+      const rxEnter = easeOutCubic(rxLocalF, 0, 12)
+      const rxSpan = Math.max(30, sync.scoreboardStartFrame - sync.reactionDriversFrame)
+      const rxProg = Math.min(1, rxLocalF / rxSpan)
+      const miniChartProg = easeOutCubic(rxLocalF, 0, 30)
+      const hyps = reactionAnalysis.hypotheses.slice(0, 3)
+
+      return (
+        <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: rxEnter }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
+              <EarningsCompanyLogo
+                ticker={ex.ticker}
+                companyName={cleanCompany}
+                logoUrl={plan.logoUrl}
+                color={accent}
+                size={52}
+                variant="hero"
+              />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.8, color: reactionColor, fontWeight: 800 }}>
+                    WHY THE MARKET REACTED · {ex.stockReactionSession.toUpperCase()}
+                  </span>
+                  <TimelineStepPills current={1} total={4} color={accent} />
+                </div>
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 44, color: LONG_TEXT, marginTop: 4, lineHeight: 1.08 }}>
+                  What Likely Moved {cleanCompany} {reactionText}
+                </div>
+              </div>
+            </div>
+
+            <span
+              style={{
+                padding: '9px 18px',
+                borderRadius: 999,
+                background: mitAlpha(reactionColor, 0.16),
+                border: `1.5px solid ${mitAlpha(reactionColor, 0.55)}`,
+                fontFamily: LONG_MONO,
+                fontWeight: 900,
+                fontSize: 14,
+                letterSpacing: 1.4,
+                color: reactionColor,
+                flexShrink: 0,
+              }}
+            >
+              {reactionAnalysis.marketSignalBadge}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 26, flex: 1, margin: '18px 0 12px', alignItems: 'stretch' }}>
+            {/* Links: Kompakter After-Hours Chart + Signal Summary */}
+            <div
+              style={{
+                flex: 0.92,
+                background: EARNINGS_CARD,
+                border: `1.5px solid ${mitAlpha(reactionColor, 0.52)}`,
+                borderRadius: 22,
+                padding: '22px 26px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                position: 'relative',
+                overflow: 'hidden',
+              }}
+            >
+              <AccentSheenOverlay localFrame={rxLocalF} startFrame={2} durationFrames={28} color={reactionColor} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.5, color: LONG_MUTED }}>
+                  INITIAL MARKET SIGNAL
+                </span>
+                <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: reactionColor }}>
+                  {reactionText}
+                </span>
+              </div>
+
+              <div style={{ margin: '10px 0' }}>
+                <HeroReactionChart
+                  pct={reaction}
+                  color={reactionColor}
+                  session={ex.stockReactionSession}
+                  progress={miniChartProg}
+                />
+              </div>
+
+              <div style={{ fontFamily: LONG_SANS, fontSize: 17.5, color: 'rgba(243,241,236,0.88)', lineHeight: 1.35 }}>
+                • {reactionAnalysis.verdictSummary}
+              </div>
+            </div>
+
+            {/* Rechts: 2–3 gestaffelte Hypothesen-Karten */}
+            <div style={{ flex: 1.28, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 4px' }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.8, color: LONG_MUTED }}>
+                  ANALYST HYPOTHESES · KEY DRIVERS
+                </span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: accent, fontWeight: 700 }}>
+                  {hyps.length} FORCES
+                </span>
+              </div>
+
+              {hyps.map((h, idx) => {
+                const startStagger = idx * Math.max(18, Math.round(rxSpan * 0.24))
+                const hEnter = easeOutCubic(rxLocalF, startStagger, 14)
+                const hColor = h.impact === 'BULLISH' ? LONG_GRUEN : h.impact === 'BEARISH' ? LONG_ROT : accent
+                const arrow = h.impact === 'BULLISH' ? '▲' : h.impact === 'BEARISH' ? '▼' : '◆'
+                return (
+                  <div
+                    key={h.id}
+                    style={{
+                      flex: 1,
+                      background: EARNINGS_CARD,
+                      border: `1.5px solid ${mitAlpha(hColor, hEnter > 0.2 ? 0.68 : 0.16)}`,
+                      borderRadius: 18,
+                      padding: '18px 24px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      opacity: 0.2 + 0.8 * hEnter,
+                      transform: `translateX(${((1 - hEnter) * 26).toFixed(2)}px)`,
+                      position: 'relative',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <AccentSheenOverlay localFrame={rxLocalF} startFrame={startStagger + 2} durationFrames={24} color={hColor} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: 999,
+                            background: mitAlpha(hColor, 0.16),
+                            border: `1px solid ${mitAlpha(hColor, 0.5)}`,
+                            fontFamily: LONG_MONO,
+                            fontSize: 11.5,
+                            fontWeight: 800,
+                            color: hColor,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {arrow} {h.weightLabel}
+                        </span>
+                        <span
+                          style={{
+                            fontFamily: LONG_DISPLAY,
+                            fontWeight: 800,
+                            fontSize: 22,
+                            color: LONG_TEXT,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {h.driverTitle}
+                        </span>
+                      </div>
+
+                      <span
+                        style={{
+                          padding: '4px 11px',
+                          borderRadius: 8,
+                          background: 'rgba(243,241,236,0.06)',
+                          border: `1px solid ${EARNINGS_BORDER}`,
+                          fontFamily: LONG_MONO,
+                          fontSize: 12.5,
+                          fontWeight: 800,
+                          color: hColor,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {h.evidenceAnchor}
+                      </span>
+                    </div>
+
+                    <div style={{ fontFamily: LONG_SANS, fontSize: 19, color: 'rgba(243,241,236,0.9)', lineHeight: 1.32, marginTop: 8 }}>
+                      {h.explanation}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <BeatProgressTrack progress={rxProg} color={reactionColor} height={4} />
+        </AbsoluteFill>
+      )
+    }
+
+    const enter = easeOutCubic(frame, 0, 11)
+    const chartProgress = easeOutCubic(frame, 1, 38)
+    const tile1Reveal = easeOutCubic(frame, 6, 12)
+    const vsReveal = easeOutCubic(frame, 14, 10)
+    const tile2Reveal = easeOutCubic(frame, 20, 12)
     const metricColor = toneColor(hookContrast.metricTone, accent)
     const reactBadgeColor = toneColor(hookContrast.reactionTone, accent)
     const headlineSize = headlineText.length > 46 ? 44 : 52
@@ -841,51 +1134,71 @@ export function Ch01VerdictBeatMiss({
       >
         {/* Breaking-Earnings Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={32} />
-              <span
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0, flex: 1 }}>
+            <EarningsCompanyLogo
+              ticker={ex.ticker}
+              companyName={cleanCompany}
+              logoUrl={plan.logoUrl}
+              color={accent}
+              size={58}
+              variant="hero"
+            />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span
+                  style={{
+                    padding: '4px 12px',
+                    borderRadius: 999,
+                    background: mitAlpha(accent, 0.14),
+                    border: `1px solid ${mitAlpha(accent, 0.45)}`,
+                    fontFamily: LONG_MONO,
+                    fontSize: 12,
+                    letterSpacing: 1.8,
+                    color: accent,
+                    fontWeight: 800,
+                  }}
+                >
+                  BREAKING EARNINGS · {ex.quarterLabel.toUpperCase()}
+                </span>
+                <TimelineStepPills current={0} total={4} color={accent} />
+              </div>
+              <div
                 style={{
-                  padding: '4px 12px',
-                  borderRadius: 999,
-                  background: mitAlpha(accent, 0.14),
-                  border: `1px solid ${mitAlpha(accent, 0.45)}`,
-                  fontFamily: LONG_MONO,
-                  fontSize: 12,
-                  letterSpacing: 1.8,
-                  color: accent,
-                  fontWeight: 800,
+                  fontFamily: LONG_SERIF,
+                  fontSize: headlineSize,
+                  color: LONG_TEXT,
+                  marginTop: 8,
+                  lineHeight: 1.06,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
-                BREAKING EARNINGS · {ex.quarterLabel.toUpperCase()}
-              </span>
-            </div>
-            <div
-              style={{
-                fontFamily: LONG_SERIF,
-                fontSize: headlineSize,
-                color: LONG_TEXT,
-                marginTop: 10,
-                lineHeight: 1.06,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {headlineText}
+                {headlineText}
+              </div>
             </div>
           </div>
         </div>
 
         {/* 2-Spalten-Breaking-Stage: Links Kurschart (~54%), Rechts Erster Zentraler Kontrast (~46%) */}
         <div style={{ display: 'flex', gap: 32, flex: 1, margin: '18px 0 14px', alignItems: 'stretch' }}>
-          <div style={{ flex: 1.16, minWidth: 0 }}>
+          <div style={{ flex: 1.16, minWidth: 0, position: 'relative' }}>
             <HeroReactionChart
               pct={reaction}
               color={reactionColor}
               session={ex.stockReactionSession}
               progress={chartProgress}
             />
+            <div style={{ position: 'absolute', left: 32, bottom: 26, pointerEvents: 'none' }}>
+              <EarningsCompanyLogo
+                ticker={ex.ticker}
+                companyName={cleanCompany}
+                logoUrl={plan.logoUrl}
+                color={accent}
+                size={120}
+                variant="watermark"
+              />
+            </div>
           </div>
 
           <div
@@ -899,11 +1212,12 @@ export function Ch01VerdictBeatMiss({
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              opacity: rightReveal,
-              transform: `translateY(${((1 - rightReveal) * 10).toFixed(2)}px)`,
+              position: 'relative',
+              overflow: 'hidden',
               boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
             }}
           >
+            <AccentSheenOverlay localFrame={frame} startFrame={6} durationFrames={30} color={accent} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <StaticStatusDot color={accent} size={6} />
               <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.8, color: accent, fontWeight: 800 }}>
@@ -918,6 +1232,8 @@ export function Ch01VerdictBeatMiss({
                 borderRadius: 16,
                 background: mitAlpha(metricColor, 0.1),
                 border: `1.5px solid ${mitAlpha(metricColor, 0.48)}`,
+                opacity: tile1Reveal,
+                transform: `translateY(${((1 - tile1Reveal) * 14).toFixed(2)}px)`,
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -953,7 +1269,7 @@ export function Ch01VerdictBeatMiss({
             </div>
 
             {/* Ruhiger VS-Trenner */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: vsReveal }}>
               <div style={{ flex: 1, height: 1, background: EARNINGS_BORDER }} />
               <span
                 style={{
@@ -979,6 +1295,8 @@ export function Ch01VerdictBeatMiss({
                 borderRadius: 16,
                 background: mitAlpha(reactBadgeColor, 0.12),
                 border: `1.5px solid ${mitAlpha(reactBadgeColor, 0.55)}`,
+                opacity: tile2Reveal,
+                transform: `translateY(${((1 - tile2Reveal) * 14).toFixed(2)}px)`,
               }}
             >
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED, fontWeight: 700 }}>
@@ -1013,10 +1331,10 @@ export function Ch01VerdictBeatMiss({
           }}
         >
           <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.6, color: accent, fontWeight: 700 }}>
-            LIVE BREAKDOWN · {metrics.length} HEADLINE METRICS
+            {reactionAnalysis.marketSignalBadge} · {metrics.length} HEADLINE METRICS
           </span>
           <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.2, color: LONG_MUTED }}>
-            CONSENSUS VS. ACTUAL · REVEALING ON VOICEOVER
+            NEXT: WHY {ex.ticker} MOVED →
           </span>
         </div>
       </AbsoluteFill>
@@ -1055,14 +1373,14 @@ export function Ch01VerdictBeatMiss({
     const stageEnter = easeOutCubic(stageLocalF, 0, 9)
     const metricStart = activeMetric ? (sync.metricRevealFrames[activeMetric.id] ?? sync.scoreboardStartFrame) : sync.scoreboardStartFrame
     const metricLocalF = Math.max(0, frame - metricStart)
-    const metricEnter = easeOutCubic(metricLocalF, 0, 9)
-    const chartGrow = easeOutCubic(metricLocalF, 1, 10)
+    const metricEnter = easeOutCubic(metricLocalF, 0, 11)
+    const chartGrow = easeOutCubic(metricLocalF, 2, 28)
     const metricProgress = activeRange?.progress ?? Math.min(1, metricLocalF / 90)
     const activeStatus = activeMetric ? resolveMetricBeatMissStatus(activeMetric) : 'IN-LINE'
     const mColor = activeMetric ? metricStatusColor(activeStatus) : accent
-    const chartVariant = activeIdx % 3
-    const yoyReveal = easeOutCubic(metricLocalF, 6, 8)
-    const miniSparkProg = easeOutCubic(stageLocalF, 0, 12)
+    const chartVariant = activeIdx % 4
+    const yoyReveal = easeOutCubic(metricLocalF, 20, 12)
+    const miniSparkProg = easeOutCubic(stageLocalF, 0, 26)
 
     return (
       <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
@@ -1070,10 +1388,11 @@ export function Ch01VerdictBeatMiss({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 {ex.quarterLabel.toUpperCase()} · HEADLINE SCORECARD ({displayStep}/{orderedMetrics.length})
               </div>
+              <TimelineStepPills current={1} total={4} color={accent} />
             </div>
             <div
               style={{
@@ -1127,10 +1446,13 @@ export function Ch01VerdictBeatMiss({
                 flexDirection: 'column',
                 justifyContent: 'space-between',
                 boxShadow: '0 24px 64px rgba(0, 0, 0, 0.42)',
+                position: 'relative',
+                overflow: 'hidden',
                 opacity: metricEnter,
                 transform: `translateY(${((1 - metricEnter) * 10).toFixed(2)}px)`,
               }}
             >
+              <AccentSheenOverlay localFrame={metricLocalF} startFrame={0} durationFrames={26} color={mColor} />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -1171,8 +1493,10 @@ export function Ch01VerdictBeatMiss({
                   <VerticalComparisonChartSvg metric={activeMetric} grow={chartGrow} localF={metricLocalF} color={mColor} />
                 ) : chartVariant === 1 ? (
                   <BulletGaugeChartSvg metric={activeMetric} grow={chartGrow} localF={metricLocalF} color={mColor} />
-                ) : (
+                ) : chartVariant === 2 ? (
                   <RadialArcGaugeSvg metric={activeMetric} grow={chartGrow} localF={metricLocalF} color={mColor} />
+                ) : (
+                  <WaterfallDeltaSvg metric={activeMetric} grow={chartGrow} localF={metricLocalF} color={mColor} />
                 )}
               </div>
 
@@ -1358,10 +1682,11 @@ export function Ch01VerdictBeatMiss({
         {/* Header + kompakte Headline-Leiste */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
             <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: qColor, fontWeight: 800 }}>
               EARNINGS QUALITY CHECK
             </span>
+            <TimelineStepPills current={2} total={4} color={qColor} />
             <span
               style={{
                 padding: '4px 12px',
@@ -1418,7 +1743,8 @@ export function Ch01VerdictBeatMiss({
           {(() => {
             const isActive = activeCardIdx === 0
             const borderCol = isActive ? mitAlpha(accent, 0.85) : EARNINGS_BORDER
-            const grow = easeOutCubic(qLocalF, 2, 10)
+            const cardF = Math.max(0, frame - sync.qualityCardFrames[0])
+            const grow = isActive ? easeOutCubic(cardF, 0, 26) : easeOutCubic(qLocalF, 2, 20)
             return (
               <div
                 style={{
@@ -1429,10 +1755,13 @@ export function Ch01VerdictBeatMiss({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
+                  position: 'relative',
+                  overflow: 'hidden',
                   opacity: cardOpacity(0),
                   boxShadow: isActive ? `0 20px 54px ${mitAlpha(accent, 0.14)}` : 'none',
                 }}
               >
+                {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={accent} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? accent : LONG_MUTED, fontWeight: 800 }}>
                     01 · {qualityCards.gaapBridge.title}
@@ -1479,7 +1808,7 @@ export function Ch01VerdictBeatMiss({
             const isActive = activeCardIdx === 1
             const borderCol = isActive ? mitAlpha(fxStatusColor, 0.85) : EARNINGS_BORDER
             const cardF = Math.max(0, frame - sync.qualityCardFrames[1])
-            const grow = isActive ? easeOutCubic(cardF, 0, 10) : easeOutCubic(qLocalF, 4, 10)
+            const grow = isActive ? easeOutCubic(cardF, 0, 26) : easeOutCubic(qLocalF, 4, 20)
             return (
               <div
                 style={{
@@ -1490,10 +1819,13 @@ export function Ch01VerdictBeatMiss({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
+                  position: 'relative',
+                  overflow: 'hidden',
                   opacity: cardOpacity(1),
                   boxShadow: isActive ? `0 20px 54px ${mitAlpha(fxStatusColor, 0.14)}` : 'none',
                 }}
               >
+                {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={fxStatusColor} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? fxStatusColor : LONG_MUTED, fontWeight: 800 }}>
                     02 · {qualityCards.fxComparison.title}
@@ -1541,7 +1873,7 @@ export function Ch01VerdictBeatMiss({
             const isActive = activeCardIdx === 2
             const borderCol = isActive ? mitAlpha(oneOffStatusColor, 0.85) : EARNINGS_BORDER
             const cardF = Math.max(0, frame - sync.qualityCardFrames[2])
-            const grow = isActive ? easeOutCubic(cardF, 0, 10) : easeOutCubic(qLocalF, 6, 10)
+            const grow = isActive ? easeOutCubic(cardF, 0, 26) : easeOutCubic(qLocalF, 6, 20)
             return (
               <div
                 style={{
@@ -1552,10 +1884,13 @@ export function Ch01VerdictBeatMiss({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
+                  position: 'relative',
+                  overflow: 'hidden',
                   opacity: cardOpacity(2),
                   boxShadow: isActive ? `0 20px 54px ${mitAlpha(oneOffStatusColor, 0.14)}` : 'none',
                 }}
               >
+                {isActive && <AccentSheenOverlay localFrame={cardF} startFrame={0} durationFrames={26} color={oneOffStatusColor} />}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: isActive ? oneOffStatusColor : LONG_MUTED, fontWeight: 800 }}>
                     03 · {qualityCards.oneOffComparison.title}
@@ -1601,8 +1936,11 @@ export function Ch01VerdictBeatMiss({
   // AKT 4: SAUBERER 4ER-SCORECARD-RECAP & EINZEILIGE LEITFRAGE (~letzte 10s)
   // =========================================================================
   const vLocalF = Math.max(0, frame - sync.verdictSummaryFrame)
-  const vEnter = easeOutCubic(vLocalF, 0, 9)
-  const miniSparkProg = easeOutCubic(vLocalF, 1, 10)
+  const vEnter = easeOutCubic(vLocalF, 0, 10)
+  const vSpan = Math.max(30, durationInFrames - sync.verdictSummaryFrame)
+  const vSweep = Math.min(1, vLocalF / vSpan)
+  const sweepIdx = orderedMetrics.length > 0 ? Math.min(orderedMetrics.length - 1, Math.floor(vSweep * orderedMetrics.length)) : 0
+  const miniSparkProg = easeOutCubic(vLocalF, 1, 26)
   const questionFontSize = guidingQuestion.length > 105 ? 17 : guidingQuestion.length > 82 ? 19 : 21
 
   return (
@@ -1610,10 +1948,11 @@ export function Ch01VerdictBeatMiss({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
             <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2, color: accent, fontWeight: 700 }}>
               {ex.quarterLabel.toUpperCase()} · FULL SCORECARD
             </div>
+            <TimelineStepPills current={3} total={4} color={accent} />
           </div>
           <div
             style={{
@@ -1670,7 +2009,7 @@ export function Ch01VerdictBeatMiss({
             metric={m}
             index={idx}
             revealFrame={sync.verdictSummaryFrame}
-            isFocused={false}
+            isFocused={idx === sweepIdx}
             isDimmed={false}
             accentColor={accent}
             compact={orderedMetrics.length >= 4}
@@ -1681,65 +2020,67 @@ export function Ch01VerdictBeatMiss({
       {/* Einzeilige, gut lesbare Leitfrage als Übergang zu Kapitel 2 (kein Absatz-Text) */}
       <div
         style={{
-          padding: '16px 24px',
+          padding: '15px 24px 12px',
           borderRadius: 16,
           background: EARNINGS_CARD,
           border: `1.5px solid ${mitAlpha(accent, 0.72)}`,
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 18,
+          flexDirection: 'column',
+          gap: 10,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
-          <StaticStatusDot color={accent} size={6} />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
+            <StaticStatusDot color={accent} size={6} />
+            <span
+              style={{
+                padding: '4px 10px',
+                borderRadius: 8,
+                background: mitAlpha(accent, 0.15),
+                border: `1px solid ${mitAlpha(accent, 0.4)}`,
+                fontFamily: LONG_MONO,
+                fontWeight: 800,
+                fontSize: 11,
+                letterSpacing: 1.4,
+                color: accent,
+                flexShrink: 0,
+              }}
+            >
+              KEY QUESTION
+            </span>
+            <span
+              style={{
+                fontFamily: LONG_SANS,
+                fontWeight: 700,
+                fontSize: questionFontSize,
+                color: LONG_TEXT,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {guidingQuestion}
+            </span>
+          </div>
+
           <span
             style={{
-              padding: '4px 10px',
-              borderRadius: 8,
-              background: mitAlpha(accent, 0.15),
-              border: `1px solid ${mitAlpha(accent, 0.4)}`,
+              padding: '6px 14px',
+              borderRadius: 999,
+              background: mitAlpha(accent, 0.16),
+              border: `1px solid ${mitAlpha(accent, 0.45)}`,
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 11,
-              letterSpacing: 1.4,
+              fontSize: 12,
               color: accent,
+              whiteSpace: 'nowrap',
               flexShrink: 0,
             }}
           >
-            KEY QUESTION
-          </span>
-          <span
-            style={{
-              fontFamily: LONG_SANS,
-              fontWeight: 700,
-              fontSize: questionFontSize,
-              color: LONG_TEXT,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {guidingQuestion}
+            NEXT: CHAPTER 02 →
           </span>
         </div>
-
-        <span
-          style={{
-            padding: '6px 14px',
-            borderRadius: 999,
-            background: mitAlpha(accent, 0.16),
-            border: `1px solid ${mitAlpha(accent, 0.45)}`,
-            fontFamily: LONG_MONO,
-            fontWeight: 800,
-            fontSize: 12,
-            color: accent,
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-          }}
-        >
-          NEXT: CHAPTER 02 →
-        </span>
+        <BeatProgressTrack progress={vSweep} color={accent} height={3} />
       </div>
     </AbsoluteFill>
   )

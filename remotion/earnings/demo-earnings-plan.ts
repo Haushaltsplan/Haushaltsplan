@@ -338,24 +338,55 @@ const DEMO_EXTRACTION = recalculateAndGroundExtraction({
     evidenceQuote: 'Cash and marketable securities totaled €12.74 billion against €4.68 billion total debt',
     groundingStatus: 'verified',
   },
+  reactionAnalysis: {
+    marketSignalBadge: 'BACKLOG SHOCK',
+    verdictSummary: 'Blowout EUV bookings outweighed modest headline revenue beats and eased 2026 cycle fears.',
+    hypotheses: [
+      {
+        id: 'rx_1',
+        driverTitle: 'Net Bookings Smashed Models',
+        impact: 'BULLISH',
+        weightLabel: 'PRIMARY CATALYST',
+        explanation: 'Orders of €7.09B crushed €3.99B consensus, signaling multi-year AI tool demand.',
+        evidenceAnchor: '€7.09B (+77.7%)',
+      },
+      {
+        id: 'rx_2',
+        driverTitle: 'Guidance Raised Above Consensus',
+        impact: 'BULLISH',
+        weightLabel: 'SECONDARY DRIVER',
+        explanation: 'Q1 midpoint of €7.75B beat estimates cleanly alongside resilient 52–53% margins.',
+        evidenceAnchor: '+4.0% Q1 guide',
+      },
+      {
+        id: 'rx_3',
+        driverTitle: 'High-NA Margin Ramp Watch',
+        impact: 'MIXED',
+        weightLabel: 'MARKET OVERHANG',
+        explanation: 'Early High-NA shipments dilute gross margin initially before volume scales.',
+        evidenceAnchor: '2026–27 ramp',
+      },
+    ],
+    overreactionCheck: 'The 6.4% rally looks justified if EUV bookings remain above €4.5B quarterly.',
+  },
   extractedAt: '2026-01-29T08:00:00.000Z',
   warnings: [],
 })
 
 const CH1_TEXT =
-  "ASML shares surged 6.4 percent in after-hours trading—yet headline revenue barely beat estimates. So why did buyers rush in immediately? One quiet number beneath the surface settled a months-long debate about the semiconductor cycle. Total net sales hit €9.26 billion versus €9.02 billion expected, a clean 2.7 percent beat and 27.9 percent jump year over year. Even stripping out currency swings in constant currency, revenue still climbed 26.4 percent—proving real tool shipments drove growth rather than a weaker euro. Diluted EPS landed at €6.85 against €6.68 expected on clean GAAP accounting, with zero restructuring add-backs to muddy the picture. Free cash flow stole the show at €5.04 billion versus €4.10 billion expected, beating by 22.9 percent and jumping 61.5 percent from last year. Here is a rule worth keeping: headline sales tell you what shipped yesterday, while cash commitments tell you who controls tomorrow. Still, customer prepayments boosted that cash surge—so did ASML simply pull future orders forward, or is a much bigger AI upcycle actually accelerating?"
+  "ASML jumped 6.4 percent after hours—yet headline revenue barely beat estimates. Why did after-hours traders rush in immediately? Two forces likely drove the move: blowout EUV orders eased 2026 cycle fears, and raised guidance caught cautious positioning off guard. Total net sales hit €9.26 billion versus €9.02 billion expected, beating by 2.7 percent and climbing 27.9 percent year over year. Diluted EPS landed at €6.85 against €6.68 expected on clean GAAP accounting, with zero restructuring add-backs to muddy the picture. Free cash flow surged to €5.04 billion versus €4.10 billion expected, beating by 22.9 percent and jumping 61.5 percent from last year. Beneath the headlines, GAAP EPS held clean with zero adjustments. Constant currency growth hit 26.4 percent versus 27.9 percent reported, showing minimal currency noise. Core earnings matched headline momentum with no unusual one-off gains distorting the picture. Still, customer prepayments lifted that cash surge—so did ASML just pull future orders forward, or is a bigger AI upcycle actually accelerating?"
 
 const CH2_TEXT =
-  "Forget last quarter's shipments. Wall Street cared where chip factories commit real capital next. Quarterly net bookings exploded to €7.09 billion, smashing the €3.99 billion consensus by 77.7 percent—with €3.0 billion from high-margin EUV systems. Think of bookings as binding contracts locking in fabs over a year ahead. Installed Base Management, ASML's recurring service business, jumped 39.6 percent to €2.15 billion, cushioning lumpy tool cycles. EUV hit 48 percent of net system sales, up 700 basis points year over year on High-NA pricing. Across the revenue mix, Net System Sales delivered 76.8 percent at €7.11 billion. Now test demand durability. On one hand, these orders reflect multi-year AI logic and memory ramps rather than tariff pull-forwards. On the other hand, bookings stay notoriously lumpy, so one blowout print never guarantees a straight line. Before we stress-test margins and cash flow, tap like and subscribe for calm, filing-backed earnings decoders."
+  "Forget last quarter's shipments. Wall Street cared where chip factories commit real capital next. Quarterly net bookings exploded to €7.09 billion, smashing the €3.99 billion consensus by 77.7 percent—with €3.0 billion from high-margin EUV systems. Think of bookings as binding contracts locking in fabs over a year ahead. Installed Base Management, ASML's recurring service business, jumped 39.6 percent to €2.15 billion, cushioning lumpy tool cycles when new orders cool. EUV reached 48 percent of net system sales, up 700 basis points year over year on High-NA pricing power. Across the revenue mix, Net System Sales delivered 76.8 percent at €7.11 billion, while recurring service covered the rest. Now test demand durability carefully. On one hand, these orders reflect multi-year AI logic and memory ramps rather than tariff pull-forwards. On the other hand, bookings stay notoriously lumpy, so one blowout print never guarantees a straight line forward. Before we stress-test ASML's margins and cash flow, tap like and subscribe for calm, filing-backed earnings decoders."
 
 const CH3_TEXT =
-  "Margin expansion shows real pricing power during a steep technology transition. Gross margin edged up 30 basis points to 51.7 percent, while operating margin did the heavy lifting—jumping 310 basis points to 36.2 percent because research and overhead grew far slower than tool shipments. Net margin reached 29.1 percent on clean GAAP numbers without unusual one-time gains. Now run the forensic cash check. Free cash flow hit €5.04 billion against €2.69 billion in net income—an eye-popping 187.4 percent cash conversion rate—while capital spending stayed disciplined at €540 million. Here is a classic analyst trap: whenever cash conversion shoots well above 100 percent, check working capital before assuming it repeats. While that cash surge looks extraordinary, the catch is customer down payments temporarily pulled cash forward rather than signaling permanent double-margin profit. Still, management bought back €750 million of stock against just €120 million in stock-based compensation—so dilution took only 16 percent of buybacks and diluted shares shrank 1.3 percent to 393.0 million. With €12.74 billion cash against €4.68 billion debt, €8.06 billion net cash keeps this balance sheet rock-solid. Yet clean spreadsheets still leave one live test."
+  "Margin expansion shows real pricing power during a steep technology transition. Gross margin edged up 30 basis points to 51.7 percent, while operating margin jumped 310 basis points to 36.2 percent as research and overhead grew far slower than tool shipments. Net margin reached 29.1 percent on clean GAAP numbers without one-time gains. Now run the forensic cash check. Free cash flow hit €5.04 billion against €2.69 billion in net income—an eye-popping 187.4 percent cash conversion rate—while capital spending stayed disciplined at €540 million. While that cash surge looks extraordinary, the catch is customer down payments temporarily pulled cash forward rather than signaling permanent double-margin profit. Still, management bought back €750 million of stock against just €120 million in stock-based compensation—so dilution took only 16 percent of buybacks and diluted shares shrank 1.3 percent to 393.0 million. With €12.74 billion cash against €4.68 billion debt, €8.06 billion net cash keeps this balance sheet rock-solid. Yet clean spreadsheets still leave one live test."
 
 const CH4_TEXT =
-  "On the earnings call, management sounded confident, yet analysts pressed straight into ASML's two biggest risks for 2026 and 2027. The CEO argued AI remains the primary growth driver across the customer base, forcing leading-edge logic and memory makers to race for EUV capacity—confirming these tools sit inside an indispensable compute bottleneck rather than optional budgets. Still, China remained the elephant in the room. The CFO directly guided China to normalize around 20 percent of system revenue in 2026 as older backlog ships out, proving demand outside China can absorb export-control digestion without stalling total growth. Then came the toughest Q and A pushback: profitability. Management candidly conceded early High-NA EUV gross margin will initially be dilutive while production volume scales through 2026 and 2027. Always watch how executives handle margin pressure live—owning near-term dilution openly beats waving it away with vague buzzwords. On one hand, early High-NA costs cap margin expansion now; on the other hand, long-term pricing power per chip layer stays intact. The real test is whether hard guidance backs up that confidence."
+  "On the earnings call, management sounded confident, yet analysts pressed straight into ASML's two biggest risks for 2026 and 2027. The CEO argued AI remains the primary growth driver across the customer base, forcing leading-edge logic and memory makers to race for EUV capacity—confirming these tools sit inside an indispensable compute bottleneck rather than optional budgets. Still, China remained the elephant in the room. The CFO guided China to normalize around 20 percent of system revenue in 2026, proving demand outside China can absorb export digestion without stalling total growth. Then came the toughest Q and A pushback: profitability. Management candidly conceded early High-NA EUV gross margin will initially be dilutive while production volume scales through 2026 and 2027. That honest admission likely kept after-hours buyers measured rather than euphoric. On one hand, early High-NA costs cap margin expansion now; on the other hand, long-term pricing power stays intact. Does hard guidance back up that confidence?"
 
 const CH5_TEXT =
-  "They backed it up with a textbook beat-and-raise verdict. Management guided Q1 2026 revenue to €7.5 billion to €8.0 billion—midpoint €7.75 billion, 4.0 percent above consensus—and full-year 2026 to €34 billion to €37 billion, placing the midpoint 2.0 percent above Wall Street expectations alongside resilient 52 to 53 percent gross margins. At roughly 29.4 times forward earnings, ASML trades right near its ten-year historical average. Be clear about what that means: you are not buying a deep bargain, so for today's price to work, EUV order momentum must hold without meaningful margin slippage. Anchor decisions to two simple guardrails instead of daily headlines. Your thesis stays intact if quarterly net bookings stay above €4.5 billion and gross margin holds above 51 percent. Watch a clear warning sign if bookings slip below €3.5 billion for two consecutive quarters or gross margin falls below 50 percent on customer delays. That answers our opening question: real multi-year bookings power drove this rally, provided High-NA costs stay disciplined—and this breakdown reflects independent research rather than personal advice."
+  "They backed it up with a textbook beat-and-raise verdict. Management guided Q1 2026 revenue to €7.5 billion to €8.0 billion—midpoint €7.75 billion, 4.0 percent above consensus—and full-year 2026 to €34 billion to €37 billion, beating Wall Street by 2.0 percent with resilient 52 to 53 percent gross margins. At roughly 29.4 times forward earnings, ASML trades right near its ten-year historical average. For today's price to work, EUV order momentum must hold without meaningful margin slippage. That makes the 6.4 percent after-hours rally look justified rather than an overreaction, provided execution stays disciplined. Anchor decisions to two simple guardrails instead of daily headlines. Your thesis stays intact if quarterly net bookings stay above €4.5 billion and gross margin holds above 51 percent. Watch a warning sign if bookings slip below €3.5 billion for two consecutive quarters or gross margin falls below 50 percent. That answers our opening question—and this breakdown reflects independent research rather than personal advice."
 
 export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
   schemaVersion: 1,
@@ -364,7 +395,7 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
   ticker: 'ASML',
   companyName: 'ASML',
   quarterLabel: 'Q4 2025',
-  logoUrl: 'youtube-logos/ASML.png',
+  logoUrl: null,
   kanalName: 'DailyMoat',
   kanalLogoUrl: 'youtube-longform/dailymoat.jpg',
   accentColor: '#3B82F6',
@@ -394,12 +425,15 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
       wordTimings: [],
       faktIds: ['ch1.stock_reaction', 'ch1.revenue_actual', 'ch1.eps_actual', 'ch1.fcf_actual'],
       beats: [
-        { id: 'c1_b1', anchorPhrase: 'ASML shares surged 6.4', visualType: 'estimate_vs_actual', focusTarget: 'reaction_hero', dimOthers: false },
-        { id: 'c1_b2', anchorPhrase: 'Total net sales hit', visualType: 'estimate_vs_actual', focusTarget: 'revenue', highlightBadge: '+2.7% BEAT', dimOthers: true },
-        { id: 'c1_b3', anchorPhrase: 'Diluted EPS landed at', visualType: 'estimate_vs_actual', focusTarget: 'eps', highlightBadge: '+€0.17 BEAT', dimOthers: true },
-        { id: 'c1_b4', anchorPhrase: 'Free cash flow stole', visualType: 'estimate_vs_actual', focusTarget: 'fcf', highlightBadge: '+22.9% BEAT', dimOthers: true },
-        { id: 'c1_b5', anchorPhrase: 'customer prepayments boosted', visualType: 'estimate_vs_actual', focusTarget: 'quality_flag', highlightBadge: 'FX & PREP WATCH', dimOthers: false },
-        { id: 'c1_b6', anchorPhrase: 'did ASML just pull', visualType: 'estimate_vs_actual', focusTarget: 'verdict_summary', dimOthers: false },
+        { id: 'c1_b1', anchorPhrase: 'ASML jumped 6.4 percent', visualType: 'estimate_vs_actual', focusTarget: 'reaction_hero', dimOthers: false },
+        { id: 'c1_b2', anchorPhrase: 'Why did after-hours traders', visualType: 'estimate_vs_actual', focusTarget: 'reaction_drivers', highlightBadge: 'BACKLOG SHOCK', dimOthers: false },
+        { id: 'c1_b3', anchorPhrase: 'Total net sales hit', visualType: 'estimate_vs_actual', focusTarget: 'revenue', highlightBadge: '+2.7% BEAT', dimOthers: true },
+        { id: 'c1_b4', anchorPhrase: 'Diluted EPS landed at', visualType: 'estimate_vs_actual', focusTarget: 'eps', highlightBadge: '+€0.17 BEAT', dimOthers: true },
+        { id: 'c1_b5', anchorPhrase: 'Free cash flow surged', visualType: 'estimate_vs_actual', focusTarget: 'fcf', highlightBadge: '+22.9% BEAT', dimOthers: true },
+        { id: 'c1_b6', anchorPhrase: 'GAAP EPS held clean', visualType: 'estimate_vs_actual', focusTarget: 'quality_gaap', highlightBadge: 'CLEAN GAAP', dimOthers: false },
+        { id: 'c1_b7', anchorPhrase: 'Constant currency growth hit', visualType: 'estimate_vs_actual', focusTarget: 'quality_fx', highlightBadge: 'LOW FX NOISE', dimOthers: false },
+        { id: 'c1_b8', anchorPhrase: 'Core earnings matched headline', visualType: 'estimate_vs_actual', focusTarget: 'quality_oneoff', highlightBadge: 'NO ONE-OFFS', dimOthers: false },
+        { id: 'c1_b9', anchorPhrase: 'did ASML just pull', visualType: 'estimate_vs_actual', focusTarget: 'verdict_summary', dimOthers: false },
       ],
     },
     {
@@ -438,7 +472,7 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
       faktIds: ['ch3.gross_margin', 'ch3.operating_margin', 'ch3.fcf_conversion_pct', 'ch3.net_cash_m'],
       beats: [
         { id: 'c3_b1', anchorPhrase: 'Gross margin edged up', visualType: 'margins_ladder_panel', focusTarget: 'gross_margin', highlightBadge: '+30 BPS YOY', dimOthers: false },
-        { id: 'c3_b2', anchorPhrase: 'operating margin did the', visualType: 'margins_ladder_panel', focusTarget: 'operating_margin', highlightBadge: '+310 BPS YOY', dimOthers: false },
+        { id: 'c3_b2', anchorPhrase: 'operating margin jumped 310', visualType: 'margins_ladder_panel', focusTarget: 'operating_margin', highlightBadge: '+310 BPS YOY', dimOthers: false },
         { id: 'c3_b3', anchorPhrase: 'Net margin reached 29.1', visualType: 'margins_ladder_panel', focusTarget: 'accounting_note', highlightBadge: 'CLEAN GAAP', dimOthers: false },
         { id: 'c3_b4', anchorPhrase: 'Free cash flow hit', visualType: 'cash_capital_panel', focusTarget: 'cash_conversion', highlightBadge: '187.4% FCF CONV', dimOthers: false },
         { id: 'c3_b5', anchorPhrase: 'bought back €750 million', visualType: 'cash_capital_panel', focusTarget: 'capital_allocation', highlightBadge: '-1.3% SHARES', dimOthers: false },
@@ -460,9 +494,9 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
       faktIds: [],
       beats: [
         { id: 'c4_b1', anchorPhrase: 'The CEO argued AI', visualType: 'call_decoder', focusTarget: 'call_1', highlightBadge: 'AI BOTTLENECK', dimOthers: true },
-        { id: 'c4_b2', anchorPhrase: 'The CFO directly guided', visualType: 'call_decoder', focusTarget: 'call_2', highlightBadge: '20% CHINA MIX', dimOthers: true },
+        { id: 'c4_b2', anchorPhrase: 'The CFO guided China', visualType: 'call_decoder', focusTarget: 'call_2', highlightBadge: '20% CHINA MIX', dimOthers: true },
         { id: 'c4_b3', anchorPhrase: 'Then came the toughest', visualType: 'call_decoder', focusTarget: 'call_3', highlightBadge: 'HIGH-NA DILUTION', dimOthers: true },
-        { id: 'c4_b4', anchorPhrase: 'The real test is', visualType: 'call_decoder', focusTarget: 'qa_summary', dimOthers: false },
+        { id: 'c4_b4', anchorPhrase: 'On one hand, early', visualType: 'call_decoder', focusTarget: 'qa_summary', dimOthers: false },
       ],
     },
     {
@@ -483,7 +517,7 @@ export const DEFAULT_EARNINGS_PLAN: EarningsVideoPlan = {
         { id: 'c5_b2', anchorPhrase: 'full-year 2026 to', visualType: 'guidance_corridor', focusTarget: 'guidance_fy', highlightBadge: 'FY +2.0% BEAT', dimOthers: false },
         { id: 'c5_b3', anchorPhrase: 'At roughly 29.4 times', visualType: 'guidance_corridor', focusTarget: 'forward_multiple', highlightBadge: '29.4X FWD P/E', dimOthers: false },
         { id: 'c5_b4', anchorPhrase: 'Your thesis stays intact', visualType: 'thesis_guardrails', focusTarget: 'thesis_intact', dimOthers: false },
-        { id: 'c5_b5', anchorPhrase: 'Watch a clear warning', visualType: 'thesis_guardrails', focusTarget: 'warning_sign', dimOthers: false },
+        { id: 'c5_b5', anchorPhrase: 'Watch a warning sign', visualType: 'thesis_guardrails', focusTarget: 'warning_sign', dimOthers: false },
         { id: 'c5_b6', anchorPhrase: 'That answers our opening', visualType: 'thesis_guardrails', focusTarget: 'final_disclosure', dimOthers: false },
       ],
     },

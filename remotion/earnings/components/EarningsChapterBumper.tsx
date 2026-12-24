@@ -4,7 +4,7 @@
  */
 import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion'
 import { badgeTextColor } from '../../../lib/youtube/duel/duel-colors'
-import { DuelBrandLogo } from '../../duel/components/DuelBrandLogo'
+import { EarningsCompanyLogo } from './EarningsCompanyLogo'
 import {
   EARNINGS_BG,
   LONG_MONO,
@@ -26,6 +26,7 @@ export function EarningsChapterBumper({
   titel,
   ticker,
   companyName,
+  logoUrl,
   quarterLabel,
   accentColor,
   gesamt = 5,
@@ -35,6 +36,7 @@ export function EarningsChapterBumper({
   titel: string
   ticker: string
   companyName: string
+  logoUrl?: string | null
   quarterLabel: string
   accentColor: string
   gesamt?: number
@@ -59,6 +61,17 @@ export function EarningsChapterBumper({
         }}
       />
 
+      <div style={{ position: 'absolute', right: 86, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: raus }}>
+        <EarningsCompanyLogo
+          ticker={ticker}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          color={accentColor}
+          size={300}
+          variant="watermark"
+        />
+      </div>
+
       <AbsoluteFill
         style={{
           justifyContent: 'center',
@@ -68,6 +81,14 @@ export function EarningsChapterBumper({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, opacity: fadeIn(frame, 0, 4) }}>
+          <EarningsCompanyLogo
+            ticker={ticker}
+            companyName={companyName}
+            logoUrl={logoUrl}
+            color={accentColor}
+            size={56}
+            variant="hero"
+          />
           <span
             style={{
               fontFamily: LONG_MONO,
@@ -79,7 +100,6 @@ export function EarningsChapterBumper({
           >
             CHAPTER {String(nummer).padStart(2, '0')}
           </span>
-          <DuelBrandLogo ticker={ticker} companyName={companyName} color={accentColor} size={34} idSuffix={`bumper-${nummer}`} />
           <span
             style={{
               fontFamily: LONG_MONO,

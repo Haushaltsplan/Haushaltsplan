@@ -1,5 +1,5 @@
 /**
- * Zentrale Typen für den eigenständigen „Quarterly Earnings“-Videomodus (6–8 Minuten / 820–1.020 Wörter, 5 Kapitel).
+ * Zentrale Typen für den eigenständigen „Quarterly Earnings“-Videomodus (6–8 Minuten / 740–900 Wörter, 5 Kapitel).
  * Komplett unabhängig vom 14-Minuten-Deep-Dive und browser-sicher (kein `server-only`).
  */
 
@@ -15,8 +15,8 @@ export function resolveEarningsTempo(tempo?: number | null): 1 | 1.1 {
 }
 
 export const EARNINGS_WORT_BUDGET = {
-  gesamtMin: 820,
-  gesamtMax: 1020,
+  gesamtMin: 740,
+  gesamtMax: 900,
   zielMinutenMin: 6.0,
   zielMinutenMax: 8.0,
 } as const
@@ -41,11 +41,11 @@ export type EarningsKapitelSpec = {
 }
 
 export const EARNINGS_KAPITEL_SPECS: readonly EarningsKapitelSpec[] = [
-  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat, Miss & Market Reaction', zielZeit: '00:00 – 01:15', zielWoerterMin: 165, zielWoerterMax: 195 },
-  { id: 'ch02_growth_kpis', nummer: 2, titel: 'Growth Engine: Segments & Stock-Moving KPIs', zielZeit: '01:15 – 02:45', zielWoerterMin: 185, zielWoerterMax: 220 },
-  { id: 'ch03_margins_cash', nummer: 3, titel: 'Margins, Cash Flow & Forensic Check', zielZeit: '02:45 – 04:10', zielWoerterMin: 175, zielWoerterMax: 210 },
-  { id: 'ch04_call_decoder', nummer: 4, titel: 'Earnings Call Decoder: Management vs. Wall Street', zielZeit: '04:10 – 05:35', zielWoerterMin: 165, zielWoerterMax: 200 },
-  { id: 'ch05_guidance_thesis', nummer: 5, titel: 'Guidance, Valuation & What To Watch Next', zielZeit: '05:35 – 07:00', zielWoerterMin: 155, zielWoerterMax: 190 },
+  { id: 'ch01_verdict', nummer: 1, titel: 'The Verdict: Beat, Miss & Market Reaction', zielZeit: '00:00 – 01:25', zielWoerterMin: 155, zielWoerterMax: 185 },
+  { id: 'ch02_growth_kpis', nummer: 2, titel: 'Growth Engine: Segments & Stock-Moving KPIs', zielZeit: '01:25 – 02:55', zielWoerterMin: 165, zielWoerterMax: 195 },
+  { id: 'ch03_margins_cash', nummer: 3, titel: 'Margins, Cash Flow & Forensic Check', zielZeit: '02:55 – 04:15', zielWoerterMin: 150, zielWoerterMax: 180 },
+  { id: 'ch04_call_decoder', nummer: 4, titel: 'Earnings Call Decoder: Management vs. Wall Street', zielZeit: '04:15 – 05:35', zielWoerterMin: 140, zielWoerterMax: 170 },
+  { id: 'ch05_guidance_thesis', nummer: 5, titel: 'Guidance, Valuation & What To Watch Next', zielZeit: '05:35 – 07:00', zielWoerterMin: 140, zielWoerterMax: 165 },
 ] as const
 
 export type EarningsVisualType =
@@ -380,6 +380,22 @@ export type EarningsGuidanceData = {
   warningSignIf: [string, string]
 }
 
+export type EarningsReactionHypothesis = {
+  id: string
+  driverTitle: string
+  impact: 'BULLISH' | 'BEARISH' | 'MIXED'
+  weightLabel: string
+  explanation: string
+  evidenceAnchor: string
+}
+
+export type EarningsReactionAnalysis = {
+  marketSignalBadge: string
+  verdictSummary: string
+  hypotheses: EarningsReactionHypothesis[]
+  overreactionCheck: string
+}
+
 export type EarningsExtraction = {
   schemaVersion: 1
   ticker: string
@@ -403,6 +419,7 @@ export type EarningsExtraction = {
   forensicQuality?: EarningsForensicQuality
   balanceSheet?: EarningsBalanceSheet
   priorQuarterContext?: EarningsPriorQuarterContext | null
+  reactionAnalysis?: EarningsReactionAnalysis | null
   directives?: {
     userNotes?: string
     excludeGrossMargin?: boolean

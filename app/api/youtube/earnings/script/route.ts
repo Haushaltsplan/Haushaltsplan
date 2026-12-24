@@ -17,6 +17,7 @@ import {
 import type { EarningsChapterPlan, EarningsExtraction, EarningsKapitelId } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
 import { safeEarningsProjectDir } from '@/lib/youtube/earnings/earnings-voice-server'
+import { findeMoatShortLogo } from '@/lib/youtube/moat-short-logo-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -32,6 +33,7 @@ export async function POST(req: Request) {
       chapter?: EarningsChapterPlan
       instruction?: string
       owned?: boolean | null
+      logoUrl?: string | null
       customAngle?: string
       previousChapterEnding?: string
     }
@@ -88,10 +90,21 @@ export async function POST(req: Request) {
         body.projectId?.trim() ||
         `${cleanExtraction.ticker}-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
 
+      const resolvedLogoUrl =
+        body.logoUrl?.trim() ||
+        (await findeMoatShortLogo({
+          ticker: cleanExtraction.ticker,
+          firmenname: cleanExtraction.companyName,
+          isin: null,
+          website: null,
+          symbolYahoo: cleanExtraction.ticker,
+        }).catch(() => null))
+
       const plan = await generiereEarningsVideoPlan({
         projectId,
         extraction: cleanExtraction,
         owned: body.owned ?? null,
+        logoUrl: resolvedLogoUrl,
         customAngle: body.customAngle,
       })
       const validation = pruefeEarningsVideoPlan(plan)

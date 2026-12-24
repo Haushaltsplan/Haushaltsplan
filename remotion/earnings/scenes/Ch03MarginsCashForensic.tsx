@@ -14,8 +14,10 @@ import type { EarningsVideoPlan } from '../../../lib/youtube/earnings/earnings-t
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
 import { EarningsCompanyLogo } from '../components/EarningsCompanyLogo'
 import {
+  AccentSheenOverlay,
   BeatProgressTrack,
   StaticStatusDot,
+  TimelineStepPills,
   easeOutCubic,
   formatAnimatedDisplay,
 } from '../components/EarningsMotion'
@@ -107,10 +109,11 @@ export function Ch03MarginsCashForensic({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
                 CHAPTER 03 · PROFITABILITY &amp; ACCOUNTING QUALITY
               </div>
+              <TimelineStepPills current={0} total={3} color={accent} />
             </div>
             <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               Margin Ladder &amp; Operating Leverage
@@ -156,16 +159,16 @@ export function Ch03MarginsCashForensic({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginTop: 8 }}>
             {visibleMargins.map((m, idx) => {
-              const rowRf = sync.marginRevealFrames[m.id] ?? idx * 6
+              const rowRf = sync.marginRevealFrames[m.id] ?? idx * 8
               const rowLocalF = Math.max(0, frame - rowRf)
-              const barGrow = easeOutCubic(frame, idx * 2, 10)
+              const barGrow = easeOutCubic(frame, idx * 5, 24)
               const bps = m.diffBps ?? 0
               const bpsColor = m.diffBps == null ? EARNINGS_SILVER : bps >= 0 ? LONG_GRUEN : LONG_ROT
               const actualW = Math.max(4, Math.min(100, ((m.actualPct ?? 0) / maxPct) * 92 * barGrow))
               const priorPos = m.priorYearPct != null ? Math.max(2, Math.min(96, (m.priorYearPct / maxPct) * 92)) : null
               const isRowFocused = activeMarginId === m.id
               const rowDim = Boolean(activeMarginId && !isRowFocused)
-              const bpsPop = easeOutCubic(rowLocalF, 0, 8)
+              const bpsPop = easeOutCubic(rowLocalF, 0, 12)
 
               return (
                 <div
@@ -177,8 +180,11 @@ export function Ch03MarginsCashForensic({
                     background: isRowFocused ? 'rgba(243,241,236,0.04)' : 'transparent',
                     opacity: rowDim ? 0.45 : 1,
                     transform: 'scale(1)',
+                    position: 'relative',
+                    overflow: 'hidden',
                   }}
                 >
+                  {isRowFocused && <AccentSheenOverlay localFrame={rowLocalF} startFrame={0} durationFrames={24} color={bpsColor} />}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 9 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       {isRowFocused && <StaticStatusDot color={bpsColor} size={5} />}
@@ -300,11 +306,12 @@ export function Ch03MarginsCashForensic({
   // =========================================================================
   if (showBalanceStage && bs) {
     const bsLocalF = Math.max(0, frame - sync.balanceSheetFrame)
-    const bsEnter = easeOutCubic(bsLocalF, 0, 9)
-    const barGrow = easeOutCubic(bsLocalF, 2, 10)
+    const bsEnter = easeOutCubic(bsLocalF, 0, 11)
+    const barGrow = easeOutCubic(bsLocalF, 2, 30)
     const cashV = bs.cashM ?? 0
     const debtV = bs.debtM ?? 0
     const maxBs = Math.max(cashV, debtV, 1)
+    const cashToDebt = debtV > 0 ? cashV / debtV : null
     const sweep = Math.min(1, bsLocalF / Math.max(24, durationInFrames - sync.balanceSheetFrame))
     const conciseBsSummary = fitCleanBullet(
       bs.summary,
@@ -317,31 +324,50 @@ export function Ch03MarginsCashForensic({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 18 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+              <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
               <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: netCashColor, fontWeight: 700 }}>
                 BALANCE SHEET FORTRESS · LIQUIDITY VS. LEVERAGE
               </div>
+              <TimelineStepPills current={2} total={3} color={netCashColor} />
             </div>
             <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
               Does the Balance Sheet Back the Thesis?
             </div>
           </div>
-          {cc?.fcfConversionPct != null && (
-            <span
-              style={{
-                padding: '8px 16px',
-                borderRadius: 12,
-                background: EARNINGS_CARD,
-                border: `1px solid ${EARNINGS_BORDER}`,
-                fontFamily: LONG_MONO,
-                fontSize: 14,
-                color: LONG_GRUEN,
-                fontWeight: 800,
-              }}
-            >
-              FCF CONV. {cc.fcfConversionPct.toFixed(0)}%
-            </span>
-          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            {cashToDebt != null && (
+              <span
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: 12,
+                  background: EARNINGS_CARD,
+                  border: `1px solid ${mitAlpha(cashToDebt >= 1 ? LONG_GRUEN : accent, 0.45)}`,
+                  fontFamily: LONG_MONO,
+                  fontSize: 14,
+                  color: cashToDebt >= 1 ? LONG_GRUEN : accent,
+                  fontWeight: 800,
+                }}
+              >
+                {cashToDebt.toFixed(1)}× CASH / DEBT
+              </span>
+            )}
+            {cc?.fcfConversionPct != null && (
+              <span
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: 12,
+                  background: EARNINGS_CARD,
+                  border: `1px solid ${EARNINGS_BORDER}`,
+                  fontFamily: LONG_MONO,
+                  fontSize: 14,
+                  color: LONG_GRUEN,
+                  fontWeight: 800,
+                }}
+              >
+                FCF CONV. {cc.fcfConversionPct.toFixed(0)}%
+              </span>
+            )}
+          </div>
         </div>
 
         <div
@@ -355,8 +381,14 @@ export function Ch03MarginsCashForensic({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
+            position: 'relative',
+            overflow: 'hidden',
           }}
         >
+          <AccentSheenOverlay localFrame={bsLocalF} startFrame={2} durationFrames={28} color={netCashColor} />
+          <div style={{ position: 'absolute', right: 30, top: 24, pointerEvents: 'none' }}>
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={netCashColor} size={130} variant="watermark" />
+          </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -433,8 +465,8 @@ export function Ch03MarginsCashForensic({
   // AKT 2: CASH CONVERSION RING + CAPITAL ALLOCATION (BUYBACKS VS. SBC)
   // =========================================================================
   const localF = Math.max(0, frame - sync.cashPhaseStart)
-  const anim = easeOutCubic(localF, 0, 9)
-  const barGrow = easeOutCubic(localF, 2, 10)
+  const anim = easeOutCubic(localF, 0, 11)
+  const barGrow = easeOutCubic(localF, 2, 32)
 
   const incM = cc?.incomeActualM ?? null
   const fcfM = cc?.fcfActualM ?? mc.fcfActualM ?? null
@@ -470,10 +502,11 @@ export function Ch03MarginsCashForensic({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={28} />
+            <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={accent} size={36} variant="badge" />
             <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 2, color: accent, fontWeight: 700 }}>
               FORENSIC CASH, CAPEX &amp; CAPITAL ALLOCATION
             </div>
+            <TimelineStepPills current={1} total={3} color={accent} />
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 6 }}>
             Cash Machine vs. Share Dilution
@@ -516,8 +549,11 @@ export function Ch03MarginsCashForensic({
             justifyContent: 'space-between',
             opacity: focusCapAlloc ? 0.42 : 1,
             transform: 'scale(1)',
+            position: 'relative',
+            overflow: 'hidden',
           }}
         >
+          {!focusCapAlloc && <AccentSheenOverlay localFrame={localF} startFrame={0} durationFrames={26} color={LONG_GRUEN} />}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {!focusCapAlloc && <StaticStatusDot color={LONG_GRUEN} size={5} />}
             <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.6, color: !focusCapAlloc ? LONG_GRUEN : LONG_MUTED, fontWeight: 700 }}>
@@ -572,8 +608,18 @@ export function Ch03MarginsCashForensic({
             justifyContent: 'space-between',
             opacity: !focusCapAlloc ? 0.54 : 1,
             transform: 'scale(1)',
+            position: 'relative',
+            overflow: 'hidden',
           }}
         >
+          {focusCapAlloc && (
+            <AccentSheenOverlay
+              localFrame={Math.max(0, frame - sync.capitalAllocationFrame)}
+              startFrame={0}
+              durationFrames={26}
+              color={accent}
+            />
+          )}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {focusCapAlloc && <StaticStatusDot color={accent} size={5} />}

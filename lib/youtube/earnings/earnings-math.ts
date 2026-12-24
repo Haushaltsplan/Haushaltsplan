@@ -1239,6 +1239,7 @@ export function recalculateAndGroundExtraction(
     callInsights,
     guidance,
     priorQuarterContext,
+    ...(raw.reactionAnalysis ? { reactionAnalysis: raw.reactionAnalysis } : {}),
     warnings: mergedWarnings,
     ...(forensicQuality ? { forensicQuality } : {}),
     ...(balanceSheet ? { balanceSheet } : {}),
@@ -1261,7 +1262,7 @@ export function berechneEarningsYoutubeChapters(
   return chapters.map((ch, idx) => {
     const s = idx === 0 ? 0 : Math.floor(cursorMs / 1000)
     const ts = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
-    const rawDur = ch.durationMs ?? Math.round((Math.max(10, ch.wordCount) / 2.53) * 1000)
+    const rawDur = ch.durationMs ?? Math.round((Math.max(10, ch.wordCount) / 2.07) * 1000)
     const playedDur = Math.max(3000, Math.round(rawDur / tempo))
     const bumperMs = ch.id === 'ch01_verdict' ? 0 : BUMPER_DURATION_MS
     cursorMs += bumperMs + playedDur

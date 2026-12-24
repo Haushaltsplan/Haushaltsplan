@@ -1,5 +1,5 @@
 /**
- * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 820–1.020 Wörter).
+ * Deterministische Validierung für den Quarterly-Earnings-Videomodus (6–8 Min / 740–900 Wörter).
  * Kein `server-only` — nutzbar in API-Routen, UI-Studio und Unit-Tests.
  */
 import { klingtNachDeutsch } from '@/lib/youtube/longform/longform-en'
@@ -73,7 +73,7 @@ export type EarningsValidationReport = {
 export function pruefeEarningsAntiMonotonie(beats: EarningsVisualBeat[], scriptText: string): string[] {
   const issues: string[] = []
   const words = zaehleEarningsWoerter(scriptText)
-  const minBeats = Math.max(2, Math.floor(words / 42))
+  const minBeats = Math.max(3, Math.floor(words / 36))
   if (beats.length < minBeats) {
     issues.push(`Zu wenige visuelle Beats (${beats.length}, empfohlen >= ${minBeats} bei ${words} Wörtern).`)
   }
@@ -124,6 +124,11 @@ export function pruefeEarningsKapitel(
   if (ch.id !== MIDROLL_ABO_KAPITEL.earnings && ch.id !== 'ch03_margins_cash' && enthaeltAboAufruf(cleanScript)) {
     errors.push(
       `${prefix}: Like & Subscribe ist nur als organischer Mid-Roll-Übergang in ${MIDROLL_ABO_KAPITEL.earnings} (oder ch03_margins_cash) erlaubt.`,
+    )
+  }
+  if (ch.id === 'ch02_growth_kpis' && words > 0 && !enthaeltAboAufruf(cleanScript)) {
+    warnings.push(
+      `${prefix}: Kurzer Mid-Roll Like-&-Subscribe-Übergang fehlt — bitte am Kapitelende einfügen.`,
     )
   }
 
@@ -216,8 +221,14 @@ export function pruefeEarningsVideoPlan(plan: EarningsVideoPlan): EarningsValida
   const audioMsSum = plan.chapters.reduce((s, c) => s + (c.durationMs ?? 0), 0)
   const estimatedMinutes =
     audioMsSum > 5000
-      ? Math.round(((audioMsSum / tempo / 1000 + plan.chapters.length * 1.5 + 3) / 60) * 10) / 10
-      : Math.round(((totalWords / 132 / tempo + (plan.chapters.length * 1.5 + 3) / 60)) * 10) / 10
+      ? Math.round(((audioMsSum / tempo / 1000 + 4 * 1.5 + 3) / 60) * 10) / 10
+      : Math.round(((totalWords / 124 / tempo + (4 * 1.5 + 3) / 60)) * 10) / 10
+
+  if (estimatedMinutes > 8.0) {
+    warnings.push(
+      `Geschätzte Laufzeit ${estimatedMinutes} Min. überschreitet das 8-Minuten-Limit für ruhige Stimme — bitte Skript straffen.`,
+    )
+  }
 
   return {
     ok: errors.length === 0,

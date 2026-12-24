@@ -46,6 +46,7 @@ export default function EarningsPreview({
       musicVolume: 0,
       backgroundMusicSrc: null,
       musicTracks: undefined,
+      logoUrl: normalizeBrowserMediaSrc(plan.logoUrl),
       kanalLogoUrl: normalizeBrowserMediaSrc(plan.kanalLogoUrl),
       chapters: fallbackChapters.map((ch) => ({
         ...ch,

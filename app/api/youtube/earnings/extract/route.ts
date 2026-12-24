@@ -12,6 +12,7 @@ import { jsonMitOwner } from '@/lib/request-owner'
 import { extractQuarterlyEarnings } from '@/lib/youtube/earnings/earnings-extractor-server'
 import type { EarningsUploadedFile } from '@/lib/youtube/earnings/earnings-file-parser'
 import type { AccountingBasis } from '@/lib/youtube/earnings/earnings-types'
+import { findeMoatShortLogo } from '@/lib/youtube/moat-short-logo-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -108,10 +109,17 @@ export async function POST(req: Request) {
         priorQuartersFiles: priorRead.files,
         priorQuartersText,
       })
+      const logoUrl = await findeMoatShortLogo({
+        ticker: extraction.ticker,
+        firmenname: extraction.companyName,
+        isin: null,
+        website: null,
+        symbolYahoo: extraction.ticker,
+      }).catch(() => null)
       const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
       const safeTicker = (extraction.ticker || 'QE').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 12) || 'QE'
       const projectId = `${safeTicker}-${stamp}`
-      return { ok: true as const, projectId, extraction }
+      return { ok: true as const, projectId, extraction, logoUrl }
     } catch (e) {
       return { ok: false as const, fehler: e instanceof Error ? e.message : 'Extraktion fehlgeschlagen.' }
     }

@@ -37,6 +37,7 @@ import {
   computeEarningsCh05Sync,
   deriveCh01HookContrast,
   deriveCh01QualityCards,
+  deriveCh01ReactionAnalysis,
   extractCh01GuidingQuestion,
   resolveMetricBeatMissStatus,
 } from '@/lib/youtube/earnings/earnings-scene-sync'
@@ -280,8 +281,8 @@ test('Forensische Checks, 3-Ebenen-Guidance & Markenfarben/Musik-Fallback', () =
 
 test('5-Kapitel Demo-Earnings-Plan besteht Validator und liegt im 6–8-Minuten-Budget (1,1× Export-Tempo)', () => {
   assert.equal(EARNINGS_KAPITEL_SPECS.length, 5)
-  assert.equal(EARNINGS_WORT_BUDGET.gesamtMin, 820)
-  assert.equal(EARNINGS_WORT_BUDGET.gesamtMax, 1020)
+  assert.equal(EARNINGS_WORT_BUDGET.gesamtMin, 740)
+  assert.equal(EARNINGS_WORT_BUDGET.gesamtMax, 900)
   const specMin = EARNINGS_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMin, 0)
   const specMax = EARNINGS_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMax, 0)
   const specMid = Math.round((specMin + specMax) / 2)
@@ -340,7 +341,7 @@ test('Earnings-Validator blockt verbotene Phrasen, Deutsch, Gross-Margin-Versto�
 
   const mono = pruefeEarningsAntiMonotonie(
     [
-      { id: 'a', anchorPhrase: 'ASML shares surged', visualType: 'estimate_vs_actual', focusTarget: 'revenue' },
+      { id: 'a', anchorPhrase: 'ASML jumped 6.4 percent', visualType: 'estimate_vs_actual', focusTarget: 'revenue' },
       { id: 'b', anchorPhrase: 'Total net sales', visualType: 'estimate_vs_actual', focusTarget: 'revenue' },
     ],
     DEFAULT_EARNINGS_PLAN.chapters[0]!.scriptText,
@@ -1035,6 +1036,66 @@ test('ElevenLabs v4 Parität Earnings: displayText vs ttsText, Dictionary (E-bit
     'ASML-Q4',
   )
   assert.notEqual(nextHook, 'A')
+})
+
+test('After-Hours Reaction Analysis, reactionDriversFrame, Logo-Pipeline & 8-Min-Warnung', () => {
+  // 1. Explizite reactionAnalysis im Demo-Plan
+  const rxExplicit = deriveCh01ReactionAnalysis(DEFAULT_EARNINGS_PLAN.extraction)
+  assert.equal(rxExplicit.marketSignalBadge, 'BACKLOG SHOCK')
+  assert.ok(rxExplicit.hypotheses.length >= 2 && rxExplicit.hypotheses.length <= 3)
+  for (const h of rxExplicit.hypotheses) {
+    assert.ok(h.explanation.length > 0 && h.explanation.length <= 85, `Hypothese zu lang: ${h.explanation}`)
+    assert.ok(!h.explanation.endsWith('...') && !h.explanation.endsWith('…'), h.explanation)
+  }
+
+  // 2. Deterministischer Fallback ohne reactionAnalysis (ältere Projekte)
+  const legacyEx = structuredClone(DEFAULT_EARNINGS_PLAN.extraction)
+  legacyEx.reactionAnalysis = null
+  const rxFallback = deriveCh01ReactionAnalysis(legacyEx)
+  assert.ok(rxFallback.marketSignalBadge.length > 0)
+  assert.ok(rxFallback.hypotheses.length >= 2)
+  assert.ok(rxFallback.overreactionCheck.length > 10)
+
+  // 3. reactionDriversFrame liegt sauber vor scoreboardStartFrame
+  const tl = computeEarningsTimeline(DEFAULT_EARNINGS_PLAN)
+  const ch1Sync = computeEarningsCh01Sync({
+    plan: DEFAULT_EARNINGS_PLAN,
+    beats: tl.chapters[0]!.beats,
+    durationInFrames: tl.chapters[0]!.durationInFrames,
+  })
+  assert.ok(
+    ch1Sync.reactionDriversFrame != null &&
+      ch1Sync.reactionDriversFrame > 0 &&
+      ch1Sync.reactionDriversFrame < ch1Sync.scoreboardStartFrame,
+    `reactionDriversFrame=${ch1Sync.reactionDriversFrame}, scoreboardStartFrame=${ch1Sync.scoreboardStartFrame}`,
+  )
+
+  // 4. Validator warnt, wenn ch02 Like & Subscribe fehlt oder Laufzeit > 8.0 Min.
+  const noAboCh2 = structuredClone(DEFAULT_EARNINGS_PLAN.chapters[1]!)
+  noAboCh2.scriptText = noAboCh2.scriptText.replace(/like and subscribe/gi, 'review the numbers')
+  noAboCh2.displayText = noAboCh2.scriptText
+  const noAboCheck = pruefeEarningsKapitel(noAboCh2, DEFAULT_EARNINGS_PLAN.extraction.facts)
+  assert.ok(noAboCheck.warnings.some((w) => /Like-&-Subscribe-Übergang fehlt/i.test(w)), JSON.stringify(noAboCheck.warnings))
+
+  const tooLongPlan = structuredClone(DEFAULT_EARNINGS_PLAN)
+  tooLongPlan.wiedergabeTempo = 1
+  tooLongPlan.chapters.forEach((c) => {
+    c.durationMs = 110_000
+  })
+  const longRep = pruefeEarningsVideoPlan(tooLongPlan)
+  assert.ok(longRep.warnings.some((w) => /8-Minuten-Limit/i.test(w)), JSON.stringify(longRep.warnings))
+
+  // 5. Logo-Pipeline-Guard (kein Frame-0-404 auf assets/logos/*.svg, End-to-End logoUrl)
+  const logoCompSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsCompanyLogo.tsx'), 'utf8')
+  assert.equal(logoCompSrc.includes('assets/logos/${'), false, 'EarningsCompanyLogo lädt noch assets/logos/*.svg!')
+  const bumperSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsChapterBumper.tsx'), 'utf8')
+  assert.ok(bumperSrc.includes('logoUrl'), 'EarningsChapterBumper akzeptiert kein logoUrl!')
+  const outroSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsDisclaimerOutro.tsx'), 'utf8')
+  assert.ok(outroSrc.includes('logoUrl'), 'EarningsDisclaimerOutro akzeptiert kein logoUrl!')
+  const previewSrc = fs.readFileSync(path.join(process.cwd(), 'components/youtube/earnings/earnings-preview.client.tsx'), 'utf8')
+  assert.ok(previewSrc.includes('logoUrl: normalizeBrowserMediaSrc(plan.logoUrl)'), 'earnings-preview normalisiert logoUrl nicht!')
+  const webRenderSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/earnings/earnings-render-web.ts'), 'utf8')
+  assert.ok(webRenderSrc.includes('logoUrl: absolut(plan.logoUrl)'), 'earnings-render-web normalisiert logoUrl nicht!')
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

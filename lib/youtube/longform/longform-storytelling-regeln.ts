@@ -671,19 +671,19 @@ export function waehleMidrollAboUebergang(opts: {
     earnings: [
       {
         stilName: 'kpi-to-forensic-bridge',
-        beispielSatz: `Before we stress-test whether ${name}'s headline growth actually survived in margins and cash flow—if fast, filing-backed earnings decoders save you hours, tap like and subscribe.`,
+        beispielSatz: `Before we stress-test ${name}'s margins and cash flow, tap like and subscribe for calm, filing-backed earnings decoders.`,
       },
       {
         stilName: 'post-print-edge',
-        beispielSatz: `Growth headlines get the clicks, cash flow pays the bill—so if you want clear, unfiltered quarterly breakdowns every earnings season, hit like and subscribe as we check ${name}'s margins.`,
+        beispielSatz: `Headlines move the stock for an hour; cash flow moves it for years—hit like and subscribe before we audit ${name}'s margins.`,
       },
       {
         stilName: 'no-hype-earnings',
-        beispielSatz: `Now let's see if those demand metrics held up beneath the surface; if straight-from-the-release analysis helps you tune out earnings noise, tap like and subscribe before we audit the cash.`,
+        beispielSatz: `If straight-from-the-filings breakdowns save you hours on earnings night, tap like and subscribe as we test ${name}'s cash flow.`,
       },
       {
         stilName: 'forensic-pivot',
-        beispielSatz: `Those operational numbers tell half the story—hit like and subscribe for quarterly deep dives built straight from the filings, and let's test ${name}'s cash conversion next.`,
+        beispielSatz: `Those KPIs are half the story—hit like and subscribe for clear quarterly analysis, and let's inspect ${name}'s margins next.`,
       },
     ],
   }
@@ -698,9 +698,10 @@ export function waehleMidrollAboUebergang(opts: {
         ? `the end of Chapter 3 (Head-to-Head Moat reveal) seamlessly pivoting into Chapter 4 (Growth, Margins & Cash Machine)`
         : `the end of Chapter 2 (Focus KPIs & Demand durability) seamlessly pivoting into Chapter 3 (Margins, Cash Flow & Forensic Check)`
 
+  const wordRange = opts.modus === 'earnings' ? '12–20 words' : '18–28 words'
   const promptAnweisung = [
     `SEAMLESS MID-ROLL LIKE & SUBSCRIBE BRIDGE (REQUIRED AT ${zielKapitelBeschreibung.toUpperCase()}):`,
-    `- Close this chapter with ONE crisp, earned, value-first transition sentence (18–28 words) that connects the verdict you just delivered directly to the next chapter's proof test and naturally includes "like and subscribe" (e.g. "tap like and subscribe", "hit like and subscribe", or "subscribe and tap like").`,
+    `- Close this chapter with ONE crisp, earned, value-first transition sentence (${wordRange}) that connects the verdict you just delivered directly to the next chapter's proof test and naturally includes "like and subscribe" (e.g. "tap like and subscribe", "hit like and subscribe", or "subscribe and tap like").`,
     `- STYLE ANGLE ("${pick.stilName}") — write fresh wording tailored to ${opts.modus === 'duel' ? `${name} vs. ${rival}` : name} (DO NOT copy verbatim from another video):`,
     `  Inspiration: "${pick.beispielSatz}"`,
     `- STRICT BANS: NEVER say "If you liked this video so far", "Please like and subscribe", "Don't forget to subscribe", "Smash that like button", "Notification bell", or "Comment below". Keep the tone calm, confident, and institutional — like an analyst turning the page to the cash-flow statement.`,

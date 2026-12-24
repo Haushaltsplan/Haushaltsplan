@@ -167,3 +167,82 @@ export function BeatProgressTrack({
     </div>
   )
 }
+
+/**
+ * Einmaliger, dezenter diagonaler Lichtschimmer beim Aktivieren einer Fokus-Karte (Clean-Motion-sicher,
+ * kein dauerhaftes Pulsieren oder Wackeln).
+ */
+export function AccentSheenOverlay({
+  localFrame,
+  startFrame = 0,
+  durationFrames = 26,
+  color,
+}: {
+  localFrame: number
+  startFrame?: number
+  durationFrames?: number
+  color: string
+}) {
+  const t = (localFrame - startFrame) / Math.max(1, durationFrames)
+  if (t <= 0 || t >= 1) return null
+  const leftPct = -35 + t * 170
+  const alpha = Math.max(0, Math.min(1, t < 0.5 ? t * 2 : (1 - t) * 2)) * 0.14
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        pointerEvents: 'none',
+        overflow: 'hidden',
+        borderRadius: 'inherit',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          top: '-25%',
+          bottom: '-25%',
+          left: `${leftPct.toFixed(1)}%`,
+          width: '28%',
+          transform: 'rotate(18deg)',
+          background: `linear-gradient(90deg, rgba(255,255,255,0) 0%, ${color} 50%, rgba(255,255,255,0) 100%)`,
+          opacity: alpha,
+        }}
+      />
+    </div>
+  )
+}
+
+/**
+ * Kompakte Schritt-Pills für Sub-Phasen innerhalb eines Kapitels (vermittelt laufenden Fortschritt).
+ */
+export function TimelineStepPills({
+  current,
+  total,
+  color,
+}: {
+  current: number
+  total: number
+  color: string
+}) {
+  return (
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      {Array.from({ length: total }, (_, idx) => {
+        const isDone = idx < current
+        const isActive = idx === current
+        return (
+          <div
+            key={idx}
+            style={{
+              height: 5,
+              width: isActive ? 22 : 8,
+              borderRadius: 99,
+              background: isActive ? color : isDone ? color : 'rgba(243,241,236,0.16)',
+              opacity: isActive ? 1 : isDone ? 0.55 : 0.45,
+            }}
+          />
+        )
+      })}
+    </div>
+  )
+}

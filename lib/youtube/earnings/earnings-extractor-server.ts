@@ -418,6 +418,31 @@ const EXTRACTION_SCHEMA = {
       },
       required: ['quartersIncluded', 'sequentialTrendSummary', 'promiseVsDelivery', 'priorQuarterTrajectory'],
     },
+    reactionAnalysis: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        marketSignalBadge: { type: 'string' },
+        verdictSummary: { type: 'string' },
+        hypotheses: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              driverTitle: { type: 'string' },
+              impact: { type: 'string', enum: ['BULLISH', 'BEARISH', 'MIXED'] },
+              weightLabel: { type: 'string' },
+              explanation: { type: 'string' },
+              evidenceAnchor: { type: 'string' },
+            },
+            required: ['id', 'driverTitle', 'impact', 'weightLabel', 'explanation', 'evidenceAnchor'],
+          },
+        },
+        overreactionCheck: { type: 'string' },
+      },
+      required: ['marketSignalBadge', 'verdictSummary', 'hypotheses', 'overreactionCheck'],
+    },
   },
   required: [
     'ticker',
@@ -640,6 +665,19 @@ type RawGeminiExtraction = {
       sourceDoc: SourceDocumentKind
     }[]
   } | null
+  reactionAnalysis?: {
+    marketSignalBadge: string
+    verdictSummary: string
+    hypotheses: {
+      id: string
+      driverTitle: string
+      impact: 'BULLISH' | 'BEARISH' | 'MIXED'
+      weightLabel: string
+      explanation: string
+      evidenceAnchor: string
+    }[]
+    overreactionCheck: string
+  } | null
 }
 
 const EXTRACTOR_SYSTEM = `You are a veteran Institutional Equity Analyst, Certified Public Accountant (CPA), and Forensic Earnings Specialist parsing quarterly earnings data.
@@ -682,7 +720,13 @@ NON-NEGOTIABLE ANTI-HALLUCINATION & ACCOUNTING RULES:
    - Provide 2 crisp, measurable "thesisIntactIf" and 2 crisp "warningSignIf" conditions (<= 11 words each).
 9. STRICT VERBATIM EVIDENCE & ENGLISH OUTPUT:
    - Every metric, KPI, segment, margin, forensic check, balance sheet item, and guidance row MUST have a verbatim evidenceQuote from the uploaded sources (or visible text from a screenshot).
-   - Output all labels, notes, takeaways, and guardrails in crisp English.`
+   - Output all labels, notes, takeaways, and guardrails in crisp English.
+10. AFTER-HOURS / MARKET REACTION HYPOTHESIS ENGINE (CRITICAL FOR INVESTORS):
+   - Synthesize from the actual numbers (beats/misses, stock-moving focus KPIs, margins/CapEx, guidance vs. consensus, valuation expectations) and known stockReactionPct 2 to 3 ranked, fact-anchored hypotheses explaining WHY the market likely reacted that way in after-hours/initial trading.
+   - Choose a concise uppercase marketSignalBadge (2–4 words, e.g. "SELL-THE-NEWS", "RELIEF RALLY", "BACKLOG SHOCK", "PRICED FOR PERFECTION", "GUIDANCE RESET", "CAPEX OVERHANG", "BEAT & RALLY").
+   - Give each hypothesis a short weightLabel (e.g. "PRIMARY CATALYST", "SECONDARY DRIVER", "MARKET OVERHANG"), an impact ("BULLISH" | "BEARISH" | "MIXED"), an evidenceAnchor citing a verified metric/quote from the sources, and an explanation STRICTLY <= 82 characters (complete crisp sentence, ZERO trailing "...").
+   - Never fabricate news events or quotes — frame market-reaction causes strictly as disciplined institutional hypotheses anchored in the reported figures.
+   - Write overreactionCheck as ONE concise sentence (<= 85 characters) answering whether the initial move appears justified or potentially overdone based on guidance and valuation.`
 
 function buildAttachmentTextSection(list: ParsedEarningsAttachment[], maxChars: number): string {
   const parts: string[] = []
@@ -856,7 +900,8 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
 5. callInsights: EXACTLY 3 high-signal insights (if transcript present: CEO/CFO remarks + toughest Analyst Q&A with verbatimQuote; if no transcript: set hasTranscript=false and extract 3 strategic release/deck quotes).
 6. guidance: Next Quarter + Full Year guidance vs consensus (set guidanceStatus accurately: NUMERIC_RANGE vs QUALITATIVE_ONLY vs NOT_PROVIDED), optional forward multiple, and 2+2 crisp Thesis Guardrails.
 7. forensicQuality & balanceSheet: All 4 forensic checks (earningsQuality, cashConversion, pullForward, capitalAllocation) + cashM & debtM in millions — each backed by a verbatim evidenceQuote.
-8. priorQuarterContext: ${hasAnyCol3 ? 'COLUMN 3 SOURCES PROVIDED — extract quartersIncluded, sequentialTrendSummary, guidanceTrackRecord, toneShiftNote, up to 3 promiseVsDelivery checks, and up to 4 priorQuarterTrajectory rows strictly from Column 3 vs Column 2.' : 'NO Column 3 sources provided — return priorQuarterContext: null.'}`,
+8. priorQuarterContext: ${hasAnyCol3 ? 'COLUMN 3 SOURCES PROVIDED — extract quartersIncluded, sequentialTrendSummary, guidanceTrackRecord, toneShiftNote, up to 3 promiseVsDelivery checks, and up to 4 priorQuarterTrajectory rows strictly from Column 3 vs Column 2.' : 'NO Column 3 sources provided — return priorQuarterContext: null.'}
+9. reactionAnalysis: Provide marketSignalBadge, verdictSummary, 2–3 ranked hypotheses explaining WHY after-hours/initial trading reacted this way (anchored in verified numbers/quotes, each explanation <= 82 chars), and a 1-sentence overreactionCheck (<= 85 chars).`,
   )
 
   parts.push({ text: promptBlocks.join('\n\n') })
@@ -1262,6 +1307,21 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
             })),
           }
         : null,
+    reactionAnalysis: raw.reactionAnalysis
+      ? {
+          marketSignalBadge: (raw.reactionAnalysis.marketSignalBadge ?? '').trim().toUpperCase() || 'MARKET REACTION',
+          verdictSummary: (raw.reactionAnalysis.verdictSummary ?? '').trim(),
+          hypotheses: (raw.reactionAnalysis.hypotheses ?? []).slice(0, 3).map((h, idx) => ({
+            id: h.id?.trim() || `rx_${idx + 1}`,
+            driverTitle: (h.driverTitle ?? '').trim(),
+            impact: h.impact === 'BULLISH' || h.impact === 'BEARISH' ? h.impact : 'MIXED',
+            weightLabel: (h.weightLabel ?? '').trim().toUpperCase() || (idx === 0 ? 'PRIMARY CATALYST' : idx === 1 ? 'SECONDARY DRIVER' : 'MARKET OVERHANG'),
+            explanation: (h.explanation ?? '').trim(),
+            evidenceAnchor: (h.evidenceAnchor ?? '').trim(),
+          })),
+          overreactionCheck: (raw.reactionAnalysis.overreactionCheck ?? '').trim(),
+        }
+      : null,
     extractedAt: new Date().toISOString(),
     warnings: [],
   }

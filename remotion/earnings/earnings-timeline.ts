@@ -349,7 +349,7 @@ function estimateChapterMs(
       ? cleanEndMs
       : ch.durationMs && ch.durationMs > 500
         ? ch.durationMs
-        : Math.round((Math.max(10, words) / 2.53) * 1000)
+        : Math.round((Math.max(10, words) / 2.07) * 1000)
 
   return {
     durationMs: Math.max(1000, Math.round(effectiveRawMs / tempo)),

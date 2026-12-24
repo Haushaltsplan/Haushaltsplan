@@ -5,6 +5,7 @@
 import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
 import { ein } from '../../longform/long-bausteine'
+import { EarningsCompanyLogo } from './EarningsCompanyLogo'
 import {
   EARNINGS_BG,
   EARNINGS_BORDER,
@@ -19,12 +20,14 @@ import {
 export function EarningsDisclaimerOutro({
   companyName,
   ticker,
+  logoUrl,
   owned,
   kanalName,
   accentColor,
 }: {
   companyName: string
   ticker: string
+  logoUrl?: string | null
   owned: boolean | null
   kanalName: string
   accentColor: string
@@ -52,14 +55,44 @@ export function EarningsDisclaimerOutro({
     >
       <div
         style={{
-          fontFamily: LONG_MONO,
-          fontSize: 16,
-          letterSpacing: 3.5,
-          color: mitAlpha(accentColor, 0.9),
+          display: 'flex',
+          alignItems: 'center',
+          gap: 18,
           opacity: titleOpacity,
         }}
       >
-        {(kanalName || 'DailyMoat').toUpperCase()} · QUARTERLY EARNINGS
+        <EarningsCompanyLogo
+          ticker={ticker}
+          companyName={cleanName}
+          logoUrl={logoUrl}
+          color={accentColor}
+          size={52}
+          variant="hero"
+        />
+        <div>
+          <div
+            style={{
+              fontFamily: LONG_MONO,
+              fontSize: 16,
+              letterSpacing: 3.5,
+              color: mitAlpha(accentColor, 0.92),
+              fontWeight: 700,
+            }}
+          >
+            {(kanalName || 'DailyMoat').toUpperCase()} · QUARTERLY EARNINGS
+          </div>
+          <div
+            style={{
+              fontFamily: LONG_MONO,
+              fontSize: 13.5,
+              letterSpacing: 2,
+              color: LONG_MUTED,
+              marginTop: 4,
+            }}
+          >
+            {cleanName.toUpperCase()} ({ticker})
+          </div>
+        </div>
       </div>
 
       <div

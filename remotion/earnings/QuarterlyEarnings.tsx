@@ -5,7 +5,7 @@
  */
 import { Audio } from '@remotion/media'
 import { useMemo } from 'react'
-import { AbsoluteFill, Sequence, staticFile, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, Sequence, interpolate, staticFile, useCurrentFrame } from 'remotion'
 import { badgeTextColor } from '../../lib/youtube/duel/duel-colors'
 import {
   EARNINGS_KAPITEL_SPECS,
@@ -68,12 +68,45 @@ function EarningsTopStatusBar({
   const isOutro = frame >= outroFrom
   const active =
     chapters.find((c) => frame >= c.bumperFrom && frame < c.from + c.durationInFrames) ?? chapters[chapters.length - 1]
-  const pct = Math.max(0, Math.min(100, (frame / Math.max(1, totalFrames - 1)) * 100))
+  const safeTotal = Math.max(1, totalFrames - 1)
 
   return (
     <div style={{ position: 'absolute', left: 0, right: 0, top: 0, pointerEvents: 'none' }}>
-      <div style={{ height: 3, width: '100%', background: 'rgba(243,241,236,0.06)' }}>
-        <div style={{ height: '100%', width: `${pct}%`, background: accent }} />
+      {/* 5-Segment Kapitel-Fortschrittsleiste */}
+      <div style={{ display: 'flex', gap: 4, padding: '0 4px', height: 4, width: '100%', background: 'rgba(10,10,12,0.5)' }}>
+        {chapters.map((c) => {
+          const segStart = c.bumperFrom
+          const segEnd = c.from + c.durationInFrames
+          const segSpan = Math.max(1, segEnd - segStart)
+          const segWeight = Math.max(0.4, segSpan / safeTotal)
+          const segPct =
+            frame >= segEnd
+              ? 100
+              : frame <= segStart
+                ? 0
+                : Math.max(0, Math.min(100, ((frame - segStart) / segSpan) * 100))
+          const isCurrent = frame >= segStart && frame < segEnd
+          return (
+            <div
+              key={c.id}
+              style={{
+                flex: segWeight,
+                height: '100%',
+                borderRadius: 2,
+                background: 'rgba(243,241,236,0.1)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${segPct}%`,
+                  background: isCurrent ? accent : mitAlpha(accent, 0.72),
+                }}
+              />
+            </div>
+          )
+        })}
       </div>
 
       <div
@@ -81,8 +114,8 @@ function EarningsTopStatusBar({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '16px 96px 0',
-          opacity: 0.92,
+          padding: '14px 96px 0',
+          opacity: 0.94,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -91,7 +124,8 @@ function EarningsTopStatusBar({
             companyName={plan.companyName}
             logoUrl={plan.logoUrl}
             color={accent}
-            size={28}
+            size={34}
+            variant="badge"
           />
           <span
             style={{
@@ -149,20 +183,27 @@ function EarningsTopStatusBar({
   )
 }
 
-function LivingAmbientBackdrop({ accent }: { accent: string }) {
+function LivingAmbientBackdrop({ accent, totalFrames }: { accent: string; totalFrames: number }) {
+  const frame = useCurrentFrame()
+  const safeTotal = Math.max(1, totalFrames)
+  const driftX1 = interpolate(frame, [0, safeTotal], [24, 42], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const driftY1 = interpolate(frame, [0, safeTotal], [18, 34], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const driftX2 = interpolate(frame, [0, safeTotal], [78, 62], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const gridShift = interpolate(frame, [0, safeTotal], [0, 72], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
   return (
     <>
       <AbsoluteFill
         style={{
-          background: `radial-gradient(ellipse 68% 55% at 32% 24%, ${mitAlpha(accent, 0.07)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 45% at 74% 76%, ${mitAlpha(accent, 0.038)} 0%, rgba(10,10,12,0) 68%)`,
+          background: `radial-gradient(ellipse 68% 55% at ${driftX1.toFixed(1)}% ${driftY1.toFixed(1)}%, ${mitAlpha(accent, 0.085)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 52% 45% at ${driftX2.toFixed(1)}% 76%, ${mitAlpha(accent, 0.045)} 0%, rgba(10,10,12,0) 68%)`,
         }}
       />
       <AbsoluteFill
         style={{
-          opacity: 0.03,
+          opacity: 0.032,
           backgroundImage:
             'linear-gradient(to right, rgba(243,241,236,0.5) 1px, transparent 1px), linear-gradient(to bottom, rgba(243,241,236,0.5) 1px, transparent 1px)',
           backgroundSize: '72px 72px',
+          backgroundPosition: `${gridShift.toFixed(1)}px ${Math.round(gridShift * 0.5)}px`,
         }}
       />
       <AbsoluteFill
@@ -181,8 +222,8 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
 
   return (
     <AbsoluteFill style={{ background: EARNINGS_BG }}>
-      {/* Lebendiger Dark-UI Ambient-Glow & feines Drift-Grid */}
-      <LivingAmbientBackdrop accent={accent} />
+      {/* Lebendiger Dark-UI Ambient-Glow & feines Drift-Grid (linear, kein Math.sin-Jitter) */}
+      <LivingAmbientBackdrop accent={accent} totalFrames={timeline.durationInFrames} />
 
       {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
@@ -200,6 +241,7 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
                     titel={ch.titel}
                     ticker={plan.ticker}
                     companyName={plan.companyName}
+                    logoUrl={plan.logoUrl}
                     quarterLabel={plan.quarterLabel}
                     accentColor={accent}
                     gesamt={EARNINGS_KAPITEL_SPECS.length}
@@ -277,6 +319,7 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
           <EarningsDisclaimerOutro
             companyName={plan.companyName}
             ticker={plan.ticker}
+            logoUrl={plan.logoUrl}
             owned={plan.owned}
             kanalName={plan.kanalName || 'DailyMoat'}
             accentColor={accent}
@@ -301,6 +344,22 @@ export const QuarterlyEarnings: React.FC<EarningsVideoPlan> = (plan) => {
             nextChapterLabel={timeline.silentBanner.nextChapterLabel}
             spokenBridge={timeline.silentBanner.spokenBridge}
           />
+          {plan.uiSfxEnabled !== false && (
+            <>
+              <Sequence from={Math.round(Math.max(90, timeline.silentBanner.durationInFrames) * 0.28)} durationInFrames={8}>
+                <Audio
+                  src={erzeugeUiSfxDataUri('subtle-tick')}
+                  volume={uiSfxVolumenFuerTyp('subtle-tick', plan.uiSfxGainDb)}
+                />
+              </Sequence>
+              <Sequence from={Math.round(Math.max(90, timeline.silentBanner.durationInFrames) * 0.56)} durationInFrames={9}>
+                <Audio
+                  src={erzeugeUiSfxDataUri('soft-pop')}
+                  volume={uiSfxVolumenFuerTyp('soft-pop', plan.uiSfxGainDb)}
+                />
+              </Sequence>
+            </>
+          )}
         </Sequence>
       )}
     </AbsoluteFill>
