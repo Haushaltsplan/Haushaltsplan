@@ -38,7 +38,7 @@ import {
   resolveMarginDeltaColor,
   resolveSemanticToneColor,
 } from '../remotion/earnings/earnings-look'
-import { easeOutCubic, formatAnimatedDisplay } from '../remotion/earnings/components/EarningsMotion'
+import { easeOutCubic, formatAnimatedDisplay, sceneOpacity } from '../remotion/earnings/components/EarningsMotion'
 import {
   computeEarningsCh01Sync,
   computeEarningsCh02Sync,
@@ -1522,6 +1522,57 @@ test('Semantische Rot/Grün-Farbdisziplin (schützt vor roten Markenfarben wie O
 
   const ch5Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch05GuidanceThesis.tsx'), 'utf8')
   assert.ok(ch5Src.includes('fyDirColor'), 'Ch05 Full-Year Guidance muss eigene Richtungsfarbe nutzen!')
+})
+
+test('Zero-Blackscreen & Zero-Overlap Guards (alle 5 Kapitel, Bumper, Outro, SVGs & Vision QA)', () => {
+  // 1. sceneOpacity startet niemals bei 0 und erreicht exakt 1
+  assert.ok(sceneOpacity(0) >= 0.8, `sceneOpacity(0) muss >= 0.8 sein, war ${sceneOpacity(0)}`)
+  assert.equal(sceneOpacity(6), 1)
+  assert.equal(sceneOpacity(20), 1)
+
+  // 2. Bumper darf niemals auf [1, 0] ausblenden; Outro muss ab Frame 0 sichtbar sein
+  const bumperSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsChapterBumper.tsx'), 'utf8')
+  assert.equal(bumperSrc.includes('[1, 0]'), false, 'EarningsChapterBumper darf nicht auf opacity 0 ausblenden!')
+  assert.ok(bumperSrc.includes('opacity: 1'), 'EarningsChapterBumper äußerer Container muss opacity: 1 halten!')
+
+  const outroSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EarningsDisclaimerOutro.tsx'), 'utf8')
+  assert.ok(outroSrc.includes('0.85 + 0.15 * ein(frame, 0, 8)'), 'EarningsDisclaimerOutro Titel muss >= 0.85 starten!')
+
+  // 3. Alle 5 Szenen nutzen sceneOpacity und 82px Top-Padding (frei unter EarningsTopStatusBar)
+  const sceneFiles = [
+    'remotion/earnings/scenes/Ch01VerdictBeatMiss.tsx',
+    'remotion/earnings/scenes/Ch02GrowthDrivers.tsx',
+    'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx',
+    'remotion/earnings/scenes/Ch04CallDecoder.tsx',
+    'remotion/earnings/scenes/Ch05GuidanceThesis.tsx',
+  ]
+  for (const rel of sceneFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    assert.ok(src.includes('sceneOpacity('), `${rel} muss sceneOpacity() gegen Blackscreens nutzen!`)
+    assert.equal(src.includes('74px 96px 46px'), false, `${rel} nutzt noch zu knappes 74px Top-Padding!`)
+    assert.ok(src.includes('82px 96px 46px'), `${rel} muss 82px Top-Padding unter TopStatusBar nutzen!`)
+  }
+
+  // 4. Spezifische Overlap-/Clipping-Fixes
+  const ch1Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch01VerdictBeatMiss.tsx'), 'utf8')
+  assert.ok(ch1Src.includes('embedded = false') && ch1Src.includes('embedded\n'), 'Ch01 HeroReactionChart muss embedded-Modus in Act 1B nutzen!')
+  assert.ok(ch1Src.includes('const botY = minV < 0 ? 186 : 210'), 'Ch01 WaterfallDeltaSvg braucht negative-bar Bodenabstand!')
+  assert.ok(ch1Src.includes('Math.min(482, Math.max(118, xCon))'), 'Ch01 BulletGaugeChartSvg muss CONSENSUS clampen!')
+
+  const ch2Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch02GrowthDrivers.tsx'), 'utf8')
+  assert.ok(ch2Src.includes('const maxH = 124'), 'Ch02 KpiTrajectoryBarSvg muss maxH = 124 nutzen!')
+  assert.ok(ch2Src.includes('height={62}'), 'Ch02 KpiMomentumArcSvg foreignObject muss height=62 haben!')
+  assert.ok(ch2Src.includes("margin: '14px 0 108px'"), 'Ch02 Act 3 braucht unteren Abstand für SilentSubscribeBanner!')
+
+  const ch3Src = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/scenes/Ch03MarginsCashForensic.tsx'), 'utf8')
+  assert.ok(ch3Src.includes("left: '50%', top: 18, transform: 'translateX(-50%)'"), 'Ch03 Balance-Sheet-Watermark darf nicht hinter DILUTED SHARES liegen!')
+
+  const cardSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/earnings/components/EstimateVsActualCard.tsx'), 'utf8')
+  assert.ok(cardSrc.includes("whiteSpace: 'nowrap'"), 'EstimateVsActualCard muss kompakte Zahlen einzeilig halten!')
+
+  // 5. Autonomer Agent Vision QA prüft Blackscreens & Banner-Überlappungen
+  const visionSrc = fs.readFileSync(path.join(process.cwd(), 'lib/youtube/agent/vision-qa-cloud-server.ts'), 'utf8')
+  assert.ok(visionSrc.includes('blackscreens') && visionSrc.includes('Subscribe banner'), 'Vision QA muss Blackscreens und Banner-Überlappungen prüfen!')
 })
 
 process.stdout.write(`\nAlle ${passed} Quarterly-Earnings-Tests erfolgreich bestanden!\n`)

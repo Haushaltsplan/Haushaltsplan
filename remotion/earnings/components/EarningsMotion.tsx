@@ -61,6 +61,15 @@ export function easeOutCubic(frame: number, startFrame = 0, durationFrames = 9):
 }
 
 /**
+ * Blackscreen-sichere Szenen-Deckkraft: startet niemals bei 0 (verhindert dunkle Blitz-Übergänge
+ * zwischen Bumpern, Kapiteln, Akten und Outro) und endet weich bei 1.
+ */
+export function sceneOpacity(localFrame: number, durationFrames = 6, floor = 0.84): number {
+  const safeFloor = Math.max(0, Math.min(1, floor))
+  return safeFloor + (1 - safeFloor) * easeOutCubic(localFrame, 0, durationFrames)
+}
+
+/**
  * Ruhiger, institutioneller Status-Punkt mit dezentem Halo-Ring (ohne Pulsieren).
  */
 export function StaticStatusDot({ color, size = 7 }: { color: string; size?: number }) {

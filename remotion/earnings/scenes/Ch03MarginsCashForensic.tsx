@@ -20,6 +20,7 @@ import {
   TimelineStepPills,
   easeOutCubic,
   formatAnimatedDisplay,
+  sceneOpacity,
 } from '../components/EarningsMotion'
 import {
   EARNINGS_AMBER,
@@ -98,7 +99,7 @@ export function Ch03MarginsCashForensic({
   // AKT 1: VOICE-SYNCED MARGIN LADDER + KOMPAKTE ACCOUNTING BRIDGE
   // =========================================================================
   if (!showCashPhase) {
-    const enter = easeOutCubic(frame, 0, 9)
+    const enter = sceneOpacity(frame)
     const focusNote = (frame >= sync.accountingNoteFrame && frame < sync.accountingNoteEndFrame) || focus.includes('accounting')
     const activeMarginId = sync.activeMarginIdAt(frame, focus)
     const maxPct = Math.max(...visibleMargins.map((m) => Math.max(m.actualPct ?? 0, m.priorYearPct ?? 0)), 40)
@@ -111,7 +112,7 @@ export function Ch03MarginsCashForensic({
     )
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -319,7 +320,7 @@ export function Ch03MarginsCashForensic({
   // =========================================================================
   if (showBalanceStage && bs) {
     const bsLocalF = Math.max(0, frame - sync.balanceSheetFrame)
-    const bsEnter = easeOutCubic(bsLocalF, 0, 11)
+    const bsEnter = sceneOpacity(bsLocalF)
     const barGrow = easeOutCubic(bsLocalF, 2, 30)
     const cashV = bs.cashM ?? 0
     const debtV = bs.debtM ?? 0
@@ -336,7 +337,7 @@ export function Ch03MarginsCashForensic({
     )
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: bsEnter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: bsEnter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 18 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -417,7 +418,7 @@ export function Ch03MarginsCashForensic({
           }}
         >
           <AccentSheenOverlay localFrame={bsLocalF} startFrame={2} durationFrames={28} color={netCashColor} />
-          <div style={{ position: 'absolute', right: 30, top: 24, pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', left: '50%', top: 18, transform: 'translateX(-50%)', pointerEvents: 'none' }}>
             <EarningsCompanyLogo ticker={ex.ticker} companyName={cleanCompany} logoUrl={plan.logoUrl} color={netCashColor} size={130} variant="watermark" />
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -496,7 +497,7 @@ export function Ch03MarginsCashForensic({
   // AKT 2: CASH CONVERSION RING + CAPITAL ALLOCATION (BUYBACKS VS. SBC)
   // =========================================================================
   const localF = Math.max(0, frame - sync.cashPhaseStart)
-  const anim = easeOutCubic(localF, 0, 11)
+  const anim = sceneOpacity(localF)
   const barGrow = easeOutCubic(localF, 2, 32)
 
   const incM = cc?.incomeActualM ?? null
@@ -536,7 +537,7 @@ export function Ch03MarginsCashForensic({
   )
 
   return (
-    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: anim }}>
+    <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: anim }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -635,7 +636,7 @@ export function Ch03MarginsCashForensic({
                 const isNeg = v < 0
                 const barH = bar.val != null ? Math.max(12, Math.round((Math.abs(v) / maxCashBar) * 66 * barGrow)) : 0
                 const y = isNeg ? 114 : 114 - barH
-                const valY = isNeg ? Math.min(200, 114 + barH + 18) : Math.max(22, 114 - barH - 8)
+                const valY = isNeg ? Math.min(204, 114 + barH + 20) : Math.max(22, 114 - barH - 8)
                 const lblY = isNeg ? 98 : 134
                 return (
                   <g key={bar.label}>

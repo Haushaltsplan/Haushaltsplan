@@ -21,6 +21,7 @@ import {
   TimelineStepPills,
   easeOutCubic,
   formatAnimatedDisplay,
+  sceneOpacity,
 } from '../components/EarningsMotion'
 import {
   EARNINGS_BLUE,
@@ -48,7 +49,7 @@ function KpiTrajectoryBarSvg({ kpi, grow, localF, color, currency }: { kpi: Earn
   )
   const maxVal = Math.max(...vals.map((v) => Math.abs(v)), 0.0001)
   const baseY = 216
-  const maxH = 152
+  const maxH = 124
   const hOf = (v: number | null | undefined) =>
     v != null && Number.isFinite(v) ? Math.max(20, (Math.abs(v) / maxVal) * maxH) : 0
 
@@ -119,8 +120,8 @@ function KpiTrajectoryBarSvg({ kpi, grow, localF, color, currency }: { kpi: Earn
       )}
       {kpi.yoyDisplay && (
         <g opacity={badgePop}>
-          <rect x={412} y={12} width={156} height={32} rx={16} fill={mitAlpha(color, 0.18)} stroke={color} strokeWidth={1.4} />
-          <text x={490} y={33} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+          <rect x={388} y={12} width={180} height={32} rx={16} fill={mitAlpha(color, 0.18)} stroke={color} strokeWidth={1.4} />
+          <text x={478} y={33} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
             {kpi.yoyDisplay}
           </text>
         </g>
@@ -152,7 +153,7 @@ function KpiMomentumArcSvg({ kpi, grow, localF, color, currency }: { kpi: Earnin
   const actDeg = startDeg + spanDeg * ratio * grow
   const tip = polar(actDeg)
   const pop = easeOutCubic(localF, 4, 8)
-  const compactReason = fitCleanBullet(kpi.whyItMovesStock, kpi.filingNote || 'Key forward operating driver.', { maxLen: 72 })
+  const compactReason = fitCleanBullet(kpi.whyItMovesStock, kpi.filingNote || 'Key forward operating driver.', { maxLen: 56 })
   const consDisp = kpi.consensusValue != null ? formatMetricValue(kpi.consensusValue, kpi.unit, currency) : null
   const priorDisp = kpi.priorYearValue != null ? formatMetricValue(kpi.priorYearValue, kpi.unit, currency) : null
 
@@ -179,11 +180,11 @@ function KpiMomentumArcSvg({ kpi, grow, localF, color, currency }: { kpi: Earnin
           {consDisp || priorDisp || kpi.status || 'KEY DRIVER'}
         </text>
 
-        <rect x={326} y={138} width={246} height={96} rx={16} fill="rgba(243,241,236,0.035)" stroke={mitAlpha(color, 0.35)} />
+        <rect x={326} y={138} width={246} height={104} rx={16} fill="rgba(243,241,236,0.035)" stroke={mitAlpha(color, 0.35)} />
         <text x={346} y={166} fill={color} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={800}>
           STOCK CATALYST
         </text>
-        <foreignObject x={344} y={174} width={210} height={52}>
+        <foreignObject x={344} y={174} width={210} height={62}>
           <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_TEXT, lineHeight: 1.32, fontWeight: 600 }}>
             {compactReason}
           </div>
@@ -212,6 +213,15 @@ function KpiDeltaTrackSvg({ kpi, grow, localF, color, currency }: { kpi: Earning
   const pop = easeOutCubic(localF, 12, 12)
   const priorDisp = kpi.priorYearValue != null ? formatMetricValue(kpi.priorYearValue, kpi.unit, currency) : null
   const consDisp = kpi.consensusValue != null ? formatMetricValue(kpi.consensusValue, kpi.unit, currency) : null
+  const priorLabelX = xPrior != null ? Math.min(502, Math.max(98, xPrior)) : null
+  const rawEstX = xCons != null ? Math.min(502, Math.max(98, xCons)) : null
+  const estLabelX =
+    rawEstX != null
+      ? Math.abs(rawEstX - lineEnd) < 90
+        ? Math.min(502, Math.max(98, rawEstX < lineEnd ? rawEstX - 65 : rawEstX + 65))
+        : rawEstX
+      : null
+  const deltaPillW = kpi.yoyDisplay ? Math.min(460, Math.max(220, (kpi.yoyDisplay.length + 8) * 10.5)) : 220
 
   return (
     <svg width="100%" height={268} viewBox="0 0 600 268" style={{ display: 'block' }}>
@@ -231,18 +241,18 @@ function KpiDeltaTrackSvg({ kpi, grow, localF, color, currency }: { kpi: Earning
         opacity={0.85}
       />
 
-      {xPrior != null && priorDisp && (
+      {xPrior != null && priorDisp && priorLabelX != null && (
         <g>
           <circle cx={xPrior} cy={129} r={9} fill="#121216" stroke="rgba(243,241,236,0.65)" strokeWidth={3} />
-          <text x={xPrior} y={178} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
+          <text x={priorLabelX} y={178} textAnchor="middle" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
             PRIOR: {priorDisp}
           </text>
         </g>
       )}
-      {xCons != null && consDisp && (
+      {xCons != null && consDisp && estLabelX != null && (
         <g>
-          <line x1={xCons} y1={94} x2={xCons} y2={164} stroke="#F3F1EC" strokeWidth={2.4} strokeDasharray="4 4" />
-          <text x={xCons} y={78} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
+          <line x1={xCons} y1={68} x2={xCons} y2={164} stroke="#F3F1EC" strokeWidth={2.4} strokeDasharray="4 4" />
+          <text x={estLabelX} y={58} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_MONO} fontSize={13.5} fontWeight={700}>
             EST: {consDisp}
           </text>
         </g>
@@ -251,15 +261,15 @@ function KpiDeltaTrackSvg({ kpi, grow, localF, color, currency }: { kpi: Earning
       <g opacity={grow}>
         <circle cx={lineEnd} cy={129} r={14} fill={mitAlpha(color, 0.24)} />
         <circle cx={lineEnd} cy={129} r={8} fill="#F3F1EC" stroke={color} strokeWidth={3.5} />
-        <text x={Math.min(520, Math.max(80, lineEnd))} y={102} textAnchor="middle" fill={color} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
+        <text x={Math.min(502, Math.max(98, lineEnd))} y={104} textAnchor="middle" fill={color} fontFamily={LONG_DISPLAY} fontSize={26} fontWeight={900}>
           {kpi.actualDisplay}
         </text>
       </g>
 
       {kpi.yoyDisplay && (
         <g opacity={pop}>
-          <rect x={x0} y={204} width={220} height={36} rx={18} fill={mitAlpha(color, 0.16)} stroke={color} strokeWidth={1.3} />
-          <text x={x0 + 110} y={228} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={15} fontWeight={800}>
+          <rect x={x0} y={204} width={deltaPillW} height={36} rx={18} fill={mitAlpha(color, 0.16)} stroke={color} strokeWidth={1.3} />
+          <text x={x0 + deltaPillW / 2} y={228} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={15} fontWeight={800}>
             DELTA: {kpi.yoyDisplay}
           </text>
         </g>
@@ -375,8 +385,8 @@ export function Ch02GrowthDrivers({
 
     const kpiStart = activeKpi ? (sync.kpiRevealFrames[activeKpi.id] ?? 0) : 0
     const localF = Math.max(0, frame - kpiStart)
-    const stageEnter = easeOutCubic(frame, 0, 9)
-    const kpiEnter = easeOutCubic(localF, 0, 11)
+    const stageEnter = sceneOpacity(frame)
+    const kpiEnter = sceneOpacity(localF, 11, 0.72)
     const grow = easeOutCubic(localF, 2, 28)
     const noteReveal = easeOutCubic(localF, 16, 12)
     const kpiProg = activeRange?.progress ?? Math.min(1, localF / 85)
@@ -390,7 +400,7 @@ export function Ch02GrowthDrivers({
       : ''
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -629,7 +639,7 @@ export function Ch02GrowthDrivers({
   // =========================================================================
   if (inPullForwardStage) {
     const pfLocalF = Math.max(0, frame - sync.pullForwardFrame)
-    const pfEnter = easeOutCubic(pfLocalF, 0, 11)
+    const pfEnter = sceneOpacity(pfLocalF)
     const auditStep1 = easeOutCubic(pfLocalF, 4, 14)
     const auditStep2 = easeOutCubic(pfLocalF, 18, 14)
     const sweep = Math.max(0, Math.min(1, pfLocalF / Math.max(24, durationInFrames - sync.pullForwardFrame)))
@@ -647,7 +657,7 @@ export function Ch02GrowthDrivers({
     )
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: pfEnter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: pfEnter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 18 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -684,7 +694,7 @@ export function Ch02GrowthDrivers({
         <div
           style={{
             flex: 1,
-            margin: '18px 0 14px',
+            margin: '14px 0 108px',
             background: EARNINGS_CARD,
             border: `1.5px solid ${mitAlpha(pfColor, 0.72)}`,
             borderRadius: 22,
@@ -790,7 +800,7 @@ export function Ch02GrowthDrivers({
   // AKT 2: SEGMENT DONUT + ANIMIERTE MIX-BALKEN MIT 1:1 STIMMEN-HIGHLIGHT
   // =========================================================================
   const localF = Math.max(0, frame - sync.segmentsStart)
-  const enter = easeOutCubic(localF, 0, 11)
+  const enter = sceneOpacity(localF)
   const donutProg = easeOutCubic(localF, 2, 34)
   const maxSegShare = Math.max(...segments.map((s) => s.sharePct ?? 0), 1)
   const maxSegVal = Math.max(...segments.map((s) => Math.abs(s.actualValue ?? 0)), 1)
@@ -818,7 +828,7 @@ export function Ch02GrowthDrivers({
         }))
 
   return (
-    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
+    <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>

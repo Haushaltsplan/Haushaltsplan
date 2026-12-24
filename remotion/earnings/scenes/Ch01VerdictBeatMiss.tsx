@@ -28,6 +28,7 @@ import {
   TimelineStepPills,
   easeOutCubic,
   formatAnimatedDisplay,
+  sceneOpacity,
 } from '../components/EarningsMotion'
 import { EstimateVsActualCard } from '../components/EstimateVsActualCard'
 import {
@@ -65,11 +66,13 @@ function HeroReactionChart({
   color,
   session,
   progress,
+  embedded = false,
 }: {
   pct: number | null
   color: string
   session: string
   progress: number
+  embedded?: boolean
 }) {
   const dir = pct == null ? 0 : pct > 0.2 ? 1 : pct < -0.2 ? -1 : 0
   const baseY = 188
@@ -122,6 +125,59 @@ function HeroReactionChart({
   const rawPctLabel = pct != null ? `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%` : 'PRINT'
   const animPctLabel = pct != null ? formatAnimatedDisplay(rawPctLabel, Math.min(1, clampedProg * 1.15)) : 'PRINT'
 
+  const svgChart = (
+    <svg width="100%" height={embedded ? 285 : 360} viewBox="0 0 775 345" style={{ display: 'block' }}>
+      <defs>
+        <linearGradient id="heroReactGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity={0.32} />
+          <stop offset="100%" stopColor={color} stopOpacity={0.0} />
+        </linearGradient>
+      </defs>
+
+      {[80, 134, baseY, 242, 296].map((y, idx) => (
+        <line
+          key={y}
+          x1={32}
+          y1={y}
+          x2={748}
+          y2={y}
+          stroke={idx === 2 ? 'rgba(243,241,236,0.28)' : 'rgba(243,241,236,0.06)'}
+          strokeDasharray={idx === 2 ? '6 5' : undefined}
+          strokeWidth={idx === 2 ? 1.4 : 1}
+        />
+      ))}
+
+      <line x1={275} y1={24} x2={275} y2={326} stroke="rgba(243,241,236,0.34)" strokeDasharray="4 4" strokeWidth={1.5} />
+      <text x={44} y={baseY - 12} fill="rgba(243,241,236,0.55)" fontFamily={LONG_MONO} fontSize={12}>
+        REGULAR CLOSE
+      </text>
+      <text x={286} y={36} fill={color} fontFamily={LONG_MONO} fontSize={12} fontWeight={700}>
+        EARNINGS RELEASE
+      </text>
+
+      <path d={areaD} fill="url(#heroReactGrad)" opacity={Math.max(0, Math.min(1, (clampedProg - 0.12) / 0.85))} />
+      <path
+        d={lineD}
+        fill="none"
+        stroke={color}
+        strokeWidth={4.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray={totalLen}
+        strokeDashoffset={dashOffset}
+      />
+
+      {clampedProg >= 0.88 && (
+        <g>
+          <circle cx={endPt[0]} cy={endPt[1]} r={11} fill={mitAlpha(color, 0.24)} />
+          <circle cx={endPt[0]} cy={endPt[1]} r={5.5} fill={color} stroke="#0A0A0C" strokeWidth={2} />
+        </g>
+      )}
+    </svg>
+  )
+
+  if (embedded) return svgChart
+
   return (
     <div
       style={{
@@ -161,54 +217,7 @@ function HeroReactionChart({
         </div>
       </div>
 
-      <svg width="100%" height={360} viewBox="0 0 775 345" style={{ display: 'block' }}>
-        <defs>
-          <linearGradient id="heroReactGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity={0.32} />
-            <stop offset="100%" stopColor={color} stopOpacity={0.0} />
-          </linearGradient>
-        </defs>
-
-        {[80, 134, baseY, 242, 296].map((y, idx) => (
-          <line
-            key={y}
-            x1={32}
-            y1={y}
-            x2={748}
-            y2={y}
-            stroke={idx === 2 ? 'rgba(243,241,236,0.28)' : 'rgba(243,241,236,0.06)'}
-            strokeDasharray={idx === 2 ? '6 5' : undefined}
-            strokeWidth={idx === 2 ? 1.4 : 1}
-          />
-        ))}
-
-        <line x1={275} y1={24} x2={275} y2={326} stroke="rgba(243,241,236,0.34)" strokeDasharray="4 4" strokeWidth={1.5} />
-        <text x={44} y={baseY - 12} fill="rgba(243,241,236,0.55)" fontFamily={LONG_MONO} fontSize={12}>
-          REGULAR CLOSE
-        </text>
-        <text x={286} y={36} fill={color} fontFamily={LONG_MONO} fontSize={12} fontWeight={700}>
-          EARNINGS RELEASE
-        </text>
-
-        <path d={areaD} fill="url(#heroReactGrad)" opacity={Math.max(0, Math.min(1, (clampedProg - 0.12) / 0.85))} />
-        <path
-          d={lineD}
-          fill="none"
-          stroke={color}
-          strokeWidth={4.4}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeDasharray={totalLen}
-          strokeDashoffset={dashOffset}
-        />
-
-        {clampedProg >= 0.88 && (
-          <g>
-            <circle cx={endPt[0]} cy={endPt[1]} r={11} fill={mitAlpha(color, 0.24)} />
-            <circle cx={endPt[0]} cy={endPt[1]} r={5.5} fill={color} stroke="#0A0A0C" strokeWidth={2} />
-          </g>
-        )}
-      </svg>
+      {svgChart}
     </div>
   )
 }
@@ -310,7 +319,7 @@ function VerticalComparisonChartSvg({
 
   if (hasNegative) {
     const zeroY = 148
-    const halfH = 82
+    const halfH = 76
     const hOf = (v: number | null | undefined) =>
       v != null && Number.isFinite(v) ? Math.max(14, (Math.abs(v) / maxVal) * halfH) : 0
     const consY =
@@ -396,7 +405,7 @@ function VerticalComparisonChartSvg({
   }
 
   const baseY = 230
-  const maxH = 152
+  const maxH = 136
   const hOf = (v: number | null | undefined) =>
     v != null && Number.isFinite(v) ? Math.max(18, (Math.abs(v) / maxVal) * maxH) : 0
   const consH = hOf(metric.consensusValue)
@@ -526,7 +535,7 @@ function BulletGaugeChartSvg({
         <g>
           <rect x={x0} y={108} width={Math.max(8, (xPri - x0) * grow)} height={18} rx={6} fill="rgba(243,241,236,0.18)" />
           <line x1={xPri} y1={82} x2={xPri} y2={152} stroke="rgba(243,241,236,0.45)" strokeWidth={2} strokeDasharray="3 3" />
-          <text x={xPri} y={178} textAnchor="middle" fill="rgba(243,241,236,0.65)" fontFamily={LONG_MONO} fontSize={14}>
+          <text x={Math.min(522, Math.max(78, xPri))} y={178} textAnchor="middle" fill="rgba(243,241,236,0.65)" fontFamily={LONG_MONO} fontSize={14}>
             PRIOR YEAR
           </text>
         </g>
@@ -538,7 +547,7 @@ function BulletGaugeChartSvg({
       {xCon != null && (
         <g>
           <line x1={xCon} y1={64} x2={xCon} y2={164} stroke="#F3F1EC" strokeWidth={3} />
-          <text x={xCon} y={48} textAnchor="middle" fill="#F3F1EC" fontFamily={LONG_MONO} fontSize={15} fontWeight={700}>
+          <text x={Math.min(482, Math.max(118, xCon))} y={48} textAnchor="middle" fill="#F3F1EC" fontFamily={LONG_MONO} fontSize={15} fontWeight={700}>
             CONSENSUS: {metric.consensusDisplay}
           </text>
         </g>
@@ -650,7 +659,7 @@ function WaterfallDeltaSvg({
   const maxV = Math.max(0, con, act)
   const span = Math.max(maxV - minV, Math.abs(maxV) * 0.2, 0.01)
   const topY = 48
-  const botY = 210
+  const botY = minV < 0 ? 186 : 210
   const toY = (v: number) => botY - ((v - minV) / span) * (botY - topY)
   const zeroY = toY(0)
   const conY = toY(con)
@@ -684,10 +693,10 @@ function WaterfallDeltaSvg({
 
       {/* Consensus */}
       <rect x={68} y={conTop} width={104} height={conH} rx={8} fill="rgba(243,241,236,0.34)" />
-      <text x={120} y={con >= 0 ? conTop - 10 : conTop + conH + 20} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={20} fontWeight={800}>
+      <text x={120} y={con >= 0 ? conTop - 10 : Math.min(224, conTop + conH + 20)} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={20} fontWeight={800}>
         {metric.consensusDisplay}
       </text>
-      <text x={120} y={240} textAnchor="middle" fill="rgba(243,241,236,0.68)" fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
+      <text x={120} y={248} textAnchor="middle" fill="rgba(243,241,236,0.68)" fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
         CONSENSUS
       </text>
 
@@ -700,7 +709,7 @@ function WaterfallDeltaSvg({
         {diff >= 0 ? '▲ ' : '▼ '}
         {metric.deltaDisplay}
       </text>
-      <text x={300} y={240} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+      <text x={300} y={248} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
         SURPRISE
       </text>
 
@@ -709,10 +718,10 @@ function WaterfallDeltaSvg({
 
       {/* Actual */}
       <rect x={428} y={actTop} width={104} height={actH} rx={8} fill={color} />
-      <text x={480} y={act >= 0 ? actTop - 10 : actTop + actH + 20} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900} opacity={g3}>
+      <text x={480} y={act >= 0 ? actTop - 10 : Math.min(224, actTop + actH + 20)} textAnchor="middle" fill={LONG_TEXT} fontFamily={LONG_DISPLAY} fontSize={22} fontWeight={900} opacity={g3}>
         {metric.actualDisplay}
       </text>
-      <text x={480} y={240} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
+      <text x={480} y={248} textAnchor="middle" fill={color} fontFamily={LONG_MONO} fontSize={14} fontWeight={800}>
         ACTUAL
       </text>
     </svg>
@@ -759,8 +768,8 @@ function GaapBridgeSvg({
       {hasGap && (
         <g opacity={grow}>
           <line x1={166} y1={baseY - h1} x2={274} y2={baseY - h2} stroke={EARNINGS_AMBER} strokeDasharray="4 4" strokeWidth={1.8} />
-          <rect x={180} y={baseY - Math.max(h1, h2) - 6} width={80} height={24} rx={12} fill={mitAlpha(EARNINGS_AMBER, 0.2)} stroke={EARNINGS_AMBER} strokeWidth={1} />
-          <text x={220} y={baseY - Math.max(h1, h2) + 11} textAnchor="middle" fill={EARNINGS_AMBER} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
+          <rect x={174} y={Math.max(8, baseY - Math.max(h1, h2) - 34)} width={92} height={24} rx={12} fill={mitAlpha(EARNINGS_AMBER, 0.2)} stroke={EARNINGS_AMBER} strokeWidth={1} />
+          <text x={220} y={Math.max(8, baseY - Math.max(h1, h2) - 34) + 17} textAnchor="middle" fill={EARNINGS_AMBER} fontFamily={LONG_MONO} fontSize={13} fontWeight={800}>
             {nVal! >= gVal! ? '+' : '-'}${diff.toFixed(2)}
           </text>
         </g>
@@ -965,14 +974,14 @@ export function Ch01VerdictBeatMiss({
 
     if (inReactionDrivers && sync.reactionDriversFrame != null) {
       const rxLocalF = Math.max(0, frame - sync.reactionDriversFrame)
-      const rxEnter = easeOutCubic(rxLocalF, 0, 12)
+      const rxEnter = sceneOpacity(rxLocalF)
       const rxSpan = Math.max(30, sync.scoreboardStartFrame - sync.reactionDriversFrame)
       const rxProg = Math.min(1, rxLocalF / rxSpan)
       const miniChartProg = easeOutCubic(rxLocalF, 0, 30)
       const hyps = reactionAnalysis.hypotheses.slice(0, 3)
 
       return (
-        <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: rxEnter }}>
+        <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: rxEnter }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
               <EarningsCompanyLogo
@@ -1046,6 +1055,7 @@ export function Ch01VerdictBeatMiss({
                   color={reactionColor}
                   session={ex.stockReactionSession}
                   progress={miniChartProg}
+                  embedded
                 />
               </div>
 
@@ -1185,9 +1195,9 @@ export function Ch01VerdictBeatMiss({
     return (
       <AbsoluteFill
         style={{
-          padding: '74px 96px 46px',
+          padding: '82px 96px 46px',
           justifyContent: 'space-between',
-          opacity: enter,
+          opacity: 1,
         }}
       >
         {/* Breaking-Earnings Header */}
@@ -1428,10 +1438,10 @@ export function Ch01VerdictBeatMiss({
     const activeIdx = Math.min(Math.max(0, orderedMetrics.length - 1), displayStep - 1)
     const activeMetric = orderedMetrics[activeIdx] ?? orderedMetrics[0]
     const stageLocalF = Math.max(0, frame - sync.scoreboardStartFrame)
-    const stageEnter = easeOutCubic(stageLocalF, 0, 9)
+    const stageEnter = sceneOpacity(stageLocalF)
     const metricStart = activeMetric ? (sync.metricRevealFrames[activeMetric.id] ?? sync.scoreboardStartFrame) : sync.scoreboardStartFrame
     const metricLocalF = Math.max(0, frame - metricStart)
-    const metricEnter = easeOutCubic(metricLocalF, 0, 11)
+    const metricEnter = sceneOpacity(metricLocalF, 11, 0.72)
     const chartGrow = easeOutCubic(metricLocalF, 2, 28)
     const metricProgress = activeRange?.progress ?? Math.min(1, metricLocalF / 90)
     const activeStatus = activeMetric ? resolveMetricBeatMissStatus(activeMetric) : 'IN-LINE'
@@ -1441,7 +1451,7 @@ export function Ch01VerdictBeatMiss({
     const miniSparkProg = easeOutCubic(stageLocalF, 0, 26)
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: stageEnter }}>
         {/* Kompakte Kopfzeile */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -1718,13 +1728,13 @@ export function Ch01VerdictBeatMiss({
   // =========================================================================
   if (isQualityStage) {
     const qLocalF = Math.max(0, frame - sync.qualityFlagFrame)
-    const qEnter = easeOutCubic(qLocalF, 0, 9)
+    const qEnter = sceneOpacity(qLocalF)
     const qColor = eq?.status === 'DISTORTED' ? LONG_ROT : eq?.status === 'MIXED' ? EARNINGS_AMBER : LONG_GRUEN
     const activeCardIdx = sync.activeQualityCardAt(frame)
 
     const cardOpacity = (idx: 0 | 1 | 2): number => {
       const cardStart = sync.qualityCardFrames[idx]
-      const baseEnter = easeOutCubic(qLocalF, idx * 2, 9)
+      const baseEnter = 0.68 + 0.32 * easeOutCubic(qLocalF, idx * 2, 9)
       if (idx === activeCardIdx) {
         const focusUp = easeOutCubic(Math.max(0, frame - cardStart), 0, 8)
         return baseEnter * (0.5 + 0.5 * focusUp)
@@ -1736,7 +1746,7 @@ export function Ch01VerdictBeatMiss({
     const oneOffStatusColor = toneColor(qualityCards.oneOffComparison.badgeTone)
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: qEnter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: qEnter }}>
         {/* Header + kompakte Headline-Leiste */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1994,7 +2004,7 @@ export function Ch01VerdictBeatMiss({
   // AKT 4: SAUBERER 4ER-SCORECARD-RECAP & EINZEILIGE LEITFRAGE (~letzte 10s)
   // =========================================================================
   const vLocalF = Math.max(0, frame - sync.verdictSummaryFrame)
-  const vEnter = easeOutCubic(vLocalF, 0, 10)
+  const vEnter = sceneOpacity(vLocalF)
   const vSpan = Math.max(30, durationInFrames - sync.verdictSummaryFrame)
   const vSweep = Math.min(1, vLocalF / vSpan)
   const sweepIdx = orderedMetrics.length > 0 ? Math.min(orderedMetrics.length - 1, Math.floor(vSweep * orderedMetrics.length)) : 0
@@ -2002,7 +2012,7 @@ export function Ch01VerdictBeatMiss({
   const questionFontSize = guidingQuestion.length > 105 ? 17 : guidingQuestion.length > 82 ? 19 : 21
 
   return (
-    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: vEnter }}>
+    <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: vEnter }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>

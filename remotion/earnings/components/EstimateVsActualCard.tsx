@@ -149,9 +149,10 @@ export function EstimateVsActualCard({
               style={{
                 fontFamily: LONG_DISPLAY,
                 fontWeight: 700,
-                fontSize: compact ? 26 : 34,
+                fontSize: compact ? (metric.consensusDisplay.length >= 8 ? 22 : 26) : 34,
                 color: 'rgba(243, 241, 236, 0.72)',
                 marginTop: 4,
+                whiteSpace: 'nowrap',
               }}
             >
               {metric.consensusDisplay}
@@ -164,9 +165,10 @@ export function EstimateVsActualCard({
               style={{
                 fontFamily: LONG_DISPLAY,
                 fontWeight: 900,
-                fontSize: compact ? 29 : 38,
+                fontSize: compact ? (metric.actualDisplay.length >= 8 ? 24 : 29) : 38,
                 color: LONG_TEXT,
                 marginTop: 2,
+                whiteSpace: 'nowrap',
               }}
             >
               {metric.actualDisplay}

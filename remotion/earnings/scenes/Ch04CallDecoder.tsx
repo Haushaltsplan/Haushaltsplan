@@ -19,6 +19,7 @@ import {
   StaticStatusDot,
   TimelineStepPills,
   easeOutCubic,
+  sceneOpacity,
 } from '../components/EarningsMotion'
 import {
   EARNINGS_AMBER,
@@ -89,7 +90,7 @@ export function Ch04CallDecoder({
   if (inIntroContextAct && pqcIntro) {
     const introSpan = Math.max(30, sync.firstInsightFrame)
     const introProg = Math.min(1, frame / introSpan)
-    const introEnter = easeOutCubic(frame, 0, 12)
+    const introEnter = sceneOpacity(frame)
     const rightEnter = easeOutCubic(frame, Math.round(introSpan * 0.14), 14)
     const firstProm = pqcIntro.promiseVsDelivery?.[0]
     const promStatus = (firstProm?.deliveryStatus || 'DELIVERED').toUpperCase()
@@ -111,7 +112,7 @@ export function Ch04CallDecoder({
     )
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: introEnter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: introEnter }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -266,7 +267,7 @@ export function Ch04CallDecoder({
 
     const startF = sync.revealFrames[activeInsight.id] ?? 0
     const localF = Math.max(0, frame - startF)
-    const cardEnter = easeOutCubic(localF, 0, 11)
+    const cardEnter = sceneOpacity(localF, 11, 0.72)
     const progress = activeRange?.progress ?? Math.min(1, localF / 95)
     const takeawayEnter = easeOutCubic(progress, 0.36, 0.22)
 
@@ -278,7 +279,7 @@ export function Ch04CallDecoder({
     const litCount = Math.max(1, Math.ceil(quoteWords.length * Math.min(1, progress * 1.15 + 0.08)))
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between' }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: sceneOpacity(localF) }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -534,7 +535,7 @@ export function Ch04CallDecoder({
   // AKT 2: ALLE 3 KARTEN IM ÜBERBLICK + KOMPAKTER TONE SHIFT FOOTER
   // =========================================================================
   const sumLocalF = Math.max(0, frame - sync.qaSummaryFrame)
-  const sumEnter = easeOutCubic(sumLocalF, 0, 11)
+  const sumEnter = sceneOpacity(sumLocalF)
   const sweep = Math.min(1, sumLocalF / Math.max(24, durationInFrames - sync.qaSummaryFrame))
   const sweepCardIdx = insights.length > 0 ? Math.min(insights.length - 1, Math.floor(sweep * insights.length)) : 0
 
@@ -552,7 +553,7 @@ export function Ch04CallDecoder({
   )
 
   return (
-    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: sumEnter }}>
+    <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: sumEnter }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>

@@ -43,25 +43,25 @@ export function EarningsChapterBumper({
   dauer?: number
 }) {
   const frame = useCurrentFrame()
-  const rein = fadeIn(frame, 0, 8)
-  const raus = interpolate(frame, [Math.max(8, dauer - 8), dauer], [1, 0], {
+  const rein = 0.88 + 0.12 * fadeIn(frame, 0, 5)
+  const raus = interpolate(frame, [Math.max(8, dauer - 6), dauer], [1, 0.88], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   })
-  const opacity = rein * raus
+  const layerOpacity = rein * raus
   const barProgress = fadeIn(frame, 2, 6)
   const titleOffset = (1 - fadeIn(frame, 1, 5)) * -28
 
   return (
-    <AbsoluteFill style={{ background: EARNINGS_BG, opacity }}>
+    <AbsoluteFill style={{ background: EARNINGS_BG, opacity: 1 }}>
       <AbsoluteFill
         style={{
           background: `radial-gradient(ellipse 52% 44% at 32% 48%, ${mitAlpha(accentColor, 0.14)} 0%, rgba(0,0,0,0) 72%)`,
-          opacity: raus,
+          opacity: layerOpacity,
         }}
       />
 
-      <div style={{ position: 'absolute', right: 86, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: raus }}>
+      <div style={{ position: 'absolute', right: 86, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: layerOpacity }}>
         <EarningsCompanyLogo
           ticker={ticker}
           companyName={companyName}
@@ -77,10 +77,10 @@ export function EarningsChapterBumper({
           justifyContent: 'center',
           paddingLeft: 112,
           paddingRight: 112,
-          opacity: raus,
+          opacity: layerOpacity,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 18, opacity: fadeIn(frame, 0, 4) }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18, opacity: 0.88 + 0.12 * fadeIn(frame, 0, 4) }}>
           <EarningsCompanyLogo
             ticker={ticker}
             companyName={companyName}
@@ -135,7 +135,7 @@ export function EarningsChapterBumper({
             lineHeight: 1.06,
             marginTop: 12,
             maxWidth: 1620,
-            opacity: fadeIn(frame, 1, 5),
+            opacity: 0.88 + 0.12 * fadeIn(frame, 0, 5),
             transform: `translateX(${titleOffset}px)`,
           }}
         >
@@ -161,7 +161,7 @@ export function EarningsChapterBumper({
           fontFamily: LONG_MONO,
           fontSize: 22,
           color: LONG_MUTED,
-          opacity: raus * 0.7,
+          opacity: layerOpacity * 0.7,
         }}
       >
         {String(nummer).padStart(2, '0')} / {String(gesamt).padStart(2, '0')}

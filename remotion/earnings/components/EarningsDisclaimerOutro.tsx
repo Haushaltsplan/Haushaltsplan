@@ -34,8 +34,8 @@ export function EarningsDisclaimerOutro({
 }) {
   const frame = useCurrentFrame()
   const cleanName = bereinigeFirmenname(companyName)
-  const titleOpacity = ein(frame, 2, 12)
-  const bodyOpacity = ein(frame, 8, 14)
+  const titleOpacity = 0.85 + 0.15 * ein(frame, 0, 8)
+  const bodyOpacity = 0.65 + 0.35 * ein(frame, 2, 10)
 
   const positionLine =
     owned === true
@@ -132,7 +132,7 @@ export function EarningsDisclaimerOutro({
             fontFamily: LONG_MONO,
             fontSize: 18,
             color: LONG_MUTED,
-            opacity: ein(frame, 14, 14),
+            opacity: 0.5 + 0.5 * ein(frame, 6, 10),
           }}
         >
           {positionLine}

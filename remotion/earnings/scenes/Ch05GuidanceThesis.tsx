@@ -23,6 +23,7 @@ import {
   TimelineStepPills,
   easeOutCubic,
   formatAnimatedDisplay,
+  sceneOpacity,
 } from '../components/EarningsMotion'
 import {
   EARNINGS_AMBER,
@@ -199,7 +200,8 @@ export function Ch05GuidanceThesis({
   // AKT 1: GUIDANCE CORRIDOR + VALUATION ARC GAUGE (1:1 FOCUS SWITCH)
   // =========================================================================
   if (!showGuardrails) {
-    const enter = easeOutCubic(frame, 0, 26)
+    const stageOpacity = sceneOpacity(frame, 6)
+    const corridorGrow = easeOutCubic(frame, 0, 22)
     const fyReveal = easeOutCubic(frame, sync.guidanceFyFrame, 24)
     const valProg = easeOutCubic(frame, sync.valuationFrame, 30)
     const hasNumericNq = g.guidanceLow != null || g.guidanceHigh != null
@@ -228,7 +230,7 @@ export function Ch05GuidanceThesis({
     )
 
     return (
-      <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
+      <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: stageOpacity }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -322,7 +324,7 @@ export function Ch05GuidanceThesis({
                   unit={g.unit}
                   currency={ex.currency}
                   color={dirColor}
-                  progress={enter}
+                  progress={corridorGrow}
                 />
               )}
 
@@ -346,7 +348,7 @@ export function Ch05GuidanceThesis({
                     unit={g.unit}
                     currency={ex.currency}
                     color={fyDirColor}
-                    progress={Math.max(enter * 0.4, fyReveal)}
+                    progress={Math.max(corridorGrow * 0.4, fyReveal)}
                   />
                 </div>
               )}
@@ -416,7 +418,7 @@ export function Ch05GuidanceThesis({
                   </div>
 
                   <div style={{ marginTop: 16 }}>
-                    <ValuationArcGaugeSvg multiple={g.forwardMultipleValue} color={EARNINGS_BLUE} progress={focusValuation ? valProg : enter * 0.5} />
+                    <ValuationArcGaugeSvg multiple={g.forwardMultipleValue} color={EARNINGS_BLUE} progress={focusValuation ? valProg : corridorGrow * 0.5} />
                   </div>
 
                   <div style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT, marginTop: 14, lineHeight: 1.4 }}>
@@ -527,7 +529,7 @@ export function Ch05GuidanceThesis({
   // AKT 2: SPLIT-SCREEN GUARDRAILS & RUHIGER DISCLOSURE-FOOTER
   // =========================================================================
   const localF = Math.max(0, frame - sync.guardrailsStart)
-  const enter = easeOutCubic(localF, 0, 9)
+  const enter = sceneOpacity(localF)
   const isFinalDisclosure = frame >= sync.disclosureFrame || focus === 'final_disclosure'
   const dimWarning = !isFinalDisclosure && (focus === 'thesis_intact' || frame < sync.warningSignFrame)
   const dimIntact = !isFinalDisclosure && (focus === 'warning_sign' || frame >= sync.warningSignFrame)
@@ -541,7 +543,7 @@ export function Ch05GuidanceThesis({
         : 'Disclosure: Informational & educational analysis only. Not financial advice.'
 
   return (
-    <AbsoluteFill style={{ padding: '74px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
+    <AbsoluteFill style={{ padding: '82px 96px 46px', justifyContent: 'space-between', opacity: enter }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
