@@ -3,7 +3,6 @@ import 'server-only'
 
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import { sendeAgentWebPush } from '@/lib/youtube/agent/notify-server'
 import { istTransienterAgentFehler } from '@/lib/youtube/agent/qa-logik'
 import type {
   AgentAnalystBericht,
@@ -404,11 +403,6 @@ export async function planeAutomatischenRetryOderFehler(opts: {
     status: endStatus,
     fehler: opts.fehler.slice(0, 1000),
     beendet_am: new Date().toISOString(),
-  })
-  await sendeAgentWebPush({
-    status: endStatus,
-    auftrag: opts.auftrag,
-    detail: opts.fehler.slice(0, 220),
   })
   return endStatus
 }

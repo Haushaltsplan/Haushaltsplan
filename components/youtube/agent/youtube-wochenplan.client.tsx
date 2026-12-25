@@ -519,7 +519,7 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
                   {automatik.elevenLabsBereit ? '✓ ElevenLabs' : 'ElevenLabs fehlt'}
                 </span>
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
-                  ✓ Auto-Retry + Web-Push
+                  ✓ Auto-Retry
                 </span>
                 {heartbeat ? (
                   <span className="rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[var(--app-text-muted)]">

@@ -32,7 +32,6 @@
     "db:nachkauf-erweitern": "node scripts/apply-nachkauf-radar-erweitern.cjs",
     "db:youtube-oauth": "node scripts/apply-youtube-oauth.cjs",
     "db:youtube-longform": "node scripts/apply-youtube-longform.cjs",
-    "db:youtube-kommentare": "node scripts/apply-youtube-kommentare.cjs",
     "db:youtube-agent": "node scripts/apply-youtube-agent.cjs",
     "db:shop-ueberwachung": "node scripts/apply-shop-ueberwachung.cjs",
     "db:shop-ueberwachung-cron": "node scripts/apply-shop-ueberwachung-cron.cjs",
@@ -103,7 +102,6 @@
     "recharts": "^3.9.0",
     "remotion": "4.0.538",
     "server-only": "^0.0.1",
-    "web-push": "^4.0.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

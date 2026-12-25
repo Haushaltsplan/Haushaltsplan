@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import { YoutubeKommentare } from '@/components/youtube/kommentare/youtube-kommentare.client'
 import { DuelStudio } from '@/components/youtube/duel/duel-studio.client'
 import { EarningsStudio } from '@/components/youtube/earnings/earnings-studio.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
@@ -15,14 +14,13 @@ export type YoutubeKanalStatus = {
   channelTitle: string | null
 }
 
-type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'kommentare'
+type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings'
 
 const TABS: { id: YoutubeModus; label: string; badge?: string }[] = [
   { id: 'wochenplan', label: 'KI-Agent (Planung)', badge: 'Auto' },
   { id: 'analyse', label: 'Aktienanalyse' },
   { id: 'duel', label: 'Aktienduell' },
   { id: 'earnings', label: 'Quarterly Earnings' },
-  { id: 'kommentare', label: 'YouTube-Kommentare' },
 ]
 
 export function YoutubeHubClient() {
@@ -48,7 +46,7 @@ export function YoutubeHubClient() {
     void ladeYtStatus()
     const sp = new URLSearchParams(window.location.search)
     const modusParam = sp.get('modus')
-    if (modusParam === 'analyse' || modusParam === 'earnings' || modusParam === 'duel' || modusParam === 'kommentare' || modusParam === 'wochenplan') {
+    if (modusParam === 'analyse' || modusParam === 'earnings' || modusParam === 'duel' || modusParam === 'wochenplan') {
       setModus(modusParam)
     } else if (modusParam === 'moat' || modusParam === 'race') {
       setModus('wochenplan')
@@ -117,9 +115,7 @@ export function YoutubeHubClient() {
         ? 'Aktienanalyse (Deep-Dive · 13–15 Min.)'
         : modus === 'duel'
           ? 'Aktienduell (Head-to-Head · 13–15 Min.)'
-          : modus === 'earnings'
-            ? 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
-            : 'YouTube-Kommentare'
+          : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
 
   const heroDescription =
     modus === 'wochenplan'
@@ -128,9 +124,7 @@ export function YoutubeHubClient() {
         ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
         : modus === 'duel'
           ? 'Zwei Aktien (Ticker A vs. Ticker B) im tiefgehenden 7-Kapitel-Parallelvergleich: 10Y-Backtest, Segment-Donuts, Moat-Belege, ROIC vs. WACC, 10Y-Bewertungskorridor, Implied 5Y CAGR & 100-Punkte-Scorecard.'
-          : modus === 'earnings'
-            ? '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
-            : 'Neue Long-Form-Videos der beobachteten Kanäle, mit drei englischen Kommentar-Entwürfen zum Kopieren.'
+          : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
 
   return (
     <PageChrome>
@@ -165,58 +159,55 @@ export function YoutubeHubClient() {
         })}
       </div>
 
-      {modus !== 'kommentare' ? (
-        <section className="app-section-shell mb-4">
-          <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">YouTube-Kanal</h2>
-            {yt.connected ? (
-              <span className="text-xs font-medium text-emerald-300">{yt.channelTitle || 'YouTube verbunden'}</span>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5 sm:py-3.5">
-            {!yt.configured ? (
+      <section className="app-section-shell mb-4">
+        <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
+          <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">YouTube-Kanal</h2>
+          {yt.connected ? (
+            <span className="text-xs font-medium text-emerald-300">{yt.channelTitle || 'YouTube verbunden'}</span>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5 sm:py-3.5">
+          {!yt.configured ? (
+            <p className="text-sm text-[var(--app-text-muted)]">
+              <code>YOUTUBE_CLIENT_ID</code> und <code>YOUTUBE_CLIENT_SECRET</code> fehlen. Redirect:{' '}
+              <code className="text-xs">/api/youtube/auth/callback</code>
+            </p>
+          ) : yt.connected ? (
+            <>
               <p className="text-sm text-[var(--app-text-muted)]">
-                <code>YOUTUBE_CLIENT_ID</code> und <code>YOUTUBE_CLIENT_SECRET</code> fehlen. Redirect:{' '}
-                <code className="text-xs">/api/youtube/auth/callback</code>
+                Kanal verbunden — der autonome Agent und alle Longform-Studios können direkt als Privat/Unlisted/Öffentlich hochladen.
               </p>
-            ) : yt.connected ? (
-              <>
-                <p className="text-sm text-[var(--app-text-muted)]">
-                  Kanal verbunden — der autonome Agent und alle Longform-Studios können direkt als Privat/Unlisted/Öffentlich hochladen.
-                </p>
-                <button
-                  type="button"
-                  disabled={ytLaedt}
-                  onClick={() => void youtubeTrennen()}
-                  className="ml-auto rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]"
-                >
-                  Trennen
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="text-sm text-[var(--app-text-muted)]">
-                  Einmal verbinden — danach laden sowohl der Agent als auch die Studios automatisch auf deinen Kanal hoch.
-                </p>
-                <button
-                  type="button"
-                  disabled={ytLaedt}
-                  onClick={() => void youtubeVerbinden()}
-                  className="ml-auto rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
-                >
-                  {ytLaedt ? 'Weiterleitung…' : 'YouTube verbinden'}
-                </button>
-              </>
-            )}
-          </div>
-        </section>
-      ) : null}
+              <button
+                type="button"
+                disabled={ytLaedt}
+                onClick={() => void youtubeTrennen()}
+                className="ml-auto rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                Trennen
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-[var(--app-text-muted)]">
+                Einmal verbinden — danach laden sowohl der Agent als auch die Studios automatisch auf deinen Kanal hoch.
+              </p>
+              <button
+                type="button"
+                disabled={ytLaedt}
+                onClick={() => void youtubeVerbinden()}
+                className="ml-auto rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                {ytLaedt ? 'Weiterleitung…' : 'YouTube verbinden'}
+              </button>
+            </>
+          )}
+        </div>
+      </section>
 
       {modus === 'wochenplan' ? <YoutubeWochenplan ytStatus={yt} /> : null}
       {modus === 'analyse' ? <LongformStudio /> : null}
       {modus === 'duel' ? <DuelStudio /> : null}
       {modus === 'earnings' ? <EarningsStudio /> : null}
-      {modus === 'kommentare' ? <YoutubeKommentare /> : null}
     </PageChrome>
   )
 }

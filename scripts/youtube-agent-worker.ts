@@ -35,7 +35,6 @@ import {
 import { pruefeVideoAudio } from '@/lib/youtube/agent/audio-qa-server'
 import { sammleAutonomeEarningsDaten } from '@/lib/youtube/agent/earnings-autodata-server'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
-import { sendeAgentWebPush } from '@/lib/youtube/agent/notify-server'
 import {
   fasseQaBerichtZusammen,
   parseDuelPair,
@@ -750,11 +749,6 @@ async function verarbeiteAktienanalyse(
       analyst_bericht: analystBericht,
       beendet_am: new Date().toISOString(),
     })
-    await sendeAgentWebPush({
-      status: endStatus,
-      auftrag: { ...auftrag, youtubeUrl: watchUrl, studioUrl: up.studioUrl },
-      detail: `${titel} (${params.privacy}) wurde hochgeladen.`,
-    })
   }
   log(`YouTube-Upload fertig: ${watchUrl} | Studio: ${up.studioUrl}`)
 }
@@ -1074,11 +1068,6 @@ async function verarbeiteAktienduell(
       qa_bericht: qa,
       analyst_bericht: analystBericht,
       beendet_am: new Date().toISOString(),
-    })
-    await sendeAgentWebPush({
-      status: endStatus,
-      auftrag: { ...auftrag, youtubeUrl: watchUrl, studioUrl: up.studioUrl },
-      detail: `${plan.youtubeMeta.title} (${params.privacy}) wurde hochgeladen.`,
     })
   }
   log(`StockDuel YouTube-Upload fertig: ${watchUrl} | Studio: ${up.studioUrl}`)
@@ -1406,11 +1395,6 @@ async function verarbeiteQuarterlyEarnings(
       qa_bericht: qa,
       analyst_bericht: analystBericht,
       beendet_am: new Date().toISOString(),
-    })
-    await sendeAgentWebPush({
-      status: endStatus,
-      auftrag: { ...auftrag, youtubeUrl: watchUrl, studioUrl: up.studioUrl },
-      detail: `${plan.youtubeMeta.title} (${params.privacy}) wurde hochgeladen.`,
     })
   }
   log(`Quarterly Earnings YouTube-Upload fertig: ${watchUrl} | Studio: ${up.studioUrl}`)

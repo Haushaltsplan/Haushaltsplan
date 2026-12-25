@@ -22,7 +22,6 @@ import {
 } from '@/lib/youtube/agent/analyst-script-critic-server'
 import { sammleAutonomeEarningsDaten } from '@/lib/youtube/agent/earnings-autodata-server'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
-import { sendeAgentWebPush } from '@/lib/youtube/agent/notify-server'
 import {
   fasseQaBerichtZusammen,
   parseDuelPair,
@@ -1547,13 +1546,6 @@ async function phaseUploadUndAbschluss(owner: string, auftrag: AgentAuftrag, cp:
     qa_bericht: qa,
     analyst_bericht: cp.analystBericht,
     beendet_am: new Date().toISOString(),
-  })
-
-  await sendeAgentWebPush({
-    ownerUserId: owner,
-    status: endStatus,
-    auftrag: { ...auftrag, youtubeUrl: watchUrl, studioUrl: up.studioUrl },
-    detail: `${cp.youtubeMeta.title} (${auftrag.privacy}) wurde erfolgreich auf YouTube hochgeladen.`,
   })
 
   await loescheCheckpoint(owner, auftrag.id)

@@ -11,7 +11,6 @@ import { OmniaWhoopRouteLock } from '@/components/omnia-whoop-route-lock'
 import { AppConfirmProvider } from '@/components/app-confirm'
 import { PwaServiceWorkerRegister } from '@/components/pwa-service-worker-register'
 import { TerminMorgenReminderRunner } from '@/components/termin-morgen-reminder'
-import { YoutubeKommentarHinweisRunner } from '@/components/youtube/kommentare/youtube-kommentar-hinweis'
 import { AuthGate } from '@/components/auth-gate'
 import { ZugriffGate } from '@/components/zugriff-gate'
 import { AppLockGate } from '@/components/app-lock-gate'
@@ -72,7 +71,6 @@ export function Providers({ children }: { children: ReactNode }) {
       </OmniaErrorBoundary>
       <PwaServiceWorkerRegister />
       {!whoopApp ? <TerminMorgenReminderRunner /> : null}
-      {!whoopApp ? <YoutubeKommentarHinweisRunner /> : null}
     </>
   )
 }
