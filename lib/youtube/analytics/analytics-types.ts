@@ -1,5 +1,5 @@
 /**
- * Reine Typdefinitionen für die YouTube Analytics Pipeline & den KI-Musteranalyse-Agenten.
+ * Reine Typdefinitionen für die YouTube Analytics Pipeline v2 & den KI-Musteranalyse-Agenten.
  * Bewusst ohne `server-only`, damit Client-Komponenten, CLI-Skripte und Tests sie direkt importieren können.
  */
 
@@ -7,6 +7,7 @@ export type YoutubeVideoType = 'deep_dive' | 'duel' | 'earnings' | 'short' | 'ot
 export type YoutubeVideoTypeFilter = 'all' | 'deep_dive' | 'duel' | 'earnings' | 'short' | 'other' | 'unknown'
 export type SnapshotWindow = '48h' | '7d' | '28d' | '90d' | 'lifetime' | 'manual'
 export type AnalysisStatus = 'qualified' | 'insufficient_data'
+export type VelocityType = 'evergreen' | 'stable' | 'front_loaded' | 'unknown'
 
 export interface TrafficSourceEntry {
   sourceType: string
@@ -24,6 +25,114 @@ export interface DeviceTypeEntry {
   avgViewDuration: number
   avgViewPercentage: number
   sharePct: number
+}
+
+export interface CountryBreakdownEntry {
+  countryCode: string
+  label: string
+  views: number
+  watchTimeMinutes: number
+  avgViewDuration: number
+  avgViewPercentage: number
+  sharePct: number
+}
+
+export interface SubscribedStatusEntry {
+  status: string
+  label: string
+  views: number
+  watchTimeMinutes: number
+  avgViewDuration: number
+  avgViewPercentage: number
+  sharePct: number
+}
+
+export interface PlaybackLocationEntry {
+  locationType: string
+  label: string
+  views: number
+  watchTimeMinutes: number
+  sharePct: number
+}
+
+export interface OperatingSystemEntry {
+  os: string
+  label: string
+  views: number
+  watchTimeMinutes: number
+  sharePct: number
+}
+
+export interface DemographicEntry {
+  ageGroup: string
+  gender: string
+  viewerPercentage: number
+}
+
+export interface SearchTermEntry {
+  term: string
+  views: number
+  watchTimeMinutes: number
+  sharePct: number
+}
+
+export interface SuggestedSourceEntry {
+  sourceVideoId: string
+  title: string | null
+  channelTitle: string | null
+  views: number
+  watchTimeMinutes: number
+  sharePct: number
+}
+
+export interface ExternalSourceEntry {
+  source: string
+  views: number
+  watchTimeMinutes: number
+  sharePct: number
+}
+
+export interface DailyTrendPoint {
+  date: string
+  views: number
+  engagedViews: number | null
+  watchTimeMinutes: number
+  subscribersGained: number
+  subscribersLost: number
+  netSubscribers: number
+}
+
+export interface ParsedChapter {
+  index: number
+  title: string
+  startSec: number
+  endSec: number
+  durationSec: number
+}
+
+export interface ChapterRetentionEntry {
+  index: number
+  title: string
+  startSec: number
+  endSec: number
+  durationSec: number
+  startWatchPct: number
+  endWatchPct: number
+  retentionDeltaPctPoints: number
+  avgRelativePct: number | null
+  rewatchSpikeCount: number
+}
+
+export interface HookMetrics {
+  retention15sPct: number | null
+  retention30sPct: number | null
+  retention60sPct: number | null
+  retentionMidpointPct: number | null
+  retentionEndPct: number | null
+  avgRelativeRetentionPct: number | null
+  engagedRatePct: number | null
+  velocityType: VelocityType
+  first72hSharePct: number | null
 }
 
 /**
@@ -87,7 +196,11 @@ export interface YoutubeAnalyticsSnapshot {
   averageViewDuration: number
   averageViewPercentage: number
   likes: number
+  dislikes: number
   comments: number
+  shares: number
+  playlistAdds: number
+  cardClickRate: number | null
   subscribersGained: number
   subscribersLost: number
   impressions: number | null
@@ -95,6 +208,13 @@ export interface YoutubeAnalyticsSnapshot {
   subConversionRate: number
   trafficSources: TrafficSourceEntry[]
   deviceTypes: DeviceTypeEntry[]
+  subscribedStatus: SubscribedStatusEntry[]
+  playbackLocations: PlaybackLocationEntry[]
+  countries: CountryBreakdownEntry[]
+  searchTerms: SearchTermEntry[]
+  chaptersAnalysis: ChapterRetentionEntry[]
+  dailyVelocity: DailyTrendPoint[]
+  hookMetrics: HookMetrics | null
   retentionCurve: RetentionPoint[]
   detectedDrops: RetentionDrop[]
   detectedSpikes: RetentionSpike[]
@@ -114,13 +234,25 @@ export interface YoutubeAnalyticsChannelSnapshot {
   averageViewDuration: number
   averageViewPercentage: number
   likes: number
+  dislikes: number
   comments: number
+  shares: number
+  playlistAdds: number
   subscribersGained: number
   subscribersLost: number
   totalSubscribers: number | null
   totalVideos: number | null
   trafficSources: TrafficSourceEntry[]
   deviceTypes: DeviceTypeEntry[]
+  dailyTrend: DailyTrendPoint[]
+  countries: CountryBreakdownEntry[]
+  subscribedStatus: SubscribedStatusEntry[]
+  playbackLocations: PlaybackLocationEntry[]
+  operatingSystems: OperatingSystemEntry[]
+  demographics: DemographicEntry[]
+  topSearchTerms: SearchTermEntry[]
+  topSuggestedSources: SuggestedSourceEntry[]
+  topExternalSources: ExternalSourceEntry[]
 }
 
 export interface VideoWithLatestSnapshot {
@@ -161,6 +293,18 @@ export interface RecurringSpikeZone {
   affectedVideoIds: string[]
 }
 
+export interface ChapterHeatmapRow {
+  index: number
+  typicalTitle: string
+  sampleCount: number
+  avgStartPct: number
+  avgStartWatchPct: number
+  avgEndWatchPct: number
+  avgDeltaPctPoints: number
+  avgRelativePct: number | null
+  totalRewatchSpikes: number
+}
+
 export interface TemplateVersionSummary {
   templateVersion: string
   hasMidrollCta: boolean | null
@@ -178,6 +322,7 @@ export interface VideoCorrelationPoint {
   searchSharePct: number
   suggestedSharePct: number
   ctrPct: number | null
+  engagedRatePct: number | null
   subConversionPct: number
   avgViewPercentage: number
   views: number
@@ -190,19 +335,31 @@ export interface FormatAggregation {
   label: string
   videoCount: number
   avgViews: number
+  avgEngagedRatePct: number | null
+  avgLikeRatePct: number
+  avgShareRatePct: number
   avgDurationSec: number
   avgViewDurationSec: number
   avgViewPercentage: number
   avgSubConversionPct: number
   avgCtrPct: number | null
   ctrCoverageCount: number
+  introRetention15sPct: number | null
   introRetention30sPct: number | null
   introRetention60sPct: number | null
+  retentionMidpointPct: number | null
+  retentionEndPct: number | null
+  avgRelativeRetentionPct: number | null
   avgRetentionBuckets: RetentionBucketAvg[]
   recurringDropZones: RecurringDropZone[]
   recurringSpikes: RecurringSpikeZone[]
+  chapterHeatmap: ChapterHeatmapRow[]
   deviceBreakdown: DeviceTypeEntry[]
   trafficSourceBreakdown: TrafficSourceEntry[]
+  subscribedBreakdown: SubscribedStatusEntry[]
+  playbackLocationBreakdown: PlaybackLocationEntry[]
+  countryBreakdown: CountryBreakdownEntry[]
+  topSearchTerms: SearchTermEntry[]
   templateVersionComparison: TemplateVersionSummary[]
   videoCorrelations: VideoCorrelationPoint[]
 }
@@ -253,6 +410,8 @@ export interface AnalyticsReportSummaryJson {
   topMuster: AnalyticsTopPattern[]
   aenderungsvorschlaege: AnalyticsProposal[]
   geraeteUndTrafficKontext: string
+  kapitelUndHookDiagnose?: string
+  seoUndZielgruppenInsights?: string
 }
 
 export interface YoutubeAnalyticsReport {
@@ -273,8 +432,10 @@ export interface YoutubeAnalyticsReport {
 export interface YoutubeAnalyticsDashboardData {
   ok: true
   schemaFehlt: boolean
+  erweiterteSpaltenFehlen: boolean
   config: AnalyticsGuardrailConfig
   channelSnapshot: YoutubeAnalyticsChannelSnapshot | null
+  channelAggregation: CrossChannelAggregation
   videos: VideoWithLatestSnapshot[]
   reports: YoutubeAnalyticsReport[]
   stats: {

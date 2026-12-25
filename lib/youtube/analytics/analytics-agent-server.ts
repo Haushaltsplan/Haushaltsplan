@@ -1,12 +1,11 @@
 /**
- * KI-Musteranalyse-Agent für kanalübergreifende YouTube-Analytics-Auswertung (`server-only`).
+ * KI-Musteranalyse-Agent v2 für kanalübergreifende YouTube-Analytics-Auswertung (`server-only`).
  *
  * Grundsätze:
- * - Rechnet NIEMALS selbst: Alle Kennzahlen, Retention-Buckets, Drop-Cluster & Splits kommen
- *   deterministisch aus `aggregiereKanalMuster`.
+ * - Rechnet NIEMALS selbst: Alle Kennzahlen, Kapitel-Heatmaps, Hook-Trichter, Drop-Cluster & Splits
+ *   kommen deterministisch aus `aggregiereKanalMuster`.
  * - Statistische Leitplanke: Bei 0 qualifizierten Videos wird das LLM bewusst nicht aufgerufen.
- * - Human-in-the-Loop: Der Agent ändert niemals Templates oder Live-Videos, sondern liefert
- *   prüfbare Vorschläge als strukturiertes JSON + Markdown-Report (`/reports/weekly-analytics-YYYY-MM-DD.md`).
+ * - Human-in-the-Loop: Der Agent ändert niemals Templates oder Live-Videos.
  */
 import 'server-only'
 
@@ -51,7 +50,9 @@ const ANALYTICS_REPORT_SCHEMA: Record<string, unknown> = {
         required: ['titel', 'format', 'zeitfenster', 'kennzahl', 'betroffeneVideos', 'ursacheHypothese'],
       },
     },
+    kapitelUndHookDiagnose: { type: 'string' },
     geraeteUndTrafficKontext: { type: 'string' },
+    seoUndZielgruppenInsights: { type: 'string' },
     aenderungsvorschlaege: {
       type: 'array',
       items: {
@@ -79,7 +80,14 @@ const ANALYTICS_REPORT_SCHEMA: Record<string, unknown> = {
       },
     },
   },
-  required: ['datenbasis', 'topMuster', 'geraeteUndTrafficKontext', 'aenderungsvorschlaege'],
+  required: [
+    'datenbasis',
+    'topMuster',
+    'kapitelUndHookDiagnose',
+    'geraeteUndTrafficKontext',
+    'seoUndZielgruppenInsights',
+    'aenderungsvorschlaege',
+  ],
 }
 
 const SYSTEM_PROMPT = `Du bist ein institutionaler YouTube-Analytics-Analyst für einen englischsprachigen Aktienanalyse-Kanal (Formate: Deep Dive, Duel, Earnings).
@@ -87,14 +95,19 @@ const SYSTEM_PROMPT = `Du bist ein institutionaler YouTube-Analytics-Analyst fü
 STRIKTE REGELN:
 1. Analysiere AUSSCHLIESSLICH die im JSON übergebenen, hart berechneten Aggregate. Erfinde KEINE Zahlen, CTR-Werte oder Zeitstempel.
 2. Wenn für ein Format \`ctrCoverageCount === 0\` ist, sage ausdrücklich, dass noch keine Studio-CTR-Daten vorliegen — schätze niemals eine CTR.
-3. Interpretiere Traffic-Quellen korrekt: Ein hoher \`BROWSE\`-Anteil (Startseite) senkt typischerweise die CTR gegenüber \`YT_SEARCH\` oder \`SUBSCRIBER\`. Interpretiere eine niedrigere CTR bei steigendem Browse-Anteil NICHT vorschnell als „schlechtes Thumbnail“.
-4. Vergleiche Formate sauber getrennt (\`deep_dive\`, \`duel\`, \`earnings\`), nenne bei Drop-Mustern konkrete Zeitfenster (z. B. \`00:45–01:20\` bzw. \`6%–10%\`) und Prozentpunkt-Verluste.
-5. Prüfe Unterschiede zwischen \`MOBILE\`, \`TV\` und \`DESKTOP\` (Watchtime-Anteil & Ø Retention %) sowie zwischen \`templateVersion\` / \`hasMidrollCta\`, sofern mehrere Varianten vorhanden sind.
-6. Human-in-the-Loop: Schlage konkrete, prüfbare Verbesserungen für Skript-Prompts und Remotion-Visuals vor — behaupte niemals, dass du Dateien oder Live-Videos geändert hast.
-7. Antworte auf DEUTSCH und gib NUR valides JSON exakt im geforderten Schema zurück.`
+3. Korrektes YouTube-API-v2-Traffic-Mapping beachten: \`SUBSCRIBER\` enthält Startseite/Browse-Features & Abo-Feed, \`RELATED_VIDEO\` entspricht „Vorgeschlagen (Suggested)“. Interpretiere eine niedrigere CTR bei steigendem Browse-Anteil NICHT vorschnell als „schlechtes Thumbnail“.
+4. Nutze aktiv ALLE vorliegenden Daten:
+   - \`chapterHeatmap\`: benenne konkrete Kapitel-Namen, Δ Prozentpunkte, Relative Performance (%) und Rewatch-Spikes.
+   - Hook-Trichter (\`introRetention15sPct\`, \`introRetention30sPct\`, \`introRetention60sPct\`, \`avgEngagedRatePct\`) & Wiedergabeorte (\`BROWSE\` Inline-Autoplay vs. \`WATCH\`).
+   - \`subscribedBreakdown\` (Abonnenten vs. Nicht-Abonnenten Retention-Unterschied).
+   - \`deviceBreakdown\` (\`MOBILE\` vs. \`TV\` vs. \`DESKTOP\` Watchtime & Retention %).
+   - \`countryBreakdown\` & \`topSearchTerms\` (SEO- & Zielgruppen-Hebel).
+   - \`templateVersionComparison\` (\`templateVersion\`, \`hasMidrollCta\`).
+5. Human-in-the-Loop: Schlage konkrete, prüfbare Verbesserungen für Skript-Prompts und Remotion-Visuals vor — behaupte niemals, dass du Dateien oder Live-Videos geändert hast.
+6. Antworte auf DEUTSCH und gib NUR valides JSON exakt im geforderten Schema zurück.`
 
 function baueUserPrompt(aggregationJson: string): string {
-  return `Analysiere die folgenden kanalübergreifenden, qualifizierten YouTube-Analytics-Aggregate (alle Videos unterhalb der statistischen Leitplanken wurden bereits hart ausgeschlossen):
+  return `Analysiere die folgenden kanalübergreifenden, qualifizierten YouTube-Analytics-Aggregate (v2 Max-Data; alle Videos unterhalb der statistischen Leitplanken wurden bereits hart ausgeschlossen):
 
 \`\`\`json
 ${aggregationJson}
@@ -102,18 +115,20 @@ ${aggregationJson}
 
 Liefere ein JSON-Objekt mit genau dieser Struktur:
 {
-  "datenbasis": "2-3 prägnante Sätze zur Datenbasis, Formatverteilung und ob CTR-/Template-Daten ausreichend abgedeckt sind.",
+  "datenbasis": "2-3 prägnante Sätze zur Datenbasis, Formatverteilung, Engaged-Rate und CTR-/Template-Abdeckung.",
   "topMuster": [
     {
       "titel": "Kurzer, klarer Titel des Musters",
       "format": "Deep Dive | Duel | Earnings | Kanalweit",
-      "zeitfenster": "z. B. 00:35–01:15 (5–10 %) oder Kanalweit",
-      "kennzahl": "Exakte Zahl aus dem JSON, z. B. -8,4 Prozentpunkte in 3/4 Videos",
+      "zeitfenster": "z. B. 00:08–01:12 (Kapitel 1) oder Kanalweit",
+      "kennzahl": "Exakte Zahl aus dem JSON, z. B. -39,4 Pp. bzw. TV 43,6% vs. Mobile 29,6%",
       "betroffeneVideos": ["videoId1", "videoId2"],
       "ursacheHypothese": "Fundierte Hypothese ohne Spekulation außerhalb der Daten"
     }
   ],
-  "geraeteUndTrafficKontext": "2-4 Sätze zu Mobile vs. TV vs. Desktop sowie Traffic-Quellen-Split (Browse vs. Suggested vs. Search) inkl. Auswirkung auf CTR & Abo-Konversion.",
+  "kapitelUndHookDiagnose": "3-4 Sätze zum Hook-Trichter (15s -> 30s -> 60s -> 50% -> Ende) und den stärksten/schwächsten Kapiteln inkl. Rewatches und Rel. Performance %.",
+  "geraeteUndTrafficKontext": "3-4 Sätze zu Mobile vs. TV vs. Desktop, Watch-Page vs. Inline-Autoplay, Abonnenten vs. Nicht-Abonnenten sowie Traffic-Quellen-Split (Browse/SUBSCRIBER vs. Suggested/RELATED_VIDEO vs. Search).",
+  "seoUndZielgruppenInsights": "2-3 Sätze zu Top-Ländern, Top-Suchbegriffen, Likes/Shares-Rate und möglichen SEO-/Packaging-Chancen (ehrlich sagen, falls v2-Dimensionen noch leer sind).",
   "aenderungsvorschlaege": [
     {
       "ziel": "skript_prompt | remotion_visual | packaging_traffic",
@@ -130,7 +145,7 @@ Liefere ein JSON-Objekt mit genau dieser Struktur:
 
 Vorgaben:
 - \`topMuster\`: 1 bis maximal 3 der stärksten Muster.
-- \`aenderungsvorschlaege\`: 2 bis maximal 5 konkrete, direkt umsetzbare Vorschläge.`
+- \`aenderungsvorschlaege\`: 3 bis maximal 5 konkrete, direkt umsetzbare Vorschläge.`
 }
 
 async function schreibeLokalenMarkdownReport(reportDate: string, markdown: string): Promise<string | null> {
@@ -142,7 +157,6 @@ async function schreibeLokalenMarkdownReport(reportDate: string, markdown: strin
     await writeFile(absFile, markdown, 'utf8')
     return relPath
   } catch {
-    // Auf schreibgeschützten Serverless-Umgebungen (Vercel) ist Supabase die Primärquelle.
     return null
   }
 }
@@ -179,7 +193,7 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
       throw new Error('Kein KI-Anbieter konfiguriert (GEMINI_API_KEY oder OPENAI_API_KEY fehlt in .env.local).')
     }
 
-    const payloadJson = JSON.stringify(aggregation, null, 2).slice(0, 48_000)
+    const payloadJson = JSON.stringify(aggregation, null, 2).slice(0, 56_000)
     const llmRes = await runCoachCompletion(
       provider.provider,
       provider.apiKey,
@@ -189,7 +203,7 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
         jsonResponse: { schema: ANALYTICS_REPORT_SCHEMA },
         geminiModels: pipelineDeepModelle(),
         temperature: 0.25,
-        maxOutputTokens: 4500,
+        maxOutputTokens: 5000,
         timeoutMs: 120_000,
         skipMessageTrim: true,
       },
@@ -208,6 +222,10 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
         ? parsed.aenderungsvorschlaege.slice(0, 5)
         : [],
       geraeteUndTrafficKontext: String(parsed.geraeteUndTrafficKontext ?? ''),
+      kapitelUndHookDiagnose: parsed.kapitelUndHookDiagnose ? String(parsed.kapitelUndHookDiagnose) : undefined,
+      seoUndZielgruppenInsights: parsed.seoUndZielgruppenInsights
+        ? String(parsed.seoUndZielgruppenInsights)
+        : undefined,
     }
 
     markdownContent = rendereAnalyticsReportMarkdown({

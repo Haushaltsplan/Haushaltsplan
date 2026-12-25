@@ -1,11 +1,13 @@
 /**
- * Deterministische Unit-Tests für die YouTube Analytics Pipeline (ohne DB-/Netzwerk-Abhängigkeit).
+ * Deterministische Unit-Tests für die YouTube Analytics Pipeline v2 (ohne DB-/Netzwerk-Abhängigkeit).
  * Aufruf: npm run test:youtube-analytics
  */
 import assert from 'node:assert/strict'
 import {
   aggregiereKanalMuster,
   baueInsufficientDataReport,
+  berechneHookUndVelocityMetriken,
+  berechneKapitelRetention,
   erkenneRetentionDropsUndSpikes,
   parseStudioCtrCsv,
 } from '@/lib/youtube/analytics/analytics-aggregator'
@@ -16,6 +18,8 @@ import {
   klassifiziereSnapshotWindow,
   leseAnalyticsConfig,
   parseIso8601Duration,
+  parseVideoChapters,
+  trafficSourceLabel,
 } from '@/lib/youtube/analytics/analytics-config'
 import type {
   RetentionPoint,
@@ -27,7 +31,7 @@ function run(name: string, fn: () => void): void {
   console.log(`  PASS  ${name}`)
 }
 
-console.log('Running YouTube Analytics unit tests...')
+console.log('Running YouTube Analytics v2 unit tests...')
 
 const config = leseAnalyticsConfig({
   minAgeHours: 72,
@@ -51,6 +55,11 @@ run('klassifiziereSnapshotWindow buckets video age accurately', () => {
   assert.equal(klassifiziereSnapshotWindow(672), '28d')
   assert.equal(klassifiziereSnapshotWindow(2000), '90d')
   assert.equal(klassifiziereSnapshotWindow(5000), 'lifetime')
+})
+
+run('trafficSourceLabel maps SUBSCRIBER to Browse and RELATED_VIDEO to Suggested', () => {
+  assert.match(trafficSourceLabel('SUBSCRIBER'), /Browse/i)
+  assert.match(trafficSourceLabel('RELATED_VIDEO'), /Suggested|Vorgeschlagen/i)
 })
 
 run('bewerteDatenQualitaet enforces strict 72h & 150 views guardrails', () => {
@@ -80,22 +89,107 @@ run('erkenneVideoFormat classifies deep_dive, duel, earnings, short', () => {
   assert.equal(erkenneVideoFormat({ title: 'Quick tip', durationSeconds: 45 }), 'short')
 })
 
-run('erkenneRetentionDropsUndSpikes detects sharp drops and rewatch spikes', () => {
+run('parseVideoChapters parses real Daily Moat chapter timestamps', () => {
+  const desc = [
+    'Deep dive analysis.',
+    'Chapters:',
+    '00:00 10 years, $10,000',
+    '00:50 How they make money',
+    '02:21 The moat',
+    '04:24 The cash machine',
+    '08:20 Valuation corridor',
+    '10:51 Risks, scorecard & buy zone',
+  ].join('\n')
+  const chapters = parseVideoChapters(desc, 802)
+  assert.equal(chapters.length, 6)
+  assert.equal(chapters[0]!.startSec, 0)
+  assert.equal(chapters[0]!.endSec, 50)
+  assert.equal(chapters[5]!.title, 'Risks, scorecard & buy zone')
+  assert.equal(chapters[5]!.endSec, 802)
+})
+
+run('erkenneRetentionDropsUndSpikes detects intro drop, gradual mid-video drop and rewatch spike', () => {
+  // 50-Punkte-Kurve mit steilem Intro-Drop + schleichendem Mid-Video-Verlust (-5.5 Pp. über 4 Schritte)
+  const curve: RetentionPoint[] = []
+  for (let i = 1; i <= 50; i++) {
+    const ratio = i * 0.02
+    let watch = 0.5
+    if (i === 1) watch = 0.95
+    else if (i === 2) watch = 0.75
+    else if (i === 3) watch = 0.62
+    else if (i >= 4 && i <= 20) watch = 0.55 - (i - 4) * 0.002
+    else if (i >= 21 && i <= 25) watch = 0.518 - (i - 20) * 0.015 // -7.5 Pp. über 5 Schritte
+    else if (i === 35) watch = 0.48 // +3.7 Pp. Rewatch-Spike
+    else watch = 0.443
+    curve.push({
+      elapsedRatio: ratio,
+      elapsedSeconds: Math.round(ratio * 800),
+      audienceWatchRatio: watch,
+      relativeRetentionPerformance: i >= 21 && i <= 25 ? 0.35 : 0.62,
+    })
+  }
+  const { drops, spikes } = erkenneRetentionDropsUndSpikes(curve, 800, config)
+  assert.ok(drops.length >= 2, `Expected intro + mid-video drop, got ${drops.length}`)
+  assert.ok(drops.some((d) => d.startRatio <= 0.08), 'Expected intro drop')
+  assert.ok(drops.some((d) => d.startRatio >= 0.35 && d.startRatio <= 0.55), 'Expected gradual mid-video drop')
+  assert.ok(spikes.length >= 1, 'Expected rewatch spike')
+  assert.equal(spikes[0]!.timestampSec, 560)
+})
+
+run('berechneKapitelRetention & berechneHookUndVelocityMetriken compute exact values', () => {
+  const chapters = parseVideoChapters('00:00 Hook\n01:00 Moat\n03:00 Fazit', 300)
   const curve: RetentionPoint[] = [
-    { elapsedRatio: 0.0, elapsedSeconds: 0, audienceWatchRatio: 1.0, relativeRetentionPerformance: 0.5 },
-    { elapsedRatio: 0.05, elapsedSeconds: 30, audienceWatchRatio: 0.85, relativeRetentionPerformance: 0.55 },
-    { elapsedRatio: 0.1, elapsedSeconds: 60, audienceWatchRatio: 0.72, relativeRetentionPerformance: 0.45 }, // -13 Pp. drop
-    { elapsedRatio: 0.2, elapsedSeconds: 120, audienceWatchRatio: 0.7, relativeRetentionPerformance: 0.5 },
-    { elapsedRatio: 0.3, elapsedSeconds: 180, audienceWatchRatio: 0.74, relativeRetentionPerformance: 0.65 }, // +4 Pp. rewatch spike
-    { elapsedRatio: 0.5, elapsedSeconds: 300, audienceWatchRatio: 0.62, relativeRetentionPerformance: 0.58 },
+    { elapsedRatio: 0.05, elapsedSeconds: 15, audienceWatchRatio: 0.8, relativeRetentionPerformance: 0.6 },
+    { elapsedRatio: 0.1, elapsedSeconds: 30, audienceWatchRatio: 0.7, relativeRetentionPerformance: 0.65 },
+    { elapsedRatio: 0.2, elapsedSeconds: 60, audienceWatchRatio: 0.55, relativeRetentionPerformance: 0.5 },
+    { elapsedRatio: 0.5, elapsedSeconds: 150, audienceWatchRatio: 0.42, relativeRetentionPerformance: 0.48 },
+    { elapsedRatio: 0.6, elapsedSeconds: 180, audienceWatchRatio: 0.4, relativeRetentionPerformance: 0.7 },
+    { elapsedRatio: 0.96, elapsedSeconds: 288, audienceWatchRatio: 0.25, relativeRetentionPerformance: 0.55 },
   ]
-  const { drops, spikes } = erkenneRetentionDropsUndSpikes(curve, 600, config)
-  assert.ok(drops.length >= 1, 'Expected at least 1 drop')
-  assert.equal(drops[0]!.startSec, 0)
-  assert.ok(drops[0]!.dropPctPoints >= 27, 'Merged initial drop expected')
-  assert.ok(spikes.length >= 1, 'Expected at least 1 rewatch spike')
-  assert.equal(spikes[0]!.timestampSec, 180)
-  assert.equal(spikes[0]!.deltaPctPoints, 4)
+  const chRet = berechneKapitelRetention(
+    chapters,
+    curve,
+    [{ ratio: 0.6, timestampSec: 180, deltaPctPoints: 4, watchRatio: 0.4 }],
+    300,
+  )
+  assert.equal(chRet.length, 3)
+  assert.equal(chRet[2]!.rewatchSpikeCount, 1)
+  assert.equal(chRet[0]!.startWatchPct, 80)
+
+  const evergreen = berechneHookUndVelocityMetriken({
+    curve,
+    durationSeconds: 300,
+    views: 1000,
+    engagedViews: 350,
+    dailyVelocity: Array.from({ length: 10 }, (_, idx) => ({
+      date: `2026-12-${String(idx + 1).padStart(2, '0')}`,
+      views: 100,
+      engagedViews: 35,
+      watchTimeMinutes: 200,
+      subscribersGained: 1,
+      subscribersLost: 0,
+      netSubscribers: 1,
+    })),
+  })
+  assert.equal(evergreen.retention15sPct, 80)
+  assert.equal(evergreen.retention30sPct, 70)
+  assert.equal(evergreen.retention60sPct, 55)
+  assert.equal(evergreen.engagedRatePct, 35)
+  assert.equal(evergreen.velocityType, 'evergreen')
+
+  const frontLoaded = berechneHookUndVelocityMetriken({
+    curve,
+    durationSeconds: 300,
+    views: 1000,
+    engagedViews: 300,
+    dailyVelocity: [
+      { date: '2026-12-01', views: 500, engagedViews: 150, watchTimeMinutes: 500, subscribersGained: 2, subscribersLost: 0, netSubscribers: 2 },
+      { date: '2026-12-02', views: 250, engagedViews: 75, watchTimeMinutes: 250, subscribersGained: 1, subscribersLost: 0, netSubscribers: 1 },
+      { date: '2026-12-03', views: 100, engagedViews: 30, watchTimeMinutes: 100, subscribersGained: 0, subscribersLost: 0, netSubscribers: 0 },
+      { date: '2026-12-04', views: 50, engagedViews: 15, watchTimeMinutes: 50, subscribersGained: 0, subscribersLost: 0, netSubscribers: 0 },
+    ],
+  })
+  assert.equal(frontLoaded.velocityType, 'front_loaded')
 })
 
 run('parseStudioCtrCsv parses both English and German Studio exports', () => {
@@ -120,7 +214,7 @@ run('parseStudioCtrCsv parses both English and German Studio exports', () => {
   assert.deepEqual(deRows[0], { videoId: 'xyzXYZ98765', impressions: 2450, impressionsCtr: 4.75 })
 })
 
-run('aggregiereKanalMuster separates formats, excludes insufficient_data, compares templates', () => {
+run('aggregiereKanalMuster computes SUBSCRIBER=Browse, RELATED_VIDEO=Suggested and chapterHeatmap', () => {
   const makeItem = (
     id: string,
     type: VideoWithLatestSnapshot['video']['videoType'],
@@ -135,7 +229,7 @@ run('aggregiereKanalMuster separates formats, excludes insufficient_data, compar
       videoId: id,
       channelId: 'ch1',
       title: `Video ${id}`,
-      description: '',
+      description: '00:00 10 years, $10,000\n01:30 How they make money\n05:00 The moat',
       publishedAt: '2026-10-01T12:00:00Z',
       durationSeconds: 600,
       tags: [],
@@ -158,29 +252,42 @@ run('aggregiereKanalMuster separates formats, excludes insufficient_data, compar
       snapshotWindow: '7d',
       videoAgeHours: ageHours,
       views,
-      engagedViews: Math.round(views * 0.7),
+      engagedViews: Math.round(views * 0.35),
       estimatedMinutesWatched: views * 4,
       averageViewDuration: 240,
       averageViewPercentage: avgPct,
       likes: 20,
+      dislikes: 1,
       comments: 4,
+      shares: 5,
+      playlistAdds: 3,
+      cardClickRate: null,
       subscribersGained: Math.round(views * 0.02),
       subscribersLost: 1,
       impressions: 3000,
       impressionsCtr: 4.5,
       subConversionRate: 0.02,
       trafficSources: [
-        { sourceType: 'BROWSE', label: 'Startseite (Browse)', views: Math.round(views * 0.6), watchTimeMinutes: 100, sharePct: 60 },
-        { sourceType: 'YT_SEARCH', label: 'YouTube-Suche', views: Math.round(views * 0.4), watchTimeMinutes: 80, sharePct: 40 },
+        { sourceType: 'SUBSCRIBER', label: 'Startseite & Browse (Home/Abos)', views: Math.round(views * 0.6), watchTimeMinutes: 100, sharePct: 60 },
+        { sourceType: 'YT_SEARCH', label: 'YouTube-Suche', views: Math.round(views * 0.3), watchTimeMinutes: 80, sharePct: 30 },
+        { sourceType: 'RELATED_VIDEO', label: 'Vorgeschlagen (Suggested)', views: Math.round(views * 0.1), watchTimeMinutes: 20, sharePct: 10 },
       ],
       deviceTypes: [
         { deviceType: 'MOBILE', label: 'Mobile', views: Math.round(views * 0.5), watchTimeMinutes: 90, avgViewDuration: 210, avgViewPercentage: 35, sharePct: 50 },
         { deviceType: 'TV', label: 'TV / Smart-TV', views: Math.round(views * 0.5), watchTimeMinutes: 140, avgViewDuration: 300, avgViewPercentage: 50, sharePct: 50 },
       ],
+      subscribedStatus: [],
+      playbackLocations: [],
+      countries: [],
+      searchTerms: [],
+      chaptersAnalysis: [],
+      dailyVelocity: [],
+      hookMetrics: null,
       retentionCurve: [
         { elapsedRatio: 0.05, elapsedSeconds: 30, audienceWatchRatio: 0.78, relativeRetentionPerformance: 0.55 },
-        { elapsedRatio: 0.1, elapsedSeconds: 60, audienceWatchRatio: 0.68, relativeRetentionPerformance: 0.48 },
+        { elapsedRatio: 0.15, elapsedSeconds: 90, audienceWatchRatio: 0.6, relativeRetentionPerformance: 0.48 },
         { elapsedRatio: 0.5, elapsedSeconds: 300, audienceWatchRatio: 0.45, relativeRetentionPerformance: 0.52 },
+        { elapsedRatio: 0.96, elapsedSeconds: 576, audienceWatchRatio: 0.22, relativeRetentionPerformance: 0.45 },
       ],
       detectedDrops: [
         {
@@ -203,8 +310,8 @@ run('aggregiereKanalMuster separates formats, excludes insufficient_data, compar
     makeItem('dd1', 'deep_dive', 400, 150, 42, 'v1', false, 0.06),
     makeItem('dd2', 'deep_dive', 520, 200, 48, 'v2', true, 0.07),
     makeItem('du1', 'duel', 300, 180, 45, 'v2', true, 0.12),
-    makeItem('low1', 'deep_dive', 50, 200, 35, 'v2', true, 0.05), // excluded: <150 views
-    makeItem('new1', 'earnings', 800, 24, 50, 'v2', true, 0.05), // excluded: <72h
+    makeItem('low1', 'deep_dive', 50, 200, 35, 'v2', true, 0.05),
+    makeItem('new1', 'earnings', 800, 24, 50, 'v2', true, 0.05),
   ]
 
   const agg = aggregiereKanalMuster(items, config, 'all')
@@ -214,6 +321,10 @@ run('aggregiereKanalMuster separates formats, excludes insufficient_data, compar
 
   const dd = agg.formats.find((f) => f.videoType === 'deep_dive')!
   assert.equal(dd.videoCount, 2)
+  assert.equal(dd.avgEngagedRatePct, 35)
+  assert.equal(dd.videoCorrelations[0]!.browseSharePct, 60)
+  assert.equal(dd.videoCorrelations[0]!.suggestedSharePct, 10)
+  assert.equal(dd.chapterHeatmap.length, 3)
   assert.equal(dd.recurringDropZones.length, 1)
   assert.equal(dd.recurringDropZones[0]!.affectedVideoCount, 2)
   assert.equal(dd.templateVersionComparison.length, 2)
@@ -230,4 +341,4 @@ run('baueInsufficientDataReport builds complete 3-section markdown when 0 videos
   assert.ok(markdownContent.includes('Human-in-the-Loop'))
 })
 
-console.log('\nAll YouTube Analytics unit tests passed!')
+console.log('\nAll YouTube Analytics v2 unit tests passed!')

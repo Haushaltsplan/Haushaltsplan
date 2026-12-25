@@ -9,6 +9,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -21,6 +22,7 @@ import {
   formatTimestampSekunden,
 } from '@/lib/youtube/analytics/analytics-config'
 import type {
+  VelocityType,
   VideoWithLatestSnapshot,
   YoutubeAnalyticsDashboardData,
   YoutubeAnalyticsReport,
@@ -50,6 +52,13 @@ const PRIO_BADGE: Record<string, string> = {
   niedrig: 'border-zinc-500/40 bg-zinc-500/10 text-zinc-300',
 }
 
+const VELOCITY_META: Record<VelocityType, { label: string; klasse: string }> = {
+  evergreen: { label: 'Evergreen', klasse: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' },
+  stable: { label: 'Stabil', klasse: 'border-sky-500/40 bg-sky-500/10 text-sky-200' },
+  front_loaded: { label: 'Front-Loaded', klasse: 'border-amber-500/40 bg-amber-500/10 text-amber-200' },
+  unknown: { label: '—', klasse: 'border-zinc-600/40 bg-zinc-700/20 text-zinc-400' },
+}
+
 function fmtNum(n: number | null | undefined, digits = 0): string {
   if (n == null || !Number.isFinite(n)) return '—'
   return n.toLocaleString('de-DE', {
@@ -67,6 +76,12 @@ function fmtDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
+function fmtDateShort(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(5)
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })
 }
 
 function VideoInspector({
@@ -115,16 +130,43 @@ function VideoInspector({
 
   const retentionData = useMemo(() => {
     const curve = latestSnapshot?.retentionCurve ?? []
-    return curve.map((p) => ({
-      time: formatTimestampSekunden(p.elapsedSeconds || p.elapsedRatio * video.durationSeconds),
-      pct: Math.round(p.elapsedRatio * 100),
-      watchPct: Math.round(p.audienceWatchRatio * 1000) / 10,
-      relativePct:
-        p.relativeRetentionPerformance != null
-          ? Math.round(p.relativeRetentionPerformance * 1000) / 10
-          : null,
-    }))
+    return curve.map((p) => {
+      const sec = Math.round(p.elapsedSeconds || p.elapsedRatio * video.durationSeconds)
+      return {
+        time: formatTimestampSekunden(sec),
+        sec,
+        pct: Math.round(p.elapsedRatio * 100),
+        watchPct: Math.round(p.audienceWatchRatio * 1000) / 10,
+        relativePct:
+          p.relativeRetentionPerformance != null
+            ? Math.round(p.relativeRetentionPerformance * 1000) / 10
+            : null,
+      }
+    })
   }, [latestSnapshot?.retentionCurve, video.durationSeconds])
+
+  const chapterMarkers = useMemo(() => {
+    const chs = latestSnapshot?.chaptersAnalysis ?? []
+    if (!chs.length || !retentionData.length) return []
+    return chs
+      .filter((c) => c.index > 1)
+      .map((c) => {
+        // Nächstliegenden Kurvenpunkt für den XAxis-Category-Match finden
+        let best = retentionData[0]!
+        let bestDiff = Math.abs(best.sec - c.startSec)
+        for (const pt of retentionData) {
+          const diff = Math.abs(pt.sec - c.startSec)
+          if (diff < bestDiff) {
+            best = pt
+            bestDiff = diff
+          }
+        }
+        return { x: best.time, label: `K${c.index}`, title: c.title }
+      })
+  }, [latestSnapshot?.chaptersAnalysis, retentionData])
+
+  const hook = latestSnapshot?.hookMetrics ?? null
+  const velMeta = hook ? VELOCITY_META[hook.velocityType] : VELOCITY_META.unknown
 
   async function speichern() {
     setSpeichert(true)
@@ -154,11 +196,59 @@ function VideoInspector({
 
   return (
     <div className="mt-3 space-y-4 border-t border-[var(--app-border)] pt-4">
+      {/* Hook-Trichter & Engagement Strip */}
+      {hook || latestSnapshot ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Hook 15s</p>
+            <p className="font-mono text-sm font-semibold text-[var(--app-text)]">{fmtPct(hook?.retention15sPct)}</p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Hook 30s</p>
+            <p className="font-mono text-sm font-semibold text-emerald-300">{fmtPct(hook?.retention30sPct)}</p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Hook 60s</p>
+            <p className="font-mono text-sm font-semibold text-[var(--app-text)]">{fmtPct(hook?.retention60sPct)}</p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Mitte / Ende</p>
+            <p className="font-mono text-xs font-semibold text-[var(--app-text)]">
+              {fmtPct(hook?.retentionMidpointPct, 0)} / {fmtPct(hook?.retentionEndPct, 0)}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Engaged-Rate</p>
+            <p className="font-mono text-sm font-semibold text-sky-300">{fmtPct(hook?.engagedRatePct)}</p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Rel. Benchmark</p>
+            <p className="font-mono text-sm font-semibold text-[var(--app-text)]">
+              {fmtPct(hook?.avgRelativeRetentionPct, 0)}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Shares / Playlist</p>
+            <p className="font-mono text-sm font-semibold text-[var(--app-text)]">
+              {fmtNum(latestSnapshot?.shares)} / {fmtNum(latestSnapshot?.playlistAdds)}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2">
+            <p className="text-[10px] text-[var(--app-text-muted)]">Velocity</p>
+            <span className={`mt-0.5 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${velMeta.klasse}`}>
+              {velMeta.label}
+              {hook?.first72hSharePct != null ? ` (${hook.first72hSharePct.toFixed(0)}%)` : ''}
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Retention-Kurve mit Kapitel-Markern + Traffic/Geräte/Abo-Status */}
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 lg:col-span-2">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-sm font-semibold text-[var(--app-text)]">
-              Zuschauerbindungs-Kurve (Retention)
+              Zuschauerbindungs-Kurve {chapterMarkers.length > 0 ? '(mit Kapitel-Markern)' : '(Retention)'}
             </h4>
             <span className="text-xs text-[var(--app-text-muted)]">
               Länge {formatTimestampSekunden(video.durationSeconds)} · Ø {fmtPct(latestSnapshot?.averageViewPercentage)} (
@@ -166,9 +256,9 @@ function VideoInspector({
             </span>
           </div>
           {retentionData.length >= 2 ? (
-            <div className="h-56 w-full">
+            <div className="h-60 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={retentionData} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
+                <ComposedChart data={retentionData} margin={{ top: 14, right: 12, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
                   <XAxis dataKey="time" tick={{ fill: '#a1a1aa', fontSize: 11 }} minTickGap={24} />
                   <YAxis
@@ -189,6 +279,15 @@ function VideoInspector({
                       return [`${num.toFixed(1)} %`, label]
                     }}
                   />
+                  {chapterMarkers.map((cm) => (
+                    <ReferenceLine
+                      key={cm.label}
+                      x={cm.x}
+                      stroke="rgba(251,191,36,0.45)"
+                      strokeDasharray="3 3"
+                      label={{ value: cm.label, position: 'top', fill: '#fcd34d', fontSize: 10 }}
+                    />
+                  ))}
                   <Area
                     type="monotone"
                     dataKey="watchPct"
@@ -276,13 +375,178 @@ function VideoInspector({
               <p className="text-xs text-[var(--app-text-muted)]">Keine Gerätedaten.</p>
             )}
           </div>
+
+          {(latestSnapshot?.subscribedStatus?.length ?? 0) > 0 ? (
+            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+                Abonnenten vs. Neue
+              </h4>
+              <div className="space-y-1.5 text-xs">
+                {latestSnapshot!.subscribedStatus.map((s) => (
+                  <div key={s.status} className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--app-text)]">{s.label}</span>
+                    <span className="font-mono text-[var(--app-text-muted)]">
+                      {s.sharePct.toFixed(0)}% · Ø {s.avgViewPercentage.toFixed(1)}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 
+      {/* Kapitel-Retention-Tabelle + Daily Velocity */}
+      {(latestSnapshot?.chaptersAnalysis?.length ?? 0) > 0 || (latestSnapshot?.dailyVelocity?.length ?? 0) > 0 ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {(latestSnapshot?.chaptersAnalysis?.length ?? 0) > 0 ? (
+            <div className="overflow-x-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+                Kapitel-Retention-Audit ({latestSnapshot!.chaptersAnalysis.length} Kapitel)
+              </h4>
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--app-border)] text-[10px] uppercase text-[var(--app-text-muted)]">
+                  <tr>
+                    <th className="py-1.5 pr-2">Kapitel</th>
+                    <th className="py-1.5 pr-2 text-right">Start</th>
+                    <th className="py-1.5 pr-2 text-right">Ende</th>
+                    <th className="py-1.5 pr-2 text-right">Δ Pp.</th>
+                    <th className="py-1.5 text-right">Rel.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--app-border)]/50">
+                  {latestSnapshot!.chaptersAnalysis.map((ch) => (
+                    <tr key={ch.index}>
+                      <td className="py-1.5 pr-2">
+                        <span className="mr-1 font-mono text-[10px] text-amber-300">K{ch.index}</span>
+                        <span className="text-[var(--app-text)]">{ch.title}</span>
+                        <span className="ml-1.5 font-mono text-[10px] text-[var(--app-text-muted)]">
+                          {formatTimestampSekunden(ch.startSec)}
+                        </span>
+                      </td>
+                      <td className="py-1.5 pr-2 text-right font-mono text-[var(--app-text-muted)]">
+                        {ch.startWatchPct.toFixed(1)}%
+                      </td>
+                      <td className="py-1.5 pr-2 text-right font-mono text-[var(--app-text-muted)]">
+                        {ch.endWatchPct.toFixed(1)}%
+                      </td>
+                      <td
+                        className={`py-1.5 pr-2 text-right font-mono font-semibold ${
+                          ch.retentionDeltaPctPoints <= -10
+                            ? 'text-red-300'
+                            : ch.retentionDeltaPctPoints >= 0
+                              ? 'text-emerald-300'
+                              : 'text-amber-200'
+                        }`}
+                      >
+                        {ch.retentionDeltaPctPoints > 0 ? '+' : ''}
+                        {ch.retentionDeltaPctPoints.toFixed(1)}
+                      </td>
+                      <td
+                        className={`py-1.5 text-right font-mono ${
+                          (ch.avgRelativePct ?? 50) >= 60
+                            ? 'text-emerald-300'
+                            : (ch.avgRelativePct ?? 50) < 45
+                              ? 'text-red-300'
+                              : 'text-[var(--app-text-muted)]'
+                        }`}
+                      >
+                        {ch.avgRelativePct != null ? `${ch.avgRelativePct.toFixed(0)}%` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+
+          {(latestSnapshot?.dailyVelocity?.length ?? 0) > 0 ? (
+            <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+                Daily Velocity (Aufrufe pro Tag)
+              </h4>
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={latestSnapshot!.dailyVelocity.map((d) => ({
+                      ...d,
+                      dayLabel: fmtDateShort(d.date),
+                    }))}
+                    margin={{ top: 4, right: 8, left: -16, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                    <XAxis dataKey="dayLabel" tick={{ fill: '#a1a1aa', fontSize: 10 }} minTickGap={16} />
+                    <YAxis tick={{ fill: '#a1a1aa', fontSize: 10 }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#18181b',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        borderRadius: 10,
+                        fontSize: 12,
+                      }}
+                    />
+                    <Bar dataKey="views" name="Aufrufe" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="engagedViews" name="Engaged" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Video-spezifische Länder, Wiedergabeorte & Suchbegriffe */}
+      {(latestSnapshot?.countries?.length ?? 0) > 0 ||
+      (latestSnapshot?.playbackLocations?.length ?? 0) > 0 ||
+      (latestSnapshot?.searchTerms?.length ?? 0) > 0 ? (
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+            <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Top Länder
+            </h4>
+            {(latestSnapshot?.countries ?? []).slice(0, 6).map((c) => (
+              <div key={c.countryCode} className="flex items-center justify-between gap-2 py-0.5">
+                <span className="text-[var(--app-text)]">{c.label}</span>
+                <span className="font-mono text-[var(--app-text-muted)]">
+                  {c.sharePct.toFixed(0)}% · Ø {c.avgViewPercentage.toFixed(0)}%
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+            <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Wiedergabeorte (Watch vs. Autoplay)
+            </h4>
+            {(latestSnapshot?.playbackLocations ?? []).slice(0, 6).map((p) => (
+              <div key={p.locationType} className="flex items-center justify-between gap-2 py-0.5">
+                <span className="truncate text-[var(--app-text)]">{p.label}</span>
+                <span className="font-mono text-[var(--app-text-muted)]">{p.sharePct.toFixed(1)}%</span>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+            <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Top Suchbegriffe
+            </h4>
+            {(latestSnapshot?.searchTerms ?? []).length > 0 ? (
+              latestSnapshot!.searchTerms.slice(0, 6).map((t) => (
+                <div key={t.term} className="flex items-center justify-between gap-2 py-0.5">
+                  <span className="truncate text-[var(--app-text)]">{t.term}</span>
+                  <span className="shrink-0 font-mono text-[var(--app-text-muted)]">{t.views}</span>
+                </div>
+              ))
+            ) : (
+              <p className="text-[var(--app-text-muted)]">Keine Suchbegriffe über Schwelle.</p>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Template-Versionierung & Snapshot-Historie */}
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 lg:col-span-2">
           <h4 className="mb-3 text-sm font-semibold text-[var(--app-text)]">
-            Template-Versionierung & Studio-CTR
+            Template-Versionierung &amp; Studio-CTR
           </h4>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block space-y-1 text-xs">
@@ -436,22 +700,25 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null)
   const [reportView, setReportView] = useState<'structured' | 'markdown'>('structured')
 
-  const ladeDashboard = useCallback(async (age = minAgeHours, views = minViews) => {
-    setLaedt(true)
-    try {
-      const res = await lfApi<YoutubeAnalyticsDashboardData>(
-        `/api/youtube/analytics?minAgeHours=${encodeURIComponent(age)}&minViews=${encodeURIComponent(views)}`,
-      )
-      setData(res)
-      if (res.reports.length > 0) {
-        setSelectedReportId((prev) => prev ?? res.reports[0]!.id)
+  const ladeDashboard = useCallback(
+    async (age = minAgeHours, views = minViews) => {
+      setLaedt(true)
+      try {
+        const res = await lfApi<YoutubeAnalyticsDashboardData>(
+          `/api/youtube/analytics?minAgeHours=${encodeURIComponent(age)}&minViews=${encodeURIComponent(views)}`,
+        )
+        setData(res)
+        if (res.reports.length > 0) {
+          setSelectedReportId((prev) => prev ?? res.reports[0]!.id)
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Analytics-Daten konnten nicht geladen werden.')
+      } finally {
+        setLaedt(false)
       }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Analytics-Daten konnten nicht geladen werden.')
-    } finally {
-      setLaedt(false)
-    }
-  }, [minAgeHours, minViews])
+    },
+    [minAgeHours, minViews],
+  )
 
   useEffect(() => {
     let aktiv = true
@@ -590,6 +857,9 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
   }, [data?.reports, selectedReportId])
 
   const ch = data?.channelSnapshot ?? null
+  const primaryFormatAgg = data?.channelAggregation?.formats?.[0] ?? null
+  const engagedRate28d =
+    ch && ch.engagedViews != null && ch.views > 0 ? (ch.engagedViews / ch.views) * 100 : null
 
   return (
     <div className="space-y-4">
@@ -598,7 +868,18 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
           <p className="font-semibold">Datenbank-Tabellen für YouTube Analytics fehlen noch</p>
           <p className="mt-1 text-amber-200/90">
             Bitte führe einmalig <code className="rounded bg-black/30 px-1.5 py-0.5">npm run db:youtube-analytics</code> aus
-            (oder führe <code>supabase/migrations/20261225120000_youtube_analytics.sql</code> im Supabase SQL-Editor aus) und lade danach neu.
+            und lade danach neu.
+          </p>
+        </section>
+      ) : null}
+
+      {data?.erweiterteSpaltenFehlen && !data?.schemaFehlt ? (
+        <section className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+          <p className="font-semibold">Analytics v2 (Max-Data) Migration ausstehend</p>
+          <p className="mt-0.5 text-amber-200/90">
+            Kapitel-Heatmap, Hook-Trichter &amp; das korrigierte Browse-/Suggested-Mapping laufen bereits. Für Tagesverläufe, Länder,
+            Abonnenten-Status, Wiedergabeorte, Suchbegriffe, Shares &amp; Demografie einmalig{' '}
+            <code className="rounded bg-black/30 px-1 py-0.5">npm run db:youtube-analytics</code> ausführen und neu synchronisieren.
           </p>
         </section>
       ) : null}
@@ -624,7 +905,7 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
       <section className="app-section-shell">
         <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
           <h2 className="text-base font-semibold tracking-tight text-[var(--app-text)]">
-            Analytics-Pipeline &amp; Leitplanken
+            Analytics-Pipeline v2 &amp; Leitplanken
           </h2>
           {ch ? (
             <span className="text-xs text-[var(--app-text-muted)]">
@@ -723,17 +1004,13 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                   In der Google Cloud Console <strong>YouTube Data API v3</strong> und <strong>YouTube Analytics API</strong> aktivieren.
                 </li>
                 <li>
-                  OAuth-Zustimmungsbildschirm: Scopes <code>youtube.readonly</code>, <code>yt-analytics.readonly</code> (und{' '}
-                  <code>youtube.upload</code>) hinzufügen.
+                  OAuth-Scopes: <code>youtube.readonly</code>, <code>yt-analytics.readonly</code>, <code>youtube.upload</code>.
                 </li>
                 <li>
-                  Im YouTube-Studio oben einmal <strong>Trennen</strong> &amp; neu <strong>YouTube verbinden</strong>, damit das neue Refresh-Token die Analytics-Scopes enthält.
+                  Datenbank-Migration (v1 + v2 Max-Data): <code>npm run db:youtube-analytics</code>.
                 </li>
                 <li>
-                  Alternativ per CLI: <code>npm run youtube:analytics:auth</code> für ein separates <code>YOUTUBE_REFRESH_TOKEN</code> in <code>.env.local</code>.
-                </li>
-                <li>
-                  Ausführliche Doku: <code>docs/YOUTUBE-ANALYTICS-SETUP.md</code> · Migration: <code>npm run db:youtube-analytics</code>.
+                  Ausführliche Doku: <code>docs/YOUTUBE-ANALYTICS-SETUP.md</code>.
                 </li>
               </ol>
             </div>
@@ -742,7 +1019,7 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
           {showCtrImport ? (
             <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
               <p className="text-xs text-[var(--app-text-muted)]">
-                Die YouTube Analytics API liefert für normale Kanäle keine Impressionen/CTR. Exportiere in YouTube Studio unter{' '}
+                Die YouTube Analytics API liefert für reguläre Kanäle keine Impressionen/CTR. Exportiere in YouTube Studio unter{' '}
                 <em>Analytics → Tabelle</em> die CSV-Datei und lade sie hier hoch:
               </p>
               <input
@@ -771,40 +1048,96 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
         </div>
       </section>
 
-      {/* Kanal-KPI-Strip (28 Tage) */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+      {/* Erweiterter Kanal-KPI-Strip (28 Tage) */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
           <p className="text-[11px] text-[var(--app-text-muted)]">Aufrufe (28 T.)</p>
-          <p className="mt-1 text-xl font-semibold text-[var(--app-text)]">{fmtNum(ch?.views)}</p>
+          <p className="mt-1 text-lg font-semibold text-[var(--app-text)]">{fmtNum(ch?.views)}</p>
         </div>
-        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+          <p className="text-[11px] text-[var(--app-text-muted)]">Engaged-Rate</p>
+          <p className="mt-1 text-lg font-semibold text-sky-300">{fmtPct(engagedRate28d)}</p>
+          <p className="text-[10px] text-[var(--app-text-muted)]">{fmtNum(ch?.engagedViews)} engaged</p>
+        </div>
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
           <p className="text-[11px] text-[var(--app-text-muted)]">Watchtime (Std.)</p>
-          <p className="mt-1 text-xl font-semibold text-[var(--app-text)]">
+          <p className="mt-1 text-lg font-semibold text-[var(--app-text)]">
             {ch ? fmtNum(ch.estimatedMinutesWatched / 60, 1) : '—'}
           </p>
         </div>
-        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
           <p className="text-[11px] text-[var(--app-text-muted)]">Ø Retention</p>
-          <p className="mt-1 text-xl font-semibold text-emerald-300">{fmtPct(ch?.averageViewPercentage)}</p>
+          <p className="mt-1 text-lg font-semibold text-emerald-300">{fmtPct(ch?.averageViewPercentage)}</p>
         </div>
-        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+          <p className="text-[11px] text-[var(--app-text-muted)]">30s-Hook Ø</p>
+          <p className="mt-1 text-lg font-semibold text-amber-200">
+            {fmtPct(primaryFormatAgg?.introRetention30sPct)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
           <p className="text-[11px] text-[var(--app-text-muted)]">Netto-Abos (28 T.)</p>
-          <p className="mt-1 text-xl font-semibold text-[var(--app-text)]">
+          <p className="mt-1 text-lg font-semibold text-[var(--app-text)]">
             {ch ? `${ch.subscribersGained - ch.subscribersLost >= 0 ? '+' : ''}${ch.subscribersGained - ch.subscribersLost}` : '—'}
           </p>
         </div>
-        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
-          <p className="text-[11px] text-[var(--app-text-muted)]">Qualifizierte Videos</p>
-          <p className="mt-1 text-xl font-semibold text-emerald-300">
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+          <p className="text-[11px] text-[var(--app-text-muted)]">Shares / Playlists</p>
+          <p className="mt-1 text-lg font-semibold text-[var(--app-text)]">
+            {fmtNum(ch?.shares)} / {fmtNum(ch?.playlistAdds)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+          <p className="text-[11px] text-[var(--app-text-muted)]">Qualifiziert</p>
+          <p className="mt-1 text-lg font-semibold text-emerald-300">
             {data?.stats.qualifiedVideos ?? 0}
             <span className="text-xs font-normal text-[var(--app-text-muted)]"> / {data?.stats.totalVideos ?? 0}</span>
           </p>
         </div>
-        <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
-          <p className="text-[11px] text-[var(--app-text-muted)]">Zu wenig Daten</p>
-          <p className="mt-1 text-xl font-semibold text-amber-300">{data?.stats.insufficientVideos ?? 0}</p>
-        </div>
       </div>
+
+      {/* 28-Tage Tagesverlauf (Kanal-Wachstum & Velocity) */}
+      {ch && ch.dailyTrend.length > 0 ? (
+        <section className="app-section-shell">
+          <div className="app-surface-card-header px-4 py-2.5 sm:px-5">
+            <h3 className="text-sm font-semibold text-[var(--app-text)]">
+              28-Tage-Kanalverlauf (Aufrufe, Engaged Views &amp; Netto-Abos)
+            </h3>
+          </div>
+          <div className="h-60 px-3 py-3">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={ch.dailyTrend.map((d) => ({ ...d, dayLabel: fmtDateShort(d.date) }))}
+                margin={{ top: 8, right: 16, left: -8, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                <XAxis dataKey="dayLabel" tick={{ fill: '#a1a1aa', fontSize: 11 }} minTickGap={16} />
+                <YAxis yAxisId="left" tick={{ fill: '#a1a1aa', fontSize: 11 }} />
+                <YAxis yAxisId="right" orientation="right" tick={{ fill: '#10b981', fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#18181b',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    borderRadius: 10,
+                    fontSize: 12,
+                  }}
+                />
+                <Bar yAxisId="left" dataKey="views" name="Aufrufe" fill="#ef4444" fillOpacity={0.7} radius={[4, 4, 0, 0]} />
+                <Bar yAxisId="left" dataKey="engagedViews" name="Engaged Views" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="netSubscribers"
+                  name="Netto-Abos"
+                  stroke="#10b981"
+                  strokeWidth={2}
+                  dot={false}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      ) : null}
 
       {/* Kanal-Reichweiten-Kontext: Traffic & Geräte */}
       {ch && (ch.trafficSources.length > 0 || ch.deviceTypes.length > 0) ? (
@@ -812,7 +1145,7 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
           <section className="app-section-shell">
             <div className="app-surface-card-header px-4 py-2.5 sm:px-5">
               <h3 className="text-sm font-semibold text-[var(--app-text)]">
-                Traffic-Quellen (28 Tage · Browse vs. Search)
+                Traffic-Quellen (28 Tage · Browse vs. Suggested vs. Search)
               </h3>
             </div>
             <div className="h-56 px-3 py-3">
@@ -824,7 +1157,7 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" horizontal={false} />
                   <XAxis type="number" tick={{ fill: '#a1a1aa', fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
-                  <YAxis type="category" dataKey="label" width={140} tick={{ fill: '#e4e4e7', fontSize: 11 }} />
+                  <YAxis type="category" dataKey="label" width={165} tick={{ fill: '#e4e4e7', fontSize: 11 }} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#18181b',
@@ -875,6 +1208,243 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
             </div>
           </section>
         </div>
+      ) : null}
+
+      {/* Zielgruppen-, Wiedergabeorte- & Länder-Cockpit (v2) */}
+      {ch &&
+      (ch.subscribedStatus.length > 0 ||
+        ch.playbackLocations.length > 0 ||
+        ch.countries.length > 0 ||
+        ch.operatingSystems.length > 0) ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Abonnenten vs. Neu
+            </h4>
+            <div className="space-y-2 text-xs">
+              {ch.subscribedStatus.map((s) => (
+                <div key={s.status} className="rounded-lg border border-[var(--app-border)]/70 p-2">
+                  <div className="flex justify-between font-medium text-[var(--app-text)]">
+                    <span>{s.label}</span>
+                    <span>{s.sharePct.toFixed(1)}%</span>
+                  </div>
+                  <p className="mt-0.5 font-mono text-[11px] text-[var(--app-text-muted)]">
+                    {fmtNum(s.views)} Views · Ø {s.avgViewPercentage.toFixed(1)}% Retention
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Wiedergabeorte (Autoplay)
+            </h4>
+            <div className="space-y-1.5 text-xs">
+              {ch.playbackLocations.slice(0, 6).map((p) => (
+                <div key={p.locationType} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[var(--app-text)]">{p.label}</span>
+                  <span className="shrink-0 font-mono text-[var(--app-text-muted)]">
+                    {fmtNum(p.views)} ({p.sharePct.toFixed(1)}%)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Top Länder (28 T.)
+            </h4>
+            <div className="space-y-1.5 text-xs">
+              {ch.countries.slice(0, 7).map((c) => (
+                <div key={c.countryCode} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[var(--app-text)]">{c.label}</span>
+                  <span className="shrink-0 font-mono text-[var(--app-text-muted)]">
+                    {c.sharePct.toFixed(0)}% · Ø {c.avgViewPercentage.toFixed(0)}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Betriebssysteme &amp; Demografie
+            </h4>
+            <div className="space-y-1 text-xs">
+              {ch.operatingSystems.slice(0, 5).map((o) => (
+                <div key={o.os} className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--app-text)]">{o.label}</span>
+                  <span className="font-mono text-[var(--app-text-muted)]">{o.sharePct.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+            {ch.demographics.length > 0 ? (
+              <div className="mt-2.5 border-t border-[var(--app-border)] pt-2 text-[11px] text-[var(--app-text-muted)]">
+                Top-Zielgruppe:{' '}
+                <strong className="text-[var(--app-text)]">
+                  {ch.demographics[0]!.ageGroup} ({ch.demographics[0]!.gender}) · {ch.demographics[0]!.viewerPercentage.toFixed(1)}%
+                </strong>
+              </div>
+            ) : (
+              <p className="mt-2.5 border-t border-[var(--app-border)] pt-2 text-[11px] text-[var(--app-text-muted)]">
+                Demografie erscheint automatisch, sobald YouTubes Datenschutz-Schwelle erreicht ist.
+              </p>
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {/* SEO & Discovery: Suchbegriffe, Vorschlagende Videos & Externe Quellen */}
+      {ch &&
+      (ch.topSearchTerms.length > 0 ||
+        ch.topSuggestedSources.length > 0 ||
+        ch.topExternalSources.length > 0) ? (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Top YouTube-Suchbegriffe (28 T.)
+            </h4>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1 text-xs">
+              {ch.topSearchTerms.slice(0, 15).map((t) => (
+                <div key={t.term} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[var(--app-text)]">{t.term}</span>
+                  <span className="shrink-0 font-mono text-[var(--app-text-muted)]">
+                    {fmtNum(t.views)} ({t.sharePct.toFixed(1)}%)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Top Vorschlagende Videos (Suggested)
+            </h4>
+            <div className="max-h-56 space-y-2 overflow-y-auto pr-1 text-xs">
+              {ch.topSuggestedSources.slice(0, 10).map((s) => (
+                <div key={s.sourceVideoId} className="rounded-lg border border-[var(--app-border)]/60 p-2">
+                  <p className="line-clamp-1 font-medium text-[var(--app-text)]">
+                    {s.title ?? s.sourceVideoId}
+                  </p>
+                  <div className="mt-0.5 flex justify-between text-[11px] text-[var(--app-text-muted)]">
+                    <span className="truncate">{s.channelTitle ?? 'YouTube'}</span>
+                    <span className="shrink-0 font-mono">{fmtNum(s.views)} Views</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="app-section-shell p-3.5">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Externe Referrer
+            </h4>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1 text-xs">
+              {ch.topExternalSources.length > 0 ? (
+                ch.topExternalSources.slice(0, 10).map((e) => (
+                  <div key={e.source} className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[var(--app-text)]">{e.source}</span>
+                    <span className="shrink-0 font-mono text-[var(--app-text-muted)]">{fmtNum(e.views)}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-[var(--app-text-muted)]">Noch keine externen Referrer.</p>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {/* Kanalübergreifende Kapitel-Heatmap & Hook-Trichter */}
+      {data?.channelAggregation?.formats?.some((f) => f.chapterHeatmap.length > 0) ? (
+        <section className="app-section-shell">
+          <div className="app-surface-card-header px-4 py-2.5 sm:px-5">
+            <h3 className="text-sm font-semibold text-[var(--app-text)]">
+              Kanalübergreifende Kapitel-Heatmap &amp; Hook-Trichter (qualifizierte Videos)
+            </h3>
+          </div>
+          <div className="space-y-4 px-4 py-3.5 sm:px-5">
+            {data.channelAggregation.formats
+              .filter((f) => f.chapterHeatmap.length > 0)
+              .map((f) => (
+                <div key={f.videoType} className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${TYPE_BADGE[f.videoType]}`}>
+                      {f.label} ({f.videoCount} qual. Videos)
+                    </span>
+                    <span className="font-mono text-xs text-[var(--app-text-muted)]">
+                      15s: <strong className="text-[var(--app-text)]">{fmtPct(f.introRetention15sPct)}</strong> → 30s:{' '}
+                      <strong className="text-emerald-300">{fmtPct(f.introRetention30sPct)}</strong> → 60s:{' '}
+                      <strong className="text-[var(--app-text)]">{fmtPct(f.introRetention60sPct)}</strong> → 50%:{' '}
+                      <strong className="text-[var(--app-text)]">{fmtPct(f.retentionMidpointPct)}</strong> → Ende:{' '}
+                      <strong className="text-[var(--app-text)]">{fmtPct(f.retentionEndPct)}</strong>
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-[var(--app-border)] text-[10px] uppercase text-[var(--app-text-muted)]">
+                        <tr>
+                          <th className="px-3 py-2">#</th>
+                          <th className="px-3 py-2">Typisches Kapitel</th>
+                          <th className="px-3 py-2 text-right">Videos</th>
+                          <th className="px-3 py-2 text-right">Start %</th>
+                          <th className="px-3 py-2 text-right">Ende %</th>
+                          <th className="px-3 py-2 text-right">Δ Pp.</th>
+                          <th className="px-3 py-2 text-right">Rel. Benchmark</th>
+                          <th className="px-3 py-2 text-right">Rewatches</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--app-border)]/50">
+                        {f.chapterHeatmap.map((row) => (
+                          <tr key={row.index}>
+                            <td className="px-3 py-1.5 font-mono text-amber-300">K{row.index}</td>
+                            <td className="px-3 py-1.5 font-medium text-[var(--app-text)]">{row.typicalTitle}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-[var(--app-text-muted)]">
+                              {row.sampleCount}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono text-[var(--app-text-muted)]">
+                              {row.avgStartWatchPct.toFixed(1)}%
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono text-[var(--app-text-muted)]">
+                              {row.avgEndWatchPct.toFixed(1)}%
+                            </td>
+                            <td
+                              className={`px-3 py-1.5 text-right font-mono font-semibold ${
+                                row.avgDeltaPctPoints <= -12
+                                  ? 'text-red-300'
+                                  : row.avgDeltaPctPoints >= -3
+                                    ? 'text-emerald-300'
+                                    : 'text-amber-200'
+                              }`}
+                            >
+                              {row.avgDeltaPctPoints > 0 ? '+' : ''}
+                              {row.avgDeltaPctPoints.toFixed(1)}
+                            </td>
+                            <td
+                              className={`px-3 py-1.5 text-right font-mono font-semibold ${
+                                (row.avgRelativePct ?? 50) >= 60
+                                  ? 'text-emerald-300'
+                                  : (row.avgRelativePct ?? 50) < 48
+                                    ? 'text-red-300'
+                                    : 'text-[var(--app-text-muted)]'
+                              }`}
+                            >
+                              {row.avgRelativePct != null ? `${row.avgRelativePct.toFixed(0)}%` : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono text-emerald-300">
+                              {row.totalRewatchSpikes}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </section>
       ) : null}
 
       {/* KI-Analyse-Reports */}
@@ -962,10 +1532,24 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                 )}
               </div>
 
+              {aktiverReport.summaryJson.kapitelUndHookDiagnose ? (
+                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs text-[var(--app-text-muted)]">
+                  <span className="font-semibold text-[var(--app-text)]">Kapitel- &amp; Hook-Diagnose: </span>
+                  {aktiverReport.summaryJson.kapitelUndHookDiagnose}
+                </div>
+              ) : null}
+
               {aktiverReport.summaryJson.geraeteUndTrafficKontext ? (
                 <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs text-[var(--app-text-muted)]">
                   <span className="font-semibold text-[var(--app-text)]">Geräte- &amp; Traffic-Kontext: </span>
                   {aktiverReport.summaryJson.geraeteUndTrafficKontext}
+                </div>
+              ) : null}
+
+              {aktiverReport.summaryJson.seoUndZielgruppenInsights ? (
+                <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs text-[var(--app-text-muted)]">
+                  <span className="font-semibold text-[var(--app-text)]">SEO-, Länder- &amp; Zielgruppen-Insights: </span>
+                  {aktiverReport.summaryJson.seoUndZielgruppenInsights}
                 </div>
               ) : null}
 
@@ -1053,6 +1637,10 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                 latestSnapshot && latestSnapshot.views > 0
                   ? (latestSnapshot.subscribersGained / latestSnapshot.views) * 100
                   : 0
+              const engRate =
+                latestSnapshot?.engagedViews != null && latestSnapshot.views > 0
+                  ? (latestSnapshot.engagedViews / latestSnapshot.views) * 100
+                  : null
               return (
                 <div key={video.videoId} className="py-3">
                   <div className="flex flex-wrap items-center gap-3">
@@ -1089,6 +1677,11 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                             Midroll: {video.hasMidrollCta ? 'Ja' : 'Nein'}
                           </span>
                         ) : null}
+                        {(latestSnapshot?.chaptersAnalysis?.length ?? 0) > 0 ? (
+                          <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200">
+                            {latestSnapshot!.chaptersAnalysis.length} Kap.
+                          </span>
+                        ) : null}
                       </div>
                       <p className="mt-1 truncate text-sm font-medium text-[var(--app-text)]">{video.title}</p>
                       <p className="text-[11px] text-[var(--app-text-muted)]">
@@ -1101,6 +1694,10 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                       <div>
                         <p className="font-mono font-semibold text-[var(--app-text)]">{fmtNum(latestSnapshot?.views)}</p>
                         <p className="text-[10px] text-[var(--app-text-muted)]">Aufrufe</p>
+                      </div>
+                      <div>
+                        <p className="font-mono font-semibold text-sky-300">{fmtPct(engRate, 0)}</p>
+                        <p className="text-[10px] text-[var(--app-text-muted)]">Engaged</p>
                       </div>
                       <div>
                         <p className="font-mono font-semibold text-emerald-300">

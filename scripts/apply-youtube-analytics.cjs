@@ -1,4 +1,4 @@
-// Wendet supabase/migrations/20261225120000_youtube_analytics.sql an.
+// Wendet die YouTube-Analytics-Migrationen (v1 Basis + v2 Maximum Data) an.
 // Aufruf: npm run db:youtube-analytics
 
 const fs = require('fs')
@@ -7,8 +7,11 @@ const os = require('os')
 const { execSync } = require('child_process')
 
 const root = path.join(__dirname, '..')
-const sqlFile = '20261225120000_youtube_analytics.sql'
-const sqlPath = path.join(root, 'supabase', 'migrations', sqlFile)
+const sqlFiles = [
+  '20261225120000_youtube_analytics.sql',
+  '20261225180000_youtube_analytics_v2_max_data.sql',
+]
+const sqlPaths = sqlFiles.map((f) => path.join(root, 'supabase', 'migrations', f))
 
 function loadEnvLocal() {
   const envPath = path.join(root, '.env.local')
@@ -51,7 +54,7 @@ function copySqlToClipboard(sql) {
 
 async function main() {
   const env = { ...process.env, ...loadEnvLocal() }
-  const sql = fs.readFileSync(sqlPath, 'utf8')
+  const sqlParts = sqlPaths.map((p) => fs.readFileSync(p, 'utf8'))
   const dbUrl = env.DATABASE_URL || env.SUPABASE_DB_URL || env.DIRECT_URL
 
   if (dbUrl) {
@@ -64,11 +67,13 @@ async function main() {
     }
     const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } })
     await client.connect()
-    console.log(`Wende Migration an: ${sqlFile}...`)
-    await client.query(sql)
+    for (let i = 0; i < sqlParts.length; i++) {
+      console.log(`Wende Migration an: ${sqlFiles[i]}...`)
+      await client.query(sqlParts[i])
+    }
     await client.end()
     console.log(
-      'Fertig — youtube_analytics_videos, youtube_analytics_snapshots, youtube_analytics_channel_snapshots & youtube_analytics_reports sind angelegt.',
+      'Fertig — YouTube Analytics Tabellen (v1 + v2 Maximum Data) sind aktuell.',
     )
     return
   }
@@ -76,8 +81,8 @@ async function main() {
   const ref = projectRefFromUrl(env.NEXT_PUBLIC_SUPABASE_URL || '')
   const dash = ref ? `https://supabase.com/dashboard/project/${ref}/sql/new` : 'https://supabase.com/dashboard'
   console.log('Kein DATABASE_URL in .env.local — SQL manuell im Editor ausführen.')
-  console.log('Datei:', sqlPath)
-  if (copySqlToClipboard(sql)) console.log('SQL liegt in der Zwischenablage.')
+  console.log('Dateien:', sqlPaths.join(', '))
+  if (copySqlToClipboard(sqlParts.join('\n\n'))) console.log('Kombiniertes SQL liegt in der Zwischenablage.')
   console.log('Editor:', dash)
 }
 

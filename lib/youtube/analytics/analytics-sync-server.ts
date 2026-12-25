@@ -1,15 +1,20 @@
 /**
- * Orchestriert den vollständigen Sync aus YouTube Data API v3 & YouTube Analytics API v2
- * in das Snapshot-System inkl. Drop-/Spike-Erkennung & statistischen Leitplanken (`server-only`).
+ * Orchestriert den vollständigen Sync aus YouTube Data API v3 & YouTube Analytics API v2 (Max Data)
+ * in das Snapshot-System inkl. zweiphasiger Drop-/Spike-Erkennung, Kapitel-Overlay & Hook-Metriken (`server-only`).
  */
 import 'server-only'
 
-import { erkenneRetentionDropsUndSpikes } from '@/lib/youtube/analytics/analytics-aggregator'
+import {
+  berechneHookUndVelocityMetriken,
+  berechneKapitelRetention,
+  erkenneRetentionDropsUndSpikes,
+} from '@/lib/youtube/analytics/analytics-aggregator'
 import {
   bewerteDatenQualitaet,
   erkenneVideoFormat,
   klassifiziereSnapshotWindow,
   leseAnalyticsConfig,
+  parseVideoChapters,
 } from '@/lib/youtube/analytics/analytics-config'
 import {
   ladeAgentAuftragZuordnung,
@@ -33,6 +38,7 @@ export interface YoutubeAnalyticsSyncResult {
   syncedVideos: number
   qualifiedCount: number
   insufficientCount: number
+  erweiterteSpaltenFehlen: boolean
   warnings: string[]
   capturedAt: string
 }
@@ -46,23 +52,23 @@ export async function synchronisiereYoutubeAnalytics(opts: {
   const config = leseAnalyticsConfig(opts.configOverrides)
   const maxVideos = Math.min(100, Math.max(1, opts.maxVideos ?? 40))
   const warnings: string[] = []
+  let erweiterteSpaltenFehlen = false
   const log = opts.onProgress ?? (() => {})
 
   log('Prüfe OAuth-Token & YouTube-Kanal...')
   const { accessToken } = await holeYoutubeAnalyticsAccessToken(opts.ownerUserId)
   const channel = await ladeKanalMeta(accessToken)
 
-  // Vorhandene Videos/CTR-Werte und Agent-Zuordnungen laden (bewahrt manuelle Tags!)
   const [{ videos: existingVideos, latestCtr }, agentMap] = await Promise.all([
     ladeExistierendeVideoZustaende(opts.ownerUserId),
     ladeAgentAuftragZuordnung(opts.ownerUserId),
   ])
 
-  log(`Lade 28-Tage-Kanal-Analytics für "${channel.channelTitle}"...`)
+  log(`Lade 28-Tage-Kanal-Analytics (Max-Data) für "${channel.channelTitle}"...`)
   try {
     const chAnalytics = await ladeKanalAnalytics(accessToken, 28)
     warnings.push(...chAnalytics.warnings)
-    await speichereKanalSnapshot(opts.ownerUserId, {
+    const chRes = await speichereKanalSnapshot(opts.ownerUserId, {
       channelId: channel.channelId,
       channelTitle: channel.channelTitle,
       windowDays: 28,
@@ -72,14 +78,27 @@ export async function synchronisiereYoutubeAnalytics(opts: {
       averageViewDuration: chAnalytics.metrics.averageViewDuration,
       averageViewPercentage: chAnalytics.metrics.averageViewPercentage,
       likes: chAnalytics.metrics.likes,
+      dislikes: chAnalytics.metrics.dislikes,
       comments: chAnalytics.metrics.comments,
+      shares: chAnalytics.metrics.shares,
+      playlistAdds: chAnalytics.metrics.playlistAdds,
       subscribersGained: chAnalytics.metrics.subscribersGained,
       subscribersLost: chAnalytics.metrics.subscribersLost,
       totalSubscribers: channel.totalSubscribers,
       totalVideos: channel.totalVideos,
       trafficSources: chAnalytics.trafficSources,
       deviceTypes: chAnalytics.deviceTypes,
+      dailyTrend: chAnalytics.dailyTrend,
+      countries: chAnalytics.countries,
+      subscribedStatus: chAnalytics.subscribedStatus,
+      playbackLocations: chAnalytics.playbackLocations,
+      operatingSystems: chAnalytics.operatingSystems,
+      demographics: chAnalytics.demographics,
+      topSearchTerms: chAnalytics.topSearchTerms,
+      topSuggestedSources: chAnalytics.topSuggestedSources,
+      topExternalSources: chAnalytics.topExternalSources,
     })
+    if (chRes.erweiterteSpaltenFehlen) erweiterteSpaltenFehlen = true
   } catch (err) {
     if (err instanceof YoutubeAnalyticsScopeError) throw err
     warnings.push(`Kanal-Snapshot übersprungen: ${err instanceof Error ? err.message : String(err)}`)
@@ -92,6 +111,7 @@ export async function synchronisiereYoutubeAnalytics(opts: {
       syncedVideos: 0,
       qualifiedCount: 0,
       insufficientCount: 0,
+      erweiterteSpaltenFehlen,
       warnings: [...warnings, 'Keine Uploads-Playlist für diesen Kanal gefunden.'],
       capturedAt: new Date().toISOString(),
     }
@@ -104,7 +124,7 @@ export async function synchronisiereYoutubeAnalytics(opts: {
   let qualifiedCount = 0
   let insufficientCount = 0
   const nowMs = Date.now()
-  const BATCH_SIZE = 3
+  const BATCH_SIZE = 2
 
   for (let i = 0; i < videoList.length; i += BATCH_SIZE) {
     const batch = videoList.slice(i, i + BATCH_SIZE)
@@ -151,18 +171,26 @@ export async function synchronisiereYoutubeAnalytics(opts: {
                 averageViewDuration: 0,
                 averageViewPercentage: 0,
                 likes: meta.statsLikes,
+                dislikes: 0,
                 comments: meta.statsComments,
+                shares: 0,
+                playlistAdds: 0,
+                cardClickRate: null,
                 subscribersGained: 0,
                 subscribersLost: 0,
               },
               trafficSources: [],
               deviceTypes: [],
+              subscribedStatus: [],
+              playbackLocations: [],
+              countries: [],
+              searchTerms: [],
+              dailyVelocity: [],
               retentionCurve: [],
               warnings: [],
             }
           }
 
-          // YouTube Analytics API hinkt bei sehr frischen Videos 24–48 Std. hinterher -> Data-API-Views als Untergrenze
           const views = Math.max(payload.metrics.views, meta.statsViews)
           const likes = Math.max(payload.metrics.likes, meta.statsLikes)
           const comments = Math.max(payload.metrics.comments, meta.statsComments)
@@ -174,6 +202,20 @@ export async function synchronisiereYoutubeAnalytics(opts: {
             meta.durationSeconds,
             config,
           )
+          const parsedChapters = parseVideoChapters(meta.description, meta.durationSeconds)
+          const chaptersAnalysis = berechneKapitelRetention(
+            parsedChapters,
+            payload.retentionCurve,
+            spikes,
+            meta.durationSeconds,
+          )
+          const hookMetrics = berechneHookUndVelocityMetriken({
+            curve: payload.retentionCurve,
+            durationSeconds: meta.durationSeconds,
+            views,
+            engagedViews: payload.metrics.engagedViews,
+            dailyVelocity: payload.dailyVelocity,
+          })
 
           const quality = bewerteDatenQualitaet(
             {
@@ -186,7 +228,7 @@ export async function synchronisiereYoutubeAnalytics(opts: {
 
           const prevCtr = latestCtr.get(meta.videoId)
 
-          await upsertVideoUndSnapshot(
+          const saveRes = await upsertVideoUndSnapshot(
             opts.ownerUserId,
             {
               videoId: meta.videoId,
@@ -210,7 +252,11 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               averageViewDuration: payload.metrics.averageViewDuration,
               averageViewPercentage: payload.metrics.averageViewPercentage,
               likes,
+              dislikes: payload.metrics.dislikes,
               comments,
+              shares: payload.metrics.shares,
+              playlistAdds: payload.metrics.playlistAdds,
+              cardClickRate: payload.metrics.cardClickRate,
               subscribersGained: payload.metrics.subscribersGained,
               subscribersLost: payload.metrics.subscribersLost,
               impressions: prevCtr?.impressions ?? null,
@@ -218,6 +264,13 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               subConversionRate,
               trafficSources: payload.trafficSources,
               deviceTypes: payload.deviceTypes,
+              subscribedStatus: payload.subscribedStatus,
+              playbackLocations: payload.playbackLocations,
+              countries: payload.countries,
+              searchTerms: payload.searchTerms,
+              chaptersAnalysis,
+              dailyVelocity: payload.dailyVelocity,
+              hookMetrics,
               retentionCurve: payload.retentionCurve,
               detectedDrops: drops,
               detectedSpikes: spikes,
@@ -225,6 +278,7 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               insufficientReason: quality.insufficientReason,
             },
           )
+          if (saveRes.erweiterteSpaltenFehlen) erweiterteSpaltenFehlen = true
 
           syncedVideos += 1
           if (quality.analysisStatus === 'qualified') {
@@ -241,12 +295,19 @@ export async function synchronisiereYoutubeAnalytics(opts: {
     log(`Fortschritt: ${Math.min(i + BATCH_SIZE, videoList.length)} / ${videoList.length} Videos verarbeitet`)
   }
 
+  if (erweiterteSpaltenFehlen) {
+    warnings.unshift(
+      'Erweiterte v2-Spalten fehlen in Supabase — bitte `npm run db:youtube-analytics` ausführen, damit Länder, Abo-Status, Wiedergabeorte, Suchbegriffe & Tagesverläufe dauerhaft gespeichert werden.',
+    )
+  }
+
   return {
     channelId: channel.channelId,
     channelTitle: channel.channelTitle,
     syncedVideos,
     qualifiedCount,
     insufficientCount,
+    erweiterteSpaltenFehlen,
     warnings: [...new Set(warnings)].slice(0, 15),
     capturedAt: new Date().toISOString(),
   }

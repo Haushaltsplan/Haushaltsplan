@@ -1,10 +1,11 @@
 /**
- * Konfiguration, statistische Leitplanken & Hilfsfunktionen für die YouTube Analytics Pipeline.
+ * Konfiguration, statistische Leitplanken, Label-Mappings & Kapitel-Parser für die YouTube Analytics Pipeline.
  * Bewusst ohne `server-only`, damit Client, CLI und Unit-Tests identische Regeln nutzen.
  */
 import type {
   AnalysisStatus,
   AnalyticsGuardrailConfig,
+  ParsedChapter,
   SnapshotWindow,
   YoutubeVideoType,
 } from '@/lib/youtube/analytics/analytics-types'
@@ -23,19 +24,24 @@ export const VIDEO_TYPE_LABELS: Record<YoutubeVideoType, string> = {
   unknown: 'Unbekannt',
 }
 
+/**
+ * Wichtiges YouTube Analytics API v2 Mapping (entspricht YouTube Studio UI):
+ * - `SUBSCRIBER` umfasst in der API sowohl Startseite/Browse-Features als auch Abo-Feeds!
+ * - `RELATED_VIDEO` entspricht „Vorgeschlagene Videos (Suggested)“ neben/nach anderen Videos.
+ */
 export const TRAFFIC_SOURCE_LABELS: Record<string, string> = {
   BROWSE: 'Startseite (Browse)',
+  SUBSCRIBER: 'Startseite & Browse (Home/Abos)',
+  RELATED_VIDEO: 'Vorgeschlagen (Suggested)',
   SUGGESTED: 'Vorgeschlagen (Suggested)',
   YT_SEARCH: 'YouTube-Suche',
   EXT_URL: 'Extern',
-  SUBSCRIBER: 'Abos / Benachrichtigungen',
   YT_CHANNEL: 'Kanalseite',
   NO_LINK_OTHER: 'Direkt / Unbekannt',
   PLAYLIST: 'Playlist',
   SHORTS: 'Shorts-Feed',
   END_SCREEN: 'Abspann',
   ANNOTATION: 'Infokarte / Annotation',
-  RELATED_VIDEO: 'Verknüpftes Video',
   YT_OTHER_PAGE: 'Sonstige YouTube-Seite',
   NOTIFICATION: 'Benachrichtigung',
   ADVERTISING: 'Werbung',
@@ -48,6 +54,82 @@ export const DEVICE_TYPE_LABELS: Record<string, string> = {
   TABLET: 'Tablet',
   GAME_CONSOLE: 'Konsole',
   UNKNOWN_PLATFORM: 'Unbekannt',
+}
+
+export const PLAYBACK_LOCATION_LABELS: Record<string, string> = {
+  WATCH: 'Wiedergabeseite',
+  BROWSE: 'Inline-Autoplay (Browse)',
+  CHANNEL: 'Kanalseite',
+  EMBEDDED: 'Eingebettet',
+  SEARCH: 'Suchvorschau',
+  MOBILE: 'Mobile-App (sonstig)',
+  SHORTS_CONTENT_LINKS: 'Shorts-Link',
+  YT_OTHER: 'Sonstige YouTube-Fläche',
+}
+
+export const SUBSCRIBED_STATUS_LABELS: Record<string, string> = {
+  SUBSCRIBED: 'Abonnenten',
+  UNSUBSCRIBED: 'Nicht abonniert (Neu)',
+}
+
+export const OS_LABELS: Record<string, string> = {
+  ANDROID: 'Android',
+  IOS: 'iOS',
+  WINDOWS: 'Windows',
+  MACINTOSH: 'macOS',
+  LINUX: 'Linux',
+  CHROME_OS: 'ChromeOS',
+  SMART_TV: 'Smart-TV',
+  IPADOS: 'iPadOS',
+  TIZEN: 'Samsung Tizen',
+  WEBOS: 'LG webOS',
+  ROKU: 'Roku',
+  PLAYSTATION: 'PlayStation',
+  XBOX: 'Xbox',
+  UNKNOWN_OS: 'Unbekannt',
+}
+
+export const COUNTRY_LABELS: Record<string, string> = {
+  US: 'USA',
+  DE: 'Deutschland',
+  GB: 'Großbritannien',
+  CA: 'Kanada',
+  AU: 'Australien',
+  IN: 'Indien',
+  NL: 'Niederlande',
+  CH: 'Schweiz',
+  AT: 'Österreich',
+  SE: 'Schweden',
+  NO: 'Norwegen',
+  DK: 'Dänemark',
+  FI: 'Finnland',
+  FR: 'Frankreich',
+  ES: 'Spanien',
+  IT: 'Italien',
+  PL: 'Polen',
+  BR: 'Brasilien',
+  MX: 'Mexiko',
+  SG: 'Singapur',
+  HK: 'Hongkong',
+  JP: 'Japan',
+  KR: 'Südkorea',
+  NZ: 'Neuseeland',
+  IE: 'Irland',
+  BE: 'Belgien',
+  PT: 'Portugal',
+  ZA: 'Südafrika',
+  AE: 'VAE',
+  IL: 'Israel',
+  ID: 'Indonesien',
+  PH: 'Philippinen',
+  MY: 'Malaysia',
+  TH: 'Thailand',
+  VN: 'Vietnam',
+  TR: 'Türkei',
+  RO: 'Rumänien',
+  CZ: 'Tschechien',
+  GR: 'Griechenland',
+  HU: 'Ungarn',
 }
 
 function parseNumberEnv(raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -163,6 +245,49 @@ export function formatTimestampSekunden(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+/**
+ * Parst YouTube-Kapitel-Zeitstempel (`00:00 Intro`, `1:48 Business`, `1:02:15 Fazit`)
+ * aus der Videobeschreibung und berechnet Start-, Endzeit und Länge deterministisch.
+ */
+export function parseVideoChapters(
+  description: string | null | undefined,
+  durationSeconds: number,
+): ParsedChapter[] {
+  if (!description || !Number.isFinite(durationSeconds) || durationSeconds <= 0) return []
+  const lines = description.split(/\r?\n/)
+  const hits: Array<{ startSec: number; title: string }> = []
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const m = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s*[-–—|:]?\s*(.+)$/.exec(line)
+    if (!m) continue
+    const h = m[1] ? Number(m[1]) : 0
+    const min = Number(m[2])
+    const sec = Number(m[3])
+    if (min >= 60 || sec >= 60) continue
+    const startSec = h * 3600 + min * 60 + sec
+    const title = (m[4] ?? '').trim().replace(/^[-–—|:]\s*/, '').slice(0, 80)
+    if (!title || startSec >= durationSeconds) continue
+    if (hits.length > 0 && startSec <= hits[hits.length - 1]!.startSec) continue
+    hits.push({ startSec, title })
+  }
+
+  if (hits.length < 2) return []
+
+  return hits.map((h, i) => {
+    const nextStart = i < hits.length - 1 ? hits[i + 1]!.startSec : Math.round(durationSeconds)
+    const endSec = Math.max(h.startSec + 1, nextStart)
+    return {
+      index: i + 1,
+      title: h.title,
+      startSec: h.startSec,
+      endSec,
+      durationSec: Math.max(1, endSec - h.startSec),
+    }
+  })
+}
+
 /** Erkennt das Video-Format anhand des Agent-Auftrags oder einer deterministischen Heuristik. */
 export function erkenneVideoFormat(input: {
   title: string
@@ -190,4 +315,24 @@ export function trafficSourceLabel(sourceType: string): string {
 export function deviceTypeLabel(deviceType: string): string {
   const key = deviceType.trim().toUpperCase()
   return DEVICE_TYPE_LABELS[key] ?? deviceType
+}
+
+export function playbackLocationLabel(locationType: string): string {
+  const key = locationType.trim().toUpperCase()
+  return PLAYBACK_LOCATION_LABELS[key] ?? locationType
+}
+
+export function subscribedStatusLabel(status: string): string {
+  const key = status.trim().toUpperCase()
+  return SUBSCRIBED_STATUS_LABELS[key] ?? status
+}
+
+export function countryLabel(countryCode: string): string {
+  const key = countryCode.trim().toUpperCase()
+  return COUNTRY_LABELS[key] ?? key
+}
+
+export function osLabel(os: string): string {
+  const key = os.trim().toUpperCase()
+  return OS_LABELS[key] ?? os
 }

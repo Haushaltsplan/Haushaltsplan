@@ -1,20 +1,45 @@
 /**
- * Persistenz-Schicht (Supabase) für Videos, zeitgestempelte Snapshots, Kanal-Snapshots & Reports (`server-only`).
- * Filtert strikt nach `owner_user_id`.
+ * Persistenz-Schicht (Supabase) für Videos, zeitgestempelte Snapshots (v1 + v2 Max-Data),
+ * Kanal-Snapshots & Reports (`server-only`). Filtert strikt nach `owner_user_id`.
  */
 import 'server-only'
 
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import { bewerteDatenQualitaet } from '@/lib/youtube/analytics/analytics-config'
+import {
+  aggregiereKanalMuster,
+  berechneHookUndVelocityMetriken,
+  berechneKapitelRetention,
+} from '@/lib/youtube/analytics/analytics-aggregator'
+import {
+  bewerteDatenQualitaet,
+  countryLabel,
+  deviceTypeLabel,
+  osLabel,
+  parseVideoChapters,
+  playbackLocationLabel,
+  subscribedStatusLabel,
+  trafficSourceLabel,
+} from '@/lib/youtube/analytics/analytics-config'
 import type {
   AnalyticsGuardrailConfig,
   AnalyticsReportSummaryJson,
+  ChapterRetentionEntry,
+  CountryBreakdownEntry,
+  DailyTrendPoint,
+  DemographicEntry,
   DeviceTypeEntry,
+  ExternalSourceEntry,
+  HookMetrics,
+  OperatingSystemEntry,
+  PlaybackLocationEntry,
   RetentionDrop,
   RetentionPoint,
   RetentionSpike,
+  SearchTermEntry,
   SnapshotWindow,
   StudioCtrImportRow,
+  SubscribedStatusEntry,
+  SuggestedSourceEntry,
   TrafficSourceEntry,
   VideoWithLatestSnapshot,
   YoutubeAnalyticsChannelSnapshot,
@@ -30,7 +55,13 @@ import type {
 function istTabelleFehltFehler(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false
   const msg = `${error.code ?? ''} ${error.message ?? ''}`
-  return /PGRST205|42P01|does not exist|schema cache|youtube_analytics_/i.test(msg)
+  return /PGRST205|42P01|relation .* does not exist/i.test(msg)
+}
+
+function istSpalteFehltFehler(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false
+  const msg = `${error.code ?? ''} ${error.message ?? ''}`
+  return /42703|PGRST204|column .* does not exist|Could not find the .* column/i.test(msg)
 }
 
 function mapVideoRow(row: Record<string, unknown>): YoutubeAnalyticsVideo {
@@ -44,7 +75,7 @@ function mapVideoRow(row: Record<string, unknown>): YoutubeAnalyticsVideo {
     tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
     thumbnailUrl: row.thumbnail_url ? String(row.thumbnail_url) : null,
     privacyStatus: row.privacy_status ? String(row.privacy_status) : null,
-    videoType: (String(row.video_type ?? 'unknown') as YoutubeVideoType),
+    videoType: String(row.video_type ?? 'unknown') as YoutubeVideoType,
     templateVersion: row.template_version ? String(row.template_version) : null,
     promptVersion: row.prompt_version ? String(row.prompt_version) : null,
     hasMidrollCta: typeof row.has_midroll_cta === 'boolean' ? row.has_midroll_cta : null,
@@ -55,30 +86,118 @@ function mapVideoRow(row: Record<string, unknown>): YoutubeAnalyticsVideo {
   }
 }
 
-function mapSnapshotRow(row: Record<string, unknown>): YoutubeAnalyticsSnapshot {
+function normalizeTrafficSources(raw: unknown): TrafficSourceEntry[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as TrafficSourceEntry[]).map((t) => ({
+    ...t,
+    label: trafficSourceLabel(t.sourceType),
+  }))
+}
+
+function normalizeDevices(raw: unknown): DeviceTypeEntry[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as DeviceTypeEntry[]).map((d) => ({
+    ...d,
+    label: deviceTypeLabel(d.deviceType),
+  }))
+}
+
+function normalizeSubscribed(raw: unknown): SubscribedStatusEntry[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as SubscribedStatusEntry[]).map((s) => ({
+    ...s,
+    label: subscribedStatusLabel(s.status),
+  }))
+}
+
+function normalizePlayback(raw: unknown): PlaybackLocationEntry[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as PlaybackLocationEntry[]).map((p) => ({
+    ...p,
+    label: playbackLocationLabel(p.locationType),
+  }))
+}
+
+function normalizeCountries(raw: unknown): CountryBreakdownEntry[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as CountryBreakdownEntry[]).map((c) => ({
+    ...c,
+    label: countryLabel(c.countryCode),
+  }))
+}
+
+function normalizeOperatingSystems(raw: unknown): OperatingSystemEntry[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as OperatingSystemEntry[]).map((o) => ({
+    ...o,
+    label: osLabel(o.os),
+  }))
+}
+
+function mapSnapshotRow(row: Record<string, unknown>, videoMeta?: YoutubeAnalyticsVideo): YoutubeAnalyticsSnapshot {
+  const retentionCurve = Array.isArray(row.retention_curve) ? (row.retention_curve as RetentionPoint[]) : []
+  const detectedDrops = Array.isArray(row.detected_drops) ? (row.detected_drops as RetentionDrop[]) : []
+  const detectedSpikes = Array.isArray(row.detected_spikes) ? (row.detected_spikes as RetentionSpike[]) : []
+  const dailyVelocity = Array.isArray(row.daily_velocity) ? (row.daily_velocity as DailyTrendPoint[]) : []
+  const views = Number(row.views ?? 0)
+  const engagedViews = row.engaged_views != null ? Number(row.engaged_views) : null
+
+  let chaptersAnalysis = Array.isArray(row.chapters_analysis)
+    ? (row.chapters_analysis as ChapterRetentionEntry[])
+    : []
+  if (chaptersAnalysis.length === 0 && videoMeta && retentionCurve.length >= 3) {
+    const parsed = parseVideoChapters(videoMeta.description, videoMeta.durationSeconds)
+    if (parsed.length > 0) {
+      chaptersAnalysis = berechneKapitelRetention(parsed, retentionCurve, detectedSpikes, videoMeta.durationSeconds)
+    }
+  }
+
+  let hookMetrics: HookMetrics | null =
+    row.hook_metrics && typeof row.hook_metrics === 'object' ? (row.hook_metrics as HookMetrics) : null
+  if (!hookMetrics && videoMeta && (retentionCurve.length >= 3 || engagedViews != null)) {
+    hookMetrics = berechneHookUndVelocityMetriken({
+      curve: retentionCurve,
+      durationSeconds: videoMeta.durationSeconds,
+      views,
+      engagedViews,
+      dailyVelocity,
+    })
+  }
+
   return {
     id: String(row.id ?? ''),
     videoId: String(row.video_id ?? ''),
     capturedAt: String(row.captured_at ?? new Date().toISOString()),
     snapshotWindow: String(row.snapshot_window ?? 'manual') as SnapshotWindow,
     videoAgeHours: Number(row.video_age_hours ?? 0),
-    views: Number(row.views ?? 0),
-    engagedViews: row.engaged_views != null ? Number(row.engaged_views) : null,
+    views,
+    engagedViews,
     estimatedMinutesWatched: Number(row.estimated_minutes_watched ?? 0),
     averageViewDuration: Number(row.average_view_duration ?? 0),
     averageViewPercentage: Number(row.average_view_percentage ?? 0),
     likes: Number(row.likes ?? 0),
+    dislikes: Number(row.dislikes ?? 0),
     comments: Number(row.comments ?? 0),
+    shares: Number(row.shares ?? 0),
+    playlistAdds: Number(row.playlist_adds ?? 0),
+    cardClickRate: row.card_click_rate != null ? Number(row.card_click_rate) : null,
     subscribersGained: Number(row.subscribers_gained ?? 0),
     subscribersLost: Number(row.subscribers_lost ?? 0),
     impressions: row.impressions != null ? Number(row.impressions) : null,
     impressionsCtr: row.impressions_ctr != null ? Number(row.impressions_ctr) : null,
     subConversionRate: Number(row.sub_conversion_rate ?? 0),
-    trafficSources: Array.isArray(row.traffic_sources) ? (row.traffic_sources as TrafficSourceEntry[]) : [],
-    deviceTypes: Array.isArray(row.device_types) ? (row.device_types as DeviceTypeEntry[]) : [],
-    retentionCurve: Array.isArray(row.retention_curve) ? (row.retention_curve as RetentionPoint[]) : [],
-    detectedDrops: Array.isArray(row.detected_drops) ? (row.detected_drops as RetentionDrop[]) : [],
-    detectedSpikes: Array.isArray(row.detected_spikes) ? (row.detected_spikes as RetentionSpike[]) : [],
+    trafficSources: normalizeTrafficSources(row.traffic_sources),
+    deviceTypes: normalizeDevices(row.device_types),
+    subscribedStatus: normalizeSubscribed(row.subscribed_status),
+    playbackLocations: normalizePlayback(row.playback_locations),
+    countries: normalizeCountries(row.countries),
+    searchTerms: Array.isArray(row.search_terms) ? (row.search_terms as SearchTermEntry[]) : [],
+    chaptersAnalysis,
+    dailyVelocity,
+    hookMetrics,
+    retentionCurve,
+    detectedDrops,
+    detectedSpikes,
     analysisStatus: row.analysis_status === 'qualified' ? 'qualified' : 'insufficient_data',
     insufficientReason: row.insufficient_reason ? String(row.insufficient_reason) : null,
   }
@@ -97,13 +216,29 @@ function mapChannelSnapshotRow(row: Record<string, unknown>): YoutubeAnalyticsCh
     averageViewDuration: Number(row.average_view_duration ?? 0),
     averageViewPercentage: Number(row.average_view_percentage ?? 0),
     likes: Number(row.likes ?? 0),
+    dislikes: Number(row.dislikes ?? 0),
     comments: Number(row.comments ?? 0),
+    shares: Number(row.shares ?? 0),
+    playlistAdds: Number(row.playlist_adds ?? 0),
     subscribersGained: Number(row.subscribers_gained ?? 0),
     subscribersLost: Number(row.subscribers_lost ?? 0),
     totalSubscribers: row.total_subscribers != null ? Number(row.total_subscribers) : null,
     totalVideos: row.total_videos != null ? Number(row.total_videos) : null,
-    trafficSources: Array.isArray(row.traffic_sources) ? (row.traffic_sources as TrafficSourceEntry[]) : [],
-    deviceTypes: Array.isArray(row.device_types) ? (row.device_types as DeviceTypeEntry[]) : [],
+    trafficSources: normalizeTrafficSources(row.traffic_sources),
+    deviceTypes: normalizeDevices(row.device_types),
+    dailyTrend: Array.isArray(row.daily_trend) ? (row.daily_trend as DailyTrendPoint[]) : [],
+    countries: normalizeCountries(row.countries),
+    subscribedStatus: normalizeSubscribed(row.subscribed_status),
+    playbackLocations: normalizePlayback(row.playback_locations),
+    operatingSystems: normalizeOperatingSystems(row.operating_systems),
+    demographics: Array.isArray(row.demographics) ? (row.demographics as DemographicEntry[]) : [],
+    topSearchTerms: Array.isArray(row.top_search_terms) ? (row.top_search_terms as SearchTermEntry[]) : [],
+    topSuggestedSources: Array.isArray(row.top_suggested_sources)
+      ? (row.top_suggested_sources as SuggestedSourceEntry[])
+      : [],
+    topExternalSources: Array.isArray(row.top_external_sources)
+      ? (row.top_external_sources as ExternalSourceEntry[])
+      : [],
   }
 }
 
@@ -126,13 +261,16 @@ function mapReportRow(row: Record<string, unknown>): YoutubeAnalyticsReport {
       topMuster: Array.isArray(summaryRaw.topMuster) ? summaryRaw.topMuster : [],
       aenderungsvorschlaege: Array.isArray(summaryRaw.aenderungsvorschlaege) ? summaryRaw.aenderungsvorschlaege : [],
       geraeteUndTrafficKontext: String(summaryRaw.geraeteUndTrafficKontext ?? ''),
+      kapitelUndHookDiagnose: summaryRaw.kapitelUndHookDiagnose ? String(summaryRaw.kapitelUndHookDiagnose) : undefined,
+      seoUndZielgruppenInsights: summaryRaw.seoUndZielgruppenInsights
+        ? String(summaryRaw.seoUndZielgruppenInsights)
+        : undefined,
     },
     markdownContent: String(row.markdown_content ?? ''),
     reportFilePath: row.report_file_path ? String(row.report_file_path) : null,
   }
 }
 
-/** Lädt bereits bekannte Agent-Aufträge (`youtube_video_id -> { id, typ }`) für automatisches Format-Tagging. */
 export async function ladeAgentAuftragZuordnung(
   ownerUserId: string,
 ): Promise<Map<string, { id: string; typ: string }>> {
@@ -147,9 +285,7 @@ export async function ladeAgentAuftragZuordnung(
       .limit(500)
     for (const r of (data ?? []) as Array<{ id?: string; typ?: string; youtube_video_id?: string | null }>) {
       const vid = r.youtube_video_id?.trim()
-      if (vid && r.id) {
-        map.set(vid, { id: String(r.id), typ: String(r.typ ?? '') })
-      }
+      if (vid && r.id) map.set(vid, { id: String(r.id), typ: String(r.typ ?? '') })
     }
   } catch {
     /* optionales Auto-Tagging */
@@ -157,7 +293,6 @@ export async function ladeAgentAuftragZuordnung(
   return map
 }
 
-/** Lädt existierende Videos des Owners inkl. letzter Snapshot-CTR-Werte, damit Sync manuelle Edits nicht überschreibt. */
 export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promise<{
   videos: Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null }>
   latestCtr: Map<string, { impressions: number | null; impressionsCtr: number | null }>
@@ -210,36 +345,53 @@ export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promi
 export async function speichereKanalSnapshot(
   ownerUserId: string,
   payload: Omit<YoutubeAnalyticsChannelSnapshot, 'id' | 'capturedAt'>,
-): Promise<YoutubeAnalyticsChannelSnapshot> {
+): Promise<{ snapshot: YoutubeAnalyticsChannelSnapshot; erweiterteSpaltenFehlen: boolean }> {
   const sb = createSupabaseAdmin()
-  const { data, error } = await sb
-    .from('youtube_analytics_channel_snapshots')
-    .insert({
-      owner_user_id: ownerUserId,
-      channel_id: payload.channelId,
-      channel_title: payload.channelTitle,
-      window_days: payload.windowDays,
-      views: payload.views,
-      engaged_views: payload.engagedViews,
-      estimated_minutes_watched: payload.estimatedMinutesWatched,
-      average_view_duration: payload.averageViewDuration,
-      average_view_percentage: payload.averageViewPercentage,
-      likes: payload.likes,
-      comments: payload.comments,
-      subscribers_gained: payload.subscribersGained,
-      subscribers_lost: payload.subscribersLost,
-      total_subscribers: payload.totalSubscribers,
-      total_videos: payload.totalVideos,
-      traffic_sources: payload.trafficSources,
-      device_types: payload.deviceTypes,
-    })
-    .select('*')
-    .single()
-
-  if (error || !data) {
-    throw new Error(`Kanal-Snapshot speichern fehlgeschlagen: ${error?.message ?? 'unbekannt'}`)
+  const basePayload = {
+    owner_user_id: ownerUserId,
+    channel_id: payload.channelId,
+    channel_title: payload.channelTitle,
+    window_days: payload.windowDays,
+    views: payload.views,
+    engaged_views: payload.engagedViews,
+    estimated_minutes_watched: payload.estimatedMinutesWatched,
+    average_view_duration: payload.averageViewDuration,
+    average_view_percentage: payload.averageViewPercentage,
+    likes: payload.likes,
+    comments: payload.comments,
+    subscribers_gained: payload.subscribersGained,
+    subscribers_lost: payload.subscribersLost,
+    total_subscribers: payload.totalSubscribers,
+    total_videos: payload.totalVideos,
+    traffic_sources: payload.trafficSources,
+    device_types: payload.deviceTypes,
   }
-  return mapChannelSnapshotRow(data as Record<string, unknown>)
+  const v2Payload = {
+    ...basePayload,
+    shares: payload.shares,
+    dislikes: payload.dislikes,
+    playlist_adds: payload.playlistAdds,
+    daily_trend: payload.dailyTrend,
+    countries: payload.countries,
+    subscribed_status: payload.subscribedStatus,
+    playback_locations: payload.playbackLocations,
+    operating_systems: payload.operatingSystems,
+    demographics: payload.demographics,
+    top_search_terms: payload.topSearchTerms,
+    top_suggested_sources: payload.topSuggestedSources,
+    top_external_sources: payload.topExternalSources,
+  }
+
+  let res = await sb.from('youtube_analytics_channel_snapshots').insert(v2Payload).select('*').single()
+  let erweiterteSpaltenFehlen = false
+  if (res.error && istSpalteFehltFehler(res.error)) {
+    erweiterteSpaltenFehlen = true
+    res = await sb.from('youtube_analytics_channel_snapshots').insert(basePayload).select('*').single()
+  }
+  if (res.error || !res.data) {
+    throw new Error(`Kanal-Snapshot speichern fehlgeschlagen: ${res.error?.message ?? 'unbekannt'}`)
+  }
+  return { snapshot: mapChannelSnapshotRow(res.data as Record<string, unknown>), erweiterteSpaltenFehlen }
 }
 
 export async function upsertVideoUndSnapshot(
@@ -258,7 +410,7 @@ export async function upsertVideoUndSnapshot(
     agentAuftragId: string | null
   },
   snapshot: Omit<YoutubeAnalyticsSnapshot, 'id' | 'videoId' | 'capturedAt'>,
-): Promise<void> {
+): Promise<{ erweiterteSpaltenFehlen: boolean }> {
   const sb = createSupabaseAdmin()
 
   const { error: vidErr } = await sb
@@ -286,7 +438,7 @@ export async function upsertVideoUndSnapshot(
     throw new Error(`Video upsert (${video.videoId}) fehlgeschlagen: ${vidErr.message}`)
   }
 
-  const { error: snapErr } = await sb.from('youtube_analytics_snapshots').insert({
+  const baseSnap = {
     owner_user_id: ownerUserId,
     video_id: video.videoId,
     snapshot_window: snapshot.snapshotWindow,
@@ -310,18 +462,38 @@ export async function upsertVideoUndSnapshot(
     detected_spikes: snapshot.detectedSpikes,
     analysis_status: snapshot.analysisStatus,
     insufficient_reason: snapshot.insufficientReason,
-  })
+  }
+  const v2Snap = {
+    ...baseSnap,
+    shares: snapshot.shares,
+    dislikes: snapshot.dislikes,
+    playlist_adds: snapshot.playlistAdds,
+    card_click_rate: snapshot.cardClickRate,
+    subscribed_status: snapshot.subscribedStatus,
+    playback_locations: snapshot.playbackLocations,
+    countries: snapshot.countries,
+    search_terms: snapshot.searchTerms,
+    chapters_analysis: snapshot.chaptersAnalysis,
+    daily_velocity: snapshot.dailyVelocity,
+    hook_metrics: snapshot.hookMetrics,
+  }
 
+  let snapErr = (await sb.from('youtube_analytics_snapshots').insert(v2Snap)).error
+  let erweiterteSpaltenFehlen = false
+  if (snapErr && istSpalteFehltFehler(snapErr)) {
+    erweiterteSpaltenFehlen = true
+    snapErr = (await sb.from('youtube_analytics_snapshots').insert(baseSnap)).error
+  }
   if (snapErr) {
     throw new Error(`Snapshot insert (${video.videoId}) fehlgeschlagen: ${snapErr.message}`)
   }
+  return { erweiterteSpaltenFehlen }
 }
 
-/** Lädt alle Videos + jeweils neuesten Snapshot für Dashboard & Analyse-Agent. */
 export async function ladeVideosMitLetztemSnapshot(
   ownerUserId: string,
   config: AnalyticsGuardrailConfig,
-): Promise<{ items: VideoWithLatestSnapshot[]; schemaFehlt: boolean }> {
+): Promise<{ items: VideoWithLatestSnapshot[]; schemaFehlt: boolean; erweiterteSpaltenFehlen: boolean }> {
   const sb = createSupabaseAdmin()
 
   const { data: vidRows, error: vidErr } = await sb
@@ -333,7 +505,7 @@ export async function ladeVideosMitLetztemSnapshot(
 
   if (vidErr) {
     if (istTabelleFehltFehler(vidErr)) {
-      return { items: [], schemaFehlt: true }
+      return { items: [], schemaFehlt: true, erweiterteSpaltenFehlen: false }
     }
     throw new Error(`Videos laden fehlgeschlagen: ${vidErr.message}`)
   }
@@ -346,8 +518,17 @@ export async function ladeVideosMitLetztemSnapshot(
     .limit(3000)
 
   if (snapErr && istTabelleFehltFehler(snapErr)) {
-    return { items: [], schemaFehlt: true }
+    return { items: [], schemaFehlt: true, erweiterteSpaltenFehlen: false }
   }
+
+  const videoMap = new Map<string, YoutubeAnalyticsVideo>()
+  for (const raw of (vidRows ?? []) as Array<Record<string, unknown>>) {
+    const v = mapVideoRow(raw)
+    videoMap.set(v.videoId, v)
+  }
+
+  const firstSnapRaw = (snapRows?.[0] as Record<string, unknown> | undefined) ?? undefined
+  const erweiterteSpaltenFehlen = firstSnapRaw ? !('chapters_analysis' in firstSnapRaw) : false
 
   const latestByVideo = new Map<string, YoutubeAnalyticsSnapshot>()
   const countByVideo = new Map<string, number>()
@@ -357,7 +538,7 @@ export async function ladeVideosMitLetztemSnapshot(
     if (!vid) continue
     countByVideo.set(vid, (countByVideo.get(vid) ?? 0) + 1)
     if (!latestByVideo.has(vid)) {
-      const snap = mapSnapshotRow(raw)
+      const snap = mapSnapshotRow(raw, videoMap.get(vid))
       const q = bewerteDatenQualitaet(
         { videoAgeHours: snap.videoAgeHours, views: snap.views, engagedViews: snap.engagedViews },
         config,
@@ -370,30 +551,33 @@ export async function ladeVideosMitLetztemSnapshot(
     }
   }
 
-  const items: VideoWithLatestSnapshot[] = (vidRows ?? []).map((raw) => {
-    const video = mapVideoRow(raw as Record<string, unknown>)
-    return {
-      video,
-      latestSnapshot: latestByVideo.get(video.videoId) ?? null,
-      snapshotCount: countByVideo.get(video.videoId) ?? 0,
-    }
-  })
+  const items: VideoWithLatestSnapshot[] = [...videoMap.values()].map((video) => ({
+    video,
+    latestSnapshot: latestByVideo.get(video.videoId) ?? null,
+    snapshotCount: countByVideo.get(video.videoId) ?? 0,
+  }))
 
-  return { items, schemaFehlt: false }
+  return { items, schemaFehlt: false, erweiterteSpaltenFehlen }
 }
 
 export async function ladeAnalyticsDashboard(
   ownerUserId: string,
   config: AnalyticsGuardrailConfig,
 ): Promise<YoutubeAnalyticsDashboardData> {
-  const { items, schemaFehlt } = await ladeVideosMitLetztemSnapshot(ownerUserId, config)
+  const { items, schemaFehlt, erweiterteSpaltenFehlen: snapV2Missing } = await ladeVideosMitLetztemSnapshot(
+    ownerUserId,
+    config,
+  )
+  const channelAggregation = aggregiereKanalMuster(items, config, 'all')
 
   if (schemaFehlt) {
     return {
       ok: true,
       schemaFehlt: true,
+      erweiterteSpaltenFehlen: false,
       config,
       channelSnapshot: null,
+      channelAggregation,
       videos: [],
       reports: [],
       stats: {
@@ -421,6 +605,9 @@ export async function ladeAnalyticsDashboard(
       .limit(20),
   ])
 
+  const firstChRaw = (chRows?.[0] as Record<string, unknown> | undefined) ?? undefined
+  const chV2Missing = firstChRaw ? !('daily_trend' in firstChRaw) : false
+
   const byType: Record<YoutubeVideoType, number> = {
     deep_dive: 0,
     duel: 0,
@@ -444,8 +631,10 @@ export async function ladeAnalyticsDashboard(
   return {
     ok: true,
     schemaFehlt: false,
+    erweiterteSpaltenFehlen: snapV2Missing || chV2Missing,
     config,
-    channelSnapshot: chRows?.[0] ? mapChannelSnapshotRow(chRows[0] as Record<string, unknown>) : null,
+    channelSnapshot: firstChRaw ? mapChannelSnapshotRow(firstChRaw) : null,
+    channelAggregation,
     videos: items,
     reports: (repRows ?? []).map((r) => mapReportRow(r as Record<string, unknown>)),
     stats: {
@@ -470,6 +659,7 @@ export async function ladeVideoDetailMitHistorie(
     .maybeSingle()
 
   if (vidErr || !vidRow) return null
+  const video = mapVideoRow(vidRow as Record<string, unknown>)
 
   const { data: snapRows } = await sb
     .from('youtube_analytics_snapshots')
@@ -480,8 +670,8 @@ export async function ladeVideoDetailMitHistorie(
     .limit(60)
 
   return {
-    video: mapVideoRow(vidRow as Record<string, unknown>),
-    snapshots: (snapRows ?? []).map((r) => mapSnapshotRow(r as Record<string, unknown>)),
+    video,
+    snapshots: (snapRows ?? []).map((r) => mapSnapshotRow(r as Record<string, unknown>, video)),
   }
 }
 
@@ -510,6 +700,7 @@ export async function aktualisiereVideoMetadaten(
   if (vidErr || !vidRow) {
     throw new Error(`Video-Metadaten speichern fehlgeschlagen: ${vidErr?.message ?? 'nicht gefunden'}`)
   }
+  const video = mapVideoRow(vidRow as Record<string, unknown>)
 
   let latestSnapshot: YoutubeAnalyticsSnapshot | null = null
   const { data: snapRow } = await sb
@@ -538,16 +729,15 @@ export async function aktualisiereVideoMetadaten(
       if (snapErr) {
         throw new Error(`CTR-Werte speichern fehlgeschlagen: ${snapErr.message}`)
       }
-      latestSnapshot = updatedSnap ? mapSnapshotRow(updatedSnap as Record<string, unknown>) : null
+      latestSnapshot = updatedSnap ? mapSnapshotRow(updatedSnap as Record<string, unknown>, video) : null
     } else {
-      latestSnapshot = mapSnapshotRow(snapRow as Record<string, unknown>)
+      latestSnapshot = mapSnapshotRow(snapRow as Record<string, unknown>, video)
     }
   }
 
-  return { video: mapVideoRow(vidRow as Record<string, unknown>), latestSnapshot }
+  return { video, latestSnapshot }
 }
 
-/** Überträgt importierte YouTube-Studio-CTR-/Impressionen-Werte jeweils auf den neuesten Snapshot des Videos. */
 export async function importiereStudioCtrWerte(
   ownerUserId: string,
   rows: StudioCtrImportRow[],

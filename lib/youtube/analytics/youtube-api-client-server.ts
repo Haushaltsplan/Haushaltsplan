@@ -1,18 +1,35 @@
 /**
  * Offizieller Client für die YouTube Data API v3 und die YouTube Analytics API v2 (`server-only`).
- * Authentifizierung: OAuth 2.0 via Supabase (`youtube_oauth_tokens`) mit automatischem Token-Refresh
- * oder Fallback über `YOUTUBE_REFRESH_TOKEN` in `.env.local` (niemals hardcoded).
+ * v2 Maximum Data:
+ * - Erweiterte Basis-Metriken (`shares`, `dislikes`, `videosAddedToPlaylists`, `cardClickRate`, `engagedViews`)
+ * - Kanal- & Video-Dimensionen: `day` (Velocity), `country`, `subscribedStatus`, `insightPlaybackLocationType`,
+ *   `operatingSystem`, `ageGroup,gender` (Demografie), `insightTrafficSourceDetail` (Suchbegriffe,
+ *   vorschlagende Videos inkl. Titel-Lookup & externe Referrer).
+ * - Automatische Fallbacks bei HTTP 400 / fehlenden Berechtigungen für einzelne Dimensionen.
  */
 import 'server-only'
 
 import {
+  countryLabel,
   deviceTypeLabel,
+  osLabel,
   parseIso8601Duration,
+  playbackLocationLabel,
+  subscribedStatusLabel,
   trafficSourceLabel,
 } from '@/lib/youtube/analytics/analytics-config'
 import type {
+  CountryBreakdownEntry,
+  DailyTrendPoint,
+  DemographicEntry,
   DeviceTypeEntry,
+  ExternalSourceEntry,
+  OperatingSystemEntry,
+  PlaybackLocationEntry,
   RetentionPoint,
+  SearchTermEntry,
+  SubscribedStatusEntry,
+  SuggestedSourceEntry,
   TrafficSourceEntry,
 } from '@/lib/youtube/analytics/analytics-types'
 import { frischesYoutubeAccessToken } from '@/lib/youtube/youtube-oauth-server'
@@ -58,7 +75,11 @@ export interface YoutubeBaseMetrics {
   averageViewDuration: number
   averageViewPercentage: number
   likes: number
+  dislikes: number
   comments: number
+  shares: number
+  playlistAdds: number
+  cardClickRate: number | null
   subscribersGained: number
   subscribersLost: number
 }
@@ -67,6 +88,11 @@ export interface YoutubeVideoAnalyticsPayload {
   metrics: YoutubeBaseMetrics
   trafficSources: TrafficSourceEntry[]
   deviceTypes: DeviceTypeEntry[]
+  subscribedStatus: SubscribedStatusEntry[]
+  playbackLocations: PlaybackLocationEntry[]
+  countries: CountryBreakdownEntry[]
+  searchTerms: SearchTermEntry[]
+  dailyVelocity: DailyTrendPoint[]
   retentionCurve: RetentionPoint[]
   warnings: string[]
 }
@@ -75,6 +101,15 @@ export interface YoutubeChannelAnalyticsPayload {
   metrics: YoutubeBaseMetrics
   trafficSources: TrafficSourceEntry[]
   deviceTypes: DeviceTypeEntry[]
+  dailyTrend: DailyTrendPoint[]
+  countries: CountryBreakdownEntry[]
+  subscribedStatus: SubscribedStatusEntry[]
+  playbackLocations: PlaybackLocationEntry[]
+  operatingSystems: OperatingSystemEntry[]
+  demographics: DemographicEntry[]
+  topSearchTerms: SearchTermEntry[]
+  topSuggestedSources: SuggestedSourceEntry[]
+  topExternalSources: ExternalSourceEntry[]
   warnings: string[]
 }
 
@@ -107,10 +142,6 @@ async function tauscheEnvRefreshToken(): Promise<{ accessToken: string; channelI
   return { accessToken: j.access_token, channelId: null, channelTitle: null }
 }
 
-/**
- * Liefert ein gültiges OAuth-Access-Token für die YouTube Data & Analytics APIs.
- * Primär: bestehender Supabase-OAuth-Store; Fallback: `YOUTUBE_REFRESH_TOKEN` aus Env.
- */
 export async function holeYoutubeAnalyticsAccessToken(ownerUserId?: string): Promise<{
   accessToken: string
   channelId: string | null
@@ -167,6 +198,10 @@ function toNum(v: unknown): number {
   return Number.isFinite(n) ? n : 0
 }
 
+function round1(n: number): number {
+  return Math.round(n * 10) / 10
+}
+
 function todayUtcDate(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -194,7 +229,6 @@ function mapRowsByHeader(res: AnalyticsApiResponse): Array<Record<string, string
   })
 }
 
-/** Lädt Kanal-Metadaten, Uploads-Playlist und aktuelle Kanal-Gesamtwerte (Data API v3). */
 export async function ladeKanalMeta(accessToken: string): Promise<YoutubeChannelMeta> {
   const url = `${DATA_API_BASE}/channels?part=snippet,contentDetails,statistics&mine=true`
   const res = await googleGetJson<{
@@ -222,7 +256,6 @@ export async function ladeKanalMeta(accessToken: string): Promise<YoutubeChannel
   }
 }
 
-/** Lädt die neuesten Videos eines Kanals inkl. Titel, Länge, Veröffentlichungsdatum und Tags (Data API v3). */
 export async function ladeKanalVideos(
   accessToken: string,
   uploadsPlaylistId: string,
@@ -313,6 +346,34 @@ export async function ladeKanalVideos(
   return out.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
 }
 
+/** Batch-Lookup von Video-Titeln & Kanalnamen für `topSuggestedSources` (Data API v3). */
+async function loeseVideoTitelBatch(
+  accessToken: string,
+  videoIds: string[],
+): Promise<Map<string, { title: string; channelTitle: string | null }>> {
+  const map = new Map<string, { title: string; channelTitle: string | null }>()
+  const unique = [...new Set(videoIds.filter((id) => /^[A-Za-z0-9_-]{11}$/.test(id)))].slice(0, 50)
+  if (unique.length === 0) return map
+
+  const u = new URL(`${DATA_API_BASE}/videos`)
+  u.searchParams.set('part', 'snippet')
+  u.searchParams.set('id', unique.join(','))
+  const res = await googleGetJson<{
+    items?: Array<{ id?: string; snippet?: { title?: string; channelTitle?: string } }>
+  }>(u.toString(), accessToken, 'YouTube Suggested-Videos Lookup')
+  if (!res.ok) return map
+
+  for (const item of res.data.items ?? []) {
+    if (item.id && item.snippet?.title) {
+      map.set(item.id, {
+        title: item.snippet.title,
+        channelTitle: item.snippet.channelTitle ?? null,
+      })
+    }
+  }
+  return map
+}
+
 async function queryAnalyticsReport(
   accessToken: string,
   params: Record<string, string>,
@@ -335,47 +396,77 @@ async function ladeBasisMetrikenMitFallback(
   filters: string | null,
   kontext: string,
 ): Promise<{ metrics: YoutubeBaseMetrics; warning: string | null }> {
-  const fullMetrics =
-    'views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,subscribersLost'
-  const fallbackMetrics =
-    'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,subscribersLost'
-
-  const baseParams: Record<string, string> = { startDate, endDate, metrics: fullMetrics }
-  if (filters) baseParams.filters = filters
-
-  let res = await queryAnalyticsReport(accessToken, baseParams, kontext)
-  let usedEngaged = true
-  let warning: string | null = null
-
-  if (!res.ok && res.status === 400) {
-    usedEngaged = false
-    const retryParams: Record<string, string> = { startDate, endDate, metrics: fallbackMetrics }
-    if (filters) retryParams.filters = filters
-    res = await queryAnalyticsReport(accessToken, retryParams, kontext)
-    if (res.ok) {
-      warning = `${kontext}: engagedViews nicht verfügbar, Fallback ohne engagedViews genutzt.`
-    }
-  }
-
-  if (!res.ok) {
-    throw new Error(`${kontext} HTTP ${res.status}: ${res.text.slice(0, 220)}`)
-  }
-
-  const row = res.rows[0] ?? {}
-  return {
-    metrics: {
-      views: Math.round(toNum(row.views)),
-      engagedViews: usedEngaged && row.engagedViews != null ? Math.round(toNum(row.engagedViews)) : null,
-      estimatedMinutesWatched: Math.round(toNum(row.estimatedMinutesWatched) * 100) / 100,
-      averageViewDuration: Math.round(toNum(row.averageViewDuration) * 100) / 100,
-      averageViewPercentage: Math.round(toNum(row.averageViewPercentage) * 100) / 100,
-      likes: Math.round(toNum(row.likes)),
-      comments: Math.round(toNum(row.comments)),
-      subscribersGained: Math.round(toNum(row.subscribersGained)),
-      subscribersLost: Math.round(toNum(row.subscribersLost)),
+  const attempts = [
+    {
+      label: 'max-v2',
+      metrics:
+        'views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,dislikes,comments,shares,videosAddedToPlaylists,cardClickRate,subscribersGained,subscribersLost',
+      hasEngaged: true,
+      hasCardClick: true,
     },
-    warning,
+    {
+      label: 'no-cardclick',
+      metrics:
+        'views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,dislikes,comments,shares,videosAddedToPlaylists,subscribersGained,subscribersLost',
+      hasEngaged: true,
+      hasCardClick: false,
+    },
+    {
+      label: 'core-engaged',
+      metrics:
+        'views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,subscribersLost',
+      hasEngaged: true,
+      hasCardClick: false,
+    },
+    {
+      label: 'core-minimal',
+      metrics:
+        'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,subscribersLost',
+      hasEngaged: false,
+      hasCardClick: false,
+    },
+  ]
+
+  let lastErr: { status: number; text: string } = { status: 0, text: '' }
+  for (const att of attempts) {
+    const params: Record<string, string> = { startDate, endDate, metrics: att.metrics }
+    if (filters) params.filters = filters
+    const res = await queryAnalyticsReport(accessToken, params, kontext)
+    if (res.ok) {
+      const row = res.rows[0] ?? {}
+      const warning =
+        att.label === 'core-minimal'
+          ? `${kontext}: Erweiterte Metriken/engagedViews nicht verfügbar, Minimal-Fallback genutzt.`
+          : att.label === 'core-engaged'
+            ? `${kontext}: shares/dislikes/playlistAdds nicht verfügbar.`
+            : null
+      return {
+        metrics: {
+          views: Math.round(toNum(row.views)),
+          engagedViews: att.hasEngaged && row.engagedViews != null ? Math.round(toNum(row.engagedViews)) : null,
+          estimatedMinutesWatched: Math.round(toNum(row.estimatedMinutesWatched) * 100) / 100,
+          averageViewDuration: Math.round(toNum(row.averageViewDuration) * 100) / 100,
+          averageViewPercentage: Math.round(toNum(row.averageViewPercentage) * 100) / 100,
+          likes: Math.round(toNum(row.likes)),
+          dislikes: Math.round(toNum(row.dislikes)),
+          comments: Math.round(toNum(row.comments)),
+          shares: Math.round(toNum(row.shares)),
+          playlistAdds: Math.round(toNum(row.videosAddedToPlaylists)),
+          cardClickRate:
+            att.hasCardClick && row.cardClickRate != null && Number.isFinite(Number(row.cardClickRate))
+              ? Math.round(toNum(row.cardClickRate) * 1000) / 1000
+              : null,
+          subscribersGained: Math.round(toNum(row.subscribersGained)),
+          subscribersLost: Math.round(toNum(row.subscribersLost)),
+        },
+        warning,
+      }
+    }
+    lastErr = { status: res.status, text: res.text }
+    if (res.status !== 400) break
   }
+
+  throw new Error(`${kontext} HTTP ${lastErr.status}: ${lastErr.text.slice(0, 220)}`)
 }
 
 async function ladeTrafficSources(
@@ -393,7 +484,6 @@ async function ladeTrafficSources(
     sort: '-views',
   }
   if (filters) params.filters = filters
-
   const res = await queryAnalyticsReport(accessToken, params, kontext)
   if (!res.ok) return []
 
@@ -406,8 +496,8 @@ async function ladeTrafficSources(
         sourceType,
         label: trafficSourceLabel(sourceType),
         views,
-        watchTimeMinutes: Math.round(toNum(r.estimatedMinutesWatched) * 10) / 10,
-        sharePct: totalViews > 0 ? Math.round((views / totalViews) * 1000) / 10 : 0,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
       }
     })
     .filter((t) => t.views > 0)
@@ -429,20 +519,19 @@ async function ladeDeviceTypes(
     sort: '-views',
   }
   if (filters) params.filters = filters
-
   let res = await queryAnalyticsReport(accessToken, params, kontext)
   let hasPct = true
   if (!res.ok && res.status === 400) {
     hasPct = false
-    const fallbackParams: Record<string, string> = {
+    const fb: Record<string, string> = {
       startDate,
       endDate,
       dimensions: 'deviceType',
       metrics: 'views,estimatedMinutesWatched,averageViewDuration',
       sort: '-views',
     }
-    if (filters) fallbackParams.filters = filters
-    res = await queryAnalyticsReport(accessToken, fallbackParams, kontext)
+    if (filters) fb.filters = filters
+    res = await queryAnalyticsReport(accessToken, fb, kontext)
   }
   if (!res.ok) return []
 
@@ -451,23 +540,322 @@ async function ladeDeviceTypes(
     .map((r) => {
       const deviceType = String(r.deviceType ?? 'UNKNOWN_PLATFORM')
       const views = Math.round(toNum(r.views))
-      const avgViewDuration = Math.round(toNum(r.averageViewDuration) * 10) / 10
+      const avgViewDuration = round1(toNum(r.averageViewDuration))
       const avgViewPercentage = hasPct
-        ? Math.round(toNum(r.averageViewPercentage) * 10) / 10
+        ? round1(toNum(r.averageViewPercentage))
         : durationSeconds > 0
-          ? Math.round(Math.min(100, (avgViewDuration / durationSeconds) * 100) * 10) / 10
+          ? round1(Math.min(100, (avgViewDuration / durationSeconds) * 100))
           : 0
       return {
         deviceType,
         label: deviceTypeLabel(deviceType),
         views,
-        watchTimeMinutes: Math.round(toNum(r.estimatedMinutesWatched) * 10) / 10,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
         avgViewDuration,
         avgViewPercentage,
-        sharePct: totalViews > 0 ? Math.round((views / totalViews) * 1000) / 10 : 0,
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
       }
     })
     .filter((d) => d.views > 0)
+}
+
+async function ladeTagesVerlauf(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  filters: string | null,
+  kontext: string,
+): Promise<DailyTrendPoint[]> {
+  let hasEngaged = true
+  const baseParams: Record<string, string> = {
+    startDate,
+    endDate,
+    dimensions: 'day',
+    metrics: 'views,engagedViews,estimatedMinutesWatched,subscribersGained,subscribersLost',
+    sort: 'day',
+  }
+  if (filters) baseParams.filters = filters
+
+  let res = await queryAnalyticsReport(accessToken, baseParams, kontext)
+  if (!res.ok && res.status === 400) {
+    hasEngaged = false
+    const fb: Record<string, string> = {
+      startDate,
+      endDate,
+      dimensions: 'day',
+      metrics: 'views,estimatedMinutesWatched,subscribersGained,subscribersLost',
+      sort: 'day',
+    }
+    if (filters) fb.filters = filters
+    res = await queryAnalyticsReport(accessToken, fb, kontext)
+  }
+  if (!res.ok) return []
+
+  return res.rows.map((r) => {
+    const gained = Math.round(toNum(r.subscribersGained))
+    const lost = Math.round(toNum(r.subscribersLost))
+    return {
+      date: String(r.day ?? ''),
+      views: Math.round(toNum(r.views)),
+      engagedViews: hasEngaged && r.engagedViews != null ? Math.round(toNum(r.engagedViews)) : null,
+      watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+      subscribersGained: gained,
+      subscribersLost: lost,
+      netSubscribers: gained - lost,
+    }
+  })
+}
+
+async function ladeLaenderSplit(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  filters: string | null,
+  durationSeconds: number,
+  maxResults: number,
+  kontext: string,
+): Promise<CountryBreakdownEntry[]> {
+  const params: Record<string, string> = {
+    startDate,
+    endDate,
+    dimensions: 'country',
+    metrics: 'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage',
+    sort: '-views',
+    maxResults: String(maxResults),
+  }
+  if (filters) params.filters = filters
+  let res = await queryAnalyticsReport(accessToken, params, kontext)
+  let hasPct = true
+  if (!res.ok && res.status === 400) {
+    hasPct = false
+    const fb: Record<string, string> = {
+      startDate,
+      endDate,
+      dimensions: 'country',
+      metrics: 'views,estimatedMinutesWatched,averageViewDuration',
+      sort: '-views',
+      maxResults: String(maxResults),
+    }
+    if (filters) fb.filters = filters
+    res = await queryAnalyticsReport(accessToken, fb, kontext)
+  }
+  if (!res.ok) return []
+
+  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  return res.rows
+    .map((r) => {
+      const countryCode = String(r.country ?? 'ZZ').toUpperCase()
+      const views = Math.round(toNum(r.views))
+      const avgViewDuration = round1(toNum(r.averageViewDuration))
+      const avgViewPercentage = hasPct
+        ? round1(toNum(r.averageViewPercentage))
+        : durationSeconds > 0
+          ? round1(Math.min(100, (avgViewDuration / durationSeconds) * 100))
+          : 0
+      return {
+        countryCode,
+        label: countryLabel(countryCode),
+        views,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+        avgViewDuration,
+        avgViewPercentage,
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+      }
+    })
+    .filter((c) => c.views > 0)
+}
+
+async function ladeAbonnentenStatus(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  filters: string | null,
+  durationSeconds: number,
+  kontext: string,
+): Promise<SubscribedStatusEntry[]> {
+  const params: Record<string, string> = {
+    startDate,
+    endDate,
+    dimensions: 'subscribedStatus',
+    metrics: 'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage',
+    sort: '-views',
+  }
+  if (filters) params.filters = filters
+  let res = await queryAnalyticsReport(accessToken, params, kontext)
+  let hasPct = true
+  if (!res.ok && res.status === 400) {
+    hasPct = false
+    const fb: Record<string, string> = {
+      startDate,
+      endDate,
+      dimensions: 'subscribedStatus',
+      metrics: 'views,estimatedMinutesWatched,averageViewDuration',
+      sort: '-views',
+    }
+    if (filters) fb.filters = filters
+    res = await queryAnalyticsReport(accessToken, fb, kontext)
+  }
+  if (!res.ok) return []
+
+  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  return res.rows
+    .map((r) => {
+      const status = String(r.subscribedStatus ?? 'UNSUBSCRIBED').toUpperCase()
+      const views = Math.round(toNum(r.views))
+      const avgViewDuration = round1(toNum(r.averageViewDuration))
+      const avgViewPercentage = hasPct
+        ? round1(toNum(r.averageViewPercentage))
+        : durationSeconds > 0
+          ? round1(Math.min(100, (avgViewDuration / durationSeconds) * 100))
+          : 0
+      return {
+        status,
+        label: subscribedStatusLabel(status),
+        views,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+        avgViewDuration,
+        avgViewPercentage,
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+      }
+    })
+    .filter((s) => s.views > 0)
+}
+
+async function ladeWiedergabeOrte(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  filters: string | null,
+  kontext: string,
+): Promise<PlaybackLocationEntry[]> {
+  const params: Record<string, string> = {
+    startDate,
+    endDate,
+    dimensions: 'insightPlaybackLocationType',
+    metrics: 'views,estimatedMinutesWatched',
+    sort: '-views',
+  }
+  if (filters) params.filters = filters
+  const res = await queryAnalyticsReport(accessToken, params, kontext)
+  if (!res.ok) return []
+
+  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  return res.rows
+    .map((r) => {
+      const locationType = String(r.insightPlaybackLocationType ?? 'YT_OTHER').toUpperCase()
+      const views = Math.round(toNum(r.views))
+      return {
+        locationType,
+        label: playbackLocationLabel(locationType),
+        views,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+      }
+    })
+    .filter((l) => l.views > 0)
+}
+
+async function ladeBetriebssysteme(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  kontext: string,
+): Promise<OperatingSystemEntry[]> {
+  const res = await queryAnalyticsReport(
+    accessToken,
+    {
+      startDate,
+      endDate,
+      dimensions: 'operatingSystem',
+      metrics: 'views,estimatedMinutesWatched',
+      sort: '-views',
+      maxResults: '10',
+    },
+    kontext,
+  )
+  if (!res.ok) return []
+  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  return res.rows
+    .map((r) => {
+      const os = String(r.operatingSystem ?? 'UNKNOWN_OS').toUpperCase()
+      const views = Math.round(toNum(r.views))
+      return {
+        os,
+        label: osLabel(os),
+        views,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+      }
+    })
+    .filter((o) => o.views > 0)
+}
+
+async function ladeDemografie(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  kontext: string,
+): Promise<DemographicEntry[]> {
+  const res = await queryAnalyticsReport(
+    accessToken,
+    {
+      startDate,
+      endDate,
+      dimensions: 'ageGroup,gender',
+      metrics: 'viewerPercentage',
+      sort: '-viewerPercentage',
+    },
+    kontext,
+  )
+  if (!res.ok) return []
+  return res.rows
+    .map((r) => ({
+      ageGroup: String(r.ageGroup ?? '').replace(/^age/i, ''),
+      gender: String(r.gender ?? '').toLowerCase(),
+      viewerPercentage: round1(toNum(r.viewerPercentage)),
+    }))
+    .filter((d) => d.viewerPercentage > 0)
+}
+
+async function ladeTrafficSourceDetail(
+  accessToken: string,
+  startDate: string,
+  endDate: string,
+  sourceType: 'YT_SEARCH' | 'RELATED_VIDEO' | 'EXT_URL',
+  videoId: string | null,
+  maxResults: number,
+  kontext: string,
+): Promise<Array<{ detail: string; views: number; watchTimeMinutes: number; sharePct: number }>> {
+  const filter = videoId
+    ? `video==${videoId};insightTrafficSourceType==${sourceType}`
+    : `insightTrafficSourceType==${sourceType}`
+  const res = await queryAnalyticsReport(
+    accessToken,
+    {
+      startDate,
+      endDate,
+      dimensions: 'insightTrafficSourceDetail',
+      metrics: 'views,estimatedMinutesWatched',
+      filters: filter,
+      sort: '-views',
+      maxResults: String(maxResults),
+    },
+    kontext,
+  )
+  if (!res.ok) return []
+  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  return res.rows
+    .map((r) => {
+      const detail = String(r.insightTrafficSourceDetail ?? '').trim()
+      const views = Math.round(toNum(r.views))
+      return {
+        detail,
+        views,
+        watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
+        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+      }
+    })
+    .filter((d) => d.detail.length > 0 && d.views > 0)
 }
 
 async function ladeRetentionKurve(
@@ -477,7 +865,6 @@ async function ladeRetentionKurve(
   endDate: string,
   durationSeconds: number,
 ): Promise<RetentionPoint[]> {
-  // Primär ORGANIC-Traffic, um bezahlte/verzerrte Peaks zu vermeiden
   const orgRes = await queryAnalyticsReport(
     accessToken,
     {
@@ -527,7 +914,7 @@ async function ladeRetentionKurve(
     .sort((a, b) => a.elapsedRatio - b.elapsedRatio)
 }
 
-/** Lädt Kanal-Performance der letzten `windowDays` Tage inkl. Traffic- und Geräte-Split. */
+/** Lädt maximale Kanal-Analytics der letzten `windowDays` Tage (inkl. Trend, Länder, Zielgruppe, SEO & Suggested). */
 export async function ladeKanalAnalytics(
   accessToken: string,
   windowDays = 28,
@@ -545,15 +932,77 @@ export async function ladeKanalAnalytics(
   )
   if (warning) warnings.push(warning)
 
-  const [trafficSources, deviceTypes] = await Promise.all([
-    ladeTrafficSources(accessToken, start, endDate, null, 'YouTube Analytics Kanal-Traffic'),
-    ladeDeviceTypes(accessToken, start, endDate, null, 0, 'YouTube Analytics Kanal-Geräte'),
+  const [
+    trafficSources,
+    deviceTypes,
+    dailyTrend,
+    countries,
+    subscribedStatus,
+    playbackLocations,
+    operatingSystems,
+    demographics,
+    rawSearchTerms,
+    rawSuggested,
+    rawExternal,
+  ] = await Promise.all([
+    ladeTrafficSources(accessToken, start, endDate, null, 'Kanal-Traffic'),
+    ladeDeviceTypes(accessToken, start, endDate, null, 0, 'Kanal-Geräte'),
+    ladeTagesVerlauf(accessToken, start, endDate, null, 'Kanal-Tagesverlauf'),
+    ladeLaenderSplit(accessToken, start, endDate, null, 0, 15, 'Kanal-Länder'),
+    ladeAbonnentenStatus(accessToken, start, endDate, null, 0, 'Kanal-Abo-Status'),
+    ladeWiedergabeOrte(accessToken, start, endDate, null, 'Kanal-Wiedergabeorte'),
+    ladeBetriebssysteme(accessToken, start, endDate, 'Kanal-Betriebssysteme'),
+    ladeDemografie(accessToken, start, endDate, 'Kanal-Demografie'),
+    ladeTrafficSourceDetail(accessToken, start, endDate, 'YT_SEARCH', null, 25, 'Kanal-Suchbegriffe'),
+    ladeTrafficSourceDetail(accessToken, start, endDate, 'RELATED_VIDEO', null, 20, 'Kanal-Suggested'),
+    ladeTrafficSourceDetail(accessToken, start, endDate, 'EXT_URL', null, 15, 'Kanal-Extern'),
   ])
 
-  return { metrics, trafficSources, deviceTypes, warnings }
+  const suggestedIds = rawSuggested.map((s) => s.detail)
+  const titleMap = await loeseVideoTitelBatch(accessToken, suggestedIds)
+
+  const topSearchTerms: SearchTermEntry[] = rawSearchTerms.map((t) => ({
+    term: t.detail,
+    views: t.views,
+    watchTimeMinutes: t.watchTimeMinutes,
+    sharePct: t.sharePct,
+  }))
+  const topSuggestedSources: SuggestedSourceEntry[] = rawSuggested.map((s) => {
+    const meta = titleMap.get(s.detail)
+    return {
+      sourceVideoId: s.detail,
+      title: meta?.title ?? null,
+      channelTitle: meta?.channelTitle ?? null,
+      views: s.views,
+      watchTimeMinutes: s.watchTimeMinutes,
+      sharePct: s.sharePct,
+    }
+  })
+  const topExternalSources: ExternalSourceEntry[] = rawExternal.map((e) => ({
+    source: e.detail,
+    views: e.views,
+    watchTimeMinutes: e.watchTimeMinutes,
+    sharePct: e.sharePct,
+  }))
+
+  return {
+    metrics,
+    trafficSources,
+    deviceTypes,
+    dailyTrend,
+    countries,
+    subscribedStatus,
+    playbackLocations,
+    operatingSystems,
+    demographics,
+    topSearchTerms,
+    topSuggestedSources,
+    topExternalSources,
+    warnings,
+  }
 }
 
-/** Lädt alle Performance-Daten eines einzelnen Videos (Basis, Traffic, Geräte, Retention-Kurve). */
+/** Lädt alle Performance-Daten eines einzelnen Videos (Basis, Traffic, Geräte, Abo-Status, Orte, Länder, SEO, Velocity & Retention). */
 export async function ladeVideoAnalyticsKomplett(
   accessToken: string,
   videoId: string,
@@ -574,11 +1023,43 @@ export async function ladeVideoAnalyticsKomplett(
   )
   if (warning) warnings.push(warning)
 
-  const [trafficSources, deviceTypes, retentionCurve] = await Promise.all([
+  const [
+    trafficSources,
+    deviceTypes,
+    subscribedStatus,
+    playbackLocations,
+    countries,
+    rawSearchTerms,
+    dailyVelocity,
+    retentionCurve,
+  ] = await Promise.all([
     ladeTrafficSources(accessToken, startDate, endDate, filter, `Traffic (${videoId})`),
     ladeDeviceTypes(accessToken, startDate, endDate, filter, durationSeconds, `Geräte (${videoId})`),
+    ladeAbonnentenStatus(accessToken, startDate, endDate, filter, durationSeconds, `Abo-Status (${videoId})`),
+    ladeWiedergabeOrte(accessToken, startDate, endDate, filter, `Wiedergabeorte (${videoId})`),
+    ladeLaenderSplit(accessToken, startDate, endDate, filter, durationSeconds, 10, `Länder (${videoId})`),
+    ladeTrafficSourceDetail(accessToken, startDate, endDate, 'YT_SEARCH', videoId, 15, `Suchbegriffe (${videoId})`),
+    ladeTagesVerlauf(accessToken, startDate, endDate, filter, `Velocity (${videoId})`),
     ladeRetentionKurve(accessToken, videoId, startDate, endDate, durationSeconds),
   ])
 
-  return { metrics, trafficSources, deviceTypes, retentionCurve, warnings }
+  const searchTerms: SearchTermEntry[] = rawSearchTerms.map((t) => ({
+    term: t.detail,
+    views: t.views,
+    watchTimeMinutes: t.watchTimeMinutes,
+    sharePct: t.sharePct,
+  }))
+
+  return {
+    metrics,
+    trafficSources,
+    deviceTypes,
+    subscribedStatus,
+    playbackLocations,
+    countries,
+    searchTerms,
+    dailyVelocity,
+    retentionCurve,
+    warnings,
+  }
 }
