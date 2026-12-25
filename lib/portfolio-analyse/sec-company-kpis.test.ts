@@ -322,4 +322,201 @@ const ttmDirect = berechneTtmPunkte(mCloudRev)
 assert.equal(ttmDirect.length, 1)
 assert.equal(ttmDirect[0]?.wert, 1000)
 
+// 11) Wachsende 10J-Serie (3× Wachstum): Q2/Q3 dürfen NICHT fälschlich als YTD gelöscht werden!
+const growthIndex = new Set([
+  '400', '100', '102', '104', '105',
+  '1200', '290', '300', '310', '320',
+])
+const growthRes = verifiziereUndBereinigeKpiSerien(
+  [
+    {
+      id: 'subscription_rev',
+      name: 'Subscription Revenue',
+      beschreibung: 'Wachsende 10J-Serie (3×)',
+      kategorie: 'volumen_aktivitaet',
+      einheit: 'usd_mio',
+      einheitLabel: 'Mio. USD',
+      additiv: true,
+      punkte: [
+        { endDate: '2016-12-31', wert: 400, quelleFiling: '10-K 2016', modus: 'jahr' },
+        { endDate: '2016-03-31', wert: 100, quelleFiling: '10-Q Q1 2016', modus: 'quartal' },
+        { endDate: '2016-06-30', wert: 102, quelleFiling: '10-Q Q2 2016', modus: 'quartal' },
+        { endDate: '2016-09-30', wert: 104, quelleFiling: '10-Q Q3 2016', modus: 'quartal' },
+        { endDate: '2025-12-31', wert: 1200, quelleFiling: '10-K 2025', modus: 'jahr' },
+        { endDate: '2025-03-31', wert: 290, quelleFiling: '10-Q Q1 2025', modus: 'quartal' },
+        { endDate: '2025-06-30', wert: 300, quelleFiling: '10-Q Q2 2025', modus: 'quartal' },
+        { endDate: '2025-09-30', wert: 310, quelleFiling: '10-Q Q3 2025', modus: 'quartal' },
+      ],
+    },
+  ],
+  { quellZahlenIndex: growthIndex, fyEndMonth: 12 },
+)
+const subS = growthRes.serien.find((s) => s.id === 'subscription_rev')!
+assert.equal(subS.quartale.filter((q) => q.fiskalJahr === 2025 && !q.abgeleitet).length, 3)
+assert.equal(subS.quartale.filter((q) => q.fiskalJahr === 2016 && !q.abgeleitet).length, 3)
+assert.equal(growthRes.statistik.verworfenYtdBleed, 0)
+
+// 12) iXBRL GrossProfit bleibt STRIKT getrennt von OperatingIncomeLoss
+const gpIxbrl = `
+<html><body>
+<xbrli:context id="c_u_fy24"><xbrli:entity><xbrli:segment>
+  <xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">ctas:UniformRentalMember</xbrldi:explicitMember>
+</xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2023-06-01</xbrli:startDate><xbrli:endDate>2024-05-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c_f_fy24"><xbrli:entity><xbrli:segment>
+  <xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">ctas:FirstAidMember</xbrldi:explicitMember>
+</xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2023-06-01</xbrli:startDate><xbrli:endDate>2024-05-31</xbrli:endDate></xbrli:period></xbrli:context>
+<ix:nonFraction contextRef="c_u_fy24" name="us-gaap:Revenues" scale="6">7,465</ix:nonFraction>
+<ix:nonFraction contextRef="c_u_fy24" name="us-gaap:GrossProfit" scale="6">3,600</ix:nonFraction>
+<ix:nonFraction contextRef="c_f_fy24" name="us-gaap:Revenues" scale="6">1,067</ix:nonFraction>
+<ix:nonFraction contextRef="c_f_fy24" name="us-gaap:GrossProfit" scale="6">580</ix:nonFraction>
+${' '.repeat(2500)}
+</body></html>`
+const gpRes = extrahiereSegmentProfitabilitaetAusIxbrl(gpIxbrl, 'jahr')
+assert.equal(gpRes.length, 1)
+const ur = gpRes[0]!.segmente.find((s) => /Uniform Rental/i.test(s.name))!
+assert.equal(ur.operatingIncomeMio, null) // GrossProfit darf NICHT als OI landen!
+assert.equal(ur.grossProfitMio, 3600)
+assert.equal(ur.grossMarginPct, 48.2)
+
+// 13) ASC-280 Segment-Tabelle mit "Total assets" wird NICHT verworfen
+const asc280Html = `
+<html><body>
+  <h2>Note 15 — Segment Reporting Information</h2>
+  <p>Three Months Ended September 30, 2025 (in millions)</p>
+  <table>
+    <tr><th>Segment</th><th>Revenue</th><th>Operating Income</th><th>Total assets</th></tr>
+    <tr><td>Ratings</td><td>$1,223</td><td>$834</td><td>$4,500</td></tr>
+    <tr><td>Market Intelligence</td><td>$1,259</td><td>$301</td><td>$18,200</td></tr>
+  </table>
+  ${' '.repeat(1200)}
+</body></html>`
+const ascExt = extrahiereKpiKandidatenAusSecHtml(asc280Html, {
+  formular: '10-Q',
+  reportDate: '2025-09-30',
+  filingLabel: '10-Q Q3 2025',
+})
+assert.equal(ascExt.anzahlTabellen, 1)
+assert.match(ascExt.tabellenText, /Ratings/)
+
+// 14) Enrichment: Geo-Filter, Margin-Deduplizierung, Reverse-OI, yoyDeltaPp & istHistorisch
+const enrichRes = vereineSegmenteUndOperativeKpis({
+  segmenteJahr: [
+    {
+      periodenKey: 'FY2025',
+      label: 'GJ 2025',
+      endDate: '2025-12-31',
+      fiskalJahr: 2025,
+      quartal: null,
+      quelleFiling: '10-K 2025',
+      segmente: [
+        { name: 'United States', umsatzMio: 500, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Alpha Segment', umsatzMio: 1000, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+      ],
+    },
+    {
+      periodenKey: 'FY2024',
+      label: 'GJ 2024',
+      endDate: '2024-12-31',
+      fiskalJahr: 2024,
+      quartal: null,
+      quelleFiling: '10-K 2024',
+      segmente: [
+        { name: 'Alpha Segment', umsatzMio: 800, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+      ],
+    },
+    {
+      periodenKey: 'FY2020',
+      label: 'GJ 2020',
+      endDate: '2020-12-31',
+      fiskalJahr: 2020,
+      quartal: null,
+      quelleFiling: '10-K 2020',
+      segmente: [
+        { name: 'Legacy Platts', umsatzMio: 700, operatingIncomeMio: 350, margePct: 50, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+      ],
+    },
+    {
+      periodenKey: 'FY2021',
+      label: 'GJ 2021',
+      endDate: '2021-12-31',
+      fiskalJahr: 2021,
+      quartal: null,
+      quelleFiling: '10-K 2021',
+      segmente: [
+        { name: 'Legacy Platts', umsatzMio: 800, operatingIncomeMio: 400, margePct: 50, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+      ],
+    },
+  ],
+  segmenteQuartal: [],
+  operativeKpis: [
+    {
+      id: 'alpha_op_margin',
+      name: 'Alpha Operating Margin',
+      beschreibung: 'MD&A OI Marge',
+      kategorie: 'segment_marge',
+      einheit: 'prozent',
+      einheitLabel: '%',
+      additiv: false,
+      segment: 'Alpha Segment',
+      jahre: [
+        { periodenKey: 'FY2024', label: 'GJ 2024', endDate: '2024-12-31', fiskalJahr: 2024, quartal: null, wert: 20, yoyPct: null, quelleFiling: '10-K 2024', quellZitat: null, verifiziert: true },
+        { periodenKey: 'FY2025', label: 'GJ 2025', endDate: '2025-12-31', fiskalJahr: 2025, quartal: null, wert: 25, yoyPct: null, quelleFiling: '10-K 2025', quellZitat: null, verifiziert: true },
+      ],
+      quartale: [],
+    },
+  ],
+  konzernKpis: [],
+})
+// Geografie-Leak gefiltert
+assert.equal(enrichRes.some((s) => /United States/i.test(s.name)), false)
+// Reverse-OI abgeleitet (1000 * 25% = 250)
+const alphaOi = enrichRes.find((s) => s.sektion === 'segment_ergebnis' && /Alpha/i.test(s.name))
+assert.equal(alphaOi?.jahre.at(-1)?.wert, 250)
+// Keine doppelte Alpha-OI-Marge + yoyDeltaPp = +5.0
+const alphaMargins = enrichRes.filter((s) => s.sektion === 'segment_marge' && /Alpha/i.test(s.name))
+assert.equal(alphaMargins.length, 1)
+assert.equal(alphaMargins[0]!.jahre.at(-1)?.yoyDeltaPp, 5)
+// Historisches Segment markiert
+const plattsRev = enrichRes.find((s) => s.sektion === 'segment_umsatz' && /Legacy Platts/i.test(s.name))
+assert.equal(plattsRev?.istHistorisch, true)
+
+// 15) Junk/GuV/Jahreszahlen werden aus segment_umsatz herausgefiltert
+const junkRes = vereineSegmenteUndOperativeKpis({
+  segmenteJahr: [
+    {
+      periodenKey: 'FY2025',
+      label: 'GJ 2025',
+      endDate: '2025-12-31',
+      fiskalJahr: 2025,
+      quartal: null,
+      quelleFiling: '10-K 2025',
+      segmente: [
+        { name: '2016', umsatzMio: 2017, operatingIncomeMio: 2017, margePct: 100, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Cost of other', umsatzMio: 200, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Income before income taxes', umsatzMio: 300, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Real Segment', umsatzMio: 900, operatingIncomeMio: 270, margePct: 30, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+      ],
+    },
+    {
+      periodenKey: 'FY2024',
+      label: 'GJ 2024',
+      endDate: '2024-12-31',
+      fiskalJahr: 2024,
+      quartal: null,
+      quelleFiling: '10-K 2024',
+      segmente: [
+        { name: '2016', umsatzMio: 2016, operatingIncomeMio: 2016, margePct: 100, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Cost of other', umsatzMio: 180, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Income before income taxes', umsatzMio: 280, operatingIncomeMio: null, margePct: null, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+        { name: 'Real Segment', umsatzMio: 800, operatingIncomeMio: 224, margePct: 28, yoyUmsatzPct: null, yoyOiPct: null, anteilUmsatzPct: null },
+      ],
+    },
+  ],
+  segmenteQuartal: [],
+  operativeKpis: [],
+  konzernKpis: [],
+})
+assert.equal(junkRes.filter((s) => s.sektion === 'segment_umsatz').length, 1)
+assert.equal(junkRes.find((s) => s.sektion === 'segment_umsatz')?.segment, 'Real Segment')
+
 console.log('sec-company-kpis.test.ts: ALL OK')

@@ -24,15 +24,59 @@ const REVENUE_TAGS =
   /^(RevenueFromContractWithCustomer(?:Excluding|Including)AssessedTax|Revenues|SalesRevenueNet|SalesRevenueServicesNet|Revenue|PremiumsWrittenGross)$/i
 
 const OPERATING_INCOME_TAGS =
-  /^(OperatingIncomeLoss|SegmentOperatingIncomeLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|GrossProfit)$/i
+  /^(OperatingIncomeLoss|SegmentOperatingIncomeLoss|SegmentOperatingProfitLoss|SegmentOperatingIncome|SegmentProfitLoss|OperatingProfitLoss|IncomeLossFromOperations|AdjustedOperatingIncome|SegmentAdjustedOperatingIncome|SegmentIncomeLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|EarningsBeforeInterestAndTaxes|IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|SegmentAdjustedEBITDA|SegmentEBITDA)$/i
+
+const CUSTOM_SEGMENT_OI_RE =
+  /Segment.*(?:OperatingIncome|OperatingProfit|ProfitLoss|OperatingEarnings)/i
+
+const CUSTOM_SEGMENT_OI_EXCLUDE_RE =
+  /(?:Margin|Percent|Percentage|Ratio|Asset|Expense|Revenue|Cost|Depreciation|Amortization|CapitalExpenditure|Capex|Tax|Share|PerShare)/i
+
+const GROSS_PROFIT_TAGS = /^GrossProfit$/i
+
+function isOperatingIncomeTag(tag: string): boolean {
+  if (OPERATING_INCOME_TAGS.test(tag)) return true
+  if (CUSTOM_SEGMENT_OI_RE.test(tag) && !CUSTOM_SEGMENT_OI_EXCLUDE_RE.test(tag)) return true
+  return false
+}
 
 function operatingIncomeTagPrio(tag: string): number {
   const t = tag.toLowerCase()
-  if (t === 'operatingincomeloss') return 5
-  if (t === 'segmentoperatingincomeloss') return 4
-  if (t === 'incomelossfromcontinuingoperationsbeforeincometaxesextraordinaryitemsnoncontrollinginterest') return 3
-  if (t === 'incomelossfromcontinuingoperationsbeforeincometaxesdomestic') return 2
-  if (t === 'grossprofit') return 1
+  if (
+    t === 'operatingincomeloss' ||
+    t === 'segmentoperatingincomeloss' ||
+    t === 'segmentoperatingprofitloss' ||
+    t === 'segmentoperatingincome' ||
+    t === 'segmentprofitloss' ||
+    t === 'operatingprofitloss' ||
+    t === 'incomelossfromoperations'
+  ) {
+    return 6
+  }
+  if (CUSTOM_SEGMENT_OI_RE.test(tag) && !CUSTOM_SEGMENT_OI_EXCLUDE_RE.test(tag)) {
+    return 5
+  }
+  if (
+    t === 'adjustedoperatingincome' ||
+    t === 'segmentadjustedoperatingincome' ||
+    t === 'segmentincomeloss'
+  ) {
+    return 4
+  }
+  if (
+    t === 'incomelossfromcontinuingoperationsbeforeincometaxesextraordinaryitemsnoncontrollinginterest' ||
+    t === 'incomelossfromcontinuingoperationsbeforeincometaxesminorityinterestandincomelossfromequitymethodinvestments' ||
+    t === 'earningsbeforeinterestandtaxes'
+  ) {
+    return 3
+  }
+  if (
+    t === 'incomelossfromcontinuingoperationsbeforeincometaxesdomestic' ||
+    t === 'segmentadjustedebitda' ||
+    t === 'segmentebitda'
+  ) {
+    return 2
+  }
   return 0
 }
 
@@ -401,11 +445,17 @@ export type IxbrlSegmentProfitabilitaetPeriode = {
     umsatzMio: number | null
     operatingIncomeMio: number | null
     margePct: number | null
+    grossProfitMio?: number | null
+    grossMarginPct?: number | null
+    ebene?: 'segment' | 'sublinie'
   }[]
 }
 
 const SKIP_BIZ_SEGMENT_RE =
   /^(ReportableSegment|Consolidated|Elimination|Eliminations|IntersegmentElimination|IntersegmentEliminations|Corporate|CorporateAndEliminations|CorporateAndOther|CorporateAndUnallocated|Unallocated|UnallocatedCorporate|AllOther|ReconcilingItems|Reconciling|Parent|Total|OperatingSegments|Hedging|CorporateActivities|AlphabetLevelActivities|GoogleLevelActivities|HedgingGainsLosses)$/i
+
+const SKIP_GEO_SEGMENT_RE =
+  /^(UnitedStates|US|USA|OtherCountries|NonUs|NonUS|International|Americas|NorthAmerica|SouthAmerica|LatinAmerica|Europe|EMEA|APAC|AsiaPacific|Asia|MiddleEast|Africa|RestOfWorld|Foreign|Domestic|UnitedKingdom|Germany|Japan|China|Canada|Mexico|Brazil|Australia)$/i
 
 function istSkipSegmentMember(raw: string): boolean {
   const norm = raw
@@ -415,18 +465,24 @@ function istSkipSegmentMember(raw: string): boolean {
     .replace(/[^a-zA-Z0-9]/g, '')
   if (!norm) return true
   if (SKIP_BIZ_SEGMENT_RE.test(norm)) return true
+  if (SKIP_GEO_SEGMENT_RE.test(norm)) return true
   if (/unallocated|elimination|reconcil|hedging|corporateactivit|alphabetlevel|googlelevel/i.test(norm)) {
     return true
   }
   return false
 }
 
+function normVergleichName(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '')
+}
+
 /**
- * Extrahiert Segment-Umsätze, Segment-Operating-Income (auch negativ über `sign="-"`)
- * und Segment-Margen % direkt aus iXBRL-Dimensionen (10-K jährlich oder 10-Q quartalsweise).
+ * Extrahiert Segment-Umsätze, Segment-Operating-Income (auch negativ über `sign="-"`),
+ * separaten Bruttogewinn (`GrossProfit`) und Segment-Margen % direkt aus iXBRL-Dimensionen
+ * (10-K jährlich oder 10-Q quartalsweise).
  *
- * Primäre Achse: `StatementBusinessSegmentsAxis`.
- * Fallback: `ProductOrServiceAxis` (wenn < 2 Business-Segmente vorhanden).
+ * Primäre Achse: `StatementBusinessSegmentsAxis` (`ebene: 'segment'`).
+ * Ergänzung: nicht-überlappende `ProductOrServiceAxis`-Umsatz-Sublinien (`ebene: 'sublinie'`).
  */
 export function extrahiereSegmentProfitabilitaetAusIxbrl(
   html: string,
@@ -438,6 +494,7 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
   type Bucket = {
     revBySeg: Map<string, UmsatzTreffer>
     oiBySeg: Map<string, { val: number; tag: string; prio: number }>
+    gpBySeg: Map<string, number>
   }
 
   const sammeln = (achse: 'biz' | 'prod'): IxbrlSegmentProfitabilitaetPeriode[] => {
@@ -454,8 +511,9 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
 
       const tag = m[4]!.replace(/^[^:]+:/, '')
       const isRev = REVENUE_TAGS.test(tag)
-      const isOi = OPERATING_INCOME_TAGS.test(tag)
-      if (!isRev && !isOi) continue
+      const isOi = isOperatingIncomeTag(tag)
+      const isGp = GROSS_PROFIT_TAGS.test(tag)
+      if (!isRev && !isOi && !isGp) continue
 
       const dimEntries = Object.entries(ctx.dims)
       if (dimEntries.length === 0) continue
@@ -469,10 +527,10 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
       let segRaw: string | null = null
       if (achse === 'biz') {
         if (!biz) continue
-        // Entweder genau 1 Dimension (biz) oder 2 Dimensionen (biz + ConsolidationItems=OperatingSegments)
+        // Entweder genau 1 Dimension (biz) oder 2 Dimensionen (biz + ConsolidationItems=Operating/ReportableSegments)
         if (
           dimEntries.length === 1 ||
-          (dimEntries.length === 2 && cons && /OperatingSegmentsMember/i.test(cons[1]))
+          (dimEntries.length === 2 && cons && /OperatingSegmentsMember|ReportableSegmentsMember/i.test(cons[1]))
         ) {
           segRaw = biz[1]
         }
@@ -491,7 +549,7 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
 
       let bucket = byEndDate.get(ctx.endDate)
       if (!bucket) {
-        bucket = { revBySeg: new Map(), oiBySeg: new Map() }
+        bucket = { revBySeg: new Map(), oiBySeg: new Map(), gpBySeg: new Map() }
         byEndDate.set(ctx.endDate, bucket)
       }
 
@@ -500,6 +558,10 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
           label,
           merkeBesserenUmsatz(bucket.revBySeg.get(label), { val, tag }),
         )
+      } else if (isGp) {
+        if (!bucket.gpBySeg.has(label) || Math.abs(val) > Math.abs(bucket.gpBySeg.get(label)!)) {
+          bucket.gpBySeg.set(label, val)
+        }
       } else if (isOi) {
         const prio = operatingIncomeTagPrio(tag)
         const prev = bucket.oiBySeg.get(label)
@@ -513,9 +575,11 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
     for (const [endDate, bucket] of [...byEndDate.entries()].sort((a, b) =>
       a[0].localeCompare(b[0]),
     )) {
-      // Nur Segmente behalten, die mindestens Umsatz oder OI haben
-      const namen = new Set<string>([...bucket.revBySeg.keys(), ...bucket.oiBySeg.keys()])
-      // Prüfe, ob überhaupt ein echtes OperatingIncomeLoss/SegmentOperatingIncomeLoss-Tag existiert
+      const namen = new Set<string>([
+        ...bucket.revBySeg.keys(),
+        ...bucket.oiBySeg.keys(),
+        ...bucket.gpBySeg.keys(),
+      ])
       const hatEchtesOi = [...bucket.oiBySeg.values()].some((x) => x.prio >= 2)
       const segmente: IxbrlSegmentProfitabilitaetPeriode['segmente'] = []
       for (const name of namen) {
@@ -523,11 +587,14 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
         const oiEntry = bucket.oiBySeg.get(name) ?? null
         const oiRaw =
           oiEntry && (!hatEchtesOi || oiEntry.prio >= 2) ? oiEntry.val : null
+        const gpRaw = bucket.gpBySeg.get(name) ?? null
         const umsatzMio = revRaw != null ? mio(revRaw) : null
         const operatingIncomeMio = oiRaw != null ? mio(oiRaw) : null
+        const grossProfitMio = gpRaw != null ? mio(gpRaw) : null
         if (
           (umsatzMio == null || umsatzMio < 0.1) &&
-          (operatingIncomeMio == null || Math.abs(operatingIncomeMio) < 0.1)
+          (operatingIncomeMio == null || Math.abs(operatingIncomeMio) < 0.1) &&
+          (grossProfitMio == null || Math.abs(grossProfitMio) < 0.1)
         ) {
           continue
         }
@@ -535,7 +602,18 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
           umsatzMio != null && umsatzMio > 0 && operatingIncomeMio != null
             ? Math.round((operatingIncomeMio / umsatzMio) * 1000) / 10
             : null
-        segmente.push({ name, umsatzMio, operatingIncomeMio, margePct })
+        const grossMarginPct =
+          umsatzMio != null && umsatzMio > 0 && grossProfitMio != null
+            ? Math.round((grossProfitMio / umsatzMio) * 1000) / 10
+            : null
+        segmente.push({
+          name,
+          umsatzMio,
+          operatingIncomeMio,
+          margePct,
+          ...(grossProfitMio != null ? { grossProfitMio, grossMarginPct } : {}),
+          ebene: achse === 'biz' ? 'segment' : 'sublinie',
+        })
       }
       if (segmente.length >= 2) {
         segmente.sort((a, b) => (b.umsatzMio ?? 0) - (a.umsatzMio ?? 0))
@@ -546,12 +624,44 @@ export function extrahiereSegmentProfitabilitaetAusIxbrl(
   }
 
   const bizResult = sammeln('biz')
-  const bizHatOi = bizResult.some((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
-  if (bizResult.length > 0 && bizHatOi) return bizResult
-
   const prodResult = sammeln('prod')
-  const prodHatOi = prodResult.some((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
-  if (prodHatOi) return prodResult
+
+  // Wenn beide Ebenen existieren: Reporting-Segmente behalten und nicht-überlappende Product/Service-Sublinien anhängen
+  if (bizResult.length > 0 && prodResult.length > 0) {
+    const prodByDate = new Map(prodResult.map((p) => [p.endDate, p]))
+    const bizHatOi = bizResult.some((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
+    const merged: IxbrlSegmentProfitabilitaetPeriode[] = bizResult.map((bp) => {
+      const pp = prodByDate.get(bp.endDate)
+      if (!pp) return bp
+      const bizKeys = new Set(bp.segmente.map((s) => normVergleichName(s.name)))
+      const extras = pp.segmente.filter((ps) => {
+        if ((ps.umsatzMio ?? 0) <= 0) return false
+        const pk = normVergleichName(ps.name)
+        if (!pk || bizKeys.has(pk)) return false
+        // Skip offensichtliche Gesamtsummen wie "Google revenues"
+        if (/revenues?$/i.test(ps.name) && /google/i.test(ps.name)) return false
+        return true
+      })
+      if (extras.length === 0) return bp
+      return {
+        ...bp,
+        segmente: [
+          ...bp.segmente,
+          ...extras.map((e) => ({
+            ...e,
+            ebene: (bizHatOi ? 'sublinie' : 'segment') as 'segment' | 'sublinie',
+          })),
+        ],
+      }
+    })
+    // Perioden, die nur in prod vorkommen (z. B. ältere Jahre vor Segment-Restatement), ebenfalls übernehmen
+    const bizDates = new Set(bizResult.map((p) => p.endDate))
+    for (const pp of prodResult) {
+      if (!bizDates.has(pp.endDate)) merged.push(pp)
+    }
+    merged.sort((a, b) => a.endDate.localeCompare(b.endDate))
+    return merged
+  }
 
   return bizResult.length > 0 ? bizResult : prodResult
 }

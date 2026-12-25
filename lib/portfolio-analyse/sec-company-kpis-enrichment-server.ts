@@ -38,16 +38,52 @@ function normSegKey(name: string): string {
   return name
     .toLowerCase()
     .replace(/&amp;/g, 'and')
-    .replace(/\b(segments?|revenues?|sales|operating|income|loss|profit|margin|percentage|percent|total|services?|and)\b/g, ' ')
+    .replace(/\((?:umsatz|operatives\s+ergebnis|oi[- ]marge|bruttomarge|bruttogewinn|loss)\)/gi, ' ')
+    .replace(
+      /\b(segments?|revenues?|sales|operating\s+income|operating\s+profit|operating\s+margin|gross\s+margin|gross\s+profit|oi[- ]marge|margin|percentage|percent|member|total|loss)\b/g,
+      ' ',
+    )
     .replace(/[^a-z0-9]+/g, '')
     .trim()
 }
 
+const GEO_ONLY_SEG_RE =
+  /^(?:united\s+states|u\.?s\.?a?\.?|other\s+countries|non[- ]?u\.?s\.?|international|americas|north\s+america|south\s+america|latin\s+america|emea|apac|asia[- ]pacific|europe|asia|middle\s+east|africa|rest\s+of\s+(?:the\s+)?world|domestic|foreign|other\s+americas)$/i
+
+function istGeoNurSegment(name: string): boolean {
+  return GEO_ONLY_SEG_RE.test(name.trim())
+}
+
 const SKIP_LEGACY_SEG_NAME_RE =
-  /^(?:google\s+inc\.?|alphabet\s+inc\.?|mastercard\s+incorporated|total\s+revenues?|consolidated\s+revenues?|operating\s+income|net\s+income|diluted\s+eps|weighted\s+average\s+shares)/i
+  /^(?:google\s+inc\.?|alphabet\s+inc\.?|mastercard\s+incorporated|total\s+revenues?|consolidated\s+revenues?|operating\s+income|net\s+income|diluted\s+eps|weighted\s+average\s+shares|other|[\d.,\s%-]+)$/i
+
+const JUNK_SEG_NAME_RE =
+  /\b(?:cost\s+of\b|selling\s+and\s+admin|income\s+before|income\s+tax(?:es)?|continuing\s+operations|discontinued\s+operations|gain\s+on\s+sale|loss\s+on\s+sale|integration\s+expenses?|transaction\s+expenses?|operating\s+margin\s*%|u\.?s\.?\s+revenue|international\s+revenue)\b/i
 
 const JUNK_MDA_NAME_RE =
   /^(?:total\s+(?:revenues?|operating\s+expenses?|share[- ]based\s+compensation)|net\s+income(?:\s+attributable|\s+per\s+share)?|operating\s+income|operating\s+profit|diluted\s+(?:earnings\s+per\s+share|eps)|basic\s+(?:earnings\s+per\s+share|eps)|weighted[- ]average\s+shares|cash\s+dividends?\s+per\s+share|share[- ]based\s+compensation)/i
+
+/** Deterministisches Parent-Segment-Mapping für bekannte Umsatz-Disaggregations-Sublinien. */
+const SUBLINIE_ZU_PARENT_RE: Array<{ re: RegExp; parent: string }> = [
+  { re: /^google\s+(?:search|properties|network|subscriptions?|other)\b/i, parent: 'Google Services' },
+  { re: /^youtube\s+(?:ads?|advertising)\b/i, parent: 'Google Services' },
+  { re: /^fire\s+protection\b/i, parent: 'All Other Segments' },
+  { re: /^uniform\s+direct\s+sales?\b/i, parent: 'All Other Segments' },
+  { re: /^(?:office\s+commercial|linkedin|dynamics)\b/i, parent: 'Productivity and Business Processes' },
+  { re: /^(?:server\s+products|azure|enterprise\s+services)\b/i, parent: 'Intelligent Cloud' },
+  { re: /^(?:windows|xbox|gaming|devices)\b/i, parent: 'More Personal Computing' },
+]
+
+function bestimmeParentKandidat(name: string, bekannteParents: string[]): string | null {
+  for (const rule of SUBLINIE_ZU_PARENT_RE) {
+    if (!rule.re.test(name.trim())) continue
+    const hit = bekannteParents.find(
+      (p) => normSegKey(p) === normSegKey(rule.parent) || p.toLowerCase() === rule.parent.toLowerCase(),
+    )
+    if (hit && normSegKey(hit) !== normSegKey(name)) return hit
+  }
+  return null
+}
 
 /** Verwirft offensichtliche Zeilen-/Spalten-Verwechslungen in Quartalswerten (z. B. Konzernumsatz statt Teilsegment, Wachstums-% in Kartenanzahl, 0-Platzhalter). */
 function bereinigeQuartalsBleedGegenJahr(
@@ -58,41 +94,42 @@ function bereinigeQuartalsBleedGegenJahr(
   const fyByYear = new Map(serie.jahre.map((j) => [j.fiskalJahr, j.wert]))
   const jVals = serie.jahre.map((j) => Math.abs(j.wert)).filter((v) => v > 0).sort((a, b) => a - b)
   const jMed = jVals.length ? jVals[Math.floor(jVals.length / 2)]! : null
+  const istPct = serie.einheit === 'prozent'
 
   const sauberQ = serie.quartale.filter((q) => {
     if (q.abgeleitet) return true
-    const ref = fyByYear.get(q.fiskalJahr) ?? fyByYear.get(q.fiskalJahr - 1) ?? jMed
+    const sameYearRef = fyByYear.get(q.fiskalJahr) ?? fyByYear.get(q.fiskalJahr - 1) ?? null
 
     // 1) Null-Platzhalter in positiven Volumen-/Bestands-/Umsatzserien
-    if (q.wert === 0 && jMed != null && jMed > 10 && serie.einheit !== 'prozent') {
+    if (q.wert === 0 && jMed != null && jMed > 10 && !istPct) {
       return false
     }
     // 2) Wachstums-% / Mini-Zahl irrtümlich in Bestands-/GDV-Serie (z. B. 7.7 statt 2.000 Mio. Karten)
-    if (!serie.additiv && serie.einheit !== 'prozent' && jMed != null && jMed > 50 && Math.abs(q.wert) < jMed * 0.05) {
+    if (!serie.additiv && !istPct && jMed != null && jMed > 50 && Math.abs(q.wert) < jMed * 0.05) {
       return false
     }
-    // 3) Additiver Quartalswert > 58 % des Jahreswerts (YTD- oder Gesamtumsatz-Bleed)
-    if (serie.additiv && ref != null && ref > 0 && q.wert > 0 && q.wert > ref * 0.58) {
+    // 3) Additiver Quartalswert > 58 % des EIGENEN Jahreswerts (NIEMALS gegen 10J-Median prüfen!)
+    if (serie.additiv && sameYearRef != null && sameYearRef > 0 && q.wert > 0 && q.wert > sameYearRef * 0.58) {
       return false
     }
     // 4) Extremes Prozent-Artefakt bei organischem Wachstum (z. B. 76,9 % Umsatzmix statt ~8 % Wachstum)
-    if (serie.kategorie === 'wachstum_retention' && serie.einheit === 'prozent' && jMed != null && jMed < 20 && Math.abs(q.wert) > 45) {
+    if (serie.kategorie === 'wachstum_retention' && istPct && jMed != null && jMed < 20 && Math.abs(q.wert) > 45) {
       return false
     }
     // 5) Teil-Umsatzserie hat exakt den Konzern-Gesamtumsatz derselben Periode erwischt
     if (
       serie.kategorie === 'segment_umsatz' &&
       konzernUmsatzByKey &&
-      jMed != null
+      sameYearRef != null
     ) {
       const kRev = konzernUmsatzByKey.get(q.periodenKey)
-      if (kRev != null && kRev > 10 && Math.abs(q.wert - kRev) <= 1 && ref != null && ref < kRev * 3.5) {
+      if (kRev != null && kRev > 10 && Math.abs(q.wert - kRev) <= 1 && sameYearRef < kRev * 3.5) {
         return false
       }
     }
     return true
   })
-  return { ...serie, quartale: mitYoy(sauberQ, 'quartal') }
+  return { ...serie, quartale: mitYoy(sauberQ, 'quartal', istPct) }
 }
 
 function berechneYoy(aktuell: number, vorjahr: number): number | null {
@@ -103,7 +140,11 @@ function berechneYoy(aktuell: number, vorjahr: number): number | null {
   return runde1(pct)
 }
 
-function mitYoy(punkte: SecKpiWertPunkt[], modus: 'jahr' | 'quartal'): SecKpiWertPunkt[] {
+function mitYoy(
+  punkte: SecKpiWertPunkt[],
+  modus: 'jahr' | 'quartal',
+  istProzent = false,
+): SecKpiWertPunkt[] {
   const sorted = [...punkte].sort((a, b) => a.periodenKey.localeCompare(b.periodenKey))
   const byKey = new Map(sorted.map((p) => [p.periodenKey, p.wert]))
   return sorted.map((p) => {
@@ -115,6 +156,9 @@ function mitYoy(punkte: SecKpiWertPunkt[], modus: 'jahr' | 'quartal'): SecKpiWer
     return {
       ...p,
       yoyPct: prev != null ? berechneYoy(p.wert, prev) : null,
+      ...(istProzent && prev != null
+        ? { yoyDeltaPp: runde1(p.wert - prev) }
+        : {}),
     }
   })
 }
@@ -168,7 +212,7 @@ export function berechneTtmPunkte(
         abgeleitet: true,
       })
     }
-    if (out.length > 0) return mitYoy(out, 'quartal')
+    if (out.length > 0) return mitYoy(out, 'quartal', true)
   }
 
   if (qs.length < 4) return []
@@ -199,19 +243,20 @@ export function berechneTtmPunkte(
       abgeleitet: true,
     })
   }
-  return mitYoy(out, 'quartal')
+  return mitYoy(out, 'quartal', serie.einheit === 'prozent')
 }
 
 function mergeWertPunktListen(
   primär: SecKpiWertPunkt[],
   sekundär: SecKpiWertPunkt[],
   modus: 'jahr' | 'quartal',
+  istProzent = false,
 ): SecKpiWertPunkt[] {
   const map = new Map<string, SecKpiWertPunkt>()
   for (const p of sekundär) map.set(p.periodenKey, p)
   // Primär (iXBRL / auditiert) überschreibt Sekundär
   for (const p of primär) map.set(p.periodenKey, p)
-  return mitYoy([...map.values()], modus)
+  return mitYoy([...map.values()], modus, istProzent)
 }
 
 /**
@@ -286,7 +331,7 @@ export async function baueKonzernFinanzenUndMargenKpis(opts: {
         abgeleitet: true,
       })
     }
-    return mitYoy(out, modus)
+    return mitYoy(out, modus, true)
   }
 
   const revJ = leseSerie(jahrRoh, 'umsatz', 'jahr')
@@ -339,6 +384,7 @@ export async function baueKonzernFinanzenUndMargenKpis(opts: {
     id: string,
     name: string,
     beschreibung: string,
+    margenTyp: 'gross' | 'oi' | 'ebitda' | 'net' | 'fcf',
     zaehlerSerie: SecCompanyKpiSerie | null,
     nennerSerie: SecCompanyKpiSerie | null,
     zJ: SecKpiWertPunkt[],
@@ -358,6 +404,7 @@ export async function baueKonzernFinanzenUndMargenKpis(opts: {
       einheitLabel: '%',
       additiv: false,
       segment: null,
+      margenTyp,
       jahre: j,
       quartale: q,
     }
@@ -370,15 +417,15 @@ export async function baueKonzernFinanzenUndMargenKpis(opts: {
 
   const revS = addAbs('konzern_umsatz', 'Umsatz (Konzern)', 'Konsolidierter Gesamtumsatz laut SEC XBRL.', revJ, revQ)
   const grossS = addAbs('konzern_bruttogewinn', 'Bruttogewinn (Gross Profit)', 'Umsatz abzüglich Herstellungskosten.', grossJ, grossQ)
-  addMargin('konzern_bruttomarge', 'Bruttomarge (Gross Margin)', 'Bruttogewinn in % des Umsatzes.', grossS, revS, grossJ, grossQ)
+  addMargin('konzern_bruttomarge', 'Bruttomarge (Gross Margin)', 'Bruttogewinn in % des Umsatzes.', 'gross', grossS, revS, grossJ, grossQ)
   const ebitS = addAbs('konzern_ebit', 'Operatives Ergebnis (EBIT)', 'Operativer Gewinn vor Zinsen und Steuern.', ebitJ, ebitQ)
-  addMargin('konzern_ebit_marge', 'Operative Marge (EBIT)', 'Operatives Ergebnis in % des Umsatzes.', ebitS, revS, ebitJ, ebitQ)
+  addMargin('konzern_ebit_marge', 'Operative Marge (EBIT)', 'Operatives Ergebnis in % des Umsatzes.', 'oi', ebitS, revS, ebitJ, ebitQ)
   const ebitdaS = addAbs('konzern_ebitda', 'EBITDA', 'Operatives Ergebnis vor Abschreibungen.', ebitdaJ, ebitdaQ)
-  addMargin('konzern_ebitda_marge', 'EBITDA-Marge', 'EBITDA in % des Umsatzes.', ebitdaS, revS, ebitdaJ, ebitdaQ)
+  addMargin('konzern_ebitda_marge', 'EBITDA-Marge', 'EBITDA in % des Umsatzes.', 'ebitda', ebitdaS, revS, ebitdaJ, ebitdaQ)
   const niS = addAbs('konzern_nettogewinn', 'Nettogewinn (Net Income)', 'Konzernjahresüberschuss nach Steuern.', niJ, niQ)
-  addMargin('konzern_nettomarge', 'Nettomarge (Net Margin)', 'Nettogewinn in % des Umsatzes.', niS, revS, niJ, niQ)
+  addMargin('konzern_nettomarge', 'Nettomarge (Net Margin)', 'Nettogewinn in % des Umsatzes.', 'net', niS, revS, niJ, niQ)
   const fcfS = addAbs('konzern_fcf', 'Free Cashflow (FCF)', 'Operativer Cashflow minus Investitionen (CapEx).', fcfJ, fcfQ)
-  addMargin('konzern_fcf_marge', 'FCF-Marge', 'Free Cashflow in % des Umsatzes.', fcfS, revS, fcfJ, fcfQ)
+  addMargin('konzern_fcf_marge', 'FCF-Marge', 'Free Cashflow in % des Umsatzes.', 'fcf', fcfS, revS, fcfJ, fcfQ)
 
   return serien
 }
@@ -386,99 +433,83 @@ export async function baueKonzernFinanzenUndMargenKpis(opts: {
 function ebeneAZuSerien(
   segmenteJahr: SecSegmentProfitabilitaetPeriode[],
   segmenteQuartal: SecSegmentProfitabilitaetPeriode[],
-): SecCompanyKpiSerie[] {
+): {
+  serien: SecCompanyKpiSerie[]
+  grossMarginBySegKey: Map<string, SecCompanyKpiSerie>
+} {
   type SegBucket = {
     name: string
+    latestSortKey: string
     revJ: SecKpiWertPunkt[]
     revQ: SecKpiWertPunkt[]
     oiJ: SecKpiWertPunkt[]
     oiQ: SecKpiWertPunkt[]
+    gpJ: SecKpiWertPunkt[]
+    gpQ: SecKpiWertPunkt[]
   }
   const map = new Map<string, SegBucket>()
-  const ensure = (name: string): SegBucket => {
+  const ensure = (name: string, sortKey: string): SegBucket => {
     const k = normSegKey(name) || slug(name)
     let b = map.get(k)
+    const isGeneric = /\b(?:revenues?|sales)\s*$/i.test(name.trim())
     if (!b) {
-      b = { name, revJ: [], revQ: [], oiJ: [], oiQ: [] }
+      b = { name, latestSortKey: sortKey, revJ: [], revQ: [], oiJ: [], oiQ: [], gpJ: [], gpQ: [] }
       map.set(k, b)
-    } else if (name.length < b.name.length && name.length > 4) {
+    } else if (sortKey >= b.latestSortKey && (!isGeneric || /\b(?:revenues?|sales)\s*$/i.test(b.name.trim()))) {
+      // Immer den Namen aus der NEUESTEN Periode bevorzugen (verhindert "Google revenues" vor "Google Services"!)
+      b.name = name
+      b.latestSortKey = sortKey
+    } else if (!isGeneric && /\b(?:revenues?|sales)\s*$/i.test(b.name.trim())) {
       b.name = name
     }
     return b
   }
 
+  const pushPunkt = (
+    list: SecKpiWertPunkt[],
+    p: SecSegmentProfitabilitaetPeriode,
+    wert: number,
+    abgeleitet?: boolean,
+  ) => {
+    list.push({
+      periodenKey: p.periodenKey,
+      label: p.label,
+      endDate: p.endDate,
+      fiskalJahr: p.fiskalJahr,
+      quartal: p.quartal,
+      wert: runde1(wert),
+      yoyPct: null,
+      quelleFiling: p.quelleFiling,
+      quellZitat: null,
+      verifiziert: true,
+      ...(abgeleitet ? { abgeleitet } : {}),
+    })
+  }
+
   for (const p of segmenteJahr) {
     for (const s of p.segmente) {
-      const b = ensure(s.name)
-      if (s.umsatzMio != null) {
-        b.revJ.push({
-          periodenKey: p.periodenKey,
-          label: p.label,
-          endDate: p.endDate,
-          fiskalJahr: p.fiskalJahr,
-          quartal: null,
-          wert: runde1(s.umsatzMio),
-          yoyPct: null,
-          quelleFiling: p.quelleFiling,
-          quellZitat: null,
-          verifiziert: true,
-        })
-      }
-      if (s.operatingIncomeMio != null) {
-        b.oiJ.push({
-          periodenKey: p.periodenKey,
-          label: p.label,
-          endDate: p.endDate,
-          fiskalJahr: p.fiskalJahr,
-          quartal: null,
-          wert: runde1(s.operatingIncomeMio),
-          yoyPct: null,
-          quelleFiling: p.quelleFiling,
-          quellZitat: null,
-          verifiziert: true,
-        })
-      }
+      if (istGeoNurSegment(s.name)) continue
+      const b = ensure(s.name, p.endDate || p.periodenKey)
+      if (s.umsatzMio != null) pushPunkt(b.revJ, p, s.umsatzMio)
+      if (s.operatingIncomeMio != null) pushPunkt(b.oiJ, p, s.operatingIncomeMio)
+      if (s.grossProfitMio != null) pushPunkt(b.gpJ, p, s.grossProfitMio)
     }
   }
 
   for (const p of segmenteQuartal) {
     for (const s of p.segmente) {
-      const b = ensure(s.name)
-      if (s.umsatzMio != null) {
-        b.revQ.push({
-          periodenKey: p.periodenKey,
-          label: p.label,
-          endDate: p.endDate,
-          fiskalJahr: p.fiskalJahr,
-          quartal: p.quartal,
-          wert: runde1(s.umsatzMio),
-          yoyPct: null,
-          quelleFiling: p.quelleFiling,
-          quellZitat: null,
-          verifiziert: true,
-          abgeleitet: s.abgeleitet,
-        })
-      }
-      if (s.operatingIncomeMio != null) {
-        b.oiQ.push({
-          periodenKey: p.periodenKey,
-          label: p.label,
-          endDate: p.endDate,
-          fiskalJahr: p.fiskalJahr,
-          quartal: p.quartal,
-          wert: runde1(s.operatingIncomeMio),
-          yoyPct: null,
-          quelleFiling: p.quelleFiling,
-          quellZitat: null,
-          verifiziert: true,
-          abgeleitet: s.abgeleitet,
-        })
-      }
+      if (istGeoNurSegment(s.name)) continue
+      const b = ensure(s.name, p.endDate || p.periodenKey)
+      if (s.umsatzMio != null) pushPunkt(b.revQ, p, s.umsatzMio, s.abgeleitet)
+      if (s.operatingIncomeMio != null) pushPunkt(b.oiQ, p, s.operatingIncomeMio, s.abgeleitet)
+      if (s.grossProfitMio != null) pushPunkt(b.gpQ, p, s.grossProfitMio, s.abgeleitet)
     }
   }
 
   const out: SecCompanyKpiSerie[] = []
-  for (const b of map.values()) {
+  const grossMarginBySegKey = new Map<string, SecCompanyKpiSerie>()
+
+  for (const [segKey, b] of map) {
     const baseId = slug(b.name)
     if (b.revJ.length + b.revQ.length >= 2) {
       out.push({
@@ -512,8 +543,60 @@ function ebeneAZuSerien(
         quartale: mitYoy(b.oiQ, 'quartal'),
       })
     }
+    if (b.gpJ.length + b.gpQ.length >= 2 && b.revJ.length + b.revQ.length >= 2) {
+      const calcGm = (gpList: SecKpiWertPunkt[], revList: SecKpiWertPunkt[], modus: 'jahr' | 'quartal') => {
+        const rMap = new Map(revList.map((r) => [r.periodenKey, r.wert]))
+        const pts: SecKpiWertPunkt[] = []
+        for (const gp of gpList) {
+          const rev = rMap.get(gp.periodenKey)
+          if (rev == null || rev <= 0) continue
+          const m = (gp.wert / rev) * 100
+          if (!Number.isFinite(m) || m < -200 || m > 100) continue
+          pts.push({
+            ...gp,
+            wert: runde1(m),
+            quelleFiling: 'Berechnet (Bruttogewinn / Umsatz)',
+            abgeleitet: true,
+          })
+        }
+        return mitYoy(pts, modus, true)
+      }
+      const gmJ = calcGm(b.gpJ, b.revJ, 'jahr')
+      const gmQ = calcGm(b.gpQ, b.revQ, 'quartal')
+      if (gmJ.length + gmQ.length >= 2) {
+        const gmSerie: SecCompanyKpiSerie = {
+          id: `auto_gross_margin_${baseId}`,
+          name: `${b.name} (Bruttomarge)`,
+          beschreibung: `Bruttomarge (Bruttogewinn / Umsatz) für ${b.name}.`,
+          kategorie: 'segment_marge',
+          sektion: 'segment_marge',
+          quelle: 'abgeleitet',
+          einheit: 'prozent',
+          einheitLabel: '%',
+          additiv: false,
+          segment: b.name,
+          margenTyp: 'gross',
+          jahre: gmJ,
+          quartale: gmQ,
+        }
+        const revTtm = berechneTtmPunkte({
+          ...gmSerie,
+          einheit: 'usd_mio',
+          additiv: true,
+          quartale: b.revQ,
+        })
+        const gpTtm = berechneTtmPunkte({
+          ...gmSerie,
+          einheit: 'usd_mio',
+          additiv: true,
+          quartale: b.gpQ,
+        })
+        gmSerie.ttm = berechneTtmPunkte(gmSerie, { zaehlerTtm: gpTtm, nennerTtm: revTtm })
+        grossMarginBySegKey.set(segKey, gmSerie)
+      }
+    }
   }
-  return out
+  return { serien: out, grossMarginBySegKey }
 }
 
 function zuMioNormalisiert(serie: SecCompanyKpiSerie): {
@@ -536,7 +619,8 @@ function zuMioNormalisiert(serie: SecCompanyKpiSerie): {
 
 /**
  * Führt Ebene A (iXBRL-Segmente), Ebene B (MD&A-KPIs) und Konzern-XBRL-Margen zu einem
- * lückenlosen, deduplizierten Fiscal.ai-Katalog inkl. Segment-Margen, TTM und CAGR zusammen.
+ * lückenlosen, deduplizierten Fiscal.ai-Katalog inkl. Segment-Margen, Reverse-OI, Parent-Mapping,
+ * Historisch-Markierung, TTM und CAGR zusammen.
  */
 export function vereineSegmenteUndOperativeKpis(opts: {
   segmenteJahr: SecSegmentProfitabilitaetPeriode[]
@@ -544,18 +628,68 @@ export function vereineSegmenteUndOperativeKpis(opts: {
   operativeKpis: SecCompanyKpiSerie[]
   konzernKpis: SecCompanyKpiSerie[]
 }): SecCompanyKpiSerie[] {
-  const segA = ebeneAZuSerien(opts.segmenteJahr, opts.segmenteQuartal)
+  const { serien: segA, grossMarginBySegKey } = ebeneAZuSerien(opts.segmenteJahr, opts.segmenteQuartal)
   const revMap = new Map<string, SecCompanyKpiSerie>()
   const oiMap = new Map<string, SecCompanyKpiSerie>()
+  const oiMargeMdaBySegKey = new Map<string, SecCompanyKpiSerie>()
+  const grossMargeMdaBySegKey = new Map<string, SecCompanyKpiSerie>()
   const margeMap = new Map<string, SecCompanyKpiSerie>()
   const operativ: SecCompanyKpiSerie[] = []
 
   for (const s of segA) {
-    if (SKIP_LEGACY_SEG_NAME_RE.test((s.segment ?? s.name).trim())) continue
-    const key = normSegKey(s.segment ?? s.name)
+    const rawSeg = (s.segment ?? s.name).trim()
+    if (
+      SKIP_LEGACY_SEG_NAME_RE.test(rawSeg) ||
+      JUNK_SEG_NAME_RE.test(rawSeg) ||
+      istGeoNurSegment(rawSeg) ||
+      !/[a-zA-Z]{3,}/.test(rawSeg)
+    ) {
+      continue
+    }
+    const key = normSegKey(rawSeg)
     if (!key) continue
     if (s.sektion === 'segment_umsatz') revMap.set(key, s)
     else if (s.sektion === 'segment_ergebnis') oiMap.set(key, s)
+  }
+
+  // Synonym-Merge: "Google" / "Google revenues" → "Google Services"
+  const mergeRevKeys = (fromKey: string, toKey: string) => {
+    const from = revMap.get(fromKey)
+    const to = revMap.get(toKey)
+    if (!from || !to || fromKey === toKey) return
+    to.jahre = mergeWertPunktListen(to.jahre, from.jahre, 'jahr')
+    to.quartale = mergeWertPunktListen(to.quartale, from.quartale, 'quartal')
+    revMap.delete(fromKey)
+  }
+  const mergeOiKeys = (fromKey: string, toKey: string) => {
+    const from = oiMap.get(fromKey)
+    const to = oiMap.get(toKey)
+    if (!from || !to || fromKey === toKey) return
+    to.jahre = mergeWertPunktListen(to.jahre, from.jahre, 'jahr')
+    to.quartale = mergeWertPunktListen(to.quartale, from.quartale, 'quartal')
+    oiMap.delete(fromKey)
+  }
+
+  if (revMap.has('google') && revMap.has('googleservices')) {
+    mergeRevKeys('google', 'googleservices')
+    mergeOiKeys('google', 'googleservices')
+  }
+
+  // Synonym-Merge: "All Other Segments" ↔ "Other Bets", wenn überlappende Umsätze nahezu identisch sind (±3 %)
+  const umsatzMatcht = (a: SecCompanyKpiSerie, b: SecCompanyKpiSerie): boolean => {
+    const aMap = new Map(a.jahre.map((j) => [j.fiskalJahr, j.wert]))
+    let hits = 0
+    for (const bj of b.jahre) {
+      const av = aMap.get(bj.fiskalJahr)
+      if (av != null && av > 0 && bj.wert > 0 && Math.abs(av - bj.wert) / Math.max(av, bj.wert) <= 0.03) {
+        hits++
+      }
+    }
+    return hits >= 1
+  }
+  if (revMap.has('allother') && revMap.has('otherbets') && umsatzMatcht(revMap.get('allother')!, revMap.get('otherbets')!)) {
+    mergeRevKeys('allother', 'otherbets')
+    mergeOiKeys('allother', 'otherbets')
   }
 
   const konzernUmsatzByKey = new Map<string, number>()
@@ -583,7 +717,11 @@ export function vereineSegmenteUndOperativeKpis(opts: {
       (bereinigt.kategorie === 'segment_marge' || /\b(margin|operating income percent)\b/i.test(bereinigt.name))
 
     if (istUmsatz) {
-      const segKey = normSegKey(bereinigt.segment ?? bereinigt.name)
+      const segNameClean = (bereinigt.segment ?? bereinigt.name)
+        .replace(/\s*\(?(?:revenues?|sales)\)?\s*$/i, '')
+        .trim()
+      if (istGeoNurSegment(segNameClean)) continue
+      const segKey = normSegKey(segNameClean)
       const norm = zuMioNormalisiert(bereinigt)
       const hit = revMap.get(segKey)
       if (hit && segKey.length >= 4) {
@@ -594,7 +732,7 @@ export function vereineSegmenteUndOperativeKpis(opts: {
           ...bereinigt,
           sektion: 'segment_umsatz',
           quelle: 'sec_mda',
-          segment: bereinigt.segment ?? bereinigt.name.replace(/\s*\(?(?:revenues?|sales)\)?\s*$/i, '').trim(),
+          segment: segNameClean,
           jahre: mitYoy(bereinigt.jahre, 'jahr'),
           quartale: mitYoy(bereinigt.quartale, 'quartal'),
         })
@@ -603,7 +741,12 @@ export function vereineSegmenteUndOperativeKpis(opts: {
     }
 
     if (istOi) {
-      const segKey = normSegKey(bereinigt.segment ?? bereinigt.name)
+      const segNameClean = (bereinigt.segment ?? bereinigt.name)
+        .replace(/\s*\(?(?:operating\s+(?:income|profit)(?:\s*\(loss\))?)\)?\s*$/i, '')
+        .trim()
+      if (istGeoNurSegment(segNameClean)) continue
+      let segKey = normSegKey(segNameClean)
+      if (segKey === 'allother' && revMap.has('otherbets')) segKey = 'otherbets'
       const norm = zuMioNormalisiert(bereinigt)
       const hit = oiMap.get(segKey)
       if (hit && segKey.length >= 4) {
@@ -614,7 +757,7 @@ export function vereineSegmenteUndOperativeKpis(opts: {
           ...bereinigt,
           sektion: 'segment_ergebnis',
           quelle: 'sec_mda',
-          segment: bereinigt.segment ?? bereinigt.name.replace(/\s*\(?(?:operating\s+(?:income|profit)(?:\s*\(loss\))?)\)?\s*$/i, '').trim(),
+          segment: segNameClean,
           jahre: mitYoy(bereinigt.jahre, 'jahr'),
           quartale: mitYoy(bereinigt.quartale, 'quartal'),
         })
@@ -623,25 +766,82 @@ export function vereineSegmenteUndOperativeKpis(opts: {
     }
 
     if (istMarge) {
-      const key = `${slug(bereinigt.name)}`
-      margeMap.set(key, {
+      const isGross = /\bgross\s+margin|bruttomarge\b/i.test(bereinigt.name)
+      const segClean = (bereinigt.segment ?? bereinigt.name)
+        .replace(/\s*\(?(?:gross|operating|oi|segment)?\s*margin(?:\s*%)?\)?\s*$/i, '')
+        .trim()
+      const segKey = normSegKey(segClean)
+      const prepared: SecCompanyKpiSerie = {
         ...bereinigt,
         sektion: 'segment_marge',
         quelle: 'sec_mda',
         additiv: false,
-        jahre: mitYoy(bereinigt.jahre, 'jahr'),
-        quartale: mitYoy(bereinigt.quartale, 'quartal'),
-      })
+        segment: segClean || bereinigt.segment,
+        margenTyp: isGross ? 'gross' : 'oi',
+        jahre: mitYoy(bereinigt.jahre, 'jahr', true),
+        quartale: mitYoy(bereinigt.quartale, 'quartal', true),
+      }
+      if (segKey && revMap.has(segKey)) {
+        if (isGross) grossMargeMdaBySegKey.set(segKey, prepared)
+        else oiMargeMdaBySegKey.set(segKey, prepared)
+      } else {
+        margeMap.set(`${slug(bereinigt.name)}`, prepared)
+      }
       continue
     }
 
+    const istPct = bereinigt.einheit === 'prozent'
     operativ.push({
       ...bereinigt,
       sektion: 'operativ',
       quelle: 'sec_mda',
-      jahre: mitYoy(bereinigt.jahre, 'jahr'),
-      quartale: mitYoy(bereinigt.quartale, 'quartal'),
+      jahre: mitYoy(bereinigt.jahre, 'jahr', istPct),
+      quartale: mitYoy(bereinigt.quartale, 'quartal', istPct),
     })
+  }
+
+  // Reverse-Ableitung: Fehlt Segment-OI, existieren aber Umsatz + MD&A OI-Marge % → OI = Umsatz * Marge / 100
+  for (const [segKey, mdaMargin] of oiMargeMdaBySegKey) {
+    const revSerie = revMap.get(segKey)
+    if (!revSerie) continue
+    const revMio = zuMioNormalisiert(revSerie)
+    const deriveOi = (revList: SecKpiWertPunkt[], mList: SecKpiWertPunkt[], modus: 'jahr' | 'quartal') => {
+      const mByKey = new Map(mList.map((p) => [p.periodenKey, p.wert]))
+      const derived: SecKpiWertPunkt[] = []
+      for (const r of revList) {
+        const m = mByKey.get(r.periodenKey)
+        if (m == null || !(r.wert > 0)) continue
+        derived.push({
+          ...r,
+          wert: runde1((r.wert * m) / 100),
+          quelleFiling: 'Abgeleitet (Umsatz × MD&A-OI-Marge)',
+          abgeleitet: true,
+        })
+      }
+      return mitYoy(derived, modus)
+    }
+    const dJ = deriveOi(revMio.jahre, mdaMargin.jahre, 'jahr')
+    const dQ = deriveOi(revMio.quartale, mdaMargin.quartale, 'quartal')
+    const existing = oiMap.get(segKey)
+    if (existing) {
+      existing.jahre = mergeWertPunktListen(existing.jahre, dJ, 'jahr')
+      existing.quartale = mergeWertPunktListen(existing.quartale, dQ, 'quartal')
+    } else if (dJ.length + dQ.length >= 2) {
+      oiMap.set(segKey, {
+        id: `seg_oi_${slug(revSerie.segment ?? revSerie.name)}`,
+        name: `${revSerie.segment ?? revSerie.name} (Operatives Ergebnis)`,
+        beschreibung: `Operatives Ergebnis für ${revSerie.segment ?? revSerie.name} (abgeleitet aus Umsatz × Marge).`,
+        kategorie: 'segment_ergebnis',
+        sektion: 'segment_ergebnis',
+        quelle: 'abgeleitet',
+        einheit: 'usd_mio',
+        einheitLabel: 'Mio. USD',
+        additiv: true,
+        segment: revSerie.segment ?? revSerie.name,
+        jahre: dJ,
+        quartale: dQ,
+      })
+    }
   }
 
   // TTM & CAGR für Segment-Umsätze und Segment-Ergebnisse berechnen
@@ -652,7 +852,8 @@ export function vereineSegmenteUndOperativeKpis(opts: {
     s.cagr10jPct = berechneCagr(s.jahre, 10)
   }
 
-  // Automatische Segment-Margen % für jedes Segment mit Umsatz UND Ergebnis!
+  // Automatische OI-Segment-Margen % (und Merge mit MD&A-OI-Marge — KEINE Duplikate!)
+  const verarbeiteteOiMargeKeys = new Set<string>()
   for (const [segKey, oiSerie] of oiMap) {
     const revSerie = revMap.get(segKey)
     if (!revSerie) continue
@@ -674,11 +875,14 @@ export function vereineSegmenteUndOperativeKpis(opts: {
           abgeleitet: true,
         })
       }
-      return mitYoy(out, modus)
+      return mitYoy(out, modus, true)
     }
 
-    const mj = calcMarge(oiMio.jahre, revMio.jahre, 'jahr')
-    const mq = calcMarge(oiMio.quartale, revMio.quartale, 'quartal')
+    const mdaFallback = oiMargeMdaBySegKey.get(segKey)
+    const mjAuto = calcMarge(oiMio.jahre, revMio.jahre, 'jahr')
+    const mqAuto = calcMarge(oiMio.quartale, revMio.quartale, 'quartal')
+    const mj = mdaFallback ? mergeWertPunktListen(mjAuto, mdaFallback.jahre, 'jahr', true) : mjAuto
+    const mq = mdaFallback ? mergeWertPunktListen(mqAuto, mdaFallback.quartale, 'quartal', true) : mqAuto
     if (mj.length + mq.length < 2) continue
 
     const mKey = `auto_margin_${slug(revSerie.segment ?? revSerie.name)}`
@@ -693,14 +897,77 @@ export function vereineSegmenteUndOperativeKpis(opts: {
       einheitLabel: '%',
       additiv: false,
       segment: revSerie.segment ?? revSerie.name,
+      margenTyp: 'oi',
       jahre: mj,
       quartale: mq,
     }
-    mSerie.ttm = berechneTtmPunkte(mSerie, {
+    const autoTtm = berechneTtmPunkte(mSerie, {
       zaehlerTtm: oiSerie.ttm,
       nennerTtm: revSerie.ttm,
     })
+    mSerie.ttm = autoTtm.length > 0 ? autoTtm : berechneTtmPunkte(mSerie)
     margeMap.set(mKey, mSerie)
+    verarbeiteteOiMargeKeys.add(segKey)
+  }
+
+  // MD&A OI-Margen übernehmen, falls für das Segment kein OI vorhanden war
+  for (const [segKey, mdaSerie] of oiMargeMdaBySegKey) {
+    if (verarbeiteteOiMargeKeys.has(segKey)) continue
+    margeMap.set(`mda_oi_margin_${slug(mdaSerie.segment ?? mdaSerie.name)}`, mdaSerie)
+  }
+
+  // Bruttomargen separat (iXBRL-GrossProfit primär, MD&A-GrossMargin füllt Lücken!)
+  const alleGmKeys = new Set([...grossMarginBySegKey.keys(), ...grossMargeMdaBySegKey.keys()])
+  for (const segKey of alleGmKeys) {
+    const ixGm = grossMarginBySegKey.get(segKey)
+    const mdaGm = grossMargeMdaBySegKey.get(segKey)
+    if (ixGm && mdaGm) {
+      ixGm.jahre = mergeWertPunktListen(ixGm.jahre, mdaGm.jahre, 'jahr', true)
+      ixGm.quartale = mergeWertPunktListen(ixGm.quartale, mdaGm.quartale, 'quartal', true)
+      margeMap.set(ixGm.id, ixGm)
+    } else if (ixGm) {
+      margeMap.set(ixGm.id, ixGm)
+    } else if (mdaGm) {
+      margeMap.set(`mda_gross_margin_${slug(mdaGm.segment ?? mdaGm.name)}`, mdaGm)
+    }
+  }
+
+  // Parent-Segment-Mapping für Disaggregations-Sublinien ohne eigenes OI
+  const reportingSegmente = [...oiMap.keys()]
+    .map((k) => revMap.get(k)?.segment)
+    .filter((x): x is string => Boolean(x))
+  if (reportingSegmente.length > 0) {
+    for (const [segKey, revSerie] of revMap) {
+      if (oiMap.has(segKey)) continue
+      const parent = bestimmeParentKandidat(revSerie.segment ?? revSerie.name, reportingSegmente)
+      if (parent) {
+        revSerie.parentSegment = parent
+      }
+    }
+  }
+
+  // `istHistorisch` setzen für eingestellte/umbenannte Segmente (>= 2 Jahre hinter maxFy und ohne aktuelle Quartale)
+  let maxFy = 0
+  let maxQIdx = 0
+  for (const s of [...revMap.values(), ...oiMap.values(), ...opts.konzernKpis]) {
+    for (const j of s.jahre) if (j.fiskalJahr > maxFy) maxFy = j.fiskalJahr
+    for (const q of s.quartale) {
+      const idx = q.fiskalJahr * 4 + ((q.quartal ?? 1) - 1)
+      if (idx > maxQIdx) maxQIdx = idx
+    }
+  }
+  const pruefeHistorisch = (s: SecCompanyKpiSerie): boolean => {
+    if (maxFy === 0) return false
+    const lastFy = s.jahre.at(-1)?.fiskalJahr ?? 0
+    const lastQ = s.quartale.at(-1)
+    const lastQIdx = lastQ ? lastQ.fiskalJahr * 4 + ((lastQ.quartal ?? 1) - 1) : 0
+    const jahreAlt = lastFy === 0 || lastFy <= maxFy - 2
+    const qAlt = maxQIdx === 0 || lastQIdx === 0 || lastQIdx <= maxQIdx - 6
+    return jahreAlt && qAlt
+  }
+
+  for (const s of [...revMap.values(), ...oiMap.values(), ...margeMap.values()]) {
+    if (pruefeHistorisch(s)) s.istHistorisch = true
   }
 
   for (const s of [...margeMap.values(), ...operativ]) {

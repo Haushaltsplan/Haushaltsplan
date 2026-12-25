@@ -94,11 +94,20 @@ export function wertKommtInQuelleVor(
     for (const k of kandidaten(v)) {
       if (quellZahlenIndex.has(k)) return true
     }
-    // Leichte Rundungstoleranz für z. B. "14.2" vs "14.19"
+    // Leichte Rundungstoleranz für z. B. "14.2" vs "14.19" oder "123,456" Tsd. vs "123.5" Mio.
     if (s === 1 && abs >= 1) {
       const r1 = Math.round(abs * 10) / 10
-      if (quellZahlenIndex.has((r1 + 0.1).toFixed(1)) || quellZahlenIndex.has((r1 - 0.1).toFixed(1))) {
+      if (
+        quellZahlenIndex.has((r1 + 0.1).toFixed(1)) ||
+        quellZahlenIndex.has((r1 - 0.1).toFixed(1))
+      ) {
         if (quellZitat && quellZitat.replace(/,/g, '').includes(r1.toFixed(0))) return true
+      }
+    }
+    if ((s === 1000 || s === 0.001) && v >= 100) {
+      const rv = Math.round(v)
+      if (quellZahlenIndex.has(String(rv + 1)) || quellZahlenIndex.has(String(rv - 1))) {
+        return true
       }
     }
   }
@@ -141,31 +150,53 @@ function entferneYtdBleed(
 ): { sauber: SecKpiWertPunkt[]; entfernt: number } {
   if (!additiv || quartale.length < 2) return { sauber: quartale, entfernt: 0 }
 
-  const fyMap = new Map(jahre.map((j) => [j.fiskalJahr, j.wert]))
-  const q1Werte = quartale.filter((q) => q.quartal === 1 && q.wert > 0).map((q) => q.wert)
-  const allePos = quartale.filter((q) => q.wert > 0).map((q) => q.wert)
-  const basis = median(q1Werte.length >= 1 ? q1Werte : allePos)
-  if (!basis || basis <= 0) return { sauber: quartale, entfernt: 0 }
+  // Strikt NUR gegen dasselbe Geschäftsjahr prüfen — niemals gegen einen 10-Jahres-Median!
+  const fyByYear = new Map(jahre.map((j) => [j.fiskalJahr, j.wert]))
+  const q1ByYear = new Map<number, number>()
+  for (const q of quartale) {
+    if (q.quartal === 1 && q.wert > 0) q1ByYear.set(q.fiskalJahr, q.wert)
+  }
 
   const sauber: SecKpiWertPunkt[] = []
   let entfernt = 0
   for (const q of quartale) {
-    const fy = fyMap.get(q.fiskalJahr)
-    const ratioBasis = q.wert / basis
+    if (q.wert <= 0) {
+      sauber.push(q)
+      continue
+    }
+    const sameFy = fyByYear.get(q.fiskalJahr)
+    const sameQ1 = q1ByYear.get(q.fiskalJahr)
     let istYtd = false
 
-    // Q2 als 6M YTD: ~2× von Q1/Quartalsbasis (oder ~0,48–0,56× von FY)
+    // Q2 als 6M YTD (nur gegen gleiches Fiskaljahr!)
     if (q.quartal === 2) {
-      if (ratioBasis >= 1.65 && ratioBasis <= 2.45) istYtd = true
-      if (!istYtd && fy && fy > 0 && q.wert / fy >= 0.46 && q.wert / fy <= 0.56 && ratioBasis >= 1.5) {
-        istYtd = true
+      if (sameFy != null && sameFy > 0) {
+        const fyRatio = q.wert / sameFy
+        const q1Ratio = sameQ1 != null && sameQ1 > 0 ? q.wert / sameQ1 : null
+        if (fyRatio >= 0.45 && fyRatio <= 0.58 && (q1Ratio == null || q1Ratio >= 1.7)) {
+          istYtd = true
+        }
+      } else if (sameQ1 != null && sameQ1 > 0) {
+        const q1Ratio = q.wert / sameQ1
+        if (q1Ratio >= 1.75 && q1Ratio <= 2.35) {
+          istYtd = true
+        }
       }
     }
-    // Q3 als 9M YTD: ~3× von Q1/Quartalsbasis (oder ~0,68–0,82× von FY)
+
+    // Q3 als 9M YTD (nur gegen gleiches Fiskaljahr!)
     if (q.quartal === 3) {
-      if (ratioBasis >= 2.35 && ratioBasis <= 3.65) istYtd = true
-      if (!istYtd && fy && fy > 0 && q.wert / fy >= 0.65 && q.wert / fy <= 0.85 && ratioBasis >= 2.0) {
-        istYtd = true
+      if (sameFy != null && sameFy > 0) {
+        const fyRatio = q.wert / sameFy
+        const q1Ratio = sameQ1 != null && sameQ1 > 0 ? q.wert / sameQ1 : null
+        if (fyRatio >= 0.66 && fyRatio <= 0.85 && (q1Ratio == null || q1Ratio >= 2.4)) {
+          istYtd = true
+        }
+      } else if (sameQ1 != null && sameQ1 > 0) {
+        const q1Ratio = q.wert / sameQ1
+        if (q1Ratio >= 2.55 && q1Ratio <= 3.55) {
+          istYtd = true
+        }
       }
     }
 
@@ -389,6 +420,9 @@ export function verifiziereUndBereinigeKpiSerien(
       return {
         ...j,
         yoyPct: prev != null ? berechneYoy(j.wert, prev) : null,
+        ...(raw.einheit === 'prozent' && prev != null
+          ? { yoyDeltaPp: Math.round((j.wert - prev) * 10) / 10 }
+          : {}),
       }
     })
 
@@ -401,6 +435,9 @@ export function verifiziereUndBereinigeKpiSerien(
       return {
         ...q,
         yoyPct: prev != null ? berechneYoy(q.wert, prev) : null,
+        ...(raw.einheit === 'prozent' && prev != null
+          ? { yoyDeltaPp: Math.round((q.wert - prev) * 10) / 10 }
+          : {}),
       }
     })
 

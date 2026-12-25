@@ -20,30 +20,36 @@ export type SecKpiHtmlExtrakt = {
   anzahlTabellen: number
 }
 
-const MAX_TABELLEN_PRO_FILING = 24
-const MAX_TABELLEN_CHARS_PRO_FILING = 36_000
-const MAX_PROSA_CHARS_PRO_FILING = 6_500
+const MAX_TABELLEN_PRO_FILING = 32
+const MAX_TABELLEN_CHARS_PRO_FILING = 52_000
+const MAX_PROSA_CHARS_PRO_FILING = 8_500
 
-const HARD_EXCLUDE_RE =
-  /\b(balance sheets?|total assets|total liabilities|stockholders['’]?\s+equity|shareholders['’]?\s+equity|statements? of cash flows?|investing activities|financing activities|operating activities|fair value\s+(?:hierarchy|measurements?)|level\s+1\s*\|?\s*level\s+2|effective tax rate|statutory tax rate|deferred tax\s+(?:assets|liabilities)|restricted stock units?\s+(?:activity|rollforward)|option activity|weighted[- ]average exercise price|contractual maturities|debt maturities|future minimum lease payments|operating lease liabilities|audit fees|auditor|exhibit index|table of contents|signature|power of attorney|accelerated filer|rule 13a-14|rule 10b5-1|trading arrangements?|sarbanes-oxley)\b/i
+const ALWAYS_EXCLUDE_RE =
+  /\b(fair value\s+(?:hierarchy|measurements?)|level\s+1\s*\|?\s*level\s+2|restricted stock units?\s+(?:activity|rollforward)|option activity|weighted[- ]average exercise price|contractual maturities|debt maturities|future minimum lease payments|operating lease liabilities|audit fees|auditor|exhibit index|table of contents|signature|power of attorney|accelerated filer|rule 13a-14|rule 10b5-1|trading arrangements?|sarbanes-oxley|effective tax rate|statutory tax rate|deferred tax\s+(?:assets|liabilities))\b/i
+
+const SOFT_EXCLUDE_RE =
+  /\b(balance sheets?|total assets|total liabilities|stockholders['’]?\s+equity|shareholders['’]?\s+equity|statements? of cash flows?|investing activities|financing activities|operating activities)\b/i
+
+const SEGMENT_OR_KPI_OVERRIDE_RE =
+  /\b(segment\s+(?:results?|reporting|revenue|operating\s+(?:income|profit|margin)|gross\s+margin|information)|reportable\s+segments?|disaggregation\s+of\s+revenue|key\s+(?:operating\s+|performance\s+|business\s+)?metrics?|operating\s+(?:income|profit|margin|metrics|statistics|ratio)|gross\s+(?:profit|margin)|gross\s+dollar\s+volume|gdv|switched\s+transactions?|purchase\s+volume|cross[- ]border|cards?\s+issued|billed\s+issuance|bond\s+issuance|global\s+issuance|aum\b|assets?\s+under\s+management|acv\b|annual(?:ized)?\s+contract\s+value|organic\s+(?:revenue\s+)?growth|average\s+daily\s+production|mboe|boe\/d|water\s+sales?|produced\s+water|surface\s+leases?|royalt(?:y|ies)|realized\s+price|backlog|remaining\s+performance\s+obligations?|rpo\b|subscribers?|arpu\b|dau\b|mau\b|same[- ]store|comparable\s+(?:sales|store)|store\s+count|branch\s+count|plant\s+count|net\s+revenue\s+retention|nrr\b|arr\b|bookings?|billings?|gmv\b|tpv\b|take\s+rate|revpar|carloads?|ton[- ]miles?|combined\s+ratio|loss\s+ratio|expense\s+ratio|net\s+interest\s+margin)\b/i
 
 const POSITIV_KEYWORDS: Array<{ re: RegExp; punkte: number }> = [
   { re: /\b(key\s+(?:operating\s+|performance\s+|business\s+)?metrics?|operating\s+(?:metrics|statistics|data)|key\s+indicators)\b/i, punkte: 18 },
   { re: /\b(disaggregation\s+of\s+revenue|revenues?\s+by\s+(?:product|service|segment|category|type|region|geography))\b/i, punkte: 14 },
-  { re: /\b(segment\s+(?:results?|revenue|operating\s+income|profit|margin|information)|reportable\s+segments?)\b/i, punkte: 13 },
+  { re: /\b(segment\s+(?:results?|revenue|operating\s+income|profit|margin|gross\s+margin|operating\s+margin|information)|reportable\s+segments?)\b/i, punkte: 15 },
   { re: /\b(results\s+of\s+operations|operating\s+results|financial\s+highlights)\b/i, punkte: 9 },
-  { re: /\b(non[- ]gaap|adjusted\s+(?:ebitda|operating\s+income|operating\s+margin|net\s+income|diluted\s+eps|eps)|free\s+cash\s+flow)\b/i, punkte: 11 },
-  { re: /\b(organic\s+(?:revenue\s+)?growth|constant\s+currency|currency[- ]neutral|local\s+currency)\b/i, punkte: 12 },
+  { re: /\b(non[- ]gaap|adjusted\s+(?:ebitda|operating\s+income|operating\s+margin|net\s+income|diluted\s+eps|eps)|free\s+cash\s+flow)\b/i, punkte: 12 },
+  { re: /\b(organic\s+(?:revenue\s+)?growth|constant\s+currency|currency[- ]neutral|local\s+currency)\b/i, punkte: 13 },
   // Payments / Networks (MA, V, etc.)
-  { re: /\b(gross\s+dollar\s+volume|gdv|purchase\s+volume|switched\s+transactions?|cross[- ]border\s+volume|cards?\s+(?:issued|in\s+force)|rebates?\s+and\s+incentives?|payment\s+network|value[- ]added\s+services?|processed\s+transactions?)\b/i, punkte: 16 },
+  { re: /\b(gross\s+dollar\s+volume|gdv|purchase\s+volume|switched\s+transactions?|cross[- ]border\s+volume|cards?\s+(?:issued|in\s+force)|rebates?\s+and\s+incentives?|payment\s+network|value[- ]added\s+services?|processed\s+transactions?|active\s+accounts?|gmv\b|tpv\b|take\s+rate)\b/i, punkte: 17 },
   // Big Tech / Ads / Cloud (GOOGL, META, MSFT, AMZN)
-  { re: /\b(google\s+search|youtube\s+ads|google\s+cloud|google\s+network|other\s+bets|traffic\s+acquisition\s+costs?|tac\b|paid\s+clicks?|cost[- ]per[- ]click|impressions?|ad\s+revenue|subscriptions?,?\s+platforms|backlog|remaining\s+performance\s+obligations?|rpo\b)\b/i, punkte: 16 },
+  { re: /\b(google\s+search|youtube\s+ads|google\s+cloud|google\s+network|other\s+bets|traffic\s+acquisition\s+costs?|tac\b|paid\s+clicks?|cost[- ]per[- ]click|impressions?|ad\s+revenue|subscriptions?,?\s+platforms|backlog|remaining\s+performance\s+obligations?|rpo\b|dau\b|mau\b|arpu\b|bookings?|billings?|arr\b)\b/i, punkte: 16 },
   // Energy / Land / Royalties (TPL, etc.)
-  { re: /\b(royalt(?:y|ies)|boe\/d|mboe|bbl\/d|bpd|mbbl|barrels?\s+per\s+day|oil\s+and\s+gas\s+(?:production|royalty)|realized\s+price|average\s+daily\s+production|water\s+sales?|produced\s+water|easements?|surface\s+acres?|rig\s+count|ducs?|net\s+royalty\s+acres?)\b/i, punkte: 18 },
+  { re: /\b(royalt(?:y|ies)|boe\/d|mboe|bbl\/d|bpd|mbbl|barrels?\s+per\s+day|oil\s+and\s+gas\s+(?:production|royalty)|realized\s+price|average\s+daily\s+production|water\s+sales?|produced\s+water|source\s+water|surface\s+leases?|easements?|surface\s+acres?|rig\s+count|ducs?|net\s+royalty\s+acres?|natural\s+gas|ngl\b)\b/i, punkte: 18 },
   // Data / Ratings / Indices (SPGI, MCO, MSCI, FDS)
-  { re: /\b(market\s+intelligence|ratings?\s+revenue|commodity\s+insights?|mobility|s&p\s+dow\s+jones\s+indices|indices\s+revenue|assets?\s+under\s+management|aum\b|etf\s+aum|bond\s+issuance|global\s+issuance|transaction\s+revenue|non[- ]transaction|acv\b|annual\s+contract\s+value|annualized\s+contract\s+value)\b/i, punkte: 16 },
-  // Services / Industrial / Retail (CTAS, CMG, ODFL, etc.)
-  { re: /\b(uniform\s+rental|facility\s+services?|first\s+aid\s+and\s+safety|fire\s+protection|route\s+density|same[- ]store|comparable\s+(?:restaurant\s+|store\s+)?sales|restaurant[- ]level|average\s+unit\s+volume|auv\b|operating\s+ratio|shipments?\s+per\s+day|tons?\s+per\s+day|revenue\s+per\s+(?:cwt|hundredweight))\b/i, punkte: 16 },
+  { re: /\b(market\s+intelligence|ratings?\s+revenue|commodity\s+insights?|mobility|s&p\s+dow\s+jones\s+indices|indices\s+revenue|assets?\s+under\s+management|aum\b|etf\s+aum|index\s+aum|bond\s+issuance|global\s+issuance|billed\s+issuance|investment[- ]grade|high[- ]yield|transaction\s+revenue|non[- ]transaction|non[- ]subscription|asset[- ]linked|acv\b|annual\s+contract\s+value|annualized\s+contract\s+value)\b/i, punkte: 17 },
+  // Services / Industrial / Retail / Transport / Insurance / Banks
+  { re: /\b(uniform\s+rental|facility\s+services?|first\s+aid\s+and\s+safety|fire\s+protection|route\s+density|same[- ]store|comparable\s+(?:restaurant\s+|store\s+)?sales|restaurant[- ]level|average\s+unit\s+volume|auv\b|operating\s+ratio|shipments?\s+per\s+day|tons?\s+per\s+day|revenue\s+per\s+(?:cwt|hundredweight)|store\s+count|branch\s+count|plant\s+count|carloads?|ton[- ]miles?|revpar|adr\b|combined\s+ratio|loss\s+ratio|expense\s+ratio|net\s+interest\s+margin)\b/i, punkte: 16 },
   // SaaS / Allgemein
   { re: /\b(gross\s+(?:profit|margin)|operating\s+(?:income|margin)|net\s+revenue\s+retention|nrr\b|dollar[- ]based\s+net|arr\b|annual\s+recurring\s+revenue|subscribers?|arpu\b|active\s+users?|customers?|headcount|employees?|volume|pricing|yield|margin|backlog|orders?)\b/i, punkte: 8 },
 ]
@@ -159,7 +165,7 @@ export function baueQuellZahlenIndex(text: string): Set<string> {
 }
 
 const PROSA_KENNZAHL_RE =
-  /\b(gross dollar volume|gdv|switched transactions|cross-border volume|rebates and incentives|payment network|value-added services|organic (?:revenue )?growth|constant currency|currency-neutral|average daily production|mboe|boe\/d|water sales|produced water|paid clicks|cost-per-click|traffic acquisition|tac|google cloud|youtube|aum|assets under management|billed issuance|bond issuance|annualized contract value|acv|gross margin|operating margin|uniform rental|first aid|same-store|comparable (?:sales|store)|operating ratio|shipments per day|net revenue retention|nrr|remaining performance obligations|rpo|cards? issued)\b/i
+  /\b(gross dollar volume|gdv|purchase volume|switched transactions|processed transactions|cross-border volume|rebates and incentives|payment network|value-added services|organic (?:revenue )?growth|constant currency|currency-neutral|average daily production|mboe|boe\/d|natural gas|ngl|barrels|water sales|produced water|source water|surface leases|paid clicks|cost-per-click|traffic acquisition|tac|google cloud|youtube|aum|assets under management|etf aum|index aum|billed issuance|bond issuance|investment-grade|high-yield|asset-linked|annualized contract value|acv|gross margin|operating margin|adjusted operating margin|uniform rental|first aid|fire protection|same-store|comparable (?:sales|store)|store count|branch count|plant count|operating ratio|shipments per day|net revenue retention|nrr|remaining performance obligations|rpo|backlog|bookings|billings|arr|subscribers?|arpu|dau|mau|active accounts|gmv|tpv|take rate|revpar|carloads|ton-miles|combined ratio|net interest margin|cards? issued)\b/i
 
 function extrahiereRelevanteProsaSaetze(cleanHtml: string): string {
   const text = stripTagsClean(cleanHtml.replace(/<table\b[\s\S]*?<\/table>/gi, ' '))
@@ -178,15 +184,16 @@ function extrahiereRelevanteProsaSaetze(cleanHtml: string): string {
     seen.add(key)
     treffer.push(`- ${s}`)
     gesamtLen += s.length + 3
-    if (gesamtLen >= MAX_PROSA_CHARS_PRO_FILING || treffer.length >= 30) break
+    if (gesamtLen >= MAX_PROSA_CHARS_PRO_FILING || treffer.length >= 40) break
   }
 
   return treffer.join('\n')
 }
 
 function berechneTabellenScore(kontext: string, tabText: string, zeilen: number, zahlenZellen: number): number {
-  const combined = `${kontext}\n${tabText.slice(0, 1200)}`
-  if (HARD_EXCLUDE_RE.test(combined)) return -100
+  const combined = `${kontext}\n${tabText.slice(0, 1500)}`
+  if (ALWAYS_EXCLUDE_RE.test(combined)) return -100
+  if (SOFT_EXCLUDE_RE.test(combined) && !SEGMENT_OR_KPI_OVERRIDE_RE.test(combined)) return -100
 
   let score = 0
   for (const kw of POSITIV_KEYWORDS) {
@@ -243,7 +250,7 @@ export function extrahiereKpiKandidatenAusSecHtml(
     // Verschachtelte Layout-Tabellen überspringen
     if (/<table\b/i.test(inner)) continue
     const { text, zeilen, zahlenZellen } = tabelleZuPipeText(inner)
-    if (zeilen < 1 || zahlenZellen < 2 || text.length < 25 || text.length > 10_000) continue
+    if (zeilen < 1 || zahlenZellen < 2 || text.length < 25 || text.length > 18_000) continue
 
     const sig = text.replace(/\s+/g, '').slice(0, 140)
     if (seenText.has(sig)) continue

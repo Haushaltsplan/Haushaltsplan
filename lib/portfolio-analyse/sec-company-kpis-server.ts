@@ -640,20 +640,35 @@ Gib für jeden Datenpunkt in \`quellZitat\` das exakte kurze Zellen-/Zeilenstüc
         }))
     : []
 
-  // Call 1 (smart model!): Neuestes 10-K → präzise kanonische Liste echter operativer & Segment-KPIs
+  // Call 1 (smart model!): Neuestes 10-K → präzise kanonische Liste echter operativer & fehlender Segment-KPIs
   const erste10kIstNeuKanon = kanonKpis.length === 0 && Boolean(annualExtrakte[0])
   if (erste10kIstNeuKanon) {
     const f0 = annualExtrakte[0]!
+    const latestSegPeriod = segmenteJahr.at(-1)
+    const ixbrlSegSummary = latestSegPeriod
+      ? latestSegPeriod.segmente
+          .filter((s) => s.ebene !== 'sublinie')
+          .map(
+            (s) =>
+              `- ${s.name}: Umsatz=${s.umsatzMio != null ? 'JA' : 'FEHLT'}, OI=${s.operatingIncomeMio != null ? 'JA' : 'FEHLT'}, Bruttomarge=${s.grossMarginPct != null ? 'JA' : 'FEHLT'}`,
+          )
+          .join('\n')
+      : '(keine iXBRL-Segmente gefunden)'
+
     const annualUser = `Unternehmen: ${filer.firmenname} (${ticker}) | Geschäftsjahres-Endmonat: ${fyEndMonth}
 
-Extrahiere die 10 bis 15 wichtigsten UNTERNEHMENSSPEZIFISCHEN operativen KPIs, Segment-Umsätze, Segment-Ergebnisse & Segment-Margen % für alle verfügbaren Geschäftsjahre in diesem 10-K.
+Bereits deterministisch aus SEC iXBRL geladen (NICHT noch einmal doppelt als Segment-Umsatz/-OI extrahieren, sofern dort "JA" steht!):
+${ixbrlSegSummary}
+
+AUFTRAG:
+Extrahiere die 10 bis 15 wichtigsten UNTERNEHMENSSPEZIFISCHEN operativen KPIs sowie NUR diejenigen Segment-Profitabilitäts-Kennzahlen (OI, Bruttomarge %, Operative Marge %), die oben noch mit "FEHLT" markiert sind — für alle verfügbaren Geschäftsjahre in diesem 10-K.
 STRIKTES VERBOT: Keine allgemeinen Konzern-GuV-Summen wie "Consolidated Net Revenue", "Operating Income", "Net Income", "Diluted EPS", "EBITDA" — die laden wir bereits exakt aus SEC XBRL!
-Priorisiere echte Geschäftstreiber & Segment-Kennzahlen:
-- Payments (MA/V): Gross Dollar Volume (GDV in Mrd. USD — aus Tabellen, nicht gerundete "trillion" Prosa!), Purchase Volume, Switched Transactions, Cross-border Volume Growth %, Cards Issued, Rebates & Incentives, Payment Network Rev, Value-Added Services Rev
-- Big Tech (GOOGL/MSFT/META): Google Search & Other, YouTube Ads, Google Network, Subscriptions/Platforms/Devices, Google Cloud Rev & OI, Other Bets Rev & OI, Traffic Acquisition Costs (TAC)
-- Energy/Land/Royalties (TPL): Oil & Gas Royalties, Easements, Water Sales Rev/Vol, Produced Water Royalties Rev/Vol, Oil/Gas/NGL/BOE Production (MBoe), Realized Oil/BOE Price ($/Bbl, $/Boe)
-- Data/Ratings/Indices (SPGI/MCO/MSCI): Subscription Rev, Non-subscription/Transaction Rev, Asset-linked Fees, Total/IG/HY Billed Issuance, Segment-Umsätze, Segment-Operating Profits & Segment-Operating Margins %
-- Services/Retail (CTAS/CMG): Segment-Umsätze, Segment-Gross Margins %, Segment-Operating Margins %, Organic Revenue Growth %, Plants/Branches/Stores Count
+Priorisiere 8–14 echte Geschäftstreiber & fehlende Segment-Margen:
+- Payments (MA/V): Gross Dollar Volume (GDV in Mrd. USD — aus Tabellen, nicht gerundete Prosa!), Purchase Volume, Switched Transactions, Cross-border Volume Growth %, Cards Issued, Rebates & Incentives (und Segment-OI/Margen falls verfügbar)
+- Big Tech (GOOGL/MSFT/META): Traffic Acquisition Costs (TAC), Paid Clicks / Cost-per-click, Subscriptions/Platforms/Devices, RPO/Backlog, DAU/MAU, ARPU (NICHT erneut Google Cloud / Other Bets / Services Revenue+OI, wenn oben schon JA!)
+- Energy/Land/Royalties (TPL): Oil/Gas/NGL/BOE Production (MBoe/d oder MBoe), Realized Oil/Gas/BOE Price ($/Bbl, $/Boe), Water Sales Rev & Vol, Produced Water Royalties Rev & Vol, Easements & Surface Leases, Net Royalty Acres
+- Data/Ratings/Indices (SPGI/MCO/MSCI): Subscription Rev, Non-subscription/Transaction Rev, Asset-linked Fees, Total / Investment-Grade / High-Yield Billed Issuance, ETF/Index AUM, ACV (Annualized Contract Value), Organic Revenue Growth % (NICHT erneut Ratings/MI/Indices/Mobility/Energy Umsatz+OI, wenn oben schon JA!)
+- Services/Retail (CTAS/CMG): Organic Revenue Growth %, Segment Gross Margins % & Operating Margins % (nur klar getrennt!), Rental Processing Plants / Branches / Stores Count, Same-Store Sales %
 
 Jede KPI braucht:
 - id (snake_case, englisch, stabil)
@@ -662,10 +677,10 @@ Jede KPI braucht:
 - kategorie: segment_umsatz | segment_ergebnis | segment_marge | volumen_aktivitaet | preis_yield | wachstum_retention | kunden_netzwerk | profitabilitaet
 - einheit: usd_mio | usd_mrd | prozent | usd_je_einheit | anzahl | volumen | ratio
 - einheitLabel (exakt z. B. "Mio. USD", "Mrd. USD", "Tsd. USD", "%", "MBoe", "$/Boe", "Mrd. Transaktionen", "Mio. Karten")
-- additiv: true nur wenn 4 Quartale exakt das Geschäftsjahr ergeben (Umsatz, OI, Volumen, Transaktionen); false bei Margen %, Preisen, Ratios, Beständen (Karten/Filialen), Wachstumsraten!
+- additiv: true nur wenn 4 Quartale exakt das Geschäftsjahr ergeben (Umsatz, OI, Volumen, Transaktionen); false bei Margen %, Preisen, Ratios, Beständen (Karten/Filialen/AUM), Wachstumsraten!
 
 10-K QUELLDATEN (${f0.filing.label}, Ende ${f0.filing.reportDate ?? ''}):
-${f0.text.slice(0, 38_000)}`
+${f0.text.slice(0, 50_000)}`
 
     const parsed1 = await trackAndParse(annualUser, true)
     if (parsed1?.kpis?.length) {
@@ -692,7 +707,7 @@ Hinweis: Falls eine Zahl in diesem älteren 10-K in Tsd. statt Mio. oder Mio. st
 ${kanonListeText}
 
 10-K QUELLDATEN (${fx.filing.label}, Ende ${fx.filing.reportDate ?? ''}):
-${fx.text.slice(0, 36_000)}`
+${fx.text.slice(0, 50_000)}`
     const parsed = await trackAndParse(olderAnnualUser, false)
     if (parsed?.kpis?.length) {
       rohSerien.push(...kiAntwortZuRohSerien(parsed, 'jahr'))
@@ -721,7 +736,7 @@ ${
 }
 
 10-Q QUELLDATEN (${fq.filing.label}):
-${fq.text.slice(0, 34_000)}`
+${fq.text.slice(0, 48_000)}`
 
     const parsedQ = await trackAndParse(qUser, false)
     if (parsedQ?.kpis?.length) {
@@ -740,21 +755,30 @@ ${fq.text.slice(0, 34_000)}`
       quellZahlenIndex: combinedIndex,
       fyEndMonth,
     })
-    // Quartale, die in den Top-KPIs bereits mehrfach belegt sind
+    // Quartale, die sowohl in operativen KPIs als auch Segment-OI ausreichend belegt sind
     const qCounts = new Map<string, number>()
     for (const s of vorab.serien) {
       for (const q of s.quartale) {
         if (!q.abgeleitet) qCounts.set(q.periodenKey, (qCounts.get(q.periodenKey) ?? 0) + 1)
       }
     }
+    const segOiKeys = new Set(
+      segmenteQuartal
+        .filter((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
+        .map((p) => p.periodenKey),
+    )
     const fehlendeQs = wave2Qs
       .filter((meta) => {
         if (!meta.reportDate) return false
         const keyInfo = periodenSchluesselFuerDatum(meta.reportDate, fyEndMonth, 'quartal')
         if (!keyInfo) return false
-        return (qCounts.get(keyInfo.periodenKey) ?? 0) < Math.max(2, Math.floor(vorab.serien.length * 0.4))
+        const opFehlt =
+          (qCounts.get(keyInfo.periodenKey) ?? 0) <
+          Math.max(2, Math.floor(vorab.serien.length * 0.45))
+        const oiFehlt = segOiKeys.size > 0 && !segOiKeys.has(keyInfo.periodenKey)
+        return opFehlt || oiFehlt
       })
-      .slice(0, 14)
+      .slice(0, 16)
 
     if (fehlendeQs.length > 0) {
       wave2Geladen = await ladeBatch(fehlendeQs)

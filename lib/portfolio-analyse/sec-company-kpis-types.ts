@@ -58,6 +58,8 @@ export type SecKpiWertPunkt = {
   wert: number
   /** YoY-Veränderung in % (vs. Vorjahr bzw. gleiches Fiskalquartal Vorjahr). */
   yoyPct: number | null
+  /** Exakte YoY-Veränderung in Prozentpunkten (für Margen/Prozent-Serien). */
+  yoyDeltaPp?: number | null
   /** Filing-Quelle, z. B. `"10-K 2025"` oder `"Abgeleitet (10-K − Q1–Q3)"`. */
   quelleFiling: string
   /** Kurzes wörtliches Zitat aus der Tabelle / dem Filing. */
@@ -83,6 +85,12 @@ export type SecCompanyKpiSerie = {
   additiv: boolean
   /** Optionale Zuordnung zu einem Geschäftssegment. */
   segment: string | null
+  /** Übergeordnetes Reporting-Segment (z. B. Google Search → Google Services). */
+  parentSegment?: string | null
+  /** `true` wenn das Segment seit >= 2 Geschäftsjahren nicht mehr berichtet wird. */
+  istHistorisch?: boolean
+  /** Art der Marge für klare UI-Trennung (OI vs. Brutto vs. EBITDA vs. Netto vs. FCF). */
+  margenTyp?: 'oi' | 'gross' | 'ebitda' | 'net' | 'fcf' | null
   /** Tabellensektion in der Fiscal.ai-Workbench. */
   sektion?: SecKpiSektion
   /** Primärquelle der Zeitreihe. */
@@ -105,6 +113,14 @@ export type SecSegmentProfitabilitaetEintrag = {
   yoyUmsatzPct: number | null
   yoyOiPct: number | null
   anteilUmsatzPct: number | null
+  /** Segment-Bruttogewinn (Mio. USD), separat von Operating Income! */
+  grossProfitMio?: number | null
+  /** Segment-Bruttomarge (%). */
+  grossMarginPct?: number | null
+  /** Berichtsebene: Reporting-Segment oder Disaggregations-Sublinie. */
+  ebene?: 'segment' | 'sublinie'
+  /** Übergeordnetes Reporting-Segment (für Sublinien). */
+  parentSegment?: string | null
   /** `true` wenn der Eintrag aus `FY − (Q1 + Q2 + Q3)` abgeleitet wurde. */
   abgeleitet?: boolean
 }

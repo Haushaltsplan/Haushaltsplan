@@ -13,6 +13,14 @@ import {
   extrahiereOperatingIncomeHistorieAus10kHtml,
   extrahiereSegmentHistorieAus10kHtml,
 } from '@/lib/portfolio-analyse/sec-edgar-segment-extraktion'
+import { segmentNamenPassen } from '@/lib/portfolio-analyse/segment-margen-hilfen'
+
+const GEO_ONLY_SEG_RE =
+  /^(?:united\s+states|u\.?s\.?a?\.?|other\s+countries|non[- ]?u\.?s\.?|international|americas|north\s+america|south\s+america|latin\s+america|emea|apac|asia[- ]pacific|europe|asia|middle\s+east|africa|rest\s+of\s+(?:the\s+)?world|domestic|foreign|other\s+americas)$/i
+
+function istGeoNurSegment(name: string): boolean {
+  return GEO_ONLY_SEG_RE.test(name.trim())
+}
 
 export type SecFilingHtmlEintrag = {
   formular: '10-K' | '10-Q'
@@ -187,12 +195,31 @@ function mergeSegmentListe(
     } else {
       const umsatzMio = s.umsatzMio ?? prev.umsatzMio
       const operatingIncomeMio = s.operatingIncomeMio ?? prev.operatingIncomeMio
+      const grossProfitMio = s.grossProfitMio ?? prev.grossProfitMio ?? null
+      const ebene =
+        prev.ebene === 'segment' || s.ebene === 'segment'
+          ? 'segment'
+          : (s.ebene ?? prev.ebene)
+      // Neuere, sauberere Bezeichnung bevorzugen (verhindert z. B. "Google revenues" vor "Google Services")
+      const newIsGeneric = /\b(?:revenues?|sales)\s*$/i.test(s.name.trim())
+      const prevIsGeneric = /\b(?:revenues?|sales)\s*$/i.test(prev.name.trim())
+      const chosenName = newIsGeneric && !prevIsGeneric ? prev.name : s.name.trim() || prev.name
       map.set(k, {
         ...prev,
-        name: prev.name.length >= s.name.length ? prev.name : s.name,
+        name: chosenName,
         umsatzMio,
         operatingIncomeMio,
         margePct: berechneMarge(umsatzMio, operatingIncomeMio),
+        ...(grossProfitMio != null
+          ? {
+              grossProfitMio,
+              grossMarginPct: berechneMarge(umsatzMio, grossProfitMio),
+            }
+          : {}),
+        ...(ebene ? { ebene } : {}),
+        ...(s.parentSegment ?? prev.parentSegment
+          ? { parentSegment: s.parentSegment ?? prev.parentSegment }
+          : {}),
       })
     }
   }
@@ -207,39 +234,220 @@ function baueSegmenteAusHtmlFallback(
   const out = new Map<number, SecSegmentProfitabilitaetEintrag[]>()
 
   for (const j of revHist) {
-    const segs: SecSegmentProfitabilitaetEintrag[] = j.segmente.map((s) => ({
-      name: s.name,
-      umsatzMio: s.umsatzMio ?? null,
-      operatingIncomeMio: s.operatingIncomeMio ?? null,
-      margePct: s.margePct ?? berechneMarge(s.umsatzMio ?? null, s.operatingIncomeMio ?? null),
-      yoyUmsatzPct: null,
-      yoyOiPct: null,
-      anteilUmsatzPct: s.anteilPct ?? null,
-    }))
+    const segs: SecSegmentProfitabilitaetEintrag[] = j.segmente
+      .filter((s) => !istGeoNurSegment(s.name))
+      .map((s) => ({
+        name: s.name,
+        umsatzMio: s.umsatzMio ?? null,
+        operatingIncomeMio: s.operatingIncomeMio ?? null,
+        margePct: s.margePct ?? berechneMarge(s.umsatzMio ?? null, s.operatingIncomeMio ?? null),
+        yoyUmsatzPct: null,
+        yoyOiPct: null,
+        anteilUmsatzPct: s.anteilPct ?? null,
+        ebene: 'segment',
+      }))
     if (segs.length >= 2) out.set(j.jahr, segs)
   }
 
   for (const j of oiHist) {
     const prev = out.get(j.jahr) ?? []
-    const oiSegs: SecSegmentProfitabilitaetEintrag[] = j.segmente.map((s) => ({
-      name: s.name,
-      umsatzMio: null,
-      operatingIncomeMio: s.operatingIncomeMio ?? s.umsatzMio ?? null,
-      margePct: null,
-      yoyUmsatzPct: null,
-      yoyOiPct: null,
-      anteilUmsatzPct: null,
-    }))
+    const oiSegs: SecSegmentProfitabilitaetEintrag[] = j.segmente
+      .filter((s) => !istGeoNurSegment(s.name))
+      .map((s) => ({
+        name: s.name,
+        umsatzMio: null,
+        operatingIncomeMio: s.operatingIncomeMio ?? s.umsatzMio ?? null,
+        margePct: null,
+        yoyUmsatzPct: null,
+        yoyOiPct: null,
+        anteilUmsatzPct: null,
+        ebene: 'segment',
+      }))
     if (prev.length > 0 && oiSegs.length > 0) {
-      // Nur matchen, wenn Namen sich überlappen
-      const prevKeys = new Set(prev.map((x) => normSegName(x.name)))
-      const matchCount = oiSegs.filter((x) => prevKeys.has(normSegName(x.name))).length
+      const merged = prev.map((p) => {
+        const hit = oiSegs.find((o) => segmentNamenPassen(o.name, p.name))
+        if (!hit || hit.operatingIncomeMio == null) return p
+        const oi = p.operatingIncomeMio ?? hit.operatingIncomeMio
+        return {
+          ...p,
+          operatingIncomeMio: oi,
+          margePct: berechneMarge(p.umsatzMio, oi),
+        }
+      })
+      const matchCount = oiSegs.filter((o) =>
+        prev.some((p) => segmentNamenPassen(o.name, p.name)),
+      ).length
       if (matchCount >= 2) {
-        out.set(j.jahr, mergeSegmentListe(prev, oiSegs))
+        out.set(j.jahr, merged)
       }
     }
   }
   return out
+}
+
+function stripTagsSimple(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#8211;|&ndash;|&#8212;|&mdash;|&#8722;|&minus;/gi, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function parseTableNumMio(raw: string, scaleToMio: number): number | null {
+  const cleaned = raw
+    .replace(/[$,\s]/g, '')
+    .replace(/[−–—]/g, '-')
+    .trim()
+  if (!cleaned || cleaned === '-' || cleaned === '—') return null
+  const paren = /^\(([\d.]+)\)$/.exec(cleaned)
+  const val = paren ? -parseFloat(paren[1]!) : parseFloat(cleaned)
+  if (!Number.isFinite(val)) return null
+  return runde1(val * scaleToMio)
+}
+
+/**
+ * Deterministischer HTML-Fallback für Pre-2019 10-Q Segment-Tabellen.
+ * Strikt nur Tabellen mit "Three Months Ended" — nimmt ausschließlich den ersten Wert (= Einzelquartal).
+ */
+function baueQuartalsSegmenteAus10qHtmlFallback(
+  html: string,
+  reportDate: string | null,
+): SecSegmentProfitabilitaetEintrag[] {
+  if (!reportDate || html.length < 2_000) return []
+  const clean = html
+    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+
+  const revByName = new Map<string, number>()
+  const oiByName = new Map<string, number>()
+  const gpByName = new Map<string, number>()
+
+  for (const tm of clean.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)) {
+    const inner = tm[1]!
+    if (/<table\b/i.test(inner)) continue
+    const before = stripTagsSimple(clean.slice(Math.max(0, tm.index - 500), tm.index))
+    const plain = stripTagsSimple(inner)
+    const combined = `${before}\n${plain}`
+    if (!/three\s+months?\s+ended/i.test(combined)) continue
+    if (
+      !/\b(?:reportable\s+segments?|segment\s+(?:reporting|information|results?|operating|revenues?)|revenues?\s+by\s+segment)\b/i.test(
+        combined,
+      )
+    ) {
+      continue
+    }
+    // Niemals Konzern-GuV (Income Statement) als Segment-Tabelle interpretieren!
+    if (
+      /\b(?:income\s+before\s+income\s+taxes|income\s+from\s+continuing\s+operations|discontinued\s+operations|selling\s+and\s+administrative|provision\s+for\s+income\s+taxes|basic\s+earnings\s+per\s+share|diluted\s+earnings\s+per\s+share|weighted[- ]average\s+shares)\b/i.test(
+        plain,
+      )
+    ) {
+      continue
+    }
+    const scaleToMio = /\bin\s+thousands\b/i.test(combined)
+      ? 0.001
+      : /\bin\s+billions\b/i.test(combined)
+        ? 1000
+        : 1
+
+    let section: 'none' | 'rev' | 'oi' | 'gp' = 'none'
+    if (/\bsegment\s+(?:operating\s+income|profit)\b/i.test(before) && !/\brevenue/i.test(before)) {
+      section = 'oi'
+    } else if (/\bsegment\s+revenues?\b|\brevenues?\s+by\s+segment\b/i.test(before)) {
+      section = 'rev'
+    }
+
+    for (const rm of inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const cells = [...rm[1]!.matchAll(/<(?:td|th)\b[^>]*>([\s\S]*?)<\/(?:td|th)>/gi)]
+        .map((c) => stripTagsSimple(c[1]!))
+        .filter((c) => c && c !== '$')
+      if (cells.length === 0) continue
+      const label = cells[0]!.trim()
+      if (/^(?:three|six|nine)\s+months?\s+ended/i.test(label)) continue
+      if (/revenues?\s*:?$/i.test(label) && cells.length <= 2) {
+        section = 'rev'
+        continue
+      }
+      if (/operating\s+(?:income|profit)(?:\s*\(loss\))?\s*:?$/i.test(label) && cells.length <= 2) {
+        section = 'oi'
+        continue
+      }
+      if (/gross\s+profit\s*:?$/i.test(label) && cells.length <= 2) {
+        section = 'gp'
+        continue
+      }
+      if (section === 'none' || cells.length < 2) continue
+      if (label.length < 3 || label.length > 55) continue
+      // Reine Jahreszahlen, Zahlen oder Prozentzeilen sind niemals Segmentnamen
+      if (/^[\d.,\s$%()–—-]+$/.test(label) || !/[a-zA-Z]{3,}/.test(label)) continue
+      if (
+        /\b(?:total|consolidated|eliminations?|unallocated|corporate|reconcil|intersegment|percent|margin|change|assets|depreciation|amortization|capital\s+expenditure|interest|income\s+tax|net\s+income|other\s+segment\s+items|hedging|cost\s+of\b|selling\s+and\s+admin|income\s+before|continuing\s+operations|discontinued\s+operations|gain\s+on\s+sale|loss\s+on\s+sale|integration\s+expenses?|transaction\s+(?:and\s+integration\s+)?expenses?|operating\s+profit|u\.?s\.?\s+revenue|international\s+revenue)\b/i.test(
+          label,
+        )
+      ) {
+        continue
+      }
+      if (/^other$/i.test(label)) continue
+      if (istGeoNurSegment(label)) continue
+
+      // Nur den ERSTEN numerischen Wert nehmen (= aktuelles "Three Months Ended" Quartal links)
+      let firstVal: number | null = null
+      for (const c of cells.slice(1)) {
+        if (/%/.test(c)) continue
+        const n = parseTableNumMio(c, scaleToMio)
+        if (n != null) {
+          firstVal = n
+          break
+        }
+      }
+      if (firstVal == null) continue
+      if (section === 'rev' && firstVal > 0 && !revByName.has(label)) {
+        revByName.set(label, firstVal)
+      } else if (section === 'oi' && !oiByName.has(label)) {
+        oiByName.set(label, firstVal)
+      } else if (section === 'gp' && firstVal >= 0 && !gpByName.has(label)) {
+        gpByName.set(label, firstVal)
+      }
+    }
+  }
+
+  if (revByName.size < 2 && oiByName.size < 2) return []
+  const out: SecSegmentProfitabilitaetEintrag[] = []
+  for (const name of revByName.keys()) {
+    const rev = revByName.get(name) ?? null
+    let oi = oiByName.get(name) ?? null
+    if (oi == null) {
+      for (const [k, v] of oiByName) {
+        if (segmentNamenPassen(k, name)) {
+          oi = v
+          break
+        }
+      }
+    }
+    let gp = gpByName.get(name) ?? null
+    if (gp == null) {
+      for (const [k, v] of gpByName) {
+        if (segmentNamenPassen(k, name)) {
+          gp = v
+          break
+        }
+      }
+    }
+    out.push({
+      name,
+      umsatzMio: rev,
+      operatingIncomeMio: oi,
+      margePct: berechneMarge(rev, oi),
+      ...(gp != null ? { grossProfitMio: gp, grossMarginPct: berechneMarge(rev, gp) } : {}),
+      yoyUmsatzPct: null,
+      yoyOiPct: null,
+      anteilUmsatzPct: null,
+      ebene: 'segment',
+    })
+  }
+  return out.length >= 2 ? out : []
 }
 
 function leiteQ4AusJahrUndQuartalenAb(
@@ -287,12 +495,29 @@ function leiteQ4AusJahrUndQuartalenAb(
         if (Number.isFinite(calc)) oi4 = runde1(calc)
       }
 
-      if (rev4 != null || oi4 != null) {
+      let gp4: number | null = null
+      if (
+        sFy.grossProfitMio != null &&
+        s1.grossProfitMio != null &&
+        s2.grossProfitMio != null &&
+        s3.grossProfitMio != null
+      ) {
+        const calc =
+          sFy.grossProfitMio - (s1.grossProfitMio + s2.grossProfitMio + s3.grossProfitMio)
+        if (Number.isFinite(calc)) gp4 = runde1(calc)
+      }
+
+      if (rev4 != null || oi4 != null || gp4 != null) {
         q4Segs.push({
           name: sFy.name,
           umsatzMio: rev4,
           operatingIncomeMio: oi4,
           margePct: berechneMarge(rev4, oi4),
+          ...(gp4 != null
+            ? { grossProfitMio: gp4, grossMarginPct: berechneMarge(rev4, gp4) }
+            : {}),
+          ...(sFy.ebene ? { ebene: sFy.ebene } : {}),
+          ...(sFy.parentSegment ? { parentSegment: sFy.parentSegment } : {}),
           yoyUmsatzPct: null,
           yoyOiPct: null,
           anteilUmsatzPct: null,
@@ -352,6 +577,10 @@ export function baueSegmentProfitabilitaetAusFilings(
           umsatzMio: s.umsatzMio,
           operatingIncomeMio: s.operatingIncomeMio,
           margePct: s.margePct,
+          ...(s.grossProfitMio != null
+            ? { grossProfitMio: s.grossProfitMio, grossMarginPct: s.grossMarginPct ?? null }
+            : {}),
+          ...(s.ebene ? { ebene: s.ebene } : {}),
           yoyUmsatzPct: null,
           yoyOiPct: null,
           anteilUmsatzPct: null,
@@ -405,6 +634,10 @@ export function baueSegmentProfitabilitaetAusFilings(
           umsatzMio: s.umsatzMio,
           operatingIncomeMio: s.operatingIncomeMio,
           margePct: s.margePct,
+          ...(s.grossProfitMio != null
+            ? { grossProfitMio: s.grossProfitMio, grossMarginPct: s.grossMarginPct ?? null }
+            : {}),
+          ...(s.ebene ? { ebene: s.ebene } : {}),
           yoyUmsatzPct: null,
           yoyOiPct: null,
           anteilUmsatzPct: null,
@@ -416,6 +649,35 @@ export function baueSegmentProfitabilitaetAusFilings(
           quelleFiling: f.label,
           segmente: prev ? mergeSegmentListe(prev.segmente, neuSegs) : neuSegs,
         })
+      }
+
+      // 10-Q HTML-Fallback für Pre-2019-Quartale oder fehlendes Segment-OI
+      const hatIxOi =
+        ix.length > 0 && ix.some((p) => p.segmente.some((s) => s.operatingIncomeMio != null))
+      if ((ix.length === 0 || !hatIxOi) && f.reportDate) {
+        const keyInfo = periodenSchluesselFuerDatum(f.reportDate, fyEndMonth, 'quartal')
+        if (keyInfo?.quartal) {
+          const fbSegs = baueQuartalsSegmenteAus10qHtmlFallback(f.html, f.reportDate)
+          if (fbSegs.length >= 2) {
+            const prev = quartalMap.get(keyInfo.periodenKey)
+            if (!prev) {
+              quartalMap.set(keyInfo.periodenKey, {
+                ...keyInfo,
+                endDate: f.reportDate,
+                quelleFiling: `${f.label} (HTML)`,
+                segmente: fbSegs,
+              })
+            } else if (
+              !prev.segmente.some((s) => s.operatingIncomeMio != null) &&
+              fbSegs.some((s) => s.operatingIncomeMio != null)
+            ) {
+              quartalMap.set(keyInfo.periodenKey, {
+                ...prev,
+                segmente: mergeSegmentListe(prev.segmente, fbSegs),
+              })
+            }
+          }
+        }
       }
     }
   }
