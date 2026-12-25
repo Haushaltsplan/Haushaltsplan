@@ -1,0 +1,302 @@
+/**
+ * Reine Typdefinitionen für die YouTube Analytics Pipeline & den KI-Musteranalyse-Agenten.
+ * Bewusst ohne `server-only`, damit Client-Komponenten, CLI-Skripte und Tests sie direkt importieren können.
+ */
+
+export type YoutubeVideoType = 'deep_dive' | 'duel' | 'earnings' | 'short' | 'other' | 'unknown'
+export type YoutubeVideoTypeFilter = 'all' | 'deep_dive' | 'duel' | 'earnings' | 'short' | 'other' | 'unknown'
+export type SnapshotWindow = '48h' | '7d' | '28d' | '90d' | 'lifetime' | 'manual'
+export type AnalysisStatus = 'qualified' | 'insufficient_data'
+
+export interface TrafficSourceEntry {
+  sourceType: string
+  label: string
+  views: number
+  watchTimeMinutes: number
+  sharePct: number
+}
+
+export interface DeviceTypeEntry {
+  deviceType: string
+  label: string
+  views: number
+  watchTimeMinutes: number
+  avgViewDuration: number
+  avgViewPercentage: number
+  sharePct: number
+}
+
+/**
+ * Einzelner Punkt der Zuschauerbindungs-Kurve.
+ * `audienceWatchRatio` und `relativeRetentionPerformance` liegen als Roh-Ratio aus der API vor
+ * (z. B. `0.62` = 62 %, Werte > 1.0 entstehen durch häufiges Zurückspulen).
+ */
+export interface RetentionPoint {
+  elapsedRatio: number
+  elapsedSeconds: number
+  audienceWatchRatio: number
+  relativeRetentionPerformance: number | null
+}
+
+export interface RetentionDrop {
+  startRatio: number
+  endRatio: number
+  startSec: number
+  endSec: number
+  dropPctPoints: number
+  watchRatioBefore: number
+  watchRatioAfter: number
+}
+
+export interface RetentionSpike {
+  ratio: number
+  timestampSec: number
+  deltaPctPoints: number
+  watchRatio: number
+}
+
+export interface YoutubeAnalyticsVideo {
+  videoId: string
+  channelId: string | null
+  title: string
+  description: string
+  publishedAt: string
+  durationSeconds: number
+  tags: string[]
+  thumbnailUrl: string | null
+  privacyStatus: string | null
+  videoType: YoutubeVideoType
+  templateVersion: string | null
+  promptVersion: string | null
+  hasMidrollCta: boolean | null
+  customNotes: string | null
+  agentAuftragId: string | null
+  firstSeenAt: string
+  updatedAt: string
+}
+
+export interface YoutubeAnalyticsSnapshot {
+  id: string
+  videoId: string
+  capturedAt: string
+  snapshotWindow: SnapshotWindow
+  videoAgeHours: number
+  views: number
+  engagedViews: number | null
+  estimatedMinutesWatched: number
+  averageViewDuration: number
+  averageViewPercentage: number
+  likes: number
+  comments: number
+  subscribersGained: number
+  subscribersLost: number
+  impressions: number | null
+  impressionsCtr: number | null
+  subConversionRate: number
+  trafficSources: TrafficSourceEntry[]
+  deviceTypes: DeviceTypeEntry[]
+  retentionCurve: RetentionPoint[]
+  detectedDrops: RetentionDrop[]
+  detectedSpikes: RetentionSpike[]
+  analysisStatus: AnalysisStatus
+  insufficientReason: string | null
+}
+
+export interface YoutubeAnalyticsChannelSnapshot {
+  id: string
+  channelId: string | null
+  channelTitle: string | null
+  capturedAt: string
+  windowDays: number
+  views: number
+  engagedViews: number | null
+  estimatedMinutesWatched: number
+  averageViewDuration: number
+  averageViewPercentage: number
+  likes: number
+  comments: number
+  subscribersGained: number
+  subscribersLost: number
+  totalSubscribers: number | null
+  totalVideos: number | null
+  trafficSources: TrafficSourceEntry[]
+  deviceTypes: DeviceTypeEntry[]
+}
+
+export interface VideoWithLatestSnapshot {
+  video: YoutubeAnalyticsVideo
+  latestSnapshot: YoutubeAnalyticsSnapshot | null
+  snapshotCount: number
+}
+
+export interface AnalyticsGuardrailConfig {
+  minAgeHours: number
+  minViews: number
+  dropThresholdPctPoints: number
+  spikeThresholdPctPoints: number
+}
+
+export interface RetentionBucketAvg {
+  pctOfVideo: number
+  avgWatchPct: number
+  avgRelativePct: number | null
+  sampleSize: number
+}
+
+export interface RecurringDropZone {
+  startPct: number
+  endPct: number
+  avgStartSec: number
+  avgEndSec: number
+  avgDropPctPoints: number
+  affectedVideoCount: number
+  affectedVideoIds: string[]
+}
+
+export interface RecurringSpikeZone {
+  pctOfVideo: number
+  avgTimestampSec: number
+  avgDeltaPctPoints: number
+  affectedVideoCount: number
+  affectedVideoIds: string[]
+}
+
+export interface TemplateVersionSummary {
+  templateVersion: string
+  hasMidrollCta: boolean | null
+  videoCount: number
+  avgViews: number
+  avgViewPercentage: number
+  avgSubConversionPct: number
+  avgCtrPct: number | null
+}
+
+export interface VideoCorrelationPoint {
+  videoId: string
+  title: string
+  browseSharePct: number
+  searchSharePct: number
+  suggestedSharePct: number
+  ctrPct: number | null
+  subConversionPct: number
+  avgViewPercentage: number
+  views: number
+  templateVersion: string | null
+  hasMidrollCta: boolean | null
+}
+
+export interface FormatAggregation {
+  videoType: YoutubeVideoType
+  label: string
+  videoCount: number
+  avgViews: number
+  avgDurationSec: number
+  avgViewDurationSec: number
+  avgViewPercentage: number
+  avgSubConversionPct: number
+  avgCtrPct: number | null
+  ctrCoverageCount: number
+  introRetention30sPct: number | null
+  introRetention60sPct: number | null
+  avgRetentionBuckets: RetentionBucketAvg[]
+  recurringDropZones: RecurringDropZone[]
+  recurringSpikes: RecurringSpikeZone[]
+  deviceBreakdown: DeviceTypeEntry[]
+  trafficSourceBreakdown: TrafficSourceEntry[]
+  templateVersionComparison: TemplateVersionSummary[]
+  videoCorrelations: VideoCorrelationPoint[]
+}
+
+export interface ExcludedVideoInfo {
+  videoId: string
+  title: string
+  videoType: YoutubeVideoType
+  videoAgeHours: number
+  views: number
+  engagedViews: number | null
+  reason: string
+}
+
+export interface CrossChannelAggregation {
+  generatedAt: string
+  config: AnalyticsGuardrailConfig
+  videoTypeFilter: YoutubeVideoTypeFilter
+  totalVideos: number
+  qualifiedCount: number
+  excludedCount: number
+  excludedVideos: ExcludedVideoInfo[]
+  formats: FormatAggregation[]
+}
+
+export interface AnalyticsTopPattern {
+  titel: string
+  format: string
+  zeitfenster: string
+  kennzahl: string
+  betroffeneVideos: string[]
+  ursacheHypothese: string
+}
+
+export interface AnalyticsProposal {
+  ziel: 'skript_prompt' | 'remotion_visual' | 'packaging_traffic'
+  format: string
+  titel: string
+  problem: string
+  konkreterVorschlag: string
+  erwarteterEffekt: string
+  messMetrik: string
+  prioritaet: 'hoch' | 'mittel' | 'niedrig'
+}
+
+export interface AnalyticsReportSummaryJson {
+  datenbasis: string
+  topMuster: AnalyticsTopPattern[]
+  aenderungsvorschlaege: AnalyticsProposal[]
+  geraeteUndTrafficKontext: string
+}
+
+export interface YoutubeAnalyticsReport {
+  id: string
+  createdAt: string
+  reportDate: string
+  videoTypeFilter: YoutubeVideoTypeFilter
+  configMinViews: number
+  configMinAgeHours: number
+  qualifiedVideoCount: number
+  excludedVideoCount: number
+  modelUsed: string | null
+  summaryJson: AnalyticsReportSummaryJson
+  markdownContent: string
+  reportFilePath: string | null
+}
+
+export interface YoutubeAnalyticsDashboardData {
+  ok: true
+  schemaFehlt: boolean
+  config: AnalyticsGuardrailConfig
+  channelSnapshot: YoutubeAnalyticsChannelSnapshot | null
+  videos: VideoWithLatestSnapshot[]
+  reports: YoutubeAnalyticsReport[]
+  stats: {
+    totalVideos: number
+    qualifiedVideos: number
+    insufficientVideos: number
+    byType: Record<YoutubeVideoType, number>
+  }
+}
+
+export interface YoutubeAnalyticsVideoPatch {
+  videoType?: YoutubeVideoType
+  templateVersion?: string | null
+  promptVersion?: string | null
+  hasMidrollCta?: boolean | null
+  customNotes?: string | null
+  impressions?: number | null
+  impressionsCtr?: number | null
+}
+
+export interface StudioCtrImportRow {
+  videoId: string
+  impressions: number | null
+  impressionsCtr: number | null
+}

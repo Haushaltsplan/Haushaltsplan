@@ -12,6 +12,15 @@
     "app/api/youtube/agent/cron/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/analytics/sync/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/analytics/analyze/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/analytics/cron/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/portfolio-analyse/nachkaeufe/scan/route.ts": {
       "maxDuration": 300
     },
@@ -136,6 +145,10 @@
     {
       "path": "/api/youtube/agent/cron",
       "schedule": "15 6 * * *"
+    },
+    {
+      "path": "/api/youtube/analytics/cron",
+      "schedule": "30 7 * * 1"
     },
     {
       "path": "/api/shop-ueberwachung/cron",

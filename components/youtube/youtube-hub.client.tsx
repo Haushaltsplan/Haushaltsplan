@@ -6,6 +6,7 @@ import { DuelStudio } from '@/components/youtube/duel/duel-studio.client'
 import { EarningsStudio } from '@/components/youtube/earnings/earnings-studio.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { YoutubeWochenplan } from '@/components/youtube/agent/youtube-wochenplan.client'
+import { YoutubeAnalyticsStudio } from '@/components/youtube/analytics/youtube-analytics-studio.client'
 import { PageChrome, PageHero } from '@/components/page-shell'
 
 export type YoutubeKanalStatus = {
@@ -14,13 +15,14 @@ export type YoutubeKanalStatus = {
   channelTitle: string | null
 }
 
-type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings'
+type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'analytics'
 
 const TABS: { id: YoutubeModus; label: string; badge?: string }[] = [
   { id: 'wochenplan', label: 'KI-Agent (Planung)', badge: 'Auto' },
   { id: 'analyse', label: 'Aktienanalyse' },
   { id: 'duel', label: 'Aktienduell' },
   { id: 'earnings', label: 'Quarterly Earnings' },
+  { id: 'analytics', label: 'YouTube Analytics', badge: 'KI' },
 ]
 
 export function YoutubeHubClient() {
@@ -46,7 +48,13 @@ export function YoutubeHubClient() {
     void ladeYtStatus()
     const sp = new URLSearchParams(window.location.search)
     const modusParam = sp.get('modus')
-    if (modusParam === 'analyse' || modusParam === 'earnings' || modusParam === 'duel' || modusParam === 'wochenplan') {
+    if (
+      modusParam === 'analyse' ||
+      modusParam === 'earnings' ||
+      modusParam === 'duel' ||
+      modusParam === 'wochenplan' ||
+      modusParam === 'analytics'
+    ) {
       setModus(modusParam)
     } else if (modusParam === 'moat' || modusParam === 'race') {
       setModus('wochenplan')
@@ -115,7 +123,9 @@ export function YoutubeHubClient() {
         ? 'Aktienanalyse (Deep-Dive · 13–15 Min.)'
         : modus === 'duel'
           ? 'Aktienduell (Head-to-Head · 13–15 Min.)'
-          : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
+          : modus === 'analytics'
+            ? 'YouTube Analytics & KI-Musteranalyse'
+            : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
 
   const heroDescription =
     modus === 'wochenplan'
@@ -124,7 +134,9 @@ export function YoutubeHubClient() {
         ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
         : modus === 'duel'
           ? 'Zwei Aktien (Ticker A vs. Ticker B) im tiefgehenden 7-Kapitel-Parallelvergleich: 10Y-Backtest, Segment-Donuts, Moat-Belege, ROIC vs. WACC, 10Y-Bewertungskorridor, Implied 5Y CAGR & 100-Punkte-Scorecard.'
-          : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
+          : modus === 'analytics'
+            ? 'Automatisierter Abruf über YouTube Data API v3 & Analytics API v2 mit Snapshot-Historie, Template-Versionierung, Retention-Drop-Erkennung, harten statistischen Leitplanken und kanalübergreifenden KI-Reports (Human-in-the-Loop).'
+            : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
 
   return (
     <PageChrome>
@@ -208,6 +220,7 @@ export function YoutubeHubClient() {
       {modus === 'analyse' ? <LongformStudio /> : null}
       {modus === 'duel' ? <DuelStudio /> : null}
       {modus === 'earnings' ? <EarningsStudio /> : null}
+      {modus === 'analytics' ? <YoutubeAnalyticsStudio ytStatus={yt} /> : null}
     </PageChrome>
   )
 }
