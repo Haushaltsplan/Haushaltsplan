@@ -108,7 +108,17 @@ export function PortfolioFundamentaldatenClient() {
     return [suche, ...basis]
   }, [live?.positionen, meta, watchlistVersion, isinParam, symbolParam, nameParam])
 
-  const selected = kandidaten[selectedIdx] ?? null
+  const urlIdx = useMemo(
+    () =>
+      isinParam || symbolParam
+        ? findeFundamentalPositionIdx(kandidaten, { isin: isinParam, symbol: symbolParam })
+        : -1,
+    [kandidaten, isinParam, symbolParam],
+  )
+  const effektiverIdx =
+    urlIdx >= 0 ? urlIdx : selectedIdx >= 0 && selectedIdx < kandidaten.length ? selectedIdx : 0
+
+  const selected = kandidaten[effektiverIdx] ?? null
 
   const aufWatchlist = useMemo(() => {
     if (!selected) return false
@@ -128,10 +138,8 @@ export function PortfolioFundamentaldatenClient() {
   }, [selected, setBeraterFocus])
 
   useEffect(() => {
-    if (kandidaten.length === 0 || (!isinParam && !symbolParam)) return
-    const idx = findeFundamentalPositionIdx(kandidaten, { isin: isinParam, symbol: symbolParam })
-    if (idx >= 0) setSelectedIdx(idx)
-  }, [kandidaten, isinParam, symbolParam])
+    if (urlIdx >= 0) setSelectedIdx(urlIdx)
+  }, [urlIdx])
 
   const waehleKandidat = useCallback(
     (idx: number) => {
@@ -250,7 +258,7 @@ export function PortfolioFundamentaldatenClient() {
             </div>
             {watchHinweis ? <p className="mb-2 text-[11px] text-teal-300/90">{watchHinweis}</p> : null}
             <select
-              value={selectedIdx}
+              value={effektiverIdx}
               onChange={(e) => waehleKandidat(Number(e.target.value))}
               className="w-full rounded-lg border border-[var(--app-border-strong)] bg-[var(--app-surface-muted)] px-3 py-2 text-sm text-[var(--app-text)]"
             >

@@ -33,14 +33,22 @@ export function PaAktienSucheInput({
 }) {
   const listId = useId()
   const wrapRef = useRef<HTMLDivElement>(null)
+  const skipSearchQueryRef = useRef<string | null>(null)
+  const onFehlerRef = useRef(onFehler)
+  onFehlerRef.current = onFehler
   const [query, setQuery] = useState('')
   const [treffer, setTreffer] = useState<AktienSuchTreffer[]>([])
   const [sucheLaden, setSucheLaden] = useState(false)
+  const [waehleLaden, setWaehleLaden] = useState(false)
   const [offen, setOffen] = useState(false)
   const [aktivIdx, setAktivIdx] = useState(-1)
 
   useEffect(() => {
     const q = query.trim()
+    if (skipSearchQueryRef.current === q) {
+      skipSearchQueryRef.current = null
+      return
+    }
     if (q.length < 2) {
       setTreffer([])
       setOffen(false)
@@ -63,8 +71,12 @@ export function PaAktienSucheInput({
             setOffen(res.length > 0)
             setAktivIdx(-1)
           }
-        } catch {
-          if (!cancelled) setTreffer([])
+        } catch (e) {
+          if (!cancelled) {
+            setTreffer([])
+            setOffen(false)
+            onFehlerRef.current?.(e instanceof Error ? e.message : 'Aktiensuche fehlgeschlagen.')
+          }
         } finally {
           if (!cancelled) setSucheLaden(false)
         }
@@ -88,49 +100,71 @@ export function PaAktienSucheInput({
 
   const waehleTreffer = useCallback(
     async (t: AktienSuchTreffer) => {
+      if (waehleLaden) return
+      setWaehleLaden(true)
       onFehler?.(null)
       setOffen(false)
+      skipSearchQueryRef.current = t.name.trim()
       setQuery(t.name)
-      const aufgeloest = await loeseAktieAusSucheClient(t.symbol, t.name)
-      if (!aufgeloest) {
-        onFehler?.('Aktie konnte nicht aufgelöst werden.')
-        return
+      try {
+        const aufgeloest = await loeseAktieAusSucheClient(t.symbol, t.name)
+        if (!aufgeloest) {
+          skipSearchQueryRef.current = null
+          onFehler?.('Aktie konnte nicht aufgelöst werden.')
+          return
+        }
+        const isin = aufgeloest.isin?.trim().toUpperCase()
+        // Watchlist soll immer möglich sein: ohne ISIN wird über Yahoo-Symbol/Ticker gearbeitet.
+        if (!isin || !istGueltigeIsin(isin)) {
+          await onAuswahl({ ...aufgeloest, isin: null })
+        } else {
+          await onAuswahl(aufgeloest)
+        }
+        setQuery('')
+        setTreffer([])
+      } catch (e) {
+        skipSearchQueryRef.current = null
+        onFehler?.(e instanceof Error ? e.message : 'Aktie konnte nicht aufgelöst werden.')
+      } finally {
+        setWaehleLaden(false)
       }
-      const isin = aufgeloest.isin?.trim().toUpperCase()
-      // Watchlist soll immer möglich sein: ohne ISIN wird über Yahoo-Symbol/Ticker gearbeitet.
-      if (!isin || !istGueltigeIsin(isin)) {
-        await onAuswahl({ ...aufgeloest, isin: null })
-      } else {
-        await onAuswahl(aufgeloest)
-      }
-      setQuery('')
     },
-    [onAuswahl, onFehler],
+    [onAuswahl, onFehler, waehleLaden],
   )
 
   const waehleIsin = useCallback(
     async (isin: string) => {
+      if (waehleLaden) return
+      setWaehleLaden(true)
       onFehler?.(null)
       setOffen(false)
-      const map = await ladeIsinMetadaten([isin])
-      const meta = map.get(isin)
-      if (!meta?.symbolYahoo && !meta?.name) {
-        onFehler?.('ISIN nicht gefunden — prüfe die Eingabe.')
-        return
+      try {
+        const map = await ladeIsinMetadaten([isin])
+        const meta = map.get(isin)
+        if (!meta?.symbolYahoo && !meta?.name) {
+          onFehler?.('ISIN nicht gefunden — prüfe die Eingabe.')
+          return
+        }
+        const assetType = meta.assetType?.toLowerCase() ?? ''
+        if (assetType.includes('etf') || assetType.includes('fund')) {
+          onFehler?.('ETFs/Fonds eignen sich nicht für Aktien-Fundamentaldaten (SEC EDGAR).')
+          return
+        }
+        await onAuswahl({ meta, isin })
+        setQuery('')
+        setTreffer([])
+      } catch (e) {
+        onFehler?.(e instanceof Error ? e.message : 'ISIN konnte nicht aufgelöst werden.')
+      } finally {
+        setWaehleLaden(false)
       }
-      const assetType = meta.assetType?.toLowerCase() ?? ''
-      if (assetType.includes('etf') || assetType.includes('fund')) {
-        onFehler?.('ETFs/Fonds eignen sich nicht für Aktien-Fundamentaldaten (SEC EDGAR).')
-        return
-      }
-      await onAuswahl({ meta, isin })
-      setQuery('')
     },
-    [onAuswahl, onFehler],
+    [onAuswahl, onFehler, waehleLaden],
   )
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (waehleLaden || laden) return
     const q = query.trim()
     if (!q) return
 
@@ -144,18 +178,46 @@ export function PaAktienSucheInput({
       return
     }
 
-    if (treffer.length === 1) {
-      await waehleTreffer(treffer[0])
+    let hits = treffer
+    if (hits.length === 0 || sucheLaden) {
+      setSucheLaden(true)
+      try {
+        hits = await sucheAktienClient(q)
+        setTreffer(hits)
+        setAktivIdx(-1)
+      } catch (err) {
+        onFehler?.(err instanceof Error ? err.message : 'Aktiensuche fehlgeschlagen.')
+        return
+      } finally {
+        setSucheLaden(false)
+      }
+    }
+
+    if (hits.length === 0) {
+      onFehler?.('Keine Aktie gefunden — anderen Namen oder Ticker versuchen.')
       return
     }
 
-    if (treffer.length > 1) {
-      setOffen(true)
-      onFehler?.('Bitte einen Treffer aus der Liste wählen.')
+    if (hits.length === 1) {
+      await waehleTreffer(hits[0])
       return
     }
 
-    onFehler?.('Keine Aktie gefunden — anderen Namen oder Ticker versuchen.')
+    const qUpper = q.toUpperCase()
+    const exact = hits.find((t) => t.symbol.toUpperCase() === qUpper)
+    if (exact) {
+      await waehleTreffer(exact)
+      return
+    }
+
+    if (nurSuche) {
+      await waehleTreffer(hits[0])
+      return
+    }
+
+    setOffen(true)
+    setAktivIdx(0)
+    onFehler?.('Bitte einen Treffer aus der Liste wählen.')
   }
 
   return (
@@ -199,7 +261,7 @@ export function PaAktienSucheInput({
               kompakt ? 'py-1.5' : 'py-2'
             }`}
           />
-          {sucheLaden ? (
+          {sucheLaden || waehleLaden || laden ? (
             <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[var(--app-text-muted)]">
               …
             </span>
@@ -244,7 +306,13 @@ export function PaAktienSucheInput({
         ) : null}
       </div>
       {fehler ? (
-        <p className="mt-1.5 text-[11px] text-amber-400/90">{fehler}</p>
+        kompakt && nurSuche ? (
+          <p className="absolute left-0 right-0 top-full z-[60] mt-1 rounded-lg border border-amber-500/30 bg-[var(--app-surface-muted)] px-3 py-1.5 text-[11px] text-amber-300 shadow-xl shadow-black/40">
+            {fehler}
+          </p>
+        ) : (
+          <p className="mt-1.5 text-[11px] text-amber-400/90">{fehler}</p>
+        )
       ) : !kompakt ? (
         <p className="mt-2 text-[10px] text-[var(--app-text-muted)]">Name, Ticker oder ISIN · nur Einzelaktien</p>
       ) : null}

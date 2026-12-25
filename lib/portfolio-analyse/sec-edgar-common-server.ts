@@ -5,6 +5,7 @@ import 'server-only'
 import { leseAlsJson } from '@/lib/http/safe-json-response'
 
 let tickerCikCache: Map<string, number> | null = null
+let tickerListeCache: Array<{ ticker: string; title: string; cik: number }> | null = null
 let tickerCikLoadedAt = 0
 const TICKER_CACHE_MS = 24 * 60 * 60 * 1000
 
@@ -85,17 +86,74 @@ async function ladeTickerCikMap(): Promise<Map<string, number>> {
     }
     throw new Error(`SEC Ticker-Liste (${res.status})`)
   }
-  const raw = await leseAlsJson<Record<string, { cik_str?: number | string; ticker?: string }>>(res)
+  const raw = await leseAlsJson<Record<string, { cik_str?: number | string; ticker?: string; title?: string }>>(res)
   const map = new Map<string, number>()
+  const liste: Array<{ ticker: string; title: string; cik: number }> = []
+  const seen = new Set<string>()
   for (const row of Object.values(raw ?? {})) {
     if (!row.ticker || row.cik_str == null || row.cik_str === '') continue
     const cik = Number(row.cik_str)
     if (!Number.isFinite(cik) || cik <= 0) continue
-    map.set(row.ticker.toUpperCase(), cik)
+    const ticker = row.ticker.trim().toUpperCase()
+    if (!ticker) continue
+    map.set(ticker, cik)
+    if (!seen.has(ticker)) {
+      seen.add(ticker)
+      liste.push({ ticker, title: (row.title ?? ticker).trim() || ticker, cik })
+    }
   }
   tickerCikCache = map
+  tickerListeCache = liste
   tickerCikLoadedAt = Date.now()
   return map
+}
+
+export async function sucheSecUnternehmen(
+  query: string,
+  limit = 10,
+): Promise<Array<{ ticker: string; title: string }>> {
+  const q = query.trim().toLowerCase()
+  if (q.length < 2) return []
+
+  try {
+    await ladeTickerCikMap()
+  } catch (e) {
+    console.warn('[sec-edgar] sucheSecUnternehmen fehlgeschlagen:', e instanceof Error ? e.message : e)
+    return []
+  }
+
+  const liste = tickerListeCache
+  if (!liste || liste.length === 0) return []
+
+  const scored: Array<{ ticker: string; title: string; rank: number }> = []
+  const escapeRe = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const wordStartRe = new RegExp(`\\b${escapeRe}`)
+
+  for (const item of liste) {
+    const tLow = item.ticker.toLowerCase()
+    const nameLow = item.title.toLowerCase()
+    let rank = -1
+    if (tLow === q) rank = 0
+    else if (tLow.startsWith(q)) rank = 1
+    else if (wordStartRe.test(nameLow)) rank = 2
+    else if (nameLow.includes(q)) rank = 3
+    if (rank >= 0) {
+      scored.push({ ticker: item.ticker, title: item.title, rank })
+    }
+  }
+
+  scored.sort((a, b) => a.rank - b.rank || a.ticker.length - b.ticker.length || a.title.localeCompare(b.title))
+
+  const out: Array<{ ticker: string; title: string }> = []
+  const seen = new Set<string>()
+  for (const s of scored) {
+    const key = s.ticker.toUpperCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ ticker: s.ticker, title: s.title })
+    if (out.length >= limit) break
+  }
+  return out
 }
 
 export async function cikFuerTicker(ticker: string): Promise<number | null> {

@@ -95,7 +95,10 @@ async function finnhubIsinFuerSymbol(symbol: string): Promise<string | null> {
     u.searchParams.set('symbol', sym)
     u.searchParams.set('token', key)
     try {
-      const res = await fetch(u.toString(), { next: { revalidate: 86400 } })
+      const res = await fetch(u.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(4000),
+      })
       if (!res.ok) continue
       const j = (await res.json()) as { isin?: string }
       const isin = j.isin?.trim().toUpperCase()
@@ -110,15 +113,23 @@ async function finnhubIsinFuerSymbol(symbol: string): Promise<string | null> {
 /** DivvyDiary-Symbolsuche — öffentliche API, liefert ISIN für fast alle Ticker (auch ohne Finnhub-Premium). */
 async function divvydiaryIsinFuerSymbol(symbol: string): Promise<string | null> {
   const kandidaten = [...new Set([symbol.trim().toUpperCase(), normTicker(symbol)])].filter(Boolean)
+  const key = (process.env.DIVVYDIARY_API_KEY ?? '').trim()
+  const headers: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0',
+    Accept: 'application/json',
+  }
+  if (key) headers['X-API-Key'] = key
 
   for (const sym of kandidaten) {
     const u = new URL('https://api.divvydiary.com/symbols')
     u.searchParams.set('search', sym)
     try {
       const res = await fetch(u.toString(), {
-        headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+        headers,
         next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(4000),
       })
+      if (res.status === 401 || res.status === 403) return null
       if (!res.ok) continue
       const j = (await res.json()) as {
         symbols?: Array<{ symbol?: string; isin?: string; securityType?: string }>

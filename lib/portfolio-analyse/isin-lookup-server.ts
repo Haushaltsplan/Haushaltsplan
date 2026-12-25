@@ -2,6 +2,7 @@ import { teileArray } from '@/lib/portfolio-analyse/batch-hilfen'
 import { isinKenntnis } from '@/lib/portfolio-analyse/isin-kenntnisse'
 import { wknAusFigiOderKenntnis } from '@/lib/portfolio-analyse/isin-wkn'
 import { yahooSymbolAbsichern, yahooSymbolAusTicker } from '@/lib/portfolio-analyse/isin-yahoo-symbol'
+import { holeYahooFinanceAuth } from '@/lib/portfolio-analyse/yahoo-finance-auth-server'
 
 export type IsinMetadata = {
   isin: string
@@ -44,18 +45,23 @@ async function openFigiLookup(isins: string[]): Promise<Map<string, OpenFigiRow[
   if (isins.length === 0) return out
 
   const body = isins.map((idValue) => ({ idType: 'ID_ISIN', idValue }))
-  const res = await fetch('https://api.openfigi.com/v3/mapping', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    next: { revalidate: 86400 },
-  })
-  if (!res.ok) return out
+  try {
+    const res = await fetch('https://api.openfigi.com/v3/mapping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(6000),
+    })
+    if (!res.ok) return out
 
-  const rows = (await res.json()) as Array<{ data?: OpenFigiRow[] | null; error?: string }>
-  for (let i = 0; i < isins.length; i++) {
-    const data = rows[i]?.data?.filter((r) => r.ticker && r.exchCode) ?? []
-    if (data.length > 0) out.set(isins[i], data)
+    const rows = (await res.json()) as Array<{ data?: OpenFigiRow[] | null; error?: string }>
+    for (let i = 0; i < isins.length; i++) {
+      const data = rows[i]?.data?.filter((r) => r.ticker && r.exchCode) ?? []
+      if (data.length > 0) out.set(isins[i], data)
+    }
+  } catch (e) {
+    console.warn('[isin-lookup] OpenFIGI fehlgeschlagen:', e instanceof Error ? e.message : e)
   }
   return out
 }
@@ -178,14 +184,62 @@ type YahooQuote = {
 }
 
 async function yahooSearchIsin(isin: string): Promise<YahooQuote[]> {
-  const u = new URL('https://query1.finance.yahoo.com/v1/finance/search')
-  u.searchParams.set('q', isin)
-  u.searchParams.set('quotesCount', '12')
-  u.searchParams.set('newsCount', '0')
-  const res = await fetch(u.toString(), { headers: YAHOO_HEADERS, next: { revalidate: 86400 } })
-  if (!res.ok) return []
-  const j = (await res.json()) as { quotes?: YahooQuote[] }
-  return j.quotes ?? []
+  const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']
+  let brauchtAuth = false
+
+  for (const host of hosts) {
+    const u = new URL(`https://${host}/v1/finance/search`)
+    u.searchParams.set('q', isin)
+    u.searchParams.set('quotesCount', '12')
+    u.searchParams.set('newsCount', '0')
+    try {
+      const res = await fetch(u.toString(), {
+        headers: YAHOO_HEADERS,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      })
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        brauchtAuth = true
+        console.warn(`[isin-lookup] Yahoo ${host} HTTP ${res.status} für ${isin}`)
+        continue
+      }
+      if (!res.ok) {
+        console.warn(`[isin-lookup] Yahoo ${host} HTTP ${res.status} für ${isin}`)
+        continue
+      }
+      const j = (await res.json()) as { quotes?: YahooQuote[] }
+      return j.quotes ?? []
+    } catch (e) {
+      console.warn(`[isin-lookup] Yahoo ${host} Fehler für ${isin}:`, e instanceof Error ? e.message : e)
+    }
+  }
+
+  if (brauchtAuth) {
+    try {
+      const auth = await holeYahooFinanceAuth()
+      if (auth?.crumb) {
+        const u = new URL('https://query2.finance.yahoo.com/v1/finance/search')
+        u.searchParams.set('q', isin)
+        u.searchParams.set('quotesCount', '12')
+        u.searchParams.set('newsCount', '0')
+        u.searchParams.set('crumb', auth.crumb)
+        const res = await fetch(u.toString(), {
+          headers: { ...YAHOO_HEADERS, Cookie: auth.cookie },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        })
+        if (res.ok) {
+          const j = (await res.json()) as { quotes?: YahooQuote[] }
+          return j.quotes ?? []
+        }
+        console.warn(`[isin-lookup] Yahoo auth retry HTTP ${res.status} für ${isin}`)
+      }
+    } catch (e) {
+      console.warn(`[isin-lookup] Yahoo auth retry Fehler für ${isin}:`, e instanceof Error ? e.message : e)
+    }
+  }
+
+  return []
 }
 
 function symbolAusYahooQuote(q: YahooQuote): string | null {

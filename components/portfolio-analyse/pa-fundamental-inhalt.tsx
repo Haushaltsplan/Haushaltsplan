@@ -62,6 +62,11 @@ import {
   periodenOhneLeereSchaetzungen,
 } from '@/lib/portfolio-analyse/fundamentaldaten-format'
 import { ergaenzeFcfRenditeZeilen } from '@/lib/portfolio-analyse/fundamentaldaten-fcf-rendite-zeilen'
+import {
+  analyseTickerFuerPosition,
+  isinKenntnis,
+  loesePortfolioIsin,
+} from '@/lib/portfolio-analyse/isin-kenntnisse'
 
 const UNTER_TABS = [
   { id: 'uebersicht' as const, label: 'Übersicht', shortLabel: 'Übers.' },
@@ -80,29 +85,73 @@ function tickerKern(s: string | null | undefined): string {
   return (s ?? '').trim().toUpperCase().split('.')[0] ?? ''
 }
 
+function fuegeTickerVariantenHinzu(ziel: Set<string>, roh: string | null | undefined): void {
+  const kern = tickerKern(roh)
+  if (!kern) return
+  ziel.add(kern)
+  const ohneBindestrich = kern.replace(/-/g, '')
+  if (ohneBindestrich) ziel.add(ohneBindestrich)
+  // Alphabet A/C: GOOGL ↔ GOOG
+  if (kern === 'GOOGL' || kern === 'GOOG') {
+    ziel.add('GOOGL')
+    ziel.add('GOOG')
+  }
+}
+
 /** Verhindert Anzeige von Firma A, während Auswahl bereits Firma B ist. */
 function fundamentalPaketPasstZurAnfrage(
   paket: FundamentaldatenPaket | null | undefined,
   anfrage: FundamentaldatenAnfrage | null | undefined,
 ): boolean {
   if (!paket?.ok || !anfrage) return false
-  const aSym = tickerKern(anfrage.tickerOverride || anfrage.symbolYahoo)
-  const pSym = tickerKern(paket.symbolYahoo || paket.ticker)
-  // Alphabet A/C: GOOGL ↔ GOOG
-  const alphabetFamilie = (t: string) => t === 'GOOGL' || t === 'GOOG'
-  if (
-    aSym &&
-    pSym &&
-    (aSym === pSym ||
-      aSym.replace(/-/g, '') === pSym.replace(/-/g, '') ||
-      (alphabetFamilie(aSym) && alphabetFamilie(pSym)))
-  ) {
-    return true
+
+  const erwarteteTicker = new Set<string>()
+  fuegeTickerVariantenHinzu(erwarteteTicker, anfrage.tickerOverride)
+  fuegeTickerVariantenHinzu(erwarteteTicker, anfrage.symbolYahoo)
+  for (const cand of anfrage.symbolCandidates ?? []) {
+    fuegeTickerVariantenHinzu(erwarteteTicker, cand)
   }
+
+  const isinNorm = anfrage.isin?.trim().toUpperCase() || null
+  if (isinNorm) {
+    fuegeTickerVariantenHinzu(erwarteteTicker, analyseTickerFuerPosition(isinNorm, anfrage.symbolYahoo))
+    const k = isinKenntnis(isinNorm)
+    if (k) {
+      fuegeTickerVariantenHinzu(erwarteteTicker, k.symbolYahoo)
+      fuegeTickerVariantenHinzu(erwarteteTicker, k.kursNurSymbol)
+      fuegeTickerVariantenHinzu(erwarteteTicker, k.macrotrendsTicker)
+      fuegeTickerVariantenHinzu(erwarteteTicker, k.logoSymbol)
+      for (const cand of k.symbolCandidates ?? []) {
+        fuegeTickerVariantenHinzu(erwarteteTicker, cand)
+      }
+    }
+  }
+
+  const paketTicker = new Set<string>()
+  fuegeTickerVariantenHinzu(paketTicker, paket.symbolYahoo)
+  fuegeTickerVariantenHinzu(paketTicker, paket.ticker)
+
+  for (const t of paketTicker) {
+    if (erwarteteTicker.has(t)) return true
+  }
+
+  if (isinNorm) {
+    const paketIsin = loesePortfolioIsin({
+      symbolYahoo: paket.symbolYahoo,
+      ticker: paket.ticker,
+      firmenname: paket.firmenname,
+    })
+    if (paketIsin && paketIsin.trim().toUpperCase() === isinNorm) return true
+  }
+
   // Name nur exakt — nie weiches includes (sonst Bleed zwischen Titeln)
   const aName = anfrage.name?.trim().toLowerCase()
   const pName = paket.firmenname?.trim().toLowerCase()
   if (aName && pName && aName === pName) return true
+
+  // ISIN-only Anfrage ohne bekannten Ticker zulassen
+  if (erwarteteTicker.size === 0) return true
+
   return false
 }
 
@@ -145,6 +194,7 @@ export function PaFundamentalInhalt({
   // Auswahl gewechselt → sofort Local-Cache der neuen Firma (kein Bleed, kein Warten).
   const [datenKey, setDatenKey] = useState(selectionKey ?? '')
   const [datenGebundenAn, setDatenGebundenAn] = useState(selectionKey ?? '')
+  const [datenQuelleFrisch, setDatenQuelleFrisch] = useState(false)
   if ((selectionKey ?? '') !== datenKey) {
     const key = selectionKey ?? ''
     setDatenKey(key)
@@ -159,16 +209,17 @@ export function PaFundamentalInhalt({
     const okCache = Boolean(cached?.ok && fundamentalPaketPasstZurAnfrage(cached, frisch))
     setDaten(okCache ? cached : null)
     setDatenGebundenAn(key)
+    setDatenQuelleFrisch(false)
     setFehler(null)
     setLaden(!okCache)
   }
 
-  // HARD: Auswahl-Key UND Firmen-Match — sonst Bleed (Mastercard unter Alphabet).
+  // HARD: Auswahl-Key UND (frische Server-Antwort ODER Firmen-Match) — sonst Bleed (Mastercard unter Alphabet).
   const daten =
     datenRoh &&
     datenRoh.ok &&
     datenGebundenAn === (selectionKey ?? '') &&
-    fundamentalPaketPasstZurAnfrage(datenRoh, effektiveAnfrage)
+    (datenQuelleFrisch || fundamentalPaketPasstZurAnfrage(datenRoh, effektiveAnfrage))
       ? datenRoh
       : null
 
@@ -216,8 +267,10 @@ export function PaFundamentalInhalt({
     const cached = ladeFundamentaldatenAusLocalCache(effektiveAnfrage)
     if (cached?.ok) {
       setDaten(cached)
+      setDatenQuelleFrisch(false)
     } else {
       setDaten(null)
+      setDatenQuelleFrisch(false)
     }
 
     const anfrageSnapshot = effektiveAnfrage
@@ -233,6 +286,7 @@ export function PaFundamentalInhalt({
         if (scrapeAktivRef.current) return
         setDaten(res)
         setDatenGebundenAn(keySnapshot)
+        setDatenQuelleFrisch(true)
       } catch (e) {
         if (ac.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
         if ((selectionKey ?? '') !== keySnapshot) return
@@ -240,8 +294,10 @@ export function PaFundamentalInhalt({
         if (cached?.ok) {
           setDaten(cached)
           setDatenGebundenAn(keySnapshot)
+          setDatenQuelleFrisch(false)
         } else {
           setDaten(null)
+          setDatenQuelleFrisch(false)
         }
         setFehler(e instanceof Error ? e.message : 'Abruf fehlgeschlagen')
       } finally {
@@ -329,6 +385,7 @@ export function PaFundamentalInhalt({
       if (gen !== scrapeGenRef.current) return
       setDaten(paket)
       setDatenGebundenAn(keySnapshot)
+      setDatenQuelleFrisch(true)
       setFehler(paket.fehler ?? null)
     } catch (e) {
       if (gen !== scrapeGenRef.current) return
