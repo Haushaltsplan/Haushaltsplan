@@ -21,6 +21,15 @@
     "app/api/youtube/analytics/cron/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/top5/load/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/top5/script/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/top5/voice/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/portfolio-analyse/nachkaeufe/scan/route.ts": {
       "maxDuration": 300
     },

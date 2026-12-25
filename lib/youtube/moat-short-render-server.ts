@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { DuelVideoPlan } from '@/lib/youtube/duel/duel-types'
 import type { EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
+import type { Top5VideoPlan } from '@/lib/youtube/top5/top5-types'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { hatLokaleUrlsInProps, istRemotionLambdaBereit, rendereAufRemotionLambda } from '@/lib/youtube/remotion-lambda-server'
 import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtube/render-progress'
@@ -322,7 +323,7 @@ async function starteKapitelPlanRender<
   projectDir: string
   composition: string
   ticker: string
-  suffix: 'QE' | 'DL'
+  suffix: 'QE' | 'DL' | 'T5'
   onProgress?: (p: RenderFortschritt) => void
 }): Promise<{ dateiname: string }> {
   const nutzeLambda = istRemotionLambdaBereit({ longform: true })
@@ -414,12 +415,27 @@ export async function starteStockDuelRender(
   })
 }
 
+export async function starteTop5BuyZoneRender(
+  plan: Top5VideoPlan,
+  projectDir: string,
+  opts?: RenderProgressOpts,
+): Promise<{ dateiname: string }> {
+  return starteKapitelPlanRender({
+    plan,
+    projectDir,
+    composition: 'Top5BuyZone',
+    ticker: `TOP5_${plan.comparison.stocks.map((s) => s.ticker).slice(0, 2).join('_')}`,
+    suffix: 'T5',
+    onProgress: opts?.onProgress,
+  })
+}
+
 async function starteRender(opts: {
   composition: string
   props: unknown
   ticker: string
   longform: boolean
-  suffix?: 'LF' | 'QE' | 'DL'
+  suffix?: 'LF' | 'QE' | 'DL' | 'T5'
   onProgress?: (p: RenderFortschritt) => void
   onFinish?: () => Promise<void>
 }): Promise<{ dateiname: string }> {

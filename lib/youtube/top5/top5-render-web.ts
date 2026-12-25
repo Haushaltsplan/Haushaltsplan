@@ -1,0 +1,137 @@
+/**
+ * Client-seitiger MP4-Renderer via `@remotion/web-renderer` (Chrome/Edge) für „Top 5 Buy Zone“.
+ * 100 % Clean Voice (-15 LUFS), dauerhaft OHNE Hintergrundmusik.
+ */
+import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
+import { TOP5_FPS, TOP5_HEIGHT, TOP5_WIDTH, type Top5KapitelId, type Top5VideoPlan } from '@/lib/youtube/top5/top5-types'
+import { normalizeVoiceChannelsToLufs } from '@/lib/youtube/voice-loudness'
+import { Top5BuyZone } from '@/remotion/top5/Top5BuyZone'
+import { DEFAULT_TOP5_PLAN } from '@/remotion/top5/demo-top5-plan'
+import { computeTop5Timeline } from '@/remotion/top5/top5-timeline'
+
+function pcmWav(audio: AudioBuffer): ArrayBuffer {
+  const channels = audio.numberOfChannels
+  const rate = audio.sampleRate
+  const length = audio.length
+  const block = channels * 2
+  const dataSize = length * block
+  const buffer = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(buffer)
+  const text = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i))
+  }
+  text(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  text(8, 'WAVE')
+  text(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channels, true)
+  view.setUint32(24, rate, true)
+  view.setUint32(28, rate * block, true)
+  view.setUint16(32, block, true)
+  view.setUint16(34, 16, true)
+  text(36, 'data')
+  view.setUint32(40, dataSize, true)
+  const daten = Array.from({ length: channels }, (_, i) => audio.getChannelData(i))
+  let offset = 44
+  for (let i = 0; i < length; i++) {
+    for (let c = 0; c < channels; c++) {
+      const sample = Math.max(-1, Math.min(1, daten[c]![i] ?? 0))
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+      offset += 2
+    }
+  }
+  return buffer
+}
+
+async function alsWavUrl(src: string | null, ctx: AudioContext, label: string): Promise<string> {
+  const url = absolutWebMediaUrl(src)
+  if (!url) throw new Error(`${label}: Audio-URL fehlt.`)
+  const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
+  if (!res.ok) throw new Error(`${label}: Audio HTTP ${res.status}`)
+  const buf = await res.arrayBuffer()
+  const audio = await ctx.decodeAudioData(buf.slice(0))
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c))
+  normalizeVoiceChannelsToLufs(channels, audio.sampleRate)
+  return URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
+}
+
+export async function rendereTop5ImBrowser(
+  plan: Top5VideoPlan,
+  chapterBlobUrls: Record<string, string>,
+  onProgress?: (fortschritt: number) => void,
+): Promise<Blob> {
+  const { canRenderMediaOnWeb, renderMediaOnWeb } = await import('@remotion/web-renderer')
+  const check = await canRenderMediaOnWeb({ container: 'mp4', width: TOP5_WIDTH, height: TOP5_HEIGHT })
+  if (!check.canRender) {
+    const grund = check.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ')
+    throw new Error(grund || 'Dieser Browser kann kein MP4 rendern. Bitte Chrome oder Edge nutzen.')
+  }
+
+  const ctx = new AudioContext()
+  const createdUrls: string[] = []
+  try {
+    const chapters = await Promise.all(
+      plan.chapters.map(async (ch) => {
+        const src = chapterBlobUrls[ch.id] ?? ch.audioPath
+        if (!src || !istBrowserAudioUrl(src)) {
+          throw new Error(`Kapitel ${ch.nummer} (${ch.titel}): Bitte zuerst Stimme erzeugen.`)
+        }
+        const wav = await alsWavUrl(src, ctx, `Kapitel ${ch.nummer}`)
+        createdUrls.push(wav)
+        return { ...ch, audioPath: wav }
+      }),
+    )
+
+    const webPlan: Top5VideoPlan = {
+      ...plan,
+      musicEnabled: false,
+      kanalLogoUrl: absolutWebMediaUrl(plan.kanalLogoUrl),
+      chapters,
+    }
+
+    const durationInFrames = computeTop5Timeline(webPlan).durationInFrames
+    const res = await renderMediaOnWeb({
+      composition: {
+        id: 'Top5BuyZone',
+        component: Top5BuyZone,
+        durationInFrames,
+        fps: TOP5_FPS,
+        width: TOP5_WIDTH,
+        height: TOP5_HEIGHT,
+        defaultProps: DEFAULT_TOP5_PLAN,
+      },
+      inputProps: webPlan,
+      container: 'mp4',
+      videoCodec: 'h264',
+      muted: false,
+      allowHtmlInCanvas: true,
+      onProgress: (p) => onProgress?.(p.progress),
+    })
+    return await res.getBlob()
+  } finally {
+    await ctx.close().catch(() => undefined)
+    for (const u of createdUrls) URL.revokeObjectURL(u)
+  }
+}
+
+export async function rendereTop5EinzelKapitelImBrowser(
+  plan: Top5VideoPlan,
+  chapterId: Top5KapitelId,
+  chapterBlobUrl: string | null,
+  onProgress?: (fortschritt: number) => void,
+): Promise<Blob> {
+  const ch = plan.chapters.find((c) => c.id === chapterId)
+  if (!ch) throw new Error(`Kapitel ${chapterId} nicht gefunden.`)
+  const src = chapterBlobUrl ?? ch.audioPath
+  if (!src) throw new Error(`Kapitel ${ch.nummer} hat noch keine Stimme.`)
+
+  const singlePlan: Top5VideoPlan = {
+    ...plan,
+    singleChapterPreview: chapterId !== 'ch07_comparison',
+    chapters: [{ ...ch, audioPath: src }],
+  }
+  const urls: Record<string, string> = chapterBlobUrl ? { [chapterId]: chapterBlobUrl } : {}
+  return rendereTop5ImBrowser(singlePlan, urls, onProgress)
+}

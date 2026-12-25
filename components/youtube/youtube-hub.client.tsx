@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { DuelStudio } from '@/components/youtube/duel/duel-studio.client'
 import { EarningsStudio } from '@/components/youtube/earnings/earnings-studio.client'
+import { Top5Studio } from '@/components/youtube/top5/top5-studio.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { YoutubeWochenplan } from '@/components/youtube/agent/youtube-wochenplan.client'
 import { YoutubeAnalyticsStudio } from '@/components/youtube/analytics/youtube-analytics-studio.client'
@@ -15,13 +16,14 @@ export type YoutubeKanalStatus = {
   channelTitle: string | null
 }
 
-type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'analytics'
+type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'top5' | 'analytics'
 
 const TABS: { id: YoutubeModus; label: string; badge?: string }[] = [
   { id: 'wochenplan', label: 'KI-Agent (Planung)', badge: 'Auto' },
   { id: 'analyse', label: 'Aktienanalyse' },
   { id: 'duel', label: 'Aktienduell' },
   { id: 'earnings', label: 'Quarterly Earnings' },
+  { id: 'top5', label: 'Top 5 Buy Zone', badge: 'Neu' },
   { id: 'analytics', label: 'YouTube Analytics', badge: 'KI' },
 ]
 
@@ -53,6 +55,7 @@ export function YoutubeHubClient() {
       modusParam === 'earnings' ||
       modusParam === 'duel' ||
       modusParam === 'wochenplan' ||
+      modusParam === 'top5' ||
       modusParam === 'analytics'
     ) {
       setModus(modusParam)
@@ -123,9 +126,11 @@ export function YoutubeHubClient() {
         ? 'Aktienanalyse (Deep-Dive · 13–15 Min.)'
         : modus === 'duel'
           ? 'Aktienduell (Head-to-Head · 13–15 Min.)'
-          : modus === 'analytics'
-            ? 'YouTube Analytics & KI-Musteranalyse'
-            : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
+          : modus === 'top5'
+            ? 'Top 5 Buy Zone (Countdown · ~12 Min.)'
+            : modus === 'analytics'
+              ? 'YouTube Analytics & KI-Musteranalyse'
+              : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
 
   const heroDescription =
     modus === 'wochenplan'
@@ -134,9 +139,11 @@ export function YoutubeHubClient() {
         ? 'Fundamentaldaten-Export und Quellen hochladen, Thema beschreiben. Daraus entstehen ein faktengeprüftes englisches Skript, deine Stimme und ein automatisch geschnittenes 16:9-Video.'
         : modus === 'duel'
           ? 'Zwei Aktien (Ticker A vs. Ticker B) im tiefgehenden 7-Kapitel-Parallelvergleich: 10Y-Backtest, Segment-Donuts, Moat-Belege, ROIC vs. WACC, 10Y-Bewertungskorridor, Implied 5Y CAGR & 100-Punkte-Scorecard.'
-          : modus === 'analytics'
-            ? 'Automatisierter Abruf über YouTube Data API v3 & Analytics API v2 mit Snapshot-Historie, Template-Versionierung, Retention-Drop-Erkennung, harten statistischen Leitplanken und kanalübergreifenden KI-Reports (Human-in-the-Loop).'
-            : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
+          : modus === 'top5'
+            ? 'Wähle 5 Qualitätsaktien (#5 → #1) mit optionaler eigener Note. Automatisierter Drawdown-Chart, ehrlicher Bear Case, 5 rotierende Moat-Visuals (YPP-Schutz), 10Y-Bewertungskorridor & Master-Vergleichsmatrix — 100 % Clean Voice ohne Musik.'
+            : modus === 'analytics'
+              ? 'Automatisierter Abruf über YouTube Data API v3 & Analytics API v2 mit Snapshot-Historie, Template-Versionierung, Retention-Drop-Erkennung, harten statistischen Leitplanken und kanalübergreifenden KI-Reports (Human-in-the-Loop).'
+              : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
 
   return (
     <PageChrome>
@@ -220,6 +227,7 @@ export function YoutubeHubClient() {
       {modus === 'analyse' ? <LongformStudio /> : null}
       {modus === 'duel' ? <DuelStudio /> : null}
       {modus === 'earnings' ? <EarningsStudio /> : null}
+      {modus === 'top5' ? <Top5Studio /> : null}
       {modus === 'analytics' ? <YoutubeAnalyticsStudio ytStatus={yt} /> : null}
     </PageChrome>
   )

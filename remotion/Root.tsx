@@ -2,6 +2,7 @@ import { Composition } from 'remotion'
 import { DUEL_FPS, DUEL_HEIGHT, DUEL_WIDTH, type DuelVideoPlan } from '../lib/youtube/duel/duel-types'
 import { EARNINGS_FPS, EARNINGS_HEIGHT, EARNINGS_WIDTH, type EarningsVideoPlan } from '../lib/youtube/earnings/earnings-types'
 import { HIGHEND_FPS, HIGHEND_HEIGHT, HIGHEND_WIDTH, type VideoPlan } from '../lib/youtube/longform-v2/types'
+import { TOP5_FPS, TOP5_HEIGHT, TOP5_WIDTH, type Top5VideoPlan } from '../lib/youtube/top5/top5-types'
 import { StockDuel } from './duel/StockDuel'
 import { DEFAULT_DUEL_PLAN } from './duel/demo-duel-plan'
 import { computeDuelTimeline } from './duel/duel-timeline'
@@ -14,6 +15,9 @@ import { berechneLongTimeline } from './longform/long-timeline'
 import { AKTIEN_ANALYSE_DEFAULT_PROPS, LONG_FPS, LONG_HEIGHT, LONG_WIDTH, type AktienAnalyseProps } from './longform/long-types'
 import { DEFAULT_VIDEO_PLAN } from './longform/v2/demo-plan'
 import { computeHighEndTimeline } from './longform/v2/timeline-v2'
+import { Top5BuyZone } from './top5/Top5BuyZone'
+import { DEFAULT_TOP5_PLAN } from './top5/demo-top5-plan'
+import { computeTop5Timeline } from './top5/top5-timeline'
 
 export const RemotionRoot: React.FC = () => (
   <>
@@ -63,6 +67,18 @@ export const RemotionRoot: React.FC = () => (
       defaultProps={DEFAULT_DUEL_PLAN}
       calculateMetadata={({ props }: { props: DuelVideoPlan }) => ({
         durationInFrames: computeDuelTimeline(props).durationInFrames,
+      })}
+    />
+    <Composition
+      id="Top5BuyZone"
+      component={Top5BuyZone}
+      fps={TOP5_FPS}
+      width={TOP5_WIDTH}
+      height={TOP5_HEIGHT}
+      durationInFrames={computeTop5Timeline(DEFAULT_TOP5_PLAN).durationInFrames}
+      defaultProps={DEFAULT_TOP5_PLAN}
+      calculateMetadata={({ props }: { props: Top5VideoPlan }) => ({
+        durationInFrames: computeTop5Timeline(props).durationInFrames,
       })}
     />
   </>

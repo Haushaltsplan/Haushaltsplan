@@ -77,6 +77,11 @@ export const KNOWN_YOUTUBE_TARGET_FILES: Record<'deep_dive' | 'duel' | 'earnings
   shared: [
     'lib/youtube/agent/analyst-script-critic-server.ts',
     'lib/youtube/youtube-tags.ts',
+    'lib/youtube/top5/top5-script-server.ts',
+    'remotion/top5/Top5BuyZone.tsx',
+    'remotion/top5/scenes/Ch01Top5Hook.tsx',
+    'remotion/top5/scenes/Ch02Top5StockScene.tsx',
+    'remotion/top5/scenes/Ch07Top5Comparison.tsx',
   ],
 }
 
