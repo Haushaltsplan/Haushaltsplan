@@ -532,13 +532,13 @@ async function rufeKiAuf(prompt: string): Promise<{ text: string; fehler?: strin
     const pro =
       process.env.NACHKAUF_KAUFEMPFEHLUNG_GEMINI_MODEL?.trim() ||
       process.env.NACHKAUF_DEEP_RESEARCH_GEMINI_MODEL?.trim() ||
-      'gemini-3.1-pro-preview'
-    const modelle = [pro, 'gemini-3.5-flash']
+      'gemini-4-neon'
+    const modelle = [...new Set([pro, 'gemini-3.1-pro-preview', 'gemini-3.8-flash'])]
     const system =
       'Du bist ein rationaler Investmentassistent für Langfrist-Investoren. Antworte auf Deutsch. Verkäufe sind selten — Halten ist der Default.'
     try {
       for (let i = 0; i < modelle.length; i++) {
-        const timeoutMs = i === 0 ? 22_000 : 12_000
+        const timeoutMs = i === 0 ? 32_000 : i === 1 ? 15_000 : 10_000
         const result = await runCoachCompletion(
           provider.provider,
           provider.apiKey,
@@ -548,6 +548,7 @@ async function rufeKiAuf(prompt: string): Promise<{ text: string; fehler?: strin
             temperature: 0.3,
             skipMessageTrim: true,
             geminiForcePaidApiKey: true,
+            geminiServiceTier: 'flex',
             thinkingMinimal: true,
             timeoutMs,
             geminiTotalBudgetMs: timeoutMs + 1_000,

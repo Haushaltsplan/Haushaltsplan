@@ -67,6 +67,37 @@ if (fs.existsSync(userHooks)) {
 if (fs.existsSync(userScript)) ok('User: ~/.cursor/hooks/portfolio-audit-stop.mjs')
 else warn('User: Weiterleitungs-Hook fehlt')
 
+console.log('\nAntigravity Hooks — Diagnose für mein-haushalt\n')
+const agyHooks = path.join(ROOT, '.agents/hooks.json')
+const agyStop = path.join(ROOT, '.agents/hooks/portfolio-audit-stop.mjs')
+const agyGuard = path.join(ROOT, '.agents/hooks/safety-guard-pretool.mjs')
+
+if (fs.existsSync(agyHooks)) {
+  const j = readJson(agyHooks)
+  const hasStop = Boolean(j?.['portfolio-analyse-audit']?.Stop?.length)
+  const hasGuard = Boolean(j?.['safety-guard']?.PreToolUse?.length)
+  if (hasStop && hasGuard) ok('Projekt: .agents/hooks.json (Stop-Audit + PreToolUse-Safety-Guard)')
+  else {
+    fail('Projekt: .agents/hooks.json unvollständig (portfolio-analyse-audit.Stop + safety-guard.PreToolUse nötig)')
+    errors++
+  }
+} else {
+  fail('Projekt: .agents/hooks.json fehlt')
+  errors++
+}
+
+if (fs.existsSync(agyStop)) ok('Projekt: .agents/hooks/portfolio-audit-stop.mjs vorhanden')
+else {
+  fail('Projekt: .agents/hooks/portfolio-audit-stop.mjs fehlt')
+  errors++
+}
+
+if (fs.existsSync(agyGuard)) ok('Projekt: .agents/hooks/safety-guard-pretool.mjs vorhanden')
+else {
+  fail('Projekt: .agents/hooks/safety-guard-pretool.mjs fehlt')
+  errors++
+}
+
 console.log('\nWichtig — Hooks in der UI finden:')
 console.log('  1. Cursor im IDE-Modus öffnen (nicht nur Agents/Glass-Fenster)')
 console.log('     → Ctrl+Shift+N oder Menü: Open IDE')

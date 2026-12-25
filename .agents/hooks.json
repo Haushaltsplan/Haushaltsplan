@@ -1,0 +1,25 @@
+{
+  "portfolio-analyse-audit": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/portfolio-audit-stop.mjs",
+        "timeout": 120
+      }
+    ]
+  },
+  "safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/safety-guard-pretool.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

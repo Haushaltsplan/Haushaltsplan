@@ -369,12 +369,12 @@ export function geminiPaidFlashModelKandidaten(opts?: {
   return buildGeminiModelChain({
     primaryEnvKeys: opts?.primaryEnvKeys ?? ['NACHKAUF_SCAN_GEMINI_MODEL', 'GEMINI_MODEL'],
     fallbackEnvKey: opts?.fallbackEnvKey ?? 'NACHKAUF_SCAN_GEMINI_MODEL_FALLBACKS',
-    defaultPrimary: 'gemini-3.5-flash',
-    defaultFallbacks: ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3-flash-preview'],
+    defaultPrimary: 'gemini-3.8-flash',
+    defaultFallbacks: ['gemini-helium', 'gemini-3.5-flash', 'gemini-flash-latest'],
   })
 }
 
-/** Nur Gemini 3.1 Pro — kostenpflichtig; Deep Research & Kaufempfehlung. */
+/** Frontier Reasoning (kostenpflichtig, Flex-fähig); Deep Research & Kaufempfehlung. */
 export function geminiProPaidModelKandidaten(opts?: { primaryEnvKeys?: string[] }): string[] {
   return buildGeminiModelChain({
     primaryEnvKeys:
@@ -383,8 +383,8 @@ export function geminiProPaidModelKandidaten(opts?: { primaryEnvKeys?: string[] 
         'NACHKAUF_KAUFEMPFEHLUNG_GEMINI_MODEL',
       ],
     fallbackEnvKey: 'NACHKAUF_DEEP_RESEARCH_GEMINI_MODEL_FALLBACKS',
-    defaultPrimary: 'gemini-3.1-pro-preview',
-    defaultFallbacks: ['gemini-3.1-pro-preview-customtools', 'gemini-3.1-pro-exp'],
+    defaultPrimary: 'gemini-4-neon',
+    defaultFallbacks: ['gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools'],
   })
 }
 

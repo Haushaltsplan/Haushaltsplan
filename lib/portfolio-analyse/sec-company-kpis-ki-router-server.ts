@@ -126,8 +126,8 @@ export function baueKpiFreeModelKette(preferSmartModel = false): string[] {
 
 export function baueKpiPaidModelKette(preferSmartModel = false): string[] {
   const candidates = preferSmartModel
-    ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', ...geminiPaidFlashModelKandidaten()]
-    : ['gemini-2.5-flash-lite', 'gemini-2.5-flash', ...geminiPaidFlashModelKandidaten()]
+    ? ['gemini-3.8-flash', 'gemini-3.5-flash-lite', ...geminiPaidFlashModelKandidaten()]
+    : ['gemini-3.5-flash-lite', 'gemini-3.8-flash', ...geminiPaidFlashModelKandidaten()]
   const seen = new Set<string>()
   const out: string[] = []
   for (const c of candidates) {
@@ -246,7 +246,7 @@ export async function runKpiGeminiJsonCall(opts: {
         geminiForcePaidApiKey: true,
         jsonResponse: { schema: opts.schema },
         maxOutputTokens: opts.maxOutputTokens ?? 8192,
-        // `gemini-2.5-flash-lite` lehnt `thinkingConfig` mit 400 ab → spart 2 unnötige Retries pro Call!
+        // Bei Standard-Extraktion kein zusätzliches Thinking erzwingen (spart Output-/Thought-Tokens).
         thinkingMinimal: Boolean(opts.preferSmartModel),
         timeoutMs: 75_000,
         geminiTotalBudgetMs: 120_000,
@@ -254,7 +254,7 @@ export async function runKpiGeminiJsonCall(opts: {
     )
 
     if (resPaid.ok) {
-      const model = resPaid.model ?? 'gemini-2.5-flash-lite'
+      const model = resPaid.model ?? 'gemini-3.5-flash-lite'
       return {
         ok: true,
         reply: resPaid.reply,

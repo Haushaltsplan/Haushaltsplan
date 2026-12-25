@@ -19,6 +19,7 @@ import { setzeBeschreibungIntro } from '@/lib/etsy/etsy-beschreibung-intro'
 import { listingFingerprint } from '@/lib/etsy/etsy-seo-diff'
 import { ladeEtsyListingDetail } from '@/lib/etsy/etsy-listings-server'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
+import { istCronAutorisiert } from '@/lib/server/cron-auth'
 import { NextResponse } from 'next/server'
 
 export const runtime = 'nodejs'
@@ -29,14 +30,6 @@ const SCORE_SCHWELLE = 69
 const MAX_REAUDITS = 5
 /** Puffer unter maxDuration, damit ein laufender Gemini-Call noch fertig wird. */
 const ZEITBUDGET_MS = 230_000
-
-function cronErlaubt(req: Request): boolean {
-  const secret = (process.env.CRON_SECRET || '').trim()
-  // Wie Strava: ohne CRON_SECRET in Dev durchlassen; in Prod immer setzen.
-  if (!secret) return process.env.NODE_ENV !== 'production'
-  const auth = req.headers.get('authorization') || ''
-  return auth === `Bearer ${secret}`
-}
 
 type Kandidat = { listingId: number; grund: string; scoreVorher: number | null }
 
@@ -185,7 +178,8 @@ async function run(opts: { reaudit: boolean }) {
 }
 
 export async function GET(req: Request) {
-  if (!cronErlaubt(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const auth = istCronAutorisiert(req)
+  if (!auth.ok) return NextResponse.json({ error: auth.fehler }, { status: auth.status })
   const sp = new URL(req.url).searchParams
   try {
     return NextResponse.json(await run({ reaudit: sp.get('reaudit') === '1' }))

@@ -218,7 +218,7 @@ const tErr = klassifiziereFreeKeyFehlerMs('503 high demand temporary', 503)
 assert.equal(tErr?.typ, 'temp')
 assert.equal(tErr?.cooldownMs, 3 * 60 * 1000)
 
-const costLite = schaetzeGeminiKostenUsd('gemini-2.5-flash-lite', {
+const costLite = schaetzeGeminiKostenUsd('gemini-3.5-flash-lite', {
   inputTokens: 100_000,
   outputTokens: 10_000,
   thoughtsTokens: 0,

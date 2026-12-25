@@ -70,3 +70,15 @@ Omnia-debug.apk
 # Python Bytecode
 **/__pycache__/
 *.pyc
+
+# Einmal-Diagnose- & Cache-Artefakte in scripts/
+scripts/.cache-*
+scripts/diag-*
+scripts/_probe*
+scripts/_smoke*
+scripts/_debug*
+scripts/probe-*
+scripts/izf-*
+scripts/hermes-*
+scripts/tmp-*
+scripts/debug-*

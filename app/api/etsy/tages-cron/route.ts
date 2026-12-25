@@ -13,20 +13,16 @@ import { aktualisiereEtsyKonkurrenz } from '@/lib/etsy/etsy-konkurrenz-server'
 import { syncEtsyHtmlCircuitFromDb } from '@/lib/etsy/etsy-scraping'
 import { erfasseEtsyListingStatistik } from '@/lib/etsy/etsy-statistik-server'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
+import { istCronAutorisiert } from '@/lib/server/cron-auth'
 import { NextResponse } from 'next/server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 180
 
-function cronErlaubt(req: Request): boolean {
-  const secret = (process.env.CRON_SECRET || '').trim()
-  if (!secret) return process.env.NODE_ENV !== 'production'
-  return (req.headers.get('authorization') || '') === `Bearer ${secret}`
-}
-
 export async function GET(req: Request) {
-  if (!cronErlaubt(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const auth = istCronAutorisiert(req)
+  if (!auth.ok) return NextResponse.json({ error: auth.fehler }, { status: auth.status })
   await syncEtsyHtmlCircuitFromDb().catch(() => undefined)
   const { data: owners } = await createSupabaseAdmin().from('etsy_oauth_tokens').select('owner_user_id')
   const userIds = [...new Set((owners ?? []).map((o) => String(o.owner_user_id)).filter(Boolean))]

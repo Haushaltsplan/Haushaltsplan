@@ -6,6 +6,11 @@
 import 'server-only'
 
 import { randomUUID } from 'node:crypto'
+import {
+  DEFAULT_GEMINI_DECISION_MODEL,
+  rufeGeminiDecisionsApi,
+  type DecisionNoulQuestion,
+} from '@/lib/ki/gemini-decisions-server'
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
 import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { ladeHoch, projektPfad } from '@/lib/youtube/longform/longform-db-server'
@@ -202,14 +207,152 @@ async function alsBase64(url: string): Promise<{ mime: string; base64: string } 
   }
 }
 
+export const BILD_DECISION_FRAGEN: Record<string, DecisionNoulQuestion> = {
+  passt_zum_thema: {
+    type: 'noul',
+    instructions:
+      'Does this image visually fit the spoken narration context for a calm, institutional stock analysis video?',
+  },
+  hat_wasserzeichen_oder_text: {
+    type: 'noul',
+    instructions:
+      'Does the image contain visible watermarks, distracting text overlays, or logos of unrelated companies?',
+  },
+  niedrige_qualitaet_oder_meme: {
+    type: 'noul',
+    instructions:
+      'Is this image low quality, blurry, heavily cluttered, or meme-like?',
+  },
+  sieht_ki_generiert_aus: {
+    type: 'noul',
+    instructions:
+      'Does this image look obviously AI-generated or artificial?',
+  },
+}
+
+const BILD_DECISION_REJECT_KEYS = [
+  'hat_wasserzeichen_oder_text',
+  'niedrige_qualitaet_oder_meme',
+  'sieht_ki_generiert_aus',
+] as const
+
+const BILD_DECISION_ALL_KEYS = Object.keys(BILD_DECISION_FRAGEN)
+
+export function leseBilderDecisionPrefilterConfig(): {
+  aktiv: boolean
+  rejectSchwelle: number
+  modell: string
+} {
+  const rawAktiv = (process.env.LONGFORM_BILDER_DECISION_PREFILTER ?? '').trim().toLowerCase()
+  const aktiv = rawAktiv === '1' || rawAktiv === 'true'
+  const rawSchwelle = Number(process.env.LONGFORM_BILDER_DECISION_REJECT_THRESHOLD ?? '')
+  const rejectSchwelle =
+    Number.isFinite(rawSchwelle) && rawSchwelle > 0
+      ? Math.min(0.95, Math.max(0.1, rawSchwelle))
+      : 0.45
+  const modell = (process.env.LONGFORM_BILDER_DECISION_MODEL ?? '').trim() || DEFAULT_GEMINI_DECISION_MODEL
+  return { aktiv, rejectSchwelle, modell }
+}
+
+export async function bewerteBildKandidatenMitDecisionApi(opts: {
+  mitBild: { k: LongformBildKandidat; b: { mime: string; base64: string } }[]
+  kontextSatz: string
+  apiKey: string
+  rejectSchwelle?: number
+  modell?: string
+  decisionCaller?: typeof rufeGeminiDecisionsApi
+}): Promise<{ ok: true; bewertet: LongformBildKandidat[] } | { ok: false }> {
+  const rejectSchwelle = opts.rejectSchwelle ?? 0.45
+  const modell = (opts.modell ?? '').trim() || DEFAULT_GEMINI_DECISION_MODEL
+  const caller = opts.decisionCaller ?? rufeGeminiDecisionsApi
+
+  const results = await Promise.all(
+    opts.mitBild.map(async (item) => {
+      const res = await caller({
+        apiKey: opts.apiKey,
+        model: modell,
+        input: [
+          {
+            type: 'text',
+            text: `Premium calm stock analysis B-roll evaluation. Narration context: "${opts.kontextSatz.slice(0, 300)}"`,
+          },
+          {
+            type: 'image',
+            mime_type: item.b.mime,
+            data: item.b.base64,
+            resolution: 'medium',
+          },
+        ],
+        questions: BILD_DECISION_FRAGEN,
+      })
+      return { item, res }
+    }),
+  )
+
+  const bewertet: LongformBildKandidat[] = []
+  for (const { item, res } of results) {
+    if (!res.ok) return { ok: false }
+    if (res.usage) {
+      erfasseGeminiPipelineUsage({
+        schritt: 'B-Roll Decision-Bewertung',
+        modell: res.model,
+        rolle: 'fast',
+        inputTokens: res.usage.inputTokens,
+        cachedInputTokens: res.usage.cachedInputTokens,
+        outputTokens: 0,
+        thoughtsTokens: 0,
+      })
+    }
+    const komplett = BILD_DECISION_ALL_KEYS.every((k) => {
+      const ans = res.answers[k]
+      return ans?.type === 'noul' && typeof ans.noul === 'number' && Number.isFinite(ans.noul)
+    })
+    if (!komplett) return { ok: false }
+
+    const rejectedBy = BILD_DECISION_REJECT_KEYS.find((k) => res.answers[k]!.noul >= rejectSchwelle)
+    if (rejectedBy) {
+      bewertet.push({
+        ...item.k,
+        eignung: 0,
+        eignungGrund: `Decision-2 rejected (${rejectedBy}).`,
+      })
+    } else {
+      const fit = res.answers.passt_zum_thema!.noul
+      bewertet.push({
+        ...item.k,
+        eignung: Math.round(Math.max(0, Math.min(1, fit)) * 100) / 10,
+        eignungGrund: 'Decision-2 visual fit score.',
+      })
+    }
+  }
+
+  return { ok: true, bewertet }
+}
+
 /** Günstiges Modell mit Bildverständnis: Passgenauigkeit, Wasserzeichen, fremde Logos. */
 export async function bewerteKandidaten(kandidaten: LongformBildKandidat[], kontextSatz: string): Promise<LongformBildKandidat[]> {
   const provider = resolveCoachProviderFromMode('gemini')
   const auswahl = kandidaten.slice(0, 4)
   if (!provider || !auswahl.length) return kandidaten
   const bilder = await Promise.all(auswahl.map((k) => (k.vorschauUrl ? alsBase64(k.vorschauUrl) : Promise.resolve(null))))
-  const mitBild = auswahl.map((k, i) => ({ k, b: bilder[i] })).filter((x) => x.b)
+  const mitBild = auswahl.map((k, i) => ({ k, b: bilder[i] })).filter((x): x is { k: LongformBildKandidat; b: { mime: string; base64: string } } => Boolean(x.b))
   if (!mitBild.length) return kandidaten
+
+  const decisionCfg = leseBilderDecisionPrefilterConfig()
+  if (decisionCfg.aktiv) {
+    const dec = await bewerteBildKandidatenMitDecisionApi({
+      mitBild,
+      kontextSatz,
+      apiKey: provider.apiKey,
+      rejectSchwelle: decisionCfg.rejectSchwelle,
+      modell: decisionCfg.modell,
+    })
+    if (dec.ok) {
+      const rest = kandidaten.filter((k) => !dec.bewertet.some((b) => b.originalUrl === k.originalUrl))
+      return [...dec.bewertet.sort((a, b) => (b.eignung ?? -1) - (a.eignung ?? -1)), ...rest]
+    }
+  }
+
   const r = await runCoachCompletion(
     provider.provider,
     provider.apiKey,

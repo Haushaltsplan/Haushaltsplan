@@ -172,8 +172,9 @@ async function generiereKiBegruendung(opts: {
     {
       temperature: 0.25,
       skipMessageTrim: true,
-      /** Stufe A: bezahltes Gemini 3.5 Flash — nicht Free-Tier-Key. */
+      /** Stufe A: bezahltes Gemini 3.8 Flash (Flex) — nicht Free-Tier-Key. */
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
       geminiModels: geminiPaidFlashModelKandidaten({
         primaryEnvKeys: ['NACHKAUF_SCAN_GEMINI_MODEL', 'GEMINI_MODEL'],
       }),

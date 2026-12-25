@@ -5,6 +5,11 @@
 import 'server-only'
 
 import { presignUrl, renderStillOnLambda } from '@remotion/lambda-client'
+import {
+  DEFAULT_GEMINI_DECISION_MODEL,
+  rufeGeminiDecisionsApi,
+  type DecisionNoulQuestion,
+} from '@/lib/ki/gemini-decisions-server'
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachImagePart } from '@/lib/ki-coach-backend'
 import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
@@ -69,6 +74,143 @@ function visionModelle(): string[] {
   return pipelineFastModelle('AGENT_VISION_MODELLE')
 }
 
+export const VISION_DECISION_FRAGEN: Record<string, DecisionNoulQuestion> = {
+  ueberlappung: {
+    type: 'noul',
+    instructions:
+      'Do any chart labels, values, badges, status bar, Subscribe banner, Chapter Bumper title, company logo box, pills, or gridlines overlap or collide?',
+  },
+  abgeschnitten: {
+    type: 'noul',
+    instructions:
+      'Is any text truncated, clipped at screen edges, cut off with "...", or unreadably tiny for mobile/TV viewing?',
+  },
+  leerer_frame: {
+    type: 'noul',
+    instructions:
+      'Is this frame empty, black, near-black (fade/blackscreen), or missing its expected chart/card content?',
+  },
+  doppeltes_label: {
+    type: 'noul',
+    instructions:
+      'Are there duplicate axis/year labels, crushed chart axes from outliers, broken placeholders ("NaN", "undefined", "?", giant "N/A"), or internal debug labels ("Verbatim", "Grounding", "PENDING")?',
+  },
+  zahlen_widerspruch: {
+    type: 'noul',
+    instructions:
+      'Is there a clear contradiction between the spoken text provided for this timestamp and the numbers or verdict displayed on screen?',
+  },
+  vorzeichen_farbe: {
+    type: 'noul',
+    instructions:
+      'Is there a color/sign contradiction, such as negative FCF/margins/shrinking segments/share dilution shown in green/upward, or positive growth/beats/reaffirmed guidance shown in red?',
+  },
+  sonstiges_defekt: {
+    type: 'noul',
+    instructions:
+      'Is there any other clear visual defect that makes this finance video frame look broken or unprofessional?',
+  },
+}
+
+const VISION_DECISION_FRAGEN_KEYS = Object.keys(VISION_DECISION_FRAGEN)
+
+export function leseVisionDecisionPrefilterConfig(): {
+  aktiv: boolean
+  schwelle: number
+  modell: string
+} {
+  const rawAktiv = (process.env.AGENT_VISION_DECISION_PREFILTER ?? '').trim().toLowerCase()
+  const aktiv = rawAktiv === '1' || rawAktiv === 'true'
+  const rawSchwelle = Number(process.env.AGENT_VISION_DECISION_THRESHOLD ?? '')
+  const schwelle =
+    Number.isFinite(rawSchwelle) && rawSchwelle > 0
+      ? Math.min(0.95, Math.max(0.05, rawSchwelle))
+      : 0.35
+  const modell = (process.env.AGENT_VISION_DECISION_MODEL ?? '').trim() || DEFAULT_GEMINI_DECISION_MODEL
+  return { aktiv, schwelle, modell }
+}
+
+export async function vorfiltereFramesMitDecisionApi(opts: {
+  geladen: { zp: AgentQaZeitpunkt; image: CoachImagePart }[]
+  apiKey: string
+  typ: AgentVideoTyp
+  ticker: string
+  firmenname: string
+  schwelle?: number
+  modell?: string
+  decisionCaller?: typeof rufeGeminiDecisionsApi
+}): Promise<{
+  unauffaellig: { zp: AgentQaZeitpunkt; image: CoachImagePart }[]
+  verdaechtig: { zp: AgentQaZeitpunkt; image: CoachImagePart }[]
+}> {
+  const schwelle = opts.schwelle ?? 0.35
+  const modell = (opts.modell ?? '').trim() || DEFAULT_GEMINI_DECISION_MODEL
+  const caller = opts.decisionCaller ?? rufeGeminiDecisionsApi
+
+  const unauffaellig: { zp: AgentQaZeitpunkt; image: CoachImagePart }[] = []
+  const verdaechtig: { zp: AgentQaZeitpunkt; image: CoachImagePart }[] = []
+
+  for (let i = 0; i < opts.geladen.length; i += STILL_CONCURRENCY) {
+    const batch = opts.geladen.slice(i, i + STILL_CONCURRENCY)
+    const results = await Promise.all(
+      batch.map(async (item) => {
+        const res = await caller({
+          apiKey: opts.apiKey,
+          model: modell,
+          input: [
+            {
+              type: 'text',
+              text: `Finance YouTube frame QA (${opts.firmenname} / ${opts.ticker}, format: ${opts.typ}). frameId="${item.zp.id}", time=${item.zp.sekunden}s, section="${item.zp.label}", spokenText="${item.zp.erwarteterText.slice(0, 220)}"`,
+            },
+            {
+              type: 'image',
+              mime_type: item.image.mimeType,
+              data: item.image.base64,
+              resolution: 'medium',
+            },
+          ],
+          questions: VISION_DECISION_FRAGEN,
+        })
+        return { item, res }
+      }),
+    )
+
+    for (const { item, res } of results) {
+      if (!res.ok) {
+        verdaechtig.push(item)
+        continue
+      }
+      if (res.usage) {
+        erfasseGeminiPipelineUsage({
+          schritt: 'Vision-QA Decision-Vorfilter',
+          modell: res.model,
+          rolle: 'fast',
+          inputTokens: res.usage.inputTokens,
+          cachedInputTokens: res.usage.cachedInputTokens,
+          outputTokens: 0,
+          thoughtsTokens: 0,
+        })
+      }
+      const komplett = VISION_DECISION_FRAGEN_KEYS.every((k) => {
+        const ans = res.answers[k]
+        return ans?.type === 'noul' && typeof ans.noul === 'number' && Number.isFinite(ans.noul)
+      })
+      if (!komplett) {
+        verdaechtig.push(item)
+        continue
+      }
+      const maxProb = Math.max(...VISION_DECISION_FRAGEN_KEYS.map((k) => res.answers[k]!.noul))
+      if (maxProb < schwelle) {
+        unauffaellig.push(item)
+      } else {
+        verdaechtig.push(item)
+      }
+    }
+  }
+
+  return { unauffaellig, verdaechtig }
+}
+
 export async function bewerteGeladeneFrames(opts: {
   geladen: { zp: AgentQaZeitpunkt; image: CoachImagePart }[]
   typ: AgentVideoTyp
@@ -94,6 +236,36 @@ export async function bewerteGeladeneFrames(opts: {
 
   const alleBefunde: AgentVisionBefund[] = []
   const batchZusammenfassungen: string[] = []
+  let zuPruefen = opts.geladen
+
+  const decisionCfg = leseVisionDecisionPrefilterConfig()
+  if (decisionCfg.aktiv) {
+    const vorgefiltert = await vorfiltereFramesMitDecisionApi({
+      geladen: opts.geladen,
+      apiKey: provider.apiKey,
+      typ: opts.typ,
+      ticker: opts.ticker,
+      firmenname: opts.firmenname,
+      schwelle: decisionCfg.schwelle,
+      modell: decisionCfg.modell,
+    })
+    for (const { zp } of vorgefiltert.unauffaellig) {
+      alleBefunde.push({
+        frameId: zp.id,
+        label: zp.label,
+        sekunden: zp.sekunden,
+        status: 'ok',
+        problemtyp: 'kein',
+        beschreibung: 'Decision-Vorfilter: keine Auffälligkeiten.',
+      })
+    }
+    zuPruefen = vorgefiltert.verdaechtig
+    if (vorgefiltert.unauffaellig.length > 0) {
+      batchZusammenfassungen.push(
+        `Decision-Vorfilter: ${vorgefiltert.unauffaellig.length}/${opts.geladen.length} Frames unauffällig übersprungen.`,
+      )
+    }
+  }
 
   const system = `You are a strict visual QA reviewer for a high-end finance YouTube channel (${opts.firmenname} / ${opts.ticker}, format: ${opts.typ}).
 Inspect EVERY attached frame critically for:
@@ -107,8 +279,8 @@ Inspect EVERY attached frame critically for:
 
 Be strict on real visual defects (status "fehler"), use "warnung" only for minor polish issues, and "ok" when crisp, legible and high-end. Respond in concise German.`
 
-  for (let i = 0; i < opts.geladen.length; i += BATCH_GROESSE) {
-    const batch = opts.geladen.slice(i, i + BATCH_GROESSE)
+  for (let i = 0; i < zuPruefen.length; i += BATCH_GROESSE) {
+    const batch = zuPruefen.slice(i, i + BATCH_GROESSE)
     const beschreibung = batch
       .map(
         ({ zp }, idx) =>
@@ -188,6 +360,11 @@ Be strict on real visual defects (status "fehler"), use "warnung" only for minor
         beschreibung: treffer?.beschreibung ?? 'Keine Auffälligkeiten.',
       })
     }
+  }
+
+  if (decisionCfg.aktiv && alleBefunde.length > 1) {
+    const order = new Map(opts.geladen.map((item, idx) => [item.zp.id, idx]))
+    alleBefunde.sort((a, b) => (order.get(a.frameId) ?? 0) - (order.get(b.frameId) ?? 0))
   }
 
   const kritischeAnzahl = alleBefunde.filter((b) => b.status === 'fehler').length

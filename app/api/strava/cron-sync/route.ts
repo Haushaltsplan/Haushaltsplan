@@ -3,17 +3,16 @@
  * Schedule: Sonntag 06:00 UTC (siehe vercel.json).
  */
 import { synchronisiereAlleStravaCron } from '@/lib/strava/strava-server'
+import { istCronAutorisiert } from '@/lib/server/cron-auth'
 import { NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 export async function GET(req: Request) {
-  const authHeader = req.headers.get('authorization')
-  const secret = process.env.CRON_SECRET
-
-  if (secret && authHeader !== `Bearer ${secret}`) {
-    return NextResponse.json({ ok: false, fehler: 'Unauthorized' }, { status: 401 })
+  const auth = istCronAutorisiert(req)
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, fehler: auth.fehler }, { status: auth.status })
   }
 
   try {

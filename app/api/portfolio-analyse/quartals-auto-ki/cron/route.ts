@@ -10,6 +10,7 @@
  */
 import { NextResponse } from 'next/server'
 import { runWithPrimaeremOwner } from '@/lib/request-owner'
+import { istCronAutorisiert } from '@/lib/server/cron-auth'
 import { laufeQuartalsAutoKi } from '@/lib/portfolio-analyse/quartals-auto-ki-cron-server'
 import {
   ladeQuartalsAutoKiFortschritt,
@@ -20,20 +21,15 @@ import {
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
-function cronErlaubt(req: Request): boolean {
-  const secret = (process.env.CRON_SECRET || '').trim()
-  if (!secret) return true // lokal ohne Secret
-  return req.headers.get('authorization') === `Bearer ${secret}`
-}
-
 function parsePhase(raw: string | null): QuartalsAutoKiPhase | null {
   if (raw === 'sec' || raw === 'earnings') return raw
   return null
 }
 
 export async function GET(req: Request) {
-  if (!cronErlaubt(req)) {
-    return NextResponse.json({ ok: false, fehler: 'Unauthorized' }, { status: 401 })
+  const auth = istCronAutorisiert(req)
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, fehler: auth.fehler }, { status: auth.status })
   }
 
   const url = new URL(req.url)

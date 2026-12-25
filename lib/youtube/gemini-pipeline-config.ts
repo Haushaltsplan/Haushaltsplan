@@ -2,8 +2,8 @@
  * Zentrale Gemini-API-Modellkonfiguration & Token-Usage-Telemetrie für alle Video-Produktionspipelines.
  *
  * Kostenoptimiert ohne Qualitätsverlust (austauschbar via Env `MODEL_FAST` / `MODEL_DEEP`):
- *   MODEL_FAST=gemini-2.5-flash        (GA Flash: $0.30/$2.50 Std., $0.15/$1.25 Flex, 90% Implicit Caching
- *                                       ab 2.048 Tokens — ideal für Forensik, Extraktion, Briefing, Critic,
+ *   MODEL_FAST=gemini-3.8-flash        (Aktuelles Flash-Default, Flex-fähig, 90% Implicit Caching
+ *                                       — ideal für Forensik, Extraktion, Briefing, Critic,
  *                                       Vision-QA, Übersetzungen & chirurgische Nachkorrekturen)
  *   MODEL_DEEP=gemini-3.1-pro-preview  (Flagship Pro: $2.00/$12.00 Std., $1.00/$6.00 Flex, Flex-fähig,
  *                                       90% Implicit Caching — 50%/40% günstiger als gemini-4-carbon bei
@@ -12,7 +12,7 @@
  * Bewusst ohne `server-only`, damit CLI-Skripte, Agent-Worker, Cloud-Runner und Tests sie direkt nutzen können.
  */
 
-export const DEFAULT_MODEL_FAST = 'gemini-2.5-flash'
+export const DEFAULT_MODEL_FAST = 'gemini-3.8-flash'
 export const DEFAULT_MODEL_DEEP = 'gemini-3.1-pro-preview'
 
 export type GeminiModellRolle = 'fast' | 'deep'
@@ -141,16 +141,16 @@ export function modellUnterstuetztFlex(model: string): boolean {
   return true
 }
 
-/** Modellkette für schnelle, strukturierte Hilfsschritte (`MODEL_FAST=gemini-2.5-flash`). */
+/** Modellkette für schnelle, strukturierte Hilfsschritte (`MODEL_FAST=gemini-3.8-flash`). */
 export function pipelineFastModelle(extraEnvKey?: string): string[] {
   const { modelFast } = lesePipelineModelConfig()
-  return [...new Set([...splitEnvList(extraEnvKey), modelFast, 'gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-helium'])]
+  return [...new Set([...splitEnvList(extraEnvKey), modelFast, 'gemini-helium', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'])]
 }
 
 /** Modellkette für komplexe Tiefenanalysen & Haupt-Skripte (`MODEL_DEEP=gemini-3.1-pro-preview`). */
 export function pipelineDeepModelle(extraEnvKey?: string): string[] {
   const { modelDeep } = lesePipelineModelConfig()
-  return [...new Set([...splitEnvList(extraEnvKey), modelDeep, 'gemini-2.5-pro', 'gemini-4-neon', 'gemini-4-carbon'])]
+  return [...new Set([...splitEnvList(extraEnvKey), modelDeep, 'gemini-4-neon', 'gemini-4-carbon'])]
 }
 
 const usageLog: GeminiUsageEintrag[] = []
@@ -275,6 +275,7 @@ function fmtTok(n: number): string {
 
 function modellTarifUsd(modell: string, rolle: GeminiModellRolle): { inRate: number; outRate: number; cacheMult: number } {
   const low = modell.toLowerCase()
+  if (low.includes('decision')) return { inRate: 0.1, outRate: 0, cacheMult: 0.1 }
   if (low.includes('carbon') || low.includes('argon')) return { inRate: 4.0, outRate: 20.0, cacheMult: 0.05 }
   if (low.includes('neon')) return { inRate: 3.0, outRate: 15.0, cacheMult: 0.05 }
   if (low.includes('3.1-pro') || low.includes('3-pro')) return { inRate: 2.0, outRate: 12.0, cacheMult: 0.1 }

@@ -270,6 +270,6 @@ export async function extractKassenzettelPositionen(
   }
 
   throw new Error(
-    `Gemini: ${lastErr} — Tipp: in .env.local z. B. GEMINI_MODEL=gemini-2.5-flash oder gemini-3-flash-preview setzen und Dev-Server neu starten.`,
+    `Gemini: ${lastErr} — Tipp: in .env.local z. B. GEMINI_MODEL=gemini-3.8-flash oder gemini-3.5-flash-lite setzen und Dev-Server neu starten.`,
   )
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 import { gastApiErlaubt, omniaRolleAusUser } from '@/lib/zugriff-rollen'
 
@@ -14,6 +15,38 @@ import { gastApiErlaubt, omniaRolleAusUser } from '@/lib/zugriff-rollen'
 
 const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()
 const SUPABASE_ANON = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()
+
+const TOKEN_CACHE_TTL_MS = 30_000
+const TOKEN_CACHE_MAX = 64
+type CachedUser = {
+  userId: string
+  email: string
+  appMetadata: Record<string, unknown>
+  expiresAt: number
+}
+const verifiedTokenCache = new Map<string, CachedUser>()
+
+function cacheKeyForToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function readTokenCache(key: string, now: number): CachedUser | null {
+  const entry = verifiedTokenCache.get(key)
+  if (!entry) return null
+  if (entry.expiresAt <= now) {
+    verifiedTokenCache.delete(key)
+    return null
+  }
+  return entry
+}
+
+function writeTokenCache(key: string, value: Omit<CachedUser, 'expiresAt'>, now: number): void {
+  if (verifiedTokenCache.size >= TOKEN_CACHE_MAX) {
+    const oldest = verifiedTokenCache.keys().next().value
+    if (oldest) verifiedTokenCache.delete(oldest)
+  }
+  verifiedTokenCache.set(key, { ...value, expiresAt: now + TOKEN_CACHE_TTL_MS })
+}
 
 function erlaubteEmails(): string[] {
   return (process.env.APP_ALLOWED_EMAILS || '')
@@ -43,6 +76,8 @@ function oeffentlicheApi(pathname: string): boolean {
     pathname === '/api/etsy/tages-cron' ||
     pathname === '/api/etsy/wochen-cron' ||
     pathname === '/api/portfolio-analyse/nachkaeufe/cron-scan' ||
+    pathname === '/api/portfolio-analyse/screener/cron' ||
+    pathname === '/api/portfolio-analyse/alerts/cron' ||
     pathname === '/api/portfolio-analyse/quartals-auto-ki/cron' ||
     pathname === '/api/export-data' ||
     pathname.startsWith('/api/youtube/musik/datei/') ||
@@ -74,27 +109,38 @@ export async function proxy(req: NextRequest) {
   let email = ''
   let userId = ''
   let appMetadata: Record<string, unknown> = {}
-  try {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-      headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    })
-    if (!res.ok) {
-      return jsonError('Sitzung ungültig oder abgelaufen.', 401)
+  const now = Date.now()
+  const tokenKey = cacheKeyForToken(token)
+  const cached = readTokenCache(tokenKey, now)
+
+  if (cached) {
+    userId = cached.userId
+    email = cached.email
+    appMetadata = cached.appMetadata
+  } else {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      })
+      if (!res.ok) {
+        return jsonError('Sitzung ungültig oder abgelaufen.', 401)
+      }
+      const user = (await res.json()) as {
+        id?: string
+        email?: string
+        app_metadata?: Record<string, unknown>
+      }
+      userId = String(user.id || '')
+      email = String(user.email || '').toLowerCase()
+      appMetadata = user.app_metadata && typeof user.app_metadata === 'object' ? user.app_metadata : {}
+      if (!userId) {
+        return jsonError('Sitzung ungültig.', 401)
+      }
+      writeTokenCache(tokenKey, { userId, email, appMetadata }, now)
+    } catch {
+      return jsonError('Authentifizierung fehlgeschlagen.', 401)
     }
-    const user = (await res.json()) as {
-      id?: string
-      email?: string
-      app_metadata?: Record<string, unknown>
-    }
-    userId = String(user.id || '')
-    email = String(user.email || '').toLowerCase()
-    appMetadata = user.app_metadata && typeof user.app_metadata === 'object' ? user.app_metadata : {}
-    if (!userId) {
-      return jsonError('Sitzung ungültig.', 401)
-    }
-  } catch {
-    return jsonError('Authentifizierung fehlgeschlagen.', 401)
   }
 
   const rolle = omniaRolleAusUser({ id: userId, email, app_metadata: appMetadata }, erlaubteEmails())

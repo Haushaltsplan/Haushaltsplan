@@ -6,6 +6,7 @@
 import { after, NextResponse } from 'next/server'
 import { inngest, inngestConfigured } from '@/lib/inngest/client'
 import { runWithPrimaeremOwner } from '@/lib/request-owner'
+import { istCronAutorisiert } from '@/lib/server/cron-auth'
 import { fuehreCloudAgentZyklusAus } from '@/lib/youtube/agent/cloud-runner-server'
 import { aktualisiereWorkerHeartbeat, listeFaelligeAgentAuftraege } from '@/lib/youtube/agent/queue-server'
 
@@ -57,11 +58,11 @@ async function stoesseNaechstenChainHopAn(opts: {
 }
 
 export async function GET(req: Request) {
-  const authHeader = req.headers.get('authorization')
-  const secret = process.env.CRON_SECRET?.trim()
-  if (secret && authHeader !== `Bearer ${secret}`) {
-    return NextResponse.json({ ok: false, fehler: 'Unauthorized' }, { status: 401 })
+  const auth = istCronAutorisiert(req)
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, fehler: auth.fehler }, { status: auth.status })
   }
+  const secret = process.env.CRON_SECRET?.trim()
 
   const url = new URL(req.url)
   const chain = Number(url.searchParams.get('chain') ?? '0') || 0

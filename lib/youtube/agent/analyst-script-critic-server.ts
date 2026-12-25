@@ -7,6 +7,11 @@
  */
 import 'server-only'
 
+import {
+  DEFAULT_GEMINI_DECISION_MODEL,
+  rufeGeminiDecisionsApi,
+  type DecisionNoulQuestion,
+} from '@/lib/ki/gemini-decisions-server'
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
 import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
@@ -167,6 +172,139 @@ function criticModelle(): string[] {
   return pipelineFastModelle('AGENT_ANALYST_MODELL')
 }
 
+export const CRITIC_DECISION_FRAGEN: Record<string, DecisionNoulQuestion> = {
+  zahlen_widerspruch: {
+    type: 'noul',
+    instructions:
+      'Does any chapter contain invented numbers or numbers contradicting the verified fact sheet?',
+  },
+  verdict_widerspruch: {
+    type: 'noul',
+    instructions:
+      'Does the final verdict contradict the valuation math or fundamentals presented in the script?',
+  },
+  hinweise_ignoriert: {
+    type: 'noul',
+    instructions:
+      'Did the script ignore explicit Creator Topic/Hints (for example mentioning an excluded metric)?',
+  },
+  deutsche_woerter_oder_tts_fehler: {
+    type: 'noul',
+    instructions:
+      'Are there non-English/German words, raw symbols, or unpronounceable TTS artifacts in the spoken script?',
+  },
+  monotonie_oder_floskeln: {
+    type: 'noul',
+    instructions:
+      'Does the script use dry lecture signposting ("First,... Second,..."), cliché Like/Subscribe begging, or repetitive table-reading monologues?',
+  },
+  struktur_oder_hook_fehlt: {
+    type: 'noul',
+    instructions:
+      'Is the opening hook conflict missing/weak or is a required structural element missing (such as the closing comment question in Quarterly Earnings)?',
+  },
+}
+
+const CRITIC_DECISION_KEYS = Object.keys(CRITIC_DECISION_FRAGEN)
+
+export function leseCriticDecisionPrefilterConfig(): {
+  aktiv: boolean
+  schwelle: number
+  modell: string
+} {
+  const rawAktiv = (process.env.AGENT_CRITIC_DECISION_PREFILTER ?? '').trim().toLowerCase()
+  const aktiv = rawAktiv === '1' || rawAktiv === 'true'
+  const rawSchwelle = Number(process.env.AGENT_CRITIC_DECISION_THRESHOLD ?? '')
+  const schwelle =
+    Number.isFinite(rawSchwelle) && rawSchwelle > 0
+      ? Math.min(0.95, Math.max(0.05, rawSchwelle))
+      : 0.35
+  const modell = (process.env.AGENT_CRITIC_DECISION_MODEL ?? '').trim() || DEFAULT_GEMINI_DECISION_MODEL
+  return { aktiv, schwelle, modell }
+}
+
+export async function pruefeSkriptVorabMitDecisionApi(opts: {
+  apiKey: string
+  modellLabel: string
+  thema: string
+  hinweise: string
+  analystBriefing: string[]
+  faktenZusammenfassung: string
+  kapitelTexte: { id: string; titel: string; text: string; deterministischeHinweise: string[] }[]
+  schwelle?: number
+  modell?: string
+  decisionCaller?: typeof rufeGeminiDecisionsApi
+}): Promise<
+  | { ueberspringen: true; rawReview: RawReview }
+  | { ueberspringen: false; grund: string }
+> {
+  if (opts.kapitelTexte.some((k) => k.deterministischeHinweise.length > 0)) {
+    return { ueberspringen: false, grund: 'deterministische_hinweise' }
+  }
+  const schwelle = opts.schwelle ?? 0.35
+  const modell = (opts.modell ?? '').trim() || DEFAULT_GEMINI_DECISION_MODEL
+  const caller = opts.decisionCaller ?? rufeGeminiDecisionsApi
+
+  const combinedInput = [
+    `MODEL: ${opts.modellLabel}`,
+    `CREATOR TOPIC: ${opts.thema || '(none)'}`,
+    `CREATOR HINTS: ${opts.hinweise || '(none)'}`,
+    `ANALYST BRIEFING:\n${opts.analystBriefing.map((b) => `- ${b}`).join('\n') || '(none)'}`,
+    `VERIFIED FACT SHEET:\n${opts.faktenZusammenfassung.slice(0, 16_000)}`,
+    `SCRIPT CHAPTERS:\n${opts.kapitelTexte.map((k) => `=== ${k.id} (${k.titel}) ===\n${k.text}`).join('\n\n')}`,
+  ].join('\n\n')
+
+  const res = await caller({
+    apiKey: opts.apiKey,
+    model: modell,
+    input: combinedInput,
+    questions: CRITIC_DECISION_FRAGEN,
+  })
+  if (!res.ok) {
+    return { ueberspringen: false, grund: res.error }
+  }
+  if (res.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'Script-Critic Decision-Vorfilter',
+      modell: res.model,
+      rolle: 'fast',
+      inputTokens: res.usage.inputTokens,
+      cachedInputTokens: res.usage.cachedInputTokens,
+      outputTokens: 0,
+      thoughtsTokens: 0,
+    })
+  }
+  const komplett = CRITIC_DECISION_KEYS.every((k) => {
+    const ans = res.answers[k]
+    return ans?.type === 'noul' && typeof ans.noul === 'number' && Number.isFinite(ans.noul)
+  })
+  if (!komplett) {
+    return { ueberspringen: false, grund: 'unvollstaendige_antworten' }
+  }
+  const maxProb = Math.max(...CRITIC_DECISION_KEYS.map((k) => res.answers[k]!.noul))
+  if (maxProb >= schwelle) {
+    return { ueberspringen: false, grund: `schwelle_erreicht:${maxProb.toFixed(2)}` }
+  }
+
+  return {
+    ueberspringen: true,
+    rawReview: {
+      gesamtScore: 90,
+      dimensionen: {
+        zahlenIntegritaet: 90,
+        boersenTiefe: 90,
+        themaHinweise: 90,
+        spannungsbogen: 90,
+        ttsSprechbarkeit: 90,
+        visualSync: 90,
+      },
+      staerken: ['Decision-2 Vorfilter: alle 6 Qualitätskriterien unauffällig.'],
+      befunde: [],
+      fazit: 'Decision-Vorfilter bestanden (keine kritischen Befunde).',
+    },
+  }
+}
+
 function clamp100(n: number): number {
   if (!Number.isFinite(n)) return 75
   return Math.max(0, Math.min(100, Math.round(n)))
@@ -214,6 +352,24 @@ async function bewerteSkriptMitAnalyst(opts: {
       staerken: ['Deterministische Prüfung bestanden.'],
       befunde: [],
       fazit: 'Ohne Gemini-Key nur deterministisch geprüft.',
+    }
+  }
+
+  const decisionCfg = leseCriticDecisionPrefilterConfig()
+  if (decisionCfg.aktiv) {
+    const precheck = await pruefeSkriptVorabMitDecisionApi({
+      apiKey: provider.apiKey,
+      modellLabel: opts.modellLabel,
+      thema: opts.thema,
+      hinweise: opts.hinweise,
+      analystBriefing: opts.analystBriefing,
+      faktenZusammenfassung: opts.faktenZusammenfassung,
+      kapitelTexte: opts.kapitelTexte,
+      schwelle: decisionCfg.schwelle,
+      modell: decisionCfg.modell,
+    })
+    if (precheck.ueberspringen) {
+      return precheck.rawReview
     }
   }
 
