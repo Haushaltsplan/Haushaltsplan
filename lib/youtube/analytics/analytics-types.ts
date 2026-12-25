@@ -9,6 +9,99 @@ export type SnapshotWindow = '48h' | '7d' | '28d' | '90d' | 'lifetime' | 'manual
 export type AnalysisStatus = 'qualified' | 'insufficient_data'
 export type VelocityType = 'evergreen' | 'stable' | 'front_loaded' | 'unknown'
 
+export type ExperimentMetricKey =
+  | 'intro_retention_30s'
+  | 'intro_retention_60s'
+  | 'chapter1_drop_pp'
+  | 'avg_view_percentage'
+  | 'retention_midpoint_pct'
+  | 'engaged_rate_pct'
+  | 'watch_page_share_pct'
+  | 'desktop_retention_pct'
+  | 'mobile_retention_pct'
+  | 'sub_conversion_pct'
+  | 'impressions_ctr_pct'
+
+export type ExperimentStatus = 'planned' | 'running' | 'won' | 'inconclusive' | 'reverted'
+export type ExperimentVerdict = 'waiting_for_data' | 'won' | 'inconclusive' | 'regression'
+export type ExperimentVideoScope = 'all' | 'deep_dive' | 'duel' | 'earnings' | 'short' | 'other'
+export type ExperimentZiel = 'skript_prompt' | 'remotion_visual' | 'packaging_traffic'
+
+export interface ExperimentMetricsSnapshot {
+  sampleSize: number
+  intro_retention_30s: number | null
+  intro_retention_60s: number | null
+  chapter1_drop_pp: number | null
+  avg_view_percentage: number | null
+  retention_midpoint_pct: number | null
+  engaged_rate_pct: number | null
+  watch_page_share_pct: number | null
+  desktop_retention_pct: number | null
+  mobile_retention_pct: number | null
+  sub_conversion_pct: number | null
+  impressions_ctr_pct: number | null
+}
+
+export interface YoutubeAnalyticsExperiment {
+  id: string
+  reportId: string | null
+  title: string
+  videoType: ExperimentVideoScope
+  ziel: ExperimentZiel
+  templateVersionTag: string
+  hypothesis: string
+  antigravityPrompt: string
+  targetFiles: string[]
+  primaryMetric: ExperimentMetricKey
+  targetDelta: number
+  minTreatmentVideos: number
+  status: ExperimentStatus
+  startedAt: string
+  completedAt: string | null
+  baselineVideoIds: string[]
+  baselineMetrics: ExperimentMetricsSnapshot
+  notes: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ExperimentMetricDiff {
+  key: ExperimentMetricKey
+  label: string
+  shortLabel: string
+  unit: string
+  baseline: number | null
+  treatment: number | null
+  delta: number | null
+  isPrimary: boolean
+}
+
+export interface ExperimentVideoMatch {
+  videoId: string
+  title: string
+  publishedAt: string
+  views: number
+  avgViewPercentage: number
+  templateVersion: string | null
+  matchReason: 'template_tag' | 'date_window'
+  analysisStatus: AnalysisStatus
+  insufficientReason: string | null
+}
+
+export interface EvaluatedExperiment {
+  experiment: YoutubeAnalyticsExperiment
+  treatmentMetrics: ExperimentMetricsSnapshot
+  qualifiedTreatmentVideos: ExperimentVideoMatch[]
+  pendingTreatmentVideos: ExperimentVideoMatch[]
+  primaryBaseline: number | null
+  primaryTreatment: number | null
+  primaryDelta: number | null
+  metricDiffs: ExperimentMetricDiff[]
+  progressPct: number
+  verdict: ExperimentVerdict
+  verdictSummary: string
+}
+
 export interface TrafficSourceEntry {
   sourceType: string
   label: string
@@ -395,7 +488,7 @@ export interface AnalyticsTopPattern {
 }
 
 export interface AnalyticsProposal {
-  ziel: 'skript_prompt' | 'remotion_visual' | 'packaging_traffic'
+  ziel: ExperimentZiel
   format: string
   titel: string
   problem: string
@@ -403,6 +496,15 @@ export interface AnalyticsProposal {
   erwarteterEffekt: string
   messMetrik: string
   prioritaet: 'hoch' | 'mittel' | 'niedrig'
+  // v3: Präzise Antigravity-Umsetzungsanweisung & Experiment-Parameter
+  zielDateien?: string[]
+  istZustand?: string
+  sollZustand?: string
+  vorgeschlageneTemplateVersion?: string
+  primaerMetrik?: ExperimentMetricKey
+  zielDelta?: number
+  ausfuehrungshinweis?: string
+  antigravityPrompt?: string
 }
 
 export interface AnalyticsReportSummaryJson {
@@ -433,11 +535,13 @@ export interface YoutubeAnalyticsDashboardData {
   ok: true
   schemaFehlt: boolean
   erweiterteSpaltenFehlen: boolean
+  experimenteSchemaFehlt: boolean
   config: AnalyticsGuardrailConfig
   channelSnapshot: YoutubeAnalyticsChannelSnapshot | null
   channelAggregation: CrossChannelAggregation
   videos: VideoWithLatestSnapshot[]
   reports: YoutubeAnalyticsReport[]
+  experiments: EvaluatedExperiment[]
   stats: {
     totalVideos: number
     qualifiedVideos: number

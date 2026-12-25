@@ -11,6 +11,10 @@ import {
   berechneKapitelRetention,
 } from '@/lib/youtube/analytics/analytics-aggregator'
 import {
+  berechneMetrikSnapshotFuerVideos,
+  bewerteExperiment,
+} from '@/lib/youtube/analytics/analytics-experiments'
+import {
   bewerteDatenQualitaet,
   countryLabel,
   deviceTypeLabel,
@@ -28,6 +32,11 @@ import type {
   DailyTrendPoint,
   DemographicEntry,
   DeviceTypeEntry,
+  ExperimentMetricKey,
+  ExperimentMetricsSnapshot,
+  ExperimentStatus,
+  ExperimentVideoScope,
+  ExperimentZiel,
   ExternalSourceEntry,
   HookMetrics,
   OperatingSystemEntry,
@@ -44,6 +53,7 @@ import type {
   VideoWithLatestSnapshot,
   YoutubeAnalyticsChannelSnapshot,
   YoutubeAnalyticsDashboardData,
+  YoutubeAnalyticsExperiment,
   YoutubeAnalyticsReport,
   YoutubeAnalyticsSnapshot,
   YoutubeAnalyticsVideo,
@@ -294,16 +304,16 @@ export async function ladeAgentAuftragZuordnung(
 }
 
 export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promise<{
-  videos: Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null }>
+  videos: Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null }>
   latestCtr: Map<string, { impressions: number | null; impressionsCtr: number | null }>
 }> {
   const sb = createSupabaseAdmin()
-  const videos = new Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null }>()
+  const videos = new Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null }>()
   const latestCtr = new Map<string, { impressions: number | null; impressionsCtr: number | null }>()
 
   const { data: vidRows, error: vidErr } = await sb
     .from('youtube_analytics_videos')
-    .select('video_id, video_type, agent_auftrag_id')
+    .select('video_id, video_type, agent_auftrag_id, template_version')
     .eq('owner_user_id', ownerUserId)
     .limit(1000)
 
@@ -318,6 +328,7 @@ export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promi
     videos.set(String(r.video_id), {
       videoType: String(r.video_type ?? 'unknown') as YoutubeVideoType,
       agentAuftragId: r.agent_auftrag_id ? String(r.agent_auftrag_id) : null,
+      templateVersion: r.template_version ? String(r.template_version) : null,
     })
   }
 
@@ -408,31 +419,34 @@ export async function upsertVideoUndSnapshot(
     privacyStatus: string | null
     videoType: YoutubeVideoType
     agentAuftragId: string | null
+    autoTemplateVersion?: string | null
   },
   snapshot: Omit<YoutubeAnalyticsSnapshot, 'id' | 'videoId' | 'capturedAt'>,
 ): Promise<{ erweiterteSpaltenFehlen: boolean }> {
   const sb = createSupabaseAdmin()
 
+  const videoRow: Record<string, unknown> = {
+    owner_user_id: ownerUserId,
+    video_id: video.videoId,
+    channel_id: video.channelId,
+    title: video.title,
+    description: video.description.slice(0, 5000),
+    published_at: video.publishedAt,
+    duration_seconds: video.durationSeconds,
+    tags: video.tags.slice(0, 50),
+    thumbnail_url: video.thumbnailUrl,
+    privacy_status: video.privacyStatus,
+    video_type: video.videoType,
+    agent_auftrag_id: video.agentAuftragId,
+    updated_at: new Date().toISOString(),
+  }
+  if (video.autoTemplateVersion) {
+    videoRow.template_version = video.autoTemplateVersion
+  }
+
   const { error: vidErr } = await sb
     .from('youtube_analytics_videos')
-    .upsert(
-      {
-        owner_user_id: ownerUserId,
-        video_id: video.videoId,
-        channel_id: video.channelId,
-        title: video.title,
-        description: video.description.slice(0, 5000),
-        published_at: video.publishedAt,
-        duration_seconds: video.durationSeconds,
-        tags: video.tags.slice(0, 50),
-        thumbnail_url: video.thumbnailUrl,
-        privacy_status: video.privacyStatus,
-        video_type: video.videoType,
-        agent_auftrag_id: video.agentAuftragId,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'owner_user_id,video_id' },
-    )
+    .upsert(videoRow, { onConflict: 'owner_user_id,video_id' })
 
   if (vidErr) {
     throw new Error(`Video upsert (${video.videoId}) fehlgeschlagen: ${vidErr.message}`)
@@ -560,6 +574,191 @@ export async function ladeVideosMitLetztemSnapshot(
   return { items, schemaFehlt: false, erweiterteSpaltenFehlen }
 }
 
+function mapExperimentRow(row: Record<string, unknown>): YoutubeAnalyticsExperiment {
+  const bmRaw =
+    row.baseline_metrics && typeof row.baseline_metrics === 'object'
+      ? (row.baseline_metrics as Partial<ExperimentMetricsSnapshot>)
+      : {}
+  return {
+    id: String(row.id ?? ''),
+    reportId: row.report_id ? String(row.report_id) : null,
+    title: String(row.title ?? ''),
+    videoType: String(row.video_type ?? 'deep_dive') as ExperimentVideoScope,
+    ziel: String(row.ziel ?? 'skript_prompt') as ExperimentZiel,
+    templateVersionTag: String(row.template_version_tag ?? ''),
+    hypothesis: String(row.hypothesis ?? ''),
+    antigravityPrompt: String(row.antigravity_prompt ?? ''),
+    targetFiles: Array.isArray(row.target_files) ? row.target_files.map(String) : [],
+    primaryMetric: String(row.primary_metric ?? 'intro_retention_60s') as ExperimentMetricKey,
+    targetDelta: Number(row.target_delta ?? 5),
+    minTreatmentVideos: Math.max(1, Number(row.min_treatment_videos ?? 3)),
+    status: String(row.status ?? 'running') as ExperimentStatus,
+    startedAt: String(row.started_at ?? new Date().toISOString()),
+    completedAt: row.completed_at ? String(row.completed_at) : null,
+    baselineVideoIds: Array.isArray(row.baseline_video_ids) ? row.baseline_video_ids.map(String) : [],
+    baselineMetrics: {
+      sampleSize: Number(bmRaw.sampleSize ?? 0),
+      intro_retention_30s: bmRaw.intro_retention_30s ?? null,
+      intro_retention_60s: bmRaw.intro_retention_60s ?? null,
+      chapter1_drop_pp: bmRaw.chapter1_drop_pp ?? null,
+      avg_view_percentage: bmRaw.avg_view_percentage ?? null,
+      retention_midpoint_pct: bmRaw.retention_midpoint_pct ?? null,
+      engaged_rate_pct: bmRaw.engaged_rate_pct ?? null,
+      watch_page_share_pct: bmRaw.watch_page_share_pct ?? null,
+      desktop_retention_pct: bmRaw.desktop_retention_pct ?? null,
+      mobile_retention_pct: bmRaw.mobile_retention_pct ?? null,
+      sub_conversion_pct: bmRaw.sub_conversion_pct ?? null,
+      impressions_ctr_pct: bmRaw.impressions_ctr_pct ?? null,
+    },
+    notes: row.notes ? String(row.notes) : null,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  }
+}
+
+export async function ladeExperimente(
+  ownerUserId: string,
+): Promise<{ experiments: YoutubeAnalyticsExperiment[]; schemaFehlt: boolean }> {
+  const sb = createSupabaseAdmin()
+  const { data, error } = await sb
+    .from('youtube_analytics_experiments')
+    .select('*')
+    .eq('owner_user_id', ownerUserId)
+    .order('created_at', { ascending: false })
+    .limit(100)
+
+  if (error) {
+    if (istTabelleFehltFehler(error)) {
+      return { experiments: [], schemaFehlt: true }
+    }
+    throw new Error(`Experimente laden fehlgeschlagen: ${error.message}`)
+  }
+
+  return {
+    experiments: (data ?? []).map((r) => mapExperimentRow(r as Record<string, unknown>)),
+    schemaFehlt: false,
+  }
+}
+
+export async function erstelleExperiment(
+  ownerUserId: string,
+  input: {
+    reportId?: string | null
+    title: string
+    videoType: ExperimentVideoScope
+    ziel: ExperimentZiel
+    templateVersionTag: string
+    hypothesis?: string
+    antigravityPrompt?: string
+    targetFiles?: string[]
+    primaryMetric: ExperimentMetricKey
+    targetDelta: number
+    minTreatmentVideos?: number
+    status?: ExperimentStatus
+    startedAt?: string
+    notes?: string | null
+  },
+  config: AnalyticsGuardrailConfig,
+): Promise<YoutubeAnalyticsExperiment> {
+  const { items } = await ladeVideosMitLetztemSnapshot(ownerUserId, config)
+  const baselineVideos = items.filter((it) => {
+    if (input.videoType !== 'all' && it.video.videoType !== input.videoType) return false
+    return it.latestSnapshot?.analysisStatus === 'qualified'
+  })
+  const baselineVideoIds = baselineVideos.map((v) => v.video.videoId)
+  const baselineMetrics = berechneMetrikSnapshotFuerVideos(baselineVideos)
+
+  const sb = createSupabaseAdmin()
+  const { data, error } = await sb
+    .from('youtube_analytics_experiments')
+    .insert({
+      owner_user_id: ownerUserId,
+      report_id: input.reportId ?? null,
+      title: input.title.trim().slice(0, 180),
+      video_type: input.videoType,
+      ziel: input.ziel,
+      template_version_tag: input.templateVersionTag.trim().slice(0, 60),
+      hypothesis: (input.hypothesis ?? '').trim().slice(0, 1500),
+      antigravity_prompt: (input.antigravityPrompt ?? '').trim().slice(0, 12000),
+      target_files: (input.targetFiles ?? []).slice(0, 10),
+      primary_metric: input.primaryMetric,
+      target_delta: Number.isFinite(input.targetDelta) ? input.targetDelta : 5,
+      min_treatment_videos: Math.max(1, Math.min(20, Math.round(input.minTreatmentVideos ?? 3))),
+      status: input.status ?? 'running',
+      started_at: input.startedAt ?? new Date().toISOString(),
+      baseline_video_ids: baselineVideoIds,
+      baseline_metrics: baselineMetrics,
+      notes: input.notes?.trim() || null,
+    })
+    .select('*')
+    .single()
+
+  if (error || !data) {
+    if (istTabelleFehltFehler(error)) {
+      throw new Error('Experiment-Tabelle fehlt in Supabase. Bitte einmalig `npm run db:youtube-analytics` ausführen.')
+    }
+    throw new Error(`Experiment anlegen fehlgeschlagen: ${error?.message ?? 'unbekannt'}`)
+  }
+  return mapExperimentRow(data as Record<string, unknown>)
+}
+
+export async function aktualisiereExperiment(
+  ownerUserId: string,
+  id: string,
+  patch: {
+    status?: ExperimentStatus
+    notes?: string | null
+    targetDelta?: number
+    minTreatmentVideos?: number
+    startedAt?: string
+  },
+): Promise<YoutubeAnalyticsExperiment> {
+  const sb = createSupabaseAdmin()
+  const update: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  if (patch.status !== undefined) {
+    update.status = patch.status
+    if (patch.status === 'won' || patch.status === 'inconclusive' || patch.status === 'reverted') {
+      update.completed_at = new Date().toISOString()
+    } else if (patch.status === 'running') {
+      update.completed_at = null
+      if (!patch.startedAt) update.started_at = new Date().toISOString()
+    }
+  }
+  if (patch.startedAt) update.started_at = patch.startedAt
+  if (patch.notes !== undefined) update.notes = patch.notes?.trim() || null
+  if (patch.targetDelta !== undefined && Number.isFinite(patch.targetDelta)) {
+    update.target_delta = patch.targetDelta
+  }
+  if (patch.minTreatmentVideos !== undefined && Number.isFinite(patch.minTreatmentVideos)) {
+    update.min_treatment_videos = Math.max(1, Math.min(20, Math.round(patch.minTreatmentVideos)))
+  }
+
+  const { data, error } = await sb
+    .from('youtube_analytics_experiments')
+    .update(update)
+    .eq('owner_user_id', ownerUserId)
+    .eq('id', id)
+    .select('*')
+    .single()
+
+  if (error || !data) {
+    throw new Error(`Experiment aktualisieren fehlgeschlagen: ${error?.message ?? 'nicht gefunden'}`)
+  }
+  return mapExperimentRow(data as Record<string, unknown>)
+}
+
+export async function loescheExperiment(ownerUserId: string, id: string): Promise<void> {
+  const sb = createSupabaseAdmin()
+  const { error } = await sb
+    .from('youtube_analytics_experiments')
+    .delete()
+    .eq('owner_user_id', ownerUserId)
+    .eq('id', id)
+  if (error) {
+    throw new Error(`Experiment löschen fehlgeschlagen: ${error.message}`)
+  }
+}
+
 export async function ladeAnalyticsDashboard(
   ownerUserId: string,
   config: AnalyticsGuardrailConfig,
@@ -575,11 +774,13 @@ export async function ladeAnalyticsDashboard(
       ok: true,
       schemaFehlt: true,
       erweiterteSpaltenFehlen: false,
+      experimenteSchemaFehlt: false,
       config,
       channelSnapshot: null,
       channelAggregation,
       videos: [],
       reports: [],
+      experiments: [],
       stats: {
         totalVideos: 0,
         qualifiedVideos: 0,
@@ -590,7 +791,7 @@ export async function ladeAnalyticsDashboard(
   }
 
   const sb = createSupabaseAdmin()
-  const [{ data: chRows }, { data: repRows }] = await Promise.all([
+  const [{ data: chRows }, { data: repRows }, expRes] = await Promise.all([
     sb
       .from('youtube_analytics_channel_snapshots')
       .select('*')
@@ -603,8 +804,10 @@ export async function ladeAnalyticsDashboard(
       .eq('owner_user_id', ownerUserId)
       .order('created_at', { ascending: false })
       .limit(20),
+    ladeExperimente(ownerUserId),
   ])
 
+  const evaluatedExperiments = expRes.experiments.map((exp) => bewerteExperiment(exp, items, config))
   const firstChRaw = (chRows?.[0] as Record<string, unknown> | undefined) ?? undefined
   const chV2Missing = firstChRaw ? !('daily_trend' in firstChRaw) : false
 
@@ -632,11 +835,13 @@ export async function ladeAnalyticsDashboard(
     ok: true,
     schemaFehlt: false,
     erweiterteSpaltenFehlen: snapV2Missing || chV2Missing,
+    experimenteSchemaFehlt: expRes.schemaFehlt,
     config,
     channelSnapshot: firstChRaw ? mapChannelSnapshotRow(firstChRaw) : null,
     channelAggregation,
     videos: items,
     reports: (repRows ?? []).map((r) => mapReportRow(r as Record<string, unknown>)),
+    experiments: evaluatedExperiments,
     stats: {
       totalVideos: items.length,
       qualifiedVideos,

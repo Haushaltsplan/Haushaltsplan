@@ -19,6 +19,7 @@ import {
 import {
   ladeAgentAuftragZuordnung,
   ladeExistierendeVideoZustaende,
+  ladeExperimente,
   speichereKanalSnapshot,
   upsertVideoUndSnapshot,
 } from '@/lib/youtube/analytics/analytics-store-server'
@@ -59,10 +60,12 @@ export async function synchronisiereYoutubeAnalytics(opts: {
   const { accessToken } = await holeYoutubeAnalyticsAccessToken(opts.ownerUserId)
   const channel = await ladeKanalMeta(accessToken)
 
-  const [{ videos: existingVideos, latestCtr }, agentMap] = await Promise.all([
+  const [{ videos: existingVideos, latestCtr }, agentMap, expRes] = await Promise.all([
     ladeExistierendeVideoZustaende(opts.ownerUserId),
     ladeAgentAuftragZuordnung(opts.ownerUserId),
+    ladeExperimente(opts.ownerUserId).catch(() => ({ experiments: [], schemaFehlt: true })),
   ])
+  const runningExperiments = expRes.experiments.filter((e) => e.status === 'running')
 
   log(`Lade 28-Tage-Kanal-Analytics (Max-Data) für "${channel.channelTitle}"...`)
   try {
@@ -228,6 +231,20 @@ export async function synchronisiereYoutubeAnalytics(opts: {
 
           const prevCtr = latestCtr.get(meta.videoId)
 
+          // Auto-Tagging: Wenn Video noch kein template_version hat und nach Start eines eindeutigen laufenden Experiments erschien
+          let autoTemplateVersion: string | null = null
+          if (!existing?.templateVersion && runningExperiments.length > 0 && Number.isFinite(pubMs)) {
+            const matchingExps = runningExperiments.filter(
+              (exp) =>
+                (exp.videoType === 'all' || exp.videoType === videoType) &&
+                pubMs >= Date.parse(exp.startedAt) &&
+                !exp.baselineVideoIds.includes(meta.videoId),
+            )
+            if (matchingExps.length === 1) {
+              autoTemplateVersion = matchingExps[0]!.templateVersionTag
+            }
+          }
+
           const saveRes = await upsertVideoUndSnapshot(
             opts.ownerUserId,
             {
@@ -242,6 +259,7 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               privacyStatus: meta.privacyStatus,
               videoType,
               agentAuftragId,
+              autoTemplateVersion,
             },
             {
               snapshotWindow,

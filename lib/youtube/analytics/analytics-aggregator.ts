@@ -1103,10 +1103,26 @@ export function rendereAnalyticsReportMarkdown(opts: {
     summary.aenderungsvorschlaege.forEach((v, idx) => {
       lines.push(`### Vorschlag ${idx + 1}: ${v.titel} [${zielLabel[v.ziel] ?? v.ziel} · Priorität: ${v.prioritaet}]`)
       lines.push(`- **Format:** ${v.format}`)
+      if (v.vorgeschlageneTemplateVersion) {
+        lines.push(`- **Template-Tag (für Experiment):** \`${v.vorgeschlageneTemplateVersion}\``)
+      }
+      if (v.ausfuehrungshinweis) {
+        lines.push(`- **Ausführungsempfehlung:** ${v.ausfuehrungshinweis}`)
+      }
+      if (v.zielDateien?.length) {
+        lines.push(`- **Zieldateien:** ${v.zielDateien.map((f) => `\`${f}\``).join(', ')}`)
+      }
       lines.push(`- **Beobachtetes Problem:** ${v.problem}`)
+      if (v.istZustand) lines.push(`- **Ist:** ${v.istZustand}`)
+      if (v.sollZustand) lines.push(`- **Soll:** ${v.sollZustand}`)
       lines.push(`- **Konkreter Vorschlag:** ${v.konkreterVorschlag}`)
       lines.push(`- **Erwarteter Effekt:** ${v.erwarteterEffekt}`)
-      lines.push(`- **Mess-Metrik:** ${v.messMetrik}`)
+      lines.push(
+        `- **Mess-Metrik:** ${v.primaerMetrik ? `\`${v.primaerMetrik}\`` : v.messMetrik}${v.zielDelta != null ? ` (Ziel-Delta: +${v.zielDelta})` : ''}`,
+      )
+      if (v.antigravityPrompt) {
+        lines.push('', '<details><summary>Antigravity-Auftrag (Copy & Paste)</summary>', '', '```markdown', v.antigravityPrompt, '```', '</details>')
+      }
       lines.push('')
     })
   }

@@ -16,12 +16,24 @@ import {
   YAxis,
 } from 'recharts'
 import type { YoutubeKanalStatus } from '@/components/youtube/youtube-hub.client'
+import {
+  YoutubeExperimentsSection,
+  kopiereAntigravityPrompt,
+} from '@/components/youtube/analytics/youtube-experiments.client'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
 import {
   VIDEO_TYPE_LABELS,
   formatTimestampSekunden,
 } from '@/lib/youtube/analytics/analytics-config'
+import { EXPERIMENT_METRIC_META } from '@/lib/youtube/analytics/analytics-experiments'
+import {
+  baueAntigravityPrompt,
+  formatiereTemplateVersionTag,
+  mapFormatLabelToScope,
+  normalisiereExperimentMetricKey,
+} from '@/lib/youtube/analytics/codebase-targets'
 import type {
+  AnalyticsProposal,
   VelocityType,
   VideoWithLatestSnapshot,
   YoutubeAnalyticsDashboardData,
@@ -699,6 +711,8 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
 
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null)
   const [reportView, setReportView] = useState<'structured' | 'markdown'>('structured')
+  const [expandedPromptIdx, setExpandedPromptIdx] = useState<number | null>(null)
+  const [trackingProposalIdx, setTrackingProposalIdx] = useState<number | null>(null)
 
   const ladeDashboard = useCallback(
     async (age = minAgeHours, views = minViews) => {
@@ -838,6 +852,41 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
     a.download = `weekly-analytics-${report.reportDate}.md`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  async function vorschlagAlsExperimentTracken(proposal: AnalyticsProposal, idx: number, reportId: string) {
+    setTrackingProposalIdx(idx)
+    try {
+      const videoType = mapFormatLabelToScope(proposal.format)
+      const templateVersionTag =
+        proposal.vorgeschlageneTemplateVersion?.trim() ||
+        formatiereTemplateVersionTag(proposal.format, proposal.titel)
+      const primaryMetric = normalisiereExperimentMetricKey(proposal.primaerMetrik, proposal.messMetrik)
+      const prompt = baueAntigravityPrompt(proposal)
+      await lfApi('/api/youtube/analytics/experiments', {
+        method: 'POST',
+        json: {
+          reportId,
+          title: proposal.titel,
+          videoType,
+          ziel: proposal.ziel,
+          templateVersionTag,
+          hypothesis: proposal.erwarteterEffekt || proposal.problem,
+          antigravityPrompt: prompt,
+          targetFiles: proposal.zielDateien ?? [],
+          primaryMetric,
+          targetDelta: proposal.zielDelta ?? 5,
+          minTreatmentVideos: 3,
+          status: 'running',
+        },
+      })
+      toast.success(`Experiment gestartet (Baseline eingefroren · Tag: ${templateVersionTag}).`)
+      await ladeDashboard(minAgeHours, minViews)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Experiment konnte nicht gestartet werden.')
+    } finally {
+      setTrackingProposalIdx(null)
+    }
   }
 
   const gefilterteVideos = useMemo(() => {
@@ -1555,30 +1604,100 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
 
               <div>
                 <h4 className="mb-2 text-sm font-semibold text-[var(--app-text)]">
-                  3. Konkrete Änderungsvorschläge (keine automatischen Änderungen)
+                  3. Konkrete Änderungsvorschläge &amp; Antigravity-Aufträge (Human-in-the-Loop)
                 </h4>
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {aktiverReport.summaryJson.aenderungsvorschlaege.map((v, i) => {
                     const z = ZIEL_BADGE[v.ziel] ?? { label: v.ziel, klasse: 'border-zinc-500/40 bg-zinc-500/10 text-zinc-200' }
+                    const tplTag = v.vorgeschlageneTemplateVersion?.trim() || formatiereTemplateVersionTag(v.format, v.titel)
+                    const metricKey = normalisiereExperimentMetricKey(v.primaerMetrik, v.messMetrik)
+                    const promptText = baueAntigravityPrompt(v)
+                    const promptOpen = expandedPromptIdx === i
                     return (
-                      <div key={i} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+                      <div key={i} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
                         <div className="flex flex-wrap items-center gap-2 text-[11px]">
                           <span className={`rounded-full border px-2 py-0.5 font-medium ${z.klasse}`}>{z.label}</span>
                           <span className={`rounded-full border px-2 py-0.5 font-medium ${PRIO_BADGE[v.prioritaet] ?? PRIO_BADGE.mittel}`}>
                             Prio: {v.prioritaet}
                           </span>
                           <span className="text-[var(--app-text-muted)]">{v.format}</span>
+                          <code className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200">
+                            {tplTag}
+                          </code>
+                          {v.ausfuehrungshinweis ? (
+                            <span className="rounded-full border border-zinc-600/60 bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-200">
+                              {v.ausfuehrungshinweis}
+                            </span>
+                          ) : null}
                         </div>
                         <p className="mt-1.5 text-sm font-semibold text-[var(--app-text)]">{v.titel}</p>
-                        <p className="mt-1 text-xs text-[var(--app-text-muted)]">
+                        {v.zielDateien?.length ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {v.zielDateien.map((f) => (
+                              <code
+                                key={f}
+                                className="rounded border border-[var(--app-border)] bg-black/30 px-1.5 py-0.5 text-[10px] text-sky-200"
+                              >
+                                {f}
+                              </code>
+                            ))}
+                          </div>
+                        ) : null}
+                        <p className="mt-1.5 text-xs text-[var(--app-text-muted)]">
                           <strong>Problem:</strong> {v.problem}
                         </p>
-                        <p className="mt-1 text-xs text-[var(--app-text)]">
+                        {v.istZustand || v.sollZustand ? (
+                          <div className="mt-1.5 grid gap-1.5 rounded-lg border border-[var(--app-border)]/70 bg-black/20 p-2 text-xs sm:grid-cols-2">
+                            {v.istZustand ? (
+                              <p className="text-red-200/90">
+                                <strong>Ist:</strong> {v.istZustand}
+                              </p>
+                            ) : null}
+                            {v.sollZustand ? (
+                              <p className="text-emerald-200/90">
+                                <strong>Soll:</strong> {v.sollZustand}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <p className="mt-1.5 text-xs text-[var(--app-text)]">
                           <strong>Vorschlag:</strong> {v.konkreterVorschlag}
                         </p>
                         <p className="mt-1 text-[11px] text-emerald-300">
-                          Erwartung: {v.erwarteterEffekt} · Messung: {v.messMetrik}
+                          Messung: <strong>{EXPERIMENT_METRIC_META[metricKey].shortLabel}</strong>
+                          {v.zielDelta != null ? ` (Ziel: +${v.zielDelta} ${EXPERIMENT_METRIC_META[metricKey].unit})` : ''} · {v.erwarteterEffekt}
                         </p>
+
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void kopiereAntigravityPrompt(promptText)}
+                            className="rounded-lg border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
+                          >
+                            Für Antigravity kopieren
+                          </button>
+                          <button
+                            type="button"
+                            disabled={trackingProposalIdx === i || Boolean(data?.experimenteSchemaFehlt)}
+                            onClick={() => void vorschlagAlsExperimentTracken(v, i, aktiverReport.id)}
+                            className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                          >
+                            {trackingProposalIdx === i ? 'Startet…' : 'Als Experiment tracken'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedPromptIdx(promptOpen ? null : i)}
+                            className={LF_KNOPF}
+                          >
+                            {promptOpen ? 'Prompt ausblenden' : 'Prompt anzeigen'}
+                          </button>
+                        </div>
+
+                        {promptOpen ? (
+                          <pre className="mt-2.5 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--app-border)] bg-black/40 p-3 font-mono text-[11px] text-zinc-200">
+                            {promptText}
+                          </pre>
+                        ) : null}
                       </div>
                     )
                   })}
@@ -1588,6 +1707,13 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
           )}
         </div>
       </section>
+
+      {/* Experimente & Vorher/Nachher-Auswertung */}
+      <YoutubeExperimentsSection
+        experiments={data?.experiments ?? []}
+        schemaFehlt={Boolean(data?.experimenteSchemaFehlt)}
+        onChanged={() => ladeDashboard(minAgeHours, minViews)}
+      />
 
       {/* Video-Liste mit Template-Versionierung & Retention-Inspektor */}
       <section className="app-section-shell">

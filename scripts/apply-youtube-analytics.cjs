@@ -10,6 +10,7 @@ const root = path.join(__dirname, '..')
 const sqlFiles = [
   '20261225120000_youtube_analytics.sql',
   '20261225180000_youtube_analytics_v2_max_data.sql',
+  '20261225190000_youtube_analytics_experiments.sql',
 ]
 const sqlPaths = sqlFiles.map((f) => path.join(root, 'supabase', 'migrations', f))
 

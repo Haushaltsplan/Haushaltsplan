@@ -21,9 +21,19 @@ import {
   parseVideoChapters,
   trafficSourceLabel,
 } from '@/lib/youtube/analytics/analytics-config'
+import {
+  berechneMetrikSnapshotFuerVideos,
+  bewerteExperiment,
+} from '@/lib/youtube/analytics/analytics-experiments'
+import {
+  baueAntigravityPrompt,
+  bereinigeZielDateien,
+  formatiereTemplateVersionTag,
+} from '@/lib/youtube/analytics/codebase-targets'
 import type {
   RetentionPoint,
   VideoWithLatestSnapshot,
+  YoutubeAnalyticsExperiment,
 } from '@/lib/youtube/analytics/analytics-types'
 
 function run(name: string, fn: () => void): void {
@@ -341,4 +351,207 @@ run('baueInsufficientDataReport builds complete 3-section markdown when 0 videos
   assert.ok(markdownContent.includes('Human-in-the-Loop'))
 })
 
-console.log('\nAll YouTube Analytics v2 unit tests passed!')
+run('bereinigeZielDateien rejects hallucinated paths and baueAntigravityPrompt includes verification', () => {
+  const cleaned = bereinigeZielDateien(
+    ['src/fake/does-not-exist.ts', 'remotion/longform/v2/scenes/Ch01RealityCheck.tsx'],
+    'Deep Dive',
+    'remotion_visual',
+  )
+  assert.deepEqual(cleaned, ['remotion/longform/v2/scenes/Ch01RealityCheck.tsx'])
+
+  const fallback = bereinigeZielDateien(['foo/bar.ts'], 'Duel', 'skript_prompt')
+  assert.ok(fallback.includes('lib/youtube/duel/duel-script-server.ts'))
+
+  const tag = formatiereTemplateVersionTag('Deep Dive', 'Hook Kürzung 15s!')
+  assert.match(tag, /^dd-hook-kuerzung-15s/)
+
+  const prompt = baueAntigravityPrompt({
+    ziel: 'remotion_visual',
+    format: 'Deep Dive',
+    titel: 'Hook 15s Test',
+    problem: '-41 Pp. Drop in Kapitel 1',
+    konkreterVorschlag: 'Kürze 10k-Intro auf 15s',
+    erwarteterEffekt: 'Höhere 60s-Retention',
+    messMetrik: 'intro_retention_60s',
+    prioritaet: 'hoch',
+    zielDateien: cleaned,
+    vorgeschlageneTemplateVersion: tag,
+    primaerMetrik: 'intro_retention_60s',
+    zielDelta: 6,
+  })
+  assert.ok(prompt.includes('remotion/longform/v2/scenes/Ch01RealityCheck.tsx'))
+  assert.ok(prompt.includes(tag))
+  assert.ok(prompt.includes('npx tsc --noEmit'))
+})
+
+run('berechneMetrikSnapshotFuerVideos & bewerteExperiment handle waiting, won, regression, inconclusive', () => {
+  const makeExpVideo = (
+    id: string,
+    publishedAt: string,
+    ageHours: number,
+    views: number,
+    ret60: number,
+    ch1Delta: number,
+    tpl: string | null,
+  ): VideoWithLatestSnapshot => ({
+    video: {
+      videoId: id,
+      channelId: 'ch1',
+      title: `Video ${id}`,
+      description: '',
+      publishedAt,
+      durationSeconds: 600,
+      tags: [],
+      thumbnailUrl: null,
+      privacyStatus: 'public',
+      videoType: 'deep_dive',
+      templateVersion: tpl,
+      promptVersion: null,
+      hasMidrollCta: null,
+      customNotes: null,
+      agentAuftragId: null,
+      firstSeenAt: publishedAt,
+      updatedAt: publishedAt,
+    },
+    snapshotCount: 1,
+    latestSnapshot: {
+      id: `s-${id}`,
+      videoId: id,
+      capturedAt: '2026-12-25T00:00:00Z',
+      snapshotWindow: '7d',
+      videoAgeHours: ageHours,
+      views,
+      engagedViews: Math.round(views * 0.4),
+      estimatedMinutesWatched: views * 4,
+      averageViewDuration: 240,
+      averageViewPercentage: 32,
+      likes: 10,
+      dislikes: 0,
+      comments: 2,
+      shares: 1,
+      playlistAdds: 1,
+      cardClickRate: null,
+      subscribersGained: 2,
+      subscribersLost: 0,
+      impressions: null,
+      impressionsCtr: null,
+      subConversionRate: 0.01,
+      trafficSources: [],
+      deviceTypes: [{ deviceType: 'DESKTOP', label: 'Desktop', views, watchTimeMinutes: 100, avgViewDuration: 200, avgViewPercentage: 28, sharePct: 100 }],
+      subscribedStatus: [],
+      playbackLocations: [{ locationType: 'WATCH', label: 'Wiedergabeseite', views: Math.round(views * 0.55), watchTimeMinutes: 80, sharePct: 55 }],
+      countries: [],
+      searchTerms: [],
+      chaptersAnalysis: [
+        {
+          index: 1,
+          title: '10 years, $10,000',
+          startSec: 0,
+          endSec: 60,
+          durationSec: 60,
+          startWatchPct: 95,
+          endWatchPct: 95 + ch1Delta,
+          retentionDeltaPctPoints: ch1Delta,
+          avgRelativePct: 60,
+          rewatchSpikeCount: 0,
+        },
+      ],
+      dailyVelocity: [],
+      hookMetrics: {
+        retention15sPct: 85,
+        retention30sPct: 72,
+        retention60sPct: ret60,
+        retentionMidpointPct: 35,
+        retentionEndPct: 24,
+        avgRelativeRetentionPct: 58,
+        engagedRatePct: 40,
+        velocityType: 'stable',
+        first72hSharePct: 60,
+      },
+      retentionCurve: [],
+      detectedDrops: [],
+      detectedSpikes: [],
+      analysisStatus: ageHours >= 72 && views >= 150 ? 'qualified' : 'insufficient_data',
+      insufficientReason: null,
+    },
+  })
+
+  const baseSnap = berechneMetrikSnapshotFuerVideos([
+    makeExpVideo('b1', '2026-12-01T00:00:00Z', 300, 500, 55, -40, null),
+  ])
+  assert.equal(baseSnap.intro_retention_60s, 55)
+  assert.equal(baseSnap.chapter1_drop_pp, -40)
+  assert.equal(baseSnap.watch_page_share_pct, 55)
+
+  const exp: YoutubeAnalyticsExperiment = {
+    id: 'exp-1',
+    reportId: null,
+    title: 'Hook 15s',
+    videoType: 'deep_dive',
+    ziel: 'skript_prompt',
+    templateVersionTag: 'dd-hook-15s',
+    hypothesis: 'Test',
+    antigravityPrompt: 'Test prompt',
+    targetFiles: [],
+    primaryMetric: 'intro_retention_60s',
+    targetDelta: 5,
+    minTreatmentVideos: 2,
+    status: 'running',
+    startedAt: '2026-12-10T00:00:00Z',
+    completedAt: null,
+    baselineVideoIds: ['b1'],
+    baselineMetrics: baseSnap,
+    notes: null,
+    createdAt: '2026-12-10T00:00:00Z',
+    updatedAt: '2026-12-10T00:00:00Z',
+  }
+
+  // 1) Waiting (< 2 qualified)
+  const wRes = bewerteExperiment(
+    exp,
+    [
+      makeExpVideo('t1', '2026-12-15T00:00:00Z', 120, 300, 63, -30, 'dd-hook-15s'),
+      makeExpVideo('t2', '2026-12-24T00:00:00Z', 24, 50, 65, -28, null), // pending
+    ],
+    config,
+  )
+  assert.equal(wRes.verdict, 'waiting_for_data')
+  assert.equal(wRes.qualifiedTreatmentVideos.length, 1)
+  assert.equal(wRes.pendingTreatmentVideos.length, 1)
+
+  // 2) Won (+8 Pp. >= +5 Pp.)
+  const wonRes = bewerteExperiment(
+    exp,
+    [
+      makeExpVideo('t1', '2026-12-15T00:00:00Z', 120, 300, 63, -30, 'dd-hook-15s'),
+      makeExpVideo('t2', '2026-12-16T00:00:00Z', 150, 400, 63, -31, null), // date_window match
+    ],
+    config,
+  )
+  assert.equal(wonRes.verdict, 'won')
+  assert.equal(wonRes.primaryDelta, 8)
+
+  // 3) Regression (-6 Pp.)
+  const regRes = bewerteExperiment(
+    exp,
+    [
+      makeExpVideo('t1', '2026-12-15T00:00:00Z', 120, 300, 49, -46, 'dd-hook-15s'),
+      makeExpVideo('t2', '2026-12-16T00:00:00Z', 150, 400, 49, -45, 'dd-hook-15s'),
+    ],
+    config,
+  )
+  assert.equal(regRes.verdict, 'regression')
+
+  // 4) Inconclusive (+2 Pp. < +5 Pp.)
+  const incRes = bewerteExperiment(
+    exp,
+    [
+      makeExpVideo('t1', '2026-12-15T00:00:00Z', 120, 300, 57, -38, 'dd-hook-15s'),
+      makeExpVideo('t2', '2026-12-16T00:00:00Z', 150, 400, 57, -38, 'dd-hook-15s'),
+    ],
+    config,
+  )
+  assert.equal(incRes.verdict, 'inconclusive')
+})
+
+console.log('\nAll YouTube Analytics v3 unit tests passed!')

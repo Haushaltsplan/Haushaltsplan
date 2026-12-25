@@ -1,11 +1,12 @@
 /**
- * KI-Musteranalyse-Agent v2 für kanalübergreifende YouTube-Analytics-Auswertung (`server-only`).
+ * KI-Musteranalyse-Agent v3 für kanalübergreifende YouTube-Analytics-Auswertung (`server-only`).
  *
  * Grundsätze:
- * - Rechnet NIEMALS selbst: Alle Kennzahlen, Kapitel-Heatmaps, Hook-Trichter, Drop-Cluster & Splits
- *   kommen deterministisch aus `aggregiereKanalMuster`.
+ * - Rechnet NIEMALS selbst: Alle Kennzahlen, Kapitel-Heatmaps, Hook-Trichter, Drop-Cluster & Experiment-Deltas
+ *   kommen deterministisch aus `aggregiereKanalMuster` & `bewerteExperiment`.
  * - Statistische Leitplanke: Bei 0 qualifizierten Videos wird das LLM bewusst nicht aufgerufen.
- * - Human-in-the-Loop: Der Agent ändert niemals Templates oder Live-Videos.
+ * - Human-in-the-Loop: Der Agent erzeugt punktgenaue, kopierbare Antigravity-Aufträge mit
+ *   echten Repo-Dateipfaden, ändert aber niemals selbstständig Templates oder Live-Videos.
  */
 import 'server-only'
 
@@ -18,16 +19,28 @@ import {
   rendereAnalyticsReportMarkdown,
 } from '@/lib/youtube/analytics/analytics-aggregator'
 import { leseAnalyticsConfig } from '@/lib/youtube/analytics/analytics-config'
+import { bewerteExperiment } from '@/lib/youtube/analytics/analytics-experiments'
 import {
+  ladeExperimente,
   ladeVideosMitLetztemSnapshot,
   speichereAnalyticsReport,
 } from '@/lib/youtube/analytics/analytics-store-server'
 import type {
   AnalyticsGuardrailConfig,
+  AnalyticsProposal,
   AnalyticsReportSummaryJson,
   YoutubeAnalyticsReport,
   YoutubeVideoTypeFilter,
 } from '@/lib/youtube/analytics/analytics-types'
+import {
+  ALLOWED_EXPERIMENT_METRIC_KEYS,
+  baueAntigravityPrompt,
+  baueCodebaseKontextFuerPrompt,
+  bereinigeZielDateien,
+  formatiereTemplateVersionTag,
+  mapFormatLabelToScope,
+  normalisiereExperimentMetricKey,
+} from '@/lib/youtube/analytics/codebase-targets'
 import { pipelineDeepModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 
@@ -66,6 +79,14 @@ const ANALYTICS_REPORT_SCHEMA: Record<string, unknown> = {
           erwarteterEffekt: { type: 'string' },
           messMetrik: { type: 'string' },
           prioritaet: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
+          zielDateien: { type: 'array', items: { type: 'string' } },
+          istZustand: { type: 'string' },
+          sollZustand: { type: 'string' },
+          vorgeschlageneTemplateVersion: { type: 'string' },
+          primaerMetrik: { type: 'string', enum: ALLOWED_EXPERIMENT_METRIC_KEYS },
+          zielDelta: { type: 'number' },
+          ausfuehrungshinweis: { type: 'string' },
+          antigravityPrompt: { type: 'string' },
         },
         required: [
           'ziel',
@@ -76,6 +97,14 @@ const ANALYTICS_REPORT_SCHEMA: Record<string, unknown> = {
           'erwarteterEffekt',
           'messMetrik',
           'prioritaet',
+          'zielDateien',
+          'istZustand',
+          'sollZustand',
+          'vorgeschlageneTemplateVersion',
+          'primaerMetrik',
+          'zielDelta',
+          'ausfuehrungshinweis',
+          'antigravityPrompt',
         ],
       },
     },
@@ -90,62 +119,38 @@ const ANALYTICS_REPORT_SCHEMA: Record<string, unknown> = {
   ],
 }
 
-const SYSTEM_PROMPT = `Du bist ein institutionaler YouTube-Analytics-Analyst für einen englischsprachigen Aktienanalyse-Kanal (Formate: Deep Dive, Duel, Earnings).
+function baueSystemPrompt(): string {
+  return `Du bist ein institutionaler YouTube-Analytics-Analyst UND technischer Architekt für den englischsprachigen Aktienanalyse-Kanal „Daily Moat“ (Formate: Deep Dive, Duel, Earnings).
 
 STRIKTE REGELN:
 1. Analysiere AUSSCHLIESSLICH die im JSON übergebenen, hart berechneten Aggregate. Erfinde KEINE Zahlen, CTR-Werte oder Zeitstempel.
 2. Wenn für ein Format \`ctrCoverageCount === 0\` ist, sage ausdrücklich, dass noch keine Studio-CTR-Daten vorliegen — schätze niemals eine CTR.
-3. Korrektes YouTube-API-v2-Traffic-Mapping beachten: \`SUBSCRIBER\` enthält Startseite/Browse-Features & Abo-Feed, \`RELATED_VIDEO\` entspricht „Vorgeschlagen (Suggested)“. Interpretiere eine niedrigere CTR bei steigendem Browse-Anteil NICHT vorschnell als „schlechtes Thumbnail“.
-4. Nutze aktiv ALLE vorliegenden Daten:
-   - \`chapterHeatmap\`: benenne konkrete Kapitel-Namen, Δ Prozentpunkte, Relative Performance (%) und Rewatch-Spikes.
-   - Hook-Trichter (\`introRetention15sPct\`, \`introRetention30sPct\`, \`introRetention60sPct\`, \`avgEngagedRatePct\`) & Wiedergabeorte (\`BROWSE\` Inline-Autoplay vs. \`WATCH\`).
-   - \`subscribedBreakdown\` (Abonnenten vs. Nicht-Abonnenten Retention-Unterschied).
-   - \`deviceBreakdown\` (\`MOBILE\` vs. \`TV\` vs. \`DESKTOP\` Watchtime & Retention %).
-   - \`countryBreakdown\` & \`topSearchTerms\` (SEO- & Zielgruppen-Hebel).
-   - \`templateVersionComparison\` (\`templateVersion\`, \`hasMidrollCta\`).
-5. Human-in-the-Loop: Schlage konkrete, prüfbare Verbesserungen für Skript-Prompts und Remotion-Visuals vor — behaupte niemals, dass du Dateien oder Live-Videos geändert hast.
-6. Antworte auf DEUTSCH und gib NUR valides JSON exakt im geforderten Schema zurück.`
+3. Korrektes YouTube-API-v2-Traffic-Mapping beachten: \`SUBSCRIBER\` enthält Startseite/Browse-Features & Abo-Feed, \`RELATED_VIDEO\` entspricht „Vorgeschlagen (Suggested)“.
+4. Nutze aktiv ALLE vorliegenden Daten: \`chapterHeatmap\`, Hook-Trichter (\`15s/30s/60s/50%/Ende\`), \`avgEngagedRatePct\`, \`playbackLocationBreakdown\` (\`BROWSE\` Inline-Autoplay vs. \`WATCH\`), \`subscribedBreakdown\`, \`deviceBreakdown\`, \`countryBreakdown\`, \`topSearchTerms\` und \`experimenteHistorie\`.
+5. Wenn bereits ein laufendes oder gewonnenes Experiment in \`experimenteHistorie\` steht, bewerte es kurz und schlage keine identische Änderung doppelt vor.
+6. Jeder Eintrag in \`aenderungsvorschlaege\` muss ein **punktgenauer, direkt in Antigravity ausführbarer Auftrag** sein (mit echten Dateipfaden, konkretem Ist → Soll, kurzem \`vorgeschlageneTemplateVersion\`-Slug, exakter \`primaerMetrik\` + realistischem \`zielDelta\`, sowie einem Copy-Paste-ready \`antigravityPrompt\`).
+7. Human-in-the-Loop: Behaupte niemals, dass du Dateien oder Live-Videos geändert hast.
+8. Antworte auf DEUTSCH und gib NUR valides JSON exakt im geforderten Schema zurück.
 
-function baueUserPrompt(aggregationJson: string): string {
-  return `Analysiere die folgenden kanalübergreifenden, qualifizierten YouTube-Analytics-Aggregate (v2 Max-Data; alle Videos unterhalb der statistischen Leitplanken wurden bereits hart ausgeschlossen):
+${baueCodebaseKontextFuerPrompt()}`
+}
+
+function baueUserPrompt(aggregationJson: string, experimentSummaryJson: string): string {
+  return `Analysiere die folgenden qualifizierten YouTube-Analytics-Aggregate (v3):
 
 \`\`\`json
 ${aggregationJson}
 \`\`\`
 
-Liefere ein JSON-Objekt mit genau dieser Struktur:
-{
-  "datenbasis": "2-3 prägnante Sätze zur Datenbasis, Formatverteilung, Engaged-Rate und CTR-/Template-Abdeckung.",
-  "topMuster": [
-    {
-      "titel": "Kurzer, klarer Titel des Musters",
-      "format": "Deep Dive | Duel | Earnings | Kanalweit",
-      "zeitfenster": "z. B. 00:08–01:12 (Kapitel 1) oder Kanalweit",
-      "kennzahl": "Exakte Zahl aus dem JSON, z. B. -39,4 Pp. bzw. TV 43,6% vs. Mobile 29,6%",
-      "betroffeneVideos": ["videoId1", "videoId2"],
-      "ursacheHypothese": "Fundierte Hypothese ohne Spekulation außerhalb der Daten"
-    }
-  ],
-  "kapitelUndHookDiagnose": "3-4 Sätze zum Hook-Trichter (15s -> 30s -> 60s -> 50% -> Ende) und den stärksten/schwächsten Kapiteln inkl. Rewatches und Rel. Performance %.",
-  "geraeteUndTrafficKontext": "3-4 Sätze zu Mobile vs. TV vs. Desktop, Watch-Page vs. Inline-Autoplay, Abonnenten vs. Nicht-Abonnenten sowie Traffic-Quellen-Split (Browse/SUBSCRIBER vs. Suggested/RELATED_VIDEO vs. Search).",
-  "seoUndZielgruppenInsights": "2-3 Sätze zu Top-Ländern, Top-Suchbegriffen, Likes/Shares-Rate und möglichen SEO-/Packaging-Chancen (ehrlich sagen, falls v2-Dimensionen noch leer sind).",
-  "aenderungsvorschlaege": [
-    {
-      "ziel": "skript_prompt | remotion_visual | packaging_traffic",
-      "format": "Deep Dive | Duel | Earnings | Kanalweit",
-      "titel": "Konkreter Änderungstitel",
-      "problem": "Beobachtetes Problem aus den Daten",
-      "konkreterVorschlag": "Präzise, prüfbare Anpassung für Skript-Prompt oder Remotion-Komponente",
-      "erwarteterEffekt": "Was sich dadurch verbessern soll",
-      "messMetrik": "Woran wir den Erfolg im nächsten 7d/28d-Snapshot messen",
-      "prioritaet": "hoch | mittel | niedrig"
-    }
-  ]
-}
+Bisherige Experimente (Vorher/Nachher-Scorecards — bitte nicht blind duplizieren):
+\`\`\`json
+${experimentSummaryJson}
+\`\`\`
 
 Vorgaben:
 - \`topMuster\`: 1 bis maximal 3 der stärksten Muster.
-- \`aenderungsvorschlaege\`: 3 bis maximal 5 konkrete, direkt umsetzbare Vorschläge.`
+- \`aenderungsvorschlaege\`: 3 bis maximal 5 punktgenaue Vorschläge, priorisiert nach Hebelwirkung.
+- Jeder \`antigravityPrompt\` soll präzise wie ein Senior-Engineer-Ticket formuliert sein: (1) Ziel, (2) exakte Dateipfade aus der Liste oben, (3) konkretes Ist → Soll (inkl. Timing/Sekunden/Layout/Prompt-Text-Anpassung), (4) Verweis auf \`template_version\`, (5) Verifikationsbefehl (\`npx tsc --noEmit\` + passender Format-Test).`
 }
 
 async function schreibeLokalenMarkdownReport(reportDate: string, markdown: string): Promise<string | null> {
@@ -171,12 +176,29 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
   const videoTypeFilter: YoutubeVideoTypeFilter = opts.videoTypeFilter ?? 'all'
   const reportDate = new Date().toISOString().slice(0, 10)
 
-  const { items, schemaFehlt } = await ladeVideosMitLetztemSnapshot(opts.ownerUserId, config)
+  const [{ items, schemaFehlt }, expRes] = await Promise.all([
+    ladeVideosMitLetztemSnapshot(opts.ownerUserId, config),
+    ladeExperimente(opts.ownerUserId).catch(() => ({ experiments: [], schemaFehlt: true })),
+  ])
   if (schemaFehlt) {
     throw new Error('Analytics-Tabellen fehlen in Supabase. Bitte einmalig `npm run db:youtube-analytics` ausführen.')
   }
 
   const aggregation = aggregiereKanalMuster(items, config, videoTypeFilter)
+  const evaluatedExperiments = expRes.experiments.map((exp) => bewerteExperiment(exp, items, config))
+  const experimentSummary = evaluatedExperiments.slice(0, 10).map((e) => ({
+    title: e.experiment.title,
+    status: e.experiment.status,
+    verdict: e.verdict,
+    videoType: e.experiment.videoType,
+    templateVersionTag: e.experiment.templateVersionTag,
+    primaryMetric: e.experiment.primaryMetric,
+    baseline: e.primaryBaseline,
+    treatment: e.primaryTreatment,
+    delta: e.primaryDelta,
+    qualifiedTreatmentCount: e.qualifiedTreatmentVideos.length,
+    minTreatmentVideos: e.experiment.minTreatmentVideos,
+  }))
 
   let summaryJson: AnalyticsReportSummaryJson
   let markdownContent: string
@@ -193,18 +215,20 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
       throw new Error('Kein KI-Anbieter konfiguriert (GEMINI_API_KEY oder OPENAI_API_KEY fehlt in .env.local).')
     }
 
-    const payloadJson = JSON.stringify(aggregation, null, 2).slice(0, 56_000)
+    const payloadJson = JSON.stringify(aggregation, null, 2).slice(0, 52_000)
+    const expJson = JSON.stringify(experimentSummary, null, 2).slice(0, 6_000)
+
     const llmRes = await runCoachCompletion(
       provider.provider,
       provider.apiKey,
-      SYSTEM_PROMPT,
-      [{ role: 'user', content: baueUserPrompt(payloadJson) }],
+      baueSystemPrompt(),
+      [{ role: 'user', content: baueUserPrompt(payloadJson, expJson) }],
       {
         jsonResponse: { schema: ANALYTICS_REPORT_SCHEMA },
         geminiModels: pipelineDeepModelle(),
         temperature: 0.25,
-        maxOutputTokens: 5000,
-        timeoutMs: 120_000,
+        maxOutputTokens: 7000,
+        timeoutMs: 150_000,
         skipMessageTrim: true,
       },
     )
@@ -215,12 +239,38 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
 
     modelUsed = llmRes.model ?? provider.provider
     const parsed = parseLlmJsonRobust<Partial<AnalyticsReportSummaryJson>>(llmRes.reply)
+
+    const normalizedProposals: AnalyticsProposal[] = (
+      Array.isArray(parsed.aenderungsvorschlaege) ? parsed.aenderungsvorschlaege.slice(0, 5) : []
+    ).map((raw) => {
+      const scope = mapFormatLabelToScope(raw.format)
+      const zielDateien = bereinigeZielDateien(raw.zielDateien, raw.format, raw.ziel)
+      const vorgeschlageneTemplateVersion =
+        raw.vorgeschlageneTemplateVersion?.trim() ||
+        formatiereTemplateVersionTag(raw.format, raw.titel)
+      const primaerMetrik = normalisiereExperimentMetricKey(raw.primaerMetrik, raw.messMetrik)
+      const zielDelta =
+        typeof raw.zielDelta === 'number' && Number.isFinite(raw.zielDelta) ? raw.zielDelta : 5
+      const ausfuehrungshinweis =
+        raw.ausfuehrungshinweis?.trim() ||
+        (scope === 'all' ? '/swarm (3 isolierte Worker je Template)' : 'Orchestrator (Neon)')
+
+      const enriched: AnalyticsProposal = {
+        ...raw,
+        zielDateien,
+        vorgeschlageneTemplateVersion,
+        primaerMetrik,
+        zielDelta,
+        ausfuehrungshinweis,
+      }
+      enriched.antigravityPrompt = baueAntigravityPrompt(enriched)
+      return enriched
+    })
+
     summaryJson = {
       datenbasis: String(parsed.datenbasis ?? `Auswertung über ${aggregation.qualifiedCount} qualifizierte Videos.`),
       topMuster: Array.isArray(parsed.topMuster) ? parsed.topMuster.slice(0, 3) : [],
-      aenderungsvorschlaege: Array.isArray(parsed.aenderungsvorschlaege)
-        ? parsed.aenderungsvorschlaege.slice(0, 5)
-        : [],
+      aenderungsvorschlaege: normalizedProposals,
       geraeteUndTrafficKontext: String(parsed.geraeteUndTrafficKontext ?? ''),
       kapitelUndHookDiagnose: parsed.kapitelUndHookDiagnose ? String(parsed.kapitelUndHookDiagnose) : undefined,
       seoUndZielgruppenInsights: parsed.seoUndZielgruppenInsights
