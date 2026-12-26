@@ -14,7 +14,7 @@ import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-ser
 import { ladeFundamentalNews } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
-import { pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
+import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { baueFaktenblatt } from '@/lib/youtube/longform/longform-fakten'
 import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
@@ -174,6 +174,7 @@ Return JSON:
 - secEvidenceQuote: 1 crisp institutional proof sentence (max 120 chars, no invented numbers).`
 
   try {
+    const fastModels = pipelineFastModelle()
     const res = await runCoachCompletion(
       provider.provider,
       provider.apiKey,
@@ -181,14 +182,24 @@ Return JSON:
       [{ role: 'user', content: prompt }],
       {
         jsonResponse: { schema: INSIGHT_SCHEMA },
-        geminiModels: pipelineFastModelle(),
+        geminiModels: fastModels,
         geminiForcePaidApiKey: true,
+        geminiServiceTier: 'flex',
+        thinkingLevel: 'low',
         temperature: 0.25,
-        maxOutputTokens: 900,
-        timeoutMs: 35_000,
+        maxOutputTokens: 2_048,
+        timeoutMs: 45_000,
       },
     )
     if (!res.ok) return fallback
+    if (res.usage) {
+      erfasseGeminiPipelineUsage({
+        schritt: 'Top5 Moat & Bear-Case',
+        modell: res.model ?? fastModels[0]!,
+        rolle: 'fast',
+        ...res.usage,
+      })
+    }
     const parsed = parseLlmJsonRobust<{
       bearCaseSummary?: string
       moatArguments?: string[]

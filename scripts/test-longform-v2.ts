@@ -3781,9 +3781,9 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC cl
   assert.ok(studioUiRaw.includes('1.12'))
 })
 
-test('Gemini-Modellconfig: MODEL_FAST=gemini-2.5-flash, MODEL_DEEP=gemini-3.1-pro-preview, kein Hydrogen & Token-Usage-Log', () => {
-  assert.equal(DEFAULT_MODEL_FAST, 'gemini-2.5-flash')
-  assert.equal(DEFAULT_MODEL_DEEP, 'gemini-3.1-pro-preview')
+test('Gemini-Modellconfig: MODEL_FAST=gemini-3.8-flash, MODEL_DEEP=gemini-4-carbon, kein Hydrogen & Token-Usage-Log', () => {
+  assert.equal(DEFAULT_MODEL_FAST, 'gemini-3.8-flash')
+  assert.equal(DEFAULT_MODEL_DEEP, 'gemini-4-carbon')
 
   const oldFast = process.env.MODEL_FAST
   const oldDeep = process.env.MODEL_DEEP
@@ -3792,10 +3792,10 @@ test('Gemini-Modellconfig: MODEL_FAST=gemini-2.5-flash, MODEL_DEEP=gemini-3.1-pr
 
   try {
     const defCfg = lesePipelineModelConfig()
-    assert.equal(defCfg.modelFast, 'gemini-2.5-flash')
-    assert.equal(defCfg.modelDeep, 'gemini-3.1-pro-preview')
-    assert.equal(pipelineFastModelle()[0], 'gemini-2.5-flash')
-    assert.equal(pipelineDeepModelle()[0], 'gemini-3.1-pro-preview')
+    assert.equal(defCfg.modelFast, 'gemini-3.8-flash')
+    assert.equal(defCfg.modelDeep, 'gemini-4-carbon')
+    assert.equal(pipelineFastModelle()[0], 'gemini-3.8-flash')
+    assert.equal(pipelineDeepModelle()[0], 'gemini-4-carbon')
     assert.ok(!pipelineFastModelle().includes('gemini-4-hydrogen'))
     assert.ok(!pipelineDeepModelle().includes('gemini-4-hydrogen'))
 
@@ -4117,7 +4117,7 @@ test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, F
   try {
     const defFlex = leseGeminiFlexConfig()
     assert.equal(defFlex.flexDeaktiviert, false)
-    assert.equal(defFlex.flexTimeoutMs, 75_000)
+    assert.equal(defFlex.flexTimeoutMs, 95_000)
 
     process.env.GEMINI_DISABLE_FLEX = '1'
     process.env.GEMINI_FLEX_TIMEOUT_MS = '25000'
@@ -4136,15 +4136,21 @@ test('Kapitel-Schreiben Speed- & Timeout-Fix: Flex Fast-Fail -> Standard-Tier, F
   assert.deepEqual(baueGeminiThinkingConfig('gemini-2.5-pro', 'minimal'), { thinkingBudget: 0 })
   assert.deepEqual(baueGeminiThinkingConfig('gemini-3.1-pro-preview', 'low'), { thinkingLevel: 'low' })
   assert.deepEqual(baueGeminiThinkingConfig('gemini-3.1-pro-preview', 'minimal'), { thinkingLevel: 'low' })
-  assert.equal(modellUnterstuetztFlex('gemini-4-carbon'), false)
-  assert.equal(modellUnterstuetztFlex('gemini-4-argon'), false)
-  assert.equal(modellUnterstuetztFlex('gemini-3.1-pro-preview'), true)
-  assert.equal(modellUnterstuetztFlex('gemini-2.5-flash'), true)
+  assert.equal(modellUnterstuetztFlex('gemini-4-carbon'), true)
+  assert.equal(modellUnterstuetztFlex('gemini-4-argon'), true)
+  assert.equal(modellUnterstuetztFlex('gemini-4-neon'), true)
+  assert.equal(modellUnterstuetztFlex('gemini-3.8-flash'), true)
+  assert.equal(modellUnterstuetztFlex('gemini-decision-2'), false)
 
   const deepChain = pipelineDeepModelle()
-  assert.equal(deepChain[0], 'gemini-3.1-pro-preview')
-  assert.ok(deepChain.includes('gemini-2.5-pro'), 'Fallback gemini-2.5-pro muss enthalten sein')
-  assert.ok(deepChain.includes('gemini-4-carbon'), 'Last-Resort Fallback gemini-4-carbon muss enthalten sein')
+  assert.equal(deepChain[0], 'gemini-4-carbon')
+  assert.ok(deepChain.includes('gemini-4-neon'), 'Fallback gemini-4-neon muss enthalten sein')
+  assert.ok(deepChain.includes('gemini-4-argon'), 'Fallback gemini-4-argon muss enthalten sein')
+  assert.ok(deepChain.includes('gemini-3.1-pro-preview'), 'Fallback gemini-3.1-pro-preview muss enthalten sein')
+
+  const top5ScriptRaw = readFileSync(path.join(process.cwd(), 'lib', 'youtube', 'top5', 'top5-script-server.ts'), 'utf8')
+  assert.ok(top5ScriptRaw.includes("geminiServiceTier: 'flex'"))
+  assert.ok(top5ScriptRaw.includes("pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN')"))
 
   const coachRaw = readFileSync(path.join(process.cwd(), 'lib', 'ki-coach-backend.ts'), 'utf8')
   assert.ok(coachRaw.includes('leseGeminiFlexConfig'))

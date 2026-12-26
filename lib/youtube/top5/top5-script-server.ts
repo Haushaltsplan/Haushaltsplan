@@ -7,7 +7,11 @@
 import 'server-only'
 
 import { resolveCoachProviderFromMode, runCoachCompletion } from '@/lib/ki-coach-backend'
-import { pipelineDeepModelle, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
+import {
+  erfasseGeminiPipelineUsage,
+  pipelineDeepModelle,
+  pipelineFastModelle,
+} from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { bereinigeDisplayText } from '@/lib/youtube/longform-v2/display-text'
 import { aktualisiereTop5Beschreibung } from '@/lib/youtube/top5/top5-math'
@@ -131,6 +135,15 @@ function buildStockContext(plan: Top5VideoPlan): string {
     .join('\n')
 }
 
+function top5DeepModelle(): string[] {
+  return [
+    ...new Set([
+      ...(process.env.TOP5_GEMINI_MODELL?.split(/[,;\s]+/).filter(Boolean) ?? []),
+      ...pipelineDeepModelle('LONGFORM_GEMINI_SCHREIBEN'),
+    ]),
+  ]
+}
+
 function mapBeatAnchors(
   chapterId: Top5KapitelId,
   existingBeats: Top5VisualBeat[],
@@ -172,6 +185,7 @@ For each stock chapter (\`ch02_stock5\`..\`ch06_stock1\`), return 4 verbatim \`b
 3. \`valuation_buy_zone\` (exact start phrase of valuation section)
 4. \`verdict_bridge\` (exact start phrase of closing verdict / bridge)`
 
+  const deepModels = top5DeepModelle()
   const res = await runCoachCompletion(
     provider.provider,
     provider.apiKey,
@@ -179,17 +193,28 @@ For each stock chapter (\`ch02_stock5\`..\`ch06_stock1\`), return 4 verbatim \`b
     [{ role: 'user', content: userPrompt }],
     {
       jsonResponse: { schema: SCRIPT_SCHEMA },
-      geminiModels: pipelineDeepModelle(),
+      geminiModels: deepModels,
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
+      thinkingLevel: 'low',
       temperature: 0.35,
-      maxOutputTokens: 9000,
-      timeoutMs: 180_000,
+      maxOutputTokens: 16_384,
+      timeoutMs: 120_000,
+      geminiTotalBudgetMs: 240_000,
       skipMessageTrim: true,
     },
   )
 
   if (!res.ok) {
     throw new Error(`Skript-Generierung fehlgeschlagen (${res.status}): ${res.hint}`)
+  }
+  if (res.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'Top5 Haupt-Skript',
+      modell: res.model ?? deepModels[0]!,
+      rolle: 'deep',
+      ...res.usage,
+    })
   }
 
   const parsed = parseLlmJsonRobust<{
@@ -257,6 +282,7 @@ ${chapter.scriptText}
 """
 Return JSON with \`scriptText\` (100% English plain spoken prose, zero advice/clickbait, zero invented numbers) and verbatim \`beatAnchors\`.`
 
+  const fastModels = pipelineFastModelle('TOP5_FAST_MODELL')
   const res = await runCoachCompletion(
     provider.provider,
     provider.apiKey,
@@ -264,17 +290,28 @@ Return JSON with \`scriptText\` (100% English plain spoken prose, zero advice/cl
     [{ role: 'user', content: prompt }],
     {
       jsonResponse: { schema: SINGLE_CHAPTER_SCHEMA },
-      geminiModels: pipelineFastModelle(),
+      geminiModels: fastModels,
       geminiForcePaidApiKey: true,
+      geminiServiceTier: 'flex',
+      thinkingLevel: 'low',
       temperature: 0.3,
-      maxOutputTokens: 2000,
-      timeoutMs: 60_000,
+      maxOutputTokens: 4_096,
+      timeoutMs: 75_000,
+      geminiTotalBudgetMs: 120_000,
       skipMessageTrim: true,
     },
   )
 
   if (!res.ok) {
     throw new Error(`Kapitel-Revision fehlgeschlagen (${res.status}): ${res.hint}`)
+  }
+  if (res.usage) {
+    erfasseGeminiPipelineUsage({
+      schritt: 'Top5 Kapitel-Rewrite',
+      modell: res.model ?? fastModels[0]!,
+      rolle: 'fast',
+      ...res.usage,
+    })
   }
   const parsed = parseLlmJsonRobust<{
     scriptText?: string

@@ -5,15 +5,15 @@
  *   MODEL_FAST=gemini-3.8-flash        (Aktuelles Flash-Default, Flex-fähig, 90% Implicit Caching
  *                                       — ideal für Forensik, Extraktion, Briefing, Critic,
  *                                       Vision-QA, Übersetzungen & chirurgische Nachkorrekturen)
- *   MODEL_DEEP=gemini-3.1-pro-preview  (Flagship Pro: $2.00/$12.00 Std., $1.00/$6.00 Flex, Flex-fähig,
- *                                       90% Implicit Caching — 50%/40% günstiger als gemini-4-carbon bei
- *                                       erstklassiger Equity-Research-Tiefe für Erst-Entwürfe)
+ *   MODEL_DEEP=gemini-4-carbon         (Flagship Gemini 4 Carbon: $4.00/$20.00 Std., $2.00/$10.00 Flex,
+ *                                       Flex-fähig, 95% Implicit Caching — stärkstes Reasoning &
+ *                                       Faktentreue für Haupt-Skripte, Fallback: Neon -> Argon -> 3.1 Pro)
  *
  * Bewusst ohne `server-only`, damit CLI-Skripte, Agent-Worker, Cloud-Runner und Tests sie direkt nutzen können.
  */
 
 export const DEFAULT_MODEL_FAST = 'gemini-3.8-flash'
-export const DEFAULT_MODEL_DEEP = 'gemini-3.1-pro-preview'
+export const DEFAULT_MODEL_DEEP = 'gemini-4-carbon'
 
 export type GeminiModellRolle = 'fast' | 'deep'
 export type GeminiThinkingStufe = 'minimal' | 'low' | 'medium' | 'high'
@@ -91,14 +91,15 @@ export function lesePipelineModelConfig(): { modelFast: string; modelDeep: strin
 /**
  * Zentrale Flex-Tier-Steuerung: Flex spart ~50%, darf aber bei Überlastung nicht ewig hängen.
  * - `GEMINI_DISABLE_FLEX=1` schaltet Flex komplett ab.
- * - `GEMINI_FLEX_TIMEOUT_MS` begrenzt den Flex-Versuch (15–150 s, Standard 75 s), damit Flex bei
- *   längeren Prompts wirklich durchkommt statt ständig nach 35 s auf den 100%-Standardtarif zurückzufallen.
+ * - `GEMINI_FLEX_TIMEOUT_MS` begrenzt den Flex-Versuch (15–150 s, Standard 95 s), damit Flex bei
+ *   längeren Prompts (z. B. Gemini 4 Carbon 7-Kapitel-Skripte) wirklich durchkommt statt vorzeitig
+ *   auf den 100%-Standardtarif zurückzufallen.
  */
 export function leseGeminiFlexConfig(): { flexDeaktiviert: boolean; flexTimeoutMs: number } {
   const rawDisable = (process.env.GEMINI_DISABLE_FLEX ?? '').trim().toLowerCase()
   const flexDeaktiviert = rawDisable === '1' || rawDisable === 'true'
   const rawMs = Number(process.env.GEMINI_FLEX_TIMEOUT_MS ?? '')
-  const flexTimeoutMs = Number.isFinite(rawMs) && rawMs > 0 ? Math.min(150_000, Math.max(15_000, Math.round(rawMs))) : 75_000
+  const flexTimeoutMs = Number.isFinite(rawMs) && rawMs > 0 ? Math.min(150_000, Math.max(15_000, Math.round(rawMs))) : 95_000
   return { flexDeaktiviert, flexTimeoutMs }
 }
 
@@ -132,10 +133,15 @@ export function baueGeminiThinkingConfig(model: string, level: GeminiThinkingStu
   return { thinkingLevel: level }
 }
 
-/** Modelle, die `service_tier: 'flex'` ablehnen (spart unnötige HTTP-400-Roundtrips). */
+/**
+ * Modelle, die `service_tier: 'flex'` unterstützen.
+ * Laut Gemini API Doku unterstützen u. a. `gemini-4-carbon`, `gemini-4-argon`, `gemini-4-neon`,
+ * `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-pro-preview` und `gemini-2.5-*`
+ * Flex-Inference (50% günstiger). Nur spezialisierte Endpunkte werden ausgeschlossen.
+ */
 export function modellUnterstuetztFlex(model: string): boolean {
   const m = model.toLowerCase().replace(/^models\//, '')
-  if (m.includes('gemini-4-carbon') || m.includes('gemini-4-argon')) {
+  if (/decision|image|tts|embedding|live/.test(m)) {
     return false
   }
   return true
@@ -147,10 +153,10 @@ export function pipelineFastModelle(extraEnvKey?: string): string[] {
   return [...new Set([...splitEnvList(extraEnvKey), modelFast, 'gemini-helium', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'])]
 }
 
-/** Modellkette für komplexe Tiefenanalysen & Haupt-Skripte (`MODEL_DEEP=gemini-3.1-pro-preview`). */
+/** Modellkette für komplexe Tiefenanalysen & Haupt-Skripte (`MODEL_DEEP=gemini-4-carbon`). */
 export function pipelineDeepModelle(extraEnvKey?: string): string[] {
   const { modelDeep } = lesePipelineModelConfig()
-  return [...new Set([...splitEnvList(extraEnvKey), modelDeep, 'gemini-4-neon', 'gemini-4-carbon'])]
+  return [...new Set([...splitEnvList(extraEnvKey), modelDeep, 'gemini-4-neon', 'gemini-4-argon', 'gemini-3.1-pro-preview'])]
 }
 
 const usageLog: GeminiUsageEintrag[] = []

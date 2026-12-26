@@ -10,7 +10,7 @@ description: >-
 
 > **Single Source of Truth (Modelle & Kosten):** `lib/youtube/gemini-pipeline-config.ts`
 > - `MODEL_FAST` Default: `gemini-3.8-flash` (Fallback: `gemini-helium`, `gemini-3.5-flash-lite`, `gemini-3-flash-preview`)
-> - `MODEL_DEEP` Default: `gemini-3.1-pro-preview` (Fallback: `gemini-4-neon`, `gemini-4-carbon`)
+> - `MODEL_DEEP` Default: `gemini-4-carbon` (Flex-fähig, Fallback: `gemini-4-neon`, `gemini-4-argon`, `gemini-3.1-pro-preview`)
 > - Opt-in `gemini-decision-2` Vorfilter (alle standardmäßig **AUS**, Fail-Open):
 >   - `AGENT_VISION_DECISION_PREFILTER=1` (`lib/youtube/agent/vision-qa-cloud-server.ts`)
 >   - `LONGFORM_BILDER_DECISION_PREFILTER=1` (`lib/youtube/longform/longform-bilder-server.ts`)

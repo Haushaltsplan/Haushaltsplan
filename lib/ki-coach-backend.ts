@@ -813,7 +813,7 @@ async function callGemini(
     // obwohl 3.5-Flash-Lite oft schon in wenigen Sekunden fertig wäre.
     const deckel = geminiHaengtBeiLast(model) && models[i + 1] ? 18_000 : perModelTimeout
     let thisTimeout = Math.min(perModelTimeout, deckel, Math.max(12_000, remaining - reserve))
-    // Flex-Tier nur bei Modellen nutzen, die es unterstützen (vermeidet HTTP-400 bei Carbon/Argon).
+    // Flex-Tier nur bei Modellen nutzen, die Flex-Inference unterstützen.
     const modelSupportsFlex = useFlex && modellUnterstuetztFlex(model)
     if (modelSupportsFlex) {
       thisTimeout = Math.min(thisTimeout, flexCfg.flexTimeoutMs)

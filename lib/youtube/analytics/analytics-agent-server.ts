@@ -226,9 +226,13 @@ export async function fuehreYoutubeAnalyticsAnalyseAus(opts: {
       {
         jsonResponse: { schema: ANALYTICS_REPORT_SCHEMA },
         geminiModels: pipelineDeepModelle(),
+        geminiForcePaidApiKey: true,
+        geminiServiceTier: 'flex',
+        thinkingLevel: 'low',
         temperature: 0.25,
-        maxOutputTokens: 7000,
+        maxOutputTokens: 12_000,
         timeoutMs: 150_000,
+        geminiTotalBudgetMs: 220_000,
         skipMessageTrim: true,
       },
     )

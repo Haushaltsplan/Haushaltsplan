@@ -79,8 +79,8 @@ async function frage<T>(opts: {
   if (!provider || provider.provider !== 'gemini') throw new Error('GEMINI_API_KEY fehlt (Long-Form nutzt den Billing-Key).')
 
   const isFast = opts.rolle === 'pruefen' || opts.rolle === 'klein'
-  const timeoutMs = opts.timeoutMs ?? (isFast ? 35_000 : 75_000)
-  const totalBudgetMs = opts.totalBudgetMs ?? (isFast ? 60_000 : 145_000)
+  const timeoutMs = opts.timeoutMs ?? (isFast ? 35_000 : 95_000)
+  const totalBudgetMs = opts.totalBudgetMs ?? (isFast ? 60_000 : 200_000)
   const maxVersuche = opts.maxVersuche ?? (isFast ? 1 : 2)
 
   let letzterFehler = 'Unbekannter Gemini-Fehler'
