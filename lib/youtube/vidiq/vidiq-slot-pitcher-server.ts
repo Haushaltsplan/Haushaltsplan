@@ -8,14 +8,18 @@
  */
 import 'server-only'
 
-import { ladeNachkaufScanAusCloud } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-db-server'
-import { NACHKAUF_RADAR_WHITELIST } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-whitelist'
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { legeAgentAuftraegeAn } from '@/lib/youtube/agent/queue-server'
 import type { AgentLongformModell } from '@/lib/youtube/agent/types'
 import type { AgentWochentag } from '@/lib/youtube/agent/zeitplan'
 import { leseAnalyticsConfig } from '@/lib/youtube/analytics/analytics-config'
 import { ladeVideosMitLetztemSnapshot } from '@/lib/youtube/analytics/analytics-store-server'
+import {
+  alleMarktTicker,
+  DEFAULT_HIGH_INTEREST_FALLBACK_TICKERS,
+  findeMarktAktie,
+  MARKET_RIVAL_PAIRS,
+} from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import { fuehreOpportunityRadarScanAus } from '@/lib/youtube/vidiq/vidiq-radar-server'
 import {
@@ -23,7 +27,9 @@ import {
   berechneChannelFitDelta,
   berechneSocialBuzzByTicker,
   extrahiereJsonAusMcpContent,
+  extrahiereTickerAusText,
   parseVidiqBestTimes,
+  parseVidiqKeywords,
   parseVidiqSocialPosts,
   parseVidiqTitleCandidates,
   parseVidiqTitleScore,
@@ -48,7 +54,13 @@ import { tagsZusammen } from '@/lib/youtube/youtube-tags'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 
 function knownTickers(): string[] {
-  return NACHKAUF_RADAR_WHITELIST.map((w) => (w.symbolYahoo || w.symbolCandidates?.[0] || '').split('.')[0]).filter(Boolean)
+  return alleMarktTicker()
+}
+
+function fmtVol(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  return String(Math.round(n))
 }
 
 function durationForTemplate(template: string): number {
@@ -254,10 +266,9 @@ export async function generiereSlotPitchesMitVidiq(input: {
   const includeSocial = input.includeSocialBuzz !== false
   const includeForecast = input.includeViewForecast !== false
 
-  const [bestTimes, existingOpps, scanEntries, socialRes, channelId, analyticsItems] = await Promise.all([
+  const [bestTimes, existingOpps, socialRes, channelId, analyticsItems] = await Promise.all([
     holeBesteUploadZeitenMitVidiq(60),
     listeVidiqOpportunities('open').catch(() => [] as VidiqOpportunity[]),
-    ladeNachkaufScanAusCloud().catch(() => []),
     includeSocial
       ? scanneSocialTrendsMitVidiq({ query: wunsch || 'stock valuation moat earnings' })
       : Promise.resolve({ buzz: { posts: [], tickerCounts: {} } as VidiqSocialBuzzSummary, warnings: [] as string[] }),
@@ -266,7 +277,8 @@ export async function generiereSlotPitchesMitVidiq(input: {
       .then((r) => r.items)
       .catch(() => []),
   ])
-  const channelFitProfile = baueKanalFitProfilAusAnalytics(analyticsItems, knownTickers())
+  const allKnownTickers = knownTickers()
+  const channelFitProfile = baueKanalFitProfilAusAnalytics(analyticsItems, allKnownTickers)
 
   warnings.push(...socialRes.warnings)
   const socialBuzz = socialRes.buzz
@@ -280,6 +292,7 @@ export async function generiereSlotPitchesMitVidiq(input: {
 
   // Rising keywords & vidIQ Video-Idea als zusätzliches Signal (Fail-Open, 12h Cache)
   const risingTerms: string[] = []
+  const risingMatchedTickers = new Set<string>()
   if (istVidiqKonfiguriert()) {
     const risingRes = await rufeVidiqToolMitCacheUndGuard({
       toolName: 'vidiq_keyword_research',
@@ -296,6 +309,13 @@ export async function generiereSlotPitchesMitVidiq(input: {
       estimatedCredits: 5,
     })
     if (risingRes.ok && risingRes.data) {
+      const parsedRising = parseVidiqKeywords(risingRes.data)
+      for (const kw of parsedRising) {
+        risingTerms.push(kw.keyword.toLowerCase())
+        for (const tk of extrahiereTickerAusText(kw.keyword, allKnownTickers)) {
+          risingMatchedTickers.add(tk.toUpperCase())
+        }
+      }
       const txt = JSON.stringify(extrahiereJsonAusMcpContent(risingRes.data)).toLowerCase()
       risingTerms.push(txt)
     }
@@ -306,7 +326,7 @@ export async function generiereSlotPitchesMitVidiq(input: {
         args: {
           channelId,
           videoFormat: 'long',
-          topic: wunsch || 'quality stock analysis',
+          topic: wunsch || 'trending stock analysis',
         },
         ttlSeconds: 12 * 3600,
         callerContext: 'studio',
@@ -355,7 +375,7 @@ export async function generiereSlotPitchesMitVidiq(input: {
         opp.topicTitle.toLowerCase().includes(wunschLower) ||
         opp.angleSummary.toLowerCase().includes(wunschLower) ||
         opp.targetKeywords.some((k) => k.toLowerCase().includes(wunschLower)))
-    const matchesRising = risingTerms.some((t) => t.includes(baseTicker.toLowerCase()))
+    const matchesRising = risingMatchedTickers.has(baseTicker) || risingTerms.some((t) => t.includes(baseTicker.toLowerCase()))
 
     let boost = fit.totalDelta
     const whyNow: string[] = []
@@ -371,14 +391,25 @@ export async function generiereSlotPitchesMitVidiq(input: {
       boost += 12
       whyNow.push('In den wöchentlich steigenden vidIQ-Suchbegriffen erkannt.')
     }
-    if (opp.fundamentalContext?.ampel === 'gruen') {
-      whyNow.push('Nachkauf-Radar steht auf GRÜN (Kaufzone).')
+    if (opp.searchVolume && opp.searchVolume >= 5000) {
+      whyNow.push(`Hohes Suchvolumen (~${fmtVol(opp.searchVolume)}/Monat).`)
+    }
+    if (opp.competitionScore !== null && opp.competitionScore <= 40) {
+      whyNow.push(`Niedriger Wettbewerb (${Math.round(opp.competitionScore)}/100).`)
+    }
+    const trendDir = String(opp.fundamentalContext?.trendDirection ?? '')
+    if (trendDir === 'breakout' || trendDir === 'rising') {
+      whyNow.push(`vidIQ-Suchtrend: ${trendDir.toUpperCase()}.`)
+    }
+    const maxMult = Number(opp.fundamentalContext?.maxOutlierMultiplier ?? NaN)
+    if (Number.isFinite(maxMult) && maxMult >= 2) {
+      whyNow.push(`Aktive YouTube-Outliers bis ${maxMult.toFixed(1)}×.`)
     }
     if (fit.reason) {
       whyNow.push(fit.reason)
     }
     if (whyNow.length === 0) {
-      whyNow.push(opp.angleSummary || 'Hoher kombinierter vidIQ-Demand- & Fundamental-Score.')
+      whyNow.push(opp.angleSummary || 'Starke Live-vidIQ-Nachfrage und attraktives Chance/Wettbewerb-Verhältnis.')
     }
 
     const key = `${opp.recommendedTemplate}:${opp.ticker}:${opp.tickerB ?? ''}`
@@ -404,58 +435,94 @@ export async function generiereSlotPitchesMitVidiq(input: {
     })
   }
 
-  // Fallback ergänzen, wenn z. B. für 'quarterly_earnings' oder 'top5' weniger als 3 Opportunities vorhanden sind
+  // Marktgetriebener Fallback ergänzen, wenn für das gewählte Format < 3 Opportunities existieren
   if (candidates.length < 3) {
     const desiredTemplate: Candidate['template'] = input.targetFormat === 'auto' ? 'aktienanalyse' : input.targetFormat
-    const sortedScan = [...scanEntries].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
 
-    if (desiredTemplate === 'top5' && sortedScan.length >= 5) {
-      const top5 = sortedScan.slice(0, 5)
-      const tickers = top5.map((s) => s.ticker)
-      const top5Fit = berechneChannelFitDelta(channelFitProfile, { template: 'top5', ticker: tickers[0] })
+    // Pool aus heißen Markt-Tickern: 1) offene Opportunities, 2) Social-Buzz, 3) Rising Keywords, 4) breiter Markt-Pool
+    const rankedSocialTickers = Object.entries(socialBuzz.tickerCounts)
+      .sort((a, b) => b[1].mentions * 1000 + b[1].engagement - (a[1].mentions * 1000 + a[1].engagement))
+      .map(([t]) => t.toUpperCase())
+    const hotTickerPool = [
+      ...new Set([
+        ...[...opportunities].sort((a, b) => b.viralScore - a.viralScore).map((o) => o.ticker.split('.')[0].toUpperCase()),
+        ...rankedSocialTickers,
+        ...risingMatchedTickers,
+        ...DEFAULT_HIGH_INTEREST_FALLBACK_TICKERS,
+      ]),
+    ].filter(Boolean)
+
+    if (desiredTemplate === 'top5' && hotTickerPool.length >= 5) {
+      const top5Tickers = hotTickerPool.slice(0, 5)
+      const top5Fit = berechneChannelFitDelta(channelFitProfile, { template: 'top5', ticker: top5Tickers[0] })
       candidates.push({
         template: 'top5',
-        ticker: tickers[0],
+        ticker: top5Tickers[0],
         tickerB: null,
-        tickersExtra: tickers.slice(1),
-        companyName: tickers.join(', '),
-        baseTitle: `5 Quality Compounders in the Buy Zone (${tickers.slice(0, 3).join(', ')} & More)`,
-        angleSummary: 'Zusammengestellt aus den Top-Scores deines Nachkauf-Radars.',
-        targetKeywords: ['5 stocks to buy now', 'wide moat stocks', ...tickers.map((t) => `${t} stock`)],
-        viralScore: 72,
+        tickersExtra: top5Tickers.slice(1),
+        companyName: top5Tickers.join(', '),
+        baseTitle: `5 Trending Stocks to Watch Right Now (${top5Tickers.slice(0, 3).join(', ')} & More)`,
+        angleSummary: 'Zusammengestellt aus den stärksten aktuellen vidIQ-Markt-, Rising- und Social-Signalen.',
+        targetKeywords: ['5 stocks to buy now', 'trending stocks', ...top5Tickers.map((t) => `${t} stock`)],
+        viralScore: 76,
         rankBoost: 10 + top5Fit.totalDelta,
-        whyNow: ['Automatisch aus deinen stärksten Nachkauf-Radar-Titeln zusammengestellt.', top5Fit.reason],
-        socialMentions: 0,
+        whyNow: ['Gebündelt aus den heißesten Live-Markt-Tickern (vidIQ, Rising Keywords & Reddit/X).', top5Fit.reason],
+        socialMentions: top5Tickers.reduce((s, t) => s + (socialBuzz.tickerCounts[t]?.mentions ?? 0), 0),
         socialExamples: [],
         estimatedRpmUsd: 16,
         channelFit: top5Fit,
       })
     } else {
-      for (const s of sortedScan.slice(0, 8)) {
-        const key = `${desiredTemplate}:${s.ticker}:`
+      for (const baseTicker of hotTickerPool) {
+        const meta = findeMarktAktie(baseTicker)
+        const ticker = meta?.ticker ?? baseTicker
+        const name = meta?.name ?? baseTicker
+        let rivalTicker: string | null = null
+        if (desiredTemplate === 'aktienduell') {
+          const matchedPair = MARKET_RIVAL_PAIRS.find(([a, b]) => a === baseTicker || b === baseTicker)
+          if (matchedPair) {
+            rivalTicker = matchedPair[0] === baseTicker ? matchedPair[1] : matchedPair[0]
+          } else {
+            const sameSector = hotTickerPool.find((other) => other !== baseTicker && meta?.sector && findeMarktAktie(other)?.sector === meta.sector)
+            rivalTicker = sameSector ?? hotTickerPool.find((other) => other !== baseTicker) ?? null
+          }
+        }
+        const key = `${desiredTemplate}:${ticker}:${rivalTicker ?? ''}`
         if (seenKeys.has(key)) continue
         seenKeys.add(key)
-        const baseTicker = s.ticker.split('.')[0].toUpperCase()
         const buzz = socialBuzz.tickerCounts[baseTicker]
-        const fit = berechneChannelFitDelta(channelFitProfile, { template: desiredTemplate, ticker: s.ticker })
+        const fit = berechneChannelFitDelta(channelFitProfile, { template: desiredTemplate, ticker, tickerB: rivalTicker })
+        const rivalName = rivalTicker ? findeMarktAktie(rivalTicker)?.name ?? rivalTicker : ''
         const baseTitle =
           desiredTemplate === 'quarterly_earnings'
-            ? `${s.name} (${s.ticker}) Earnings Breakdown: Beat, Miss & What Comes Next`
-            : `${s.name} (${s.ticker}) Stock Analysis — Moat, Valuation & Buy Zone`
+            ? `${name} (${ticker}) Earnings Breakdown: Beat, Miss & What Comes Next`
+            : desiredTemplate === 'aktienduell' && rivalTicker
+              ? `${baseTicker} vs. ${rivalTicker}: Which Trending Stock Is the Better Buy Right Now?`
+              : `${name} (${ticker}) Stock Analysis — Moat, Valuation & Growth Outlook`
+        const fromSocial = Boolean(buzz && buzz.mentions > 0)
+        const fromRising = risingMatchedTickers.has(baseTicker)
         candidates.push({
           template: desiredTemplate,
-          ticker: s.ticker,
-          tickerB: desiredTemplate === 'aktienduell' ? sortedScan.find((x) => x.ticker !== s.ticker)?.ticker ?? null : null,
+          ticker,
+          tickerB: rivalTicker,
           tickersExtra: [],
-          companyName: s.name || s.ticker,
+          companyName: desiredTemplate === 'aktienduell' && rivalName ? `${name} vs. ${rivalName}` : name,
           baseTitle,
-          angleSummary: `Nachkauf-Radar Score ${Math.round(s.score)}/100 (Ampel: ${s.ampel.toUpperCase()}).`,
-          targetKeywords: [`${s.ticker} stock`, `${s.name} stock analysis`, 'fundamental analysis'],
-          viralScore: Math.min(92, Math.max(45, Math.round(s.score))),
-          rankBoost: (buzz ? buzz.mentions * 8 : 0) + fit.totalDelta,
+          angleSummary: fromSocial
+            ? `Hohe Social-Aktivität auf Reddit/X (${buzz!.mentions}× erwähnt) rund um ${name}.`
+            : fromRising
+              ? `In den wöchentlich steigenden vidIQ-Suchbegriffen erkannt.`
+              : `Hochvolumiger Markt-Kandidat aus dem globalen Stock-Universum (${meta?.sector ?? 'Market'}).`,
+          targetKeywords:
+            desiredTemplate === 'aktienduell' && rivalTicker
+              ? [`${baseTicker} vs ${rivalTicker}`, `${baseTicker} stock`, `${rivalTicker} stock`, 'best stock to buy']
+              : [`${baseTicker} stock`, `${name} stock analysis`, 'stocks to buy now'],
+          viralScore: fromSocial ? 74 : fromRising ? 72 : 62,
+          rankBoost: (buzz ? buzz.mentions * 8 : 0) + (fromRising ? 10 : 0) + fit.totalDelta,
           whyNow: [
-            `Starker Depot-Kandidat (Score ${Math.round(s.score)}/100, ${s.ampel.toUpperCase()}).`,
-            ...(buzz ? [`${buzz.mentions}× Trending auf Reddit/X.`] : []),
+            ...(fromSocial ? [`${buzz!.mentions}× Trending auf Reddit/X (${buzz!.sampleTitle.slice(0, 65)}).`] : []),
+            ...(fromRising ? ['In den wöchentlich steigenden vidIQ-Suchbegriffen erkannt.'] : []),
+            ...(!fromSocial && !fromRising ? [`Starkes Basis-Suchinteresse im Sektor ${meta?.sector ?? 'Aktienmarkt'}.`] : []),
             fit.reason,
           ],
           socialMentions: buzz?.mentions ?? 0,

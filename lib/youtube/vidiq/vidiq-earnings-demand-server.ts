@@ -6,11 +6,10 @@
  */
 import 'server-only'
 
-import { ladeNachkaufScanAusCloud } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-db-server'
-import { NACHKAUF_RADAR_WHITELIST } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-whitelist'
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { legeAgentAuftraegeAn } from '@/lib/youtube/agent/queue-server'
+import { DEFAULT_EARNINGS_CORE_TICKERS, findeMarktAktie } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
   berechneEarningsAttentionScore,
@@ -68,16 +67,8 @@ export async function ladeEarningsCoreTickers(): Promise<string[]> {
   const saved = await readSetting<{ tickers?: string[] }>(CORE_TICKERS_CACHE_KEY)
   if (saved?.tickers?.length) return saved.tickers.slice(0, 25)
 
-  // Default: Top 15 aus Nachkauf-Radar / Whitelist
-  const scan = await ladeNachkaufScanAusCloud().catch(() => [])
-  const fromScan = scan
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-    .map((s) => normalizeTicker(s.ticker))
-    .filter(Boolean)
-  if (fromScan.length >= 10) return [...new Set(fromScan)].slice(0, 15)
-
-  const fromWl = NACHKAUF_RADAR_WHITELIST.map((w) => normalizeTicker(w.symbolYahoo || w.symbolCandidates?.[0] || '')).filter(Boolean)
-  return [...new Set([...fromScan, ...fromWl])].slice(0, 15)
+  // Default: kuratierte 15 liquide Mega-Cap-Stammaktien (frei anpassbar im UI)
+  return [...DEFAULT_EARNINGS_CORE_TICKERS]
 }
 
 export async function speichereEarningsCoreTickers(rawTickers: string[]): Promise<string[]> {
@@ -118,13 +109,11 @@ export async function scanneEarningsDemandMitVidiq(explicitTickers?: string[]): 
     return { tickers, items: [], scannedAt: new Date().toISOString(), warnings }
   }
 
-  // Namen für präzisere Suchanfragen auflösen
+  // Namen über das breite Markt-Universum auflösen
   const nameMap = new Map<string, string>()
-  const scan = await ladeNachkaufScanAusCloud().catch(() => [])
-  for (const s of scan) nameMap.set(normalizeTicker(s.ticker), s.name)
-  for (const w of NACHKAUF_RADAR_WHITELIST) {
-    const t = normalizeTicker(w.symbolYahoo || w.symbolCandidates?.[0] || '')
-    if (t && !nameMap.has(t)) nameMap.set(t, w.name)
+  for (const ticker of tickers) {
+    const meta = findeMarktAktie(ticker)
+    if (meta) nameMap.set(normalizeTicker(ticker), meta.name)
   }
 
   // 1) Ein globaler Earnings-Outlier-Call für alle 15 Stamm-Aktien

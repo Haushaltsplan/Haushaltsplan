@@ -68,16 +68,18 @@ export interface VidiqKeywordMetric {
   competitionScore: number | null // 0..100 (niedriger = besser)
   overallScore: number | null
   trendDirection: 'rising' | 'breakout' | 'stable' | 'declining' | 'unknown'
+  searchDemandGrowthPct?: number | null
   relatedKeywords: string[]
   estimatedCpmUsd?: number | null
 }
 
 export interface VidiqScoreBreakdown {
-  searchVolumeScore: number // 0..25
-  momentumScore: number // 0..20
+  searchVolumeScore: number // 0..30
+  momentumScore: number // 0..25
   competitionScore: number // 0..20
   outlierScore: number // 0..15
-  fundamentalCatalystScore: number // 0..15
+  /** Live Demand & Social Catalyst (0..10): Rising-Keywords + Reddit/X-Buzz + Earnings-Spike (DB-Key aus Kompatibilität beibehalten). */
+  fundamentalCatalystScore: number // 0..10
   rpmScore: number // 0..5
   freshnessPenalty: number // -20..0
   channelFitDelta?: number // -5..+10 (adaptive eigene Analytics)

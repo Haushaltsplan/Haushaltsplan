@@ -5,7 +5,7 @@
  */
 import 'server-only'
 
-import { NACHKAUF_RADAR_WHITELIST } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-whitelist'
+import { alleMarktTicker } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
   baueDeterministischeTemplateBlueprints,
@@ -31,7 +31,7 @@ import type {
 } from '@/lib/youtube/vidiq/vidiq-types'
 
 function knownTickers(): string[] {
-  return NACHKAUF_RADAR_WHITELIST.map((w) => (w.symbolYahoo || w.symbolCandidates?.[0] || '').split('.')[0]).filter(Boolean)
+  return alleMarktTicker()
 }
 
 export async function entdeckeKonkurrentenMitVidiq(seedQuery = 'fundamental stock analysis wide moat'): Promise<{
@@ -136,8 +136,8 @@ export async function scanneKonkurrenzOutliersMitVidiq(opts?: {
 
   // 1) Globale Nischen-Outliers
   const nicheQueries = [
-    opts?.nicheQuery?.trim() || 'stock analysis compounder moat',
-    'dividend stocks portfolio crash',
+    opts?.nicheQuery?.trim() || 'stock analysis stocks to buy',
+    'trending stocks earnings analysis',
   ]
   for (const q of nicheQueries) {
     const outRes = await rufeVidiqToolMitCacheUndGuard({

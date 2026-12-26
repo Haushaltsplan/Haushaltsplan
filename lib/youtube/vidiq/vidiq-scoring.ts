@@ -3,6 +3,7 @@
  * Bewusst ohne `server-only`, damit Unit-Tests und UI sie direkt nutzen können.
  */
 import type { VideoWithLatestSnapshot } from '@/lib/youtube/analytics/analytics-types'
+import { erkenneMarktTickerUeberFirmennamen } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import type {
   VidiqBalanceInfo,
   VidiqBestTimeSlot,
@@ -132,14 +133,20 @@ export function berechneCreditGuardEntscheidung(input: {
 export interface ViralScoreInput {
   searchVolume: number | null
   trendDirection?: VidiqKeywordMetric['trendDirection']
+  searchDemandGrowthPct?: number | null
   competitionScore: number | null // 0..100 (niedriger = besser)
   maxOutlierMultiplier?: number | null
-  nachkaufAmpel?: 'gruen' | 'gelb' | 'rot' | 'teuer' | 'grau' | null
-  drawdownPct?: number | null // negativ z. B. -18.5 oder positiv 18.5
+  isRisingKeyword?: boolean
+  socialMentions?: number | null
+  hasEarningsSpike?: boolean
   hasUpcomingEarnings?: boolean
   estimatedRpmUsd?: number | null
   daysSinceLastProduced?: number | null
   channelFitDelta?: number | null
+  /** @deprecated Wird im marktgetriebenen Score ignoriert (0 Punkte). */
+  nachkaufAmpel?: 'gruen' | 'gelb' | 'rot' | 'teuer' | 'grau' | null
+  /** @deprecated Wird im marktgetriebenen Score ignoriert (0 Punkte). */
+  drawdownPct?: number | null
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -151,23 +158,29 @@ function round2(n: number): number {
 }
 
 export function berechneViralOpportunityScore(input: ViralScoreInput): VidiqScoreBreakdown {
-  // 1) Suchvolumen (0..25, logarithmisch auf 100..250.000)
+  // 1) Suchvolumen (0..30, logarithmisch auf 100..250.000 monatliche Suchen)
   let searchVolumeScore = 0
   if (typeof input.searchVolume === 'number' && input.searchVolume > 0) {
     const vol = Math.max(100, Math.min(250_000, input.searchVolume))
     const norm = (Math.log10(vol) - 2) / (Math.log10(250_000) - 2) // 0..1
-    searchVolumeScore = round2(clamp(norm * 25, 0, 25))
+    searchVolumeScore = round2(clamp(norm * 30, 0, 30))
   }
 
-  // 2) Trend-Momentum (0..20)
+  // 2) Trend-Momentum (0..25) — inklusive searchDemandGrowthPct Boost
   const trendMap: Record<NonNullable<VidiqKeywordMetric['trendDirection']>, number> = {
-    breakout: 20,
-    rising: 15,
-    stable: 8,
+    breakout: 25,
+    rising: 18,
+    stable: 9,
     unknown: 6,
     declining: 1,
   }
-  const momentumScore = trendMap[input.trendDirection ?? 'unknown'] ?? 6
+  let momentumScore = trendMap[input.trendDirection ?? 'unknown'] ?? 6
+  if (typeof input.searchDemandGrowthPct === 'number' && Number.isFinite(input.searchDemandGrowthPct) && input.searchDemandGrowthPct > 0) {
+    if (input.searchDemandGrowthPct >= 40) momentumScore = 25
+    else if (input.searchDemandGrowthPct >= 15) momentumScore = Math.max(momentumScore, 20)
+    else if (input.searchDemandGrowthPct >= 5) momentumScore = Math.max(momentumScore, 16)
+  }
+  momentumScore = round2(clamp(momentumScore, 0, 25))
 
   // 3) Wettbewerb invertiert (0..20)
   let competitionScore = 10
@@ -179,23 +192,19 @@ export function berechneViralOpportunityScore(input: ViralScoreInput): VidiqScor
   // 4) Outlier-Faktor in der Nische (0..15)
   let outlierScore = 0
   if (typeof input.maxOutlierMultiplier === 'number' && input.maxOutlierMultiplier > 1) {
-    // 2x -> ~3.75, 5x -> ~11.25, 8x+ -> 15
+    // 2x -> ~2.5, 5x -> 10, 7x+ -> 15
     outlierScore = round2(clamp(((input.maxOutlierMultiplier - 1) / 6) * 15, 0, 15))
   }
 
-  // 5) Fundamental-Katalysator (0..15)
-  let fundamental = 0
-  if (input.nachkaufAmpel === 'gruen') fundamental += 10
-  else if (input.nachkaufAmpel === 'gelb') fundamental += 6
-  else if (input.nachkaufAmpel === 'teuer') fundamental += 3
-  else if (input.nachkaufAmpel === 'rot') fundamental += 2
-
-  const ddAbs = typeof input.drawdownPct === 'number' && Number.isFinite(input.drawdownPct) ? Math.abs(input.drawdownPct) : 0
-  if (ddAbs >= 15) fundamental += 3
-  else if (ddAbs >= 10) fundamental += 1.5
-
-  if (input.hasUpcomingEarnings) fundamental += 5
-  const fundamentalCatalystScore = round2(clamp(fundamental, 0, 15))
+  // 5) Live Demand & Social Catalyst (0..10) — 100 % marktgetrieben (KEIN Nachkauf-Radar!)
+  let catalyst = 0
+  if (input.isRisingKeyword) catalyst += 4
+  const mentions = typeof input.socialMentions === 'number' && Number.isFinite(input.socialMentions) ? input.socialMentions : 0
+  if (mentions >= 3) catalyst += 6
+  else if (mentions === 2) catalyst += 4
+  else if (mentions === 1) catalyst += 2
+  if (input.hasEarningsSpike || input.hasUpcomingEarnings) catalyst += 3
+  const fundamentalCatalystScore = round2(clamp(catalyst, 0, 10))
 
   // 6) RPM-Potenzial (0..5)
   let rpmScore = 3 // Standard für englischsprachigen Finanz-Content
@@ -408,7 +417,7 @@ const BLUEPRINT_KATALOG: Record<
     hookPattern: 'Auditing a real [N]-stock compounder portfolio for hidden overlaps, valuation risk, and weakest links.',
     targetLengthMinutes: 14,
     estimatedRpmUsd: 20,
-    dataRequirements: ['Portfolio weights', 'Sector exposure', 'Weighted P/E & ROIC', 'Nachkauf-Radar signals'],
+    dataRequirements: ['Portfolio weights', 'Sector exposure', 'Weighted P/E & ROIC', 'Valuation & risk signals'],
     chapterOutline: [
       '00:00 Portfolio Snapshot & Biggest Surprise',
       '02:00 Sector & Currency Concentration Check',
@@ -500,6 +509,11 @@ export function extrahiereTickerAusText(text: string, knownTickers: string[] = [
   for (const m of text.matchAll(/\(([A-Z]{1,5})(?:\.[A-Z]{1,2})?\)/g)) {
     const t = m[1].toUpperCase()
     if (!TICKER_STOPPWOERTER.has(t)) found.add(t)
+  }
+
+  // 4) Eindeutige Firmennamen/Aliase aus dem breiten Markt-Universum
+  for (const mt of erkenneMarktTickerUeberFirmennamen(text)) {
+    found.add(mt)
   }
 
   return [...found].slice(0, 8)
@@ -767,6 +781,7 @@ export function parseVidiqKeywords(raw: unknown, fallbackSeed = ''): VidiqKeywor
         asNumber(r.overallScore) ??
         asNumber(r.score),
       trendDirection,
+      searchDemandGrowthPct: growthPct !== null ? Math.round(growthPct * 10) / 10 : null,
       relatedKeywords,
       estimatedCpmUsd: asNumber(r.cpm) ?? asNumber(r.estimated_cpm) ?? asNumber(r.rpm),
     })

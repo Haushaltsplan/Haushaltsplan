@@ -67,23 +67,40 @@ import {
   assert.equal(failOpen.allowed, true, 'Unbekannte Balance muss Fail-Open für Einzelcall sein')
 }
 
-// 2) Viral Opportunity Score
+// 2) Viral Opportunity Score (100 % marktgetrieben — kein Nachkauf-Radar!)
 {
   const hot = berechneViralOpportunityScore({
     searchVolume: 45_000,
     trendDirection: 'breakout',
+    searchDemandGrowthPct: 55,
     competitionScore: 25,
     maxOutlierMultiplier: 5.5,
-    nachkaufAmpel: 'gruen',
-    drawdownPct: 18,
-    hasUpcomingEarnings: true,
+    isRisingKeyword: true,
+    socialMentions: 3,
     estimatedRpmUsd: 18,
     daysSinceLastProduced: null,
   })
-  assert.ok(hot.total >= 80 && hot.total <= 100, `Erwarte hohen Score >= 80, bekam ${hot.total}`)
-  assert.equal(hot.momentumScore, 20)
-  assert.equal(hot.fundamentalCatalystScore, 15, 'Katalysator muss bei 15 gedeckelt sein')
+  assert.ok(hot.total >= 85 && hot.total <= 100, `Erwarte hohen Markt-Score >= 85, bekam ${hot.total}`)
+  assert.equal(hot.momentumScore, 25)
+  assert.equal(hot.fundamentalCatalystScore, 10, 'Demand-/Social-Katalysator muss bei 10 gedeckelt sein')
   assert.equal(hot.freshnessPenalty, 0)
+
+  // Nachkauf-Radar-Felder dürfen den Score NICHT verzerren (0 Punkte Einfluss!)
+  const hotWithLegacyNachkauf = berechneViralOpportunityScore({
+    searchVolume: 45_000,
+    trendDirection: 'breakout',
+    searchDemandGrowthPct: 55,
+    competitionScore: 25,
+    maxOutlierMultiplier: 5.5,
+    isRisingKeyword: true,
+    socialMentions: 3,
+    estimatedRpmUsd: 18,
+    nachkaufAmpel: 'gruen',
+    drawdownPct: 25,
+    daysSinceLastProduced: null,
+  })
+  assert.equal(hotWithLegacyNachkauf.total, hot.total, 'Nachkauf-Ampel/Drawdown darf den vidIQ Score nicht verändern')
+  assert.equal(hotWithLegacyNachkauf.fundamentalCatalystScore, hot.fundamentalCatalystScore)
 
   const recent = berechneViralOpportunityScore({
     searchVolume: 500,
@@ -131,7 +148,7 @@ import {
   assert.equal(bps[0].avgOutlierMultiplier, 4.75)
 }
 
-// 5) Ticker-Extraktion ohne Stoppwort-False-Positives
+// 5) Ticker-Extraktion ohne Stoppwort-False-Positives (inkl. Markt-Firmennamen)
 {
   const found = extrahiereTickerAusText('WHY $NVDA AND BUY NOW? Microsoft (MSFT) vs ASML STOCK ETF CEO USA', ['ASML', 'NVDA'])
   assert.ok(found.includes('NVDA'))
@@ -142,6 +159,19 @@ import {
   assert.ok(!found.includes('CEO'))
   assert.ok(!found.includes('USA'))
   assert.ok(!found.includes('ETF'))
+
+  const byName = extrahiereTickerAusText('Why Palantir and Rocket Lab Stock Are Surging', [])
+  assert.ok(byName.includes('PLTR'), `Erwarte PLTR in ${JSON.stringify(byName)}`)
+  assert.ok(byName.includes('RKLB'), `Erwarte RKLB in ${JSON.stringify(byName)}`)
+  assert.ok(!byName.includes('WHY'))
+  assert.ok(!byName.includes('AND'))
+  assert.ok(!byName.includes('ARE'))
+
+  const duelNames = extrahiereTickerAusText('Novo Nordisk vs Eli Lilly: Better Buy Now?', [])
+  assert.ok(duelNames.includes('NVO'), `Erwarte NVO in ${JSON.stringify(duelNames)}`)
+  assert.ok(duelNames.includes('LLY'), `Erwarte LLY in ${JSON.stringify(duelNames)}`)
+  assert.ok(!duelNames.includes('NOW'))
+  assert.ok(!duelNames.includes('BUY'))
 }
 
 // 6) MCP JSON- & Defensive-Parser

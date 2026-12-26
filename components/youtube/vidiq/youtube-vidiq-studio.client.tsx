@@ -27,15 +27,8 @@ const TEMPLATE_BADGE: Record<string, { label: string; cls: string }> = {
   aktienanalyse: { label: 'Deep Dive', cls: 'bg-red-500/15 text-red-200 border-red-500/30' },
   aktienduell: { label: 'Aktienduell', cls: 'bg-sky-500/15 text-sky-200 border-sky-500/30' },
   quarterly_earnings: { label: 'Earnings', cls: 'bg-amber-500/15 text-amber-200 border-amber-500/30' },
-  top5: { label: 'Top 5 Buy Zone', cls: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/30' },
+  top5: { label: 'Top 5 Trending', cls: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/30' },
   new_template: { label: 'Neues Template', cls: 'bg-purple-500/15 text-purple-200 border-purple-500/30' },
-}
-
-const AMPEL_CLS: Record<string, string> = {
-  gruen: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-  gelb: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
-  teuer: 'bg-orange-500/20 text-orange-200 border-orange-500/40',
-  rot: 'bg-red-500/20 text-red-300 border-red-500/40',
 }
 
 function fmtNum(n: number | null | undefined): string {
@@ -546,7 +539,7 @@ export function YoutubeVidiqStudio({
               <div>
                 <h3 className="text-sm font-semibold text-[var(--app-text)]">Slot-Planer: Sag mir Tag &amp; Format — vidIQ pitcht die Gewinner-Idee</h3>
                 <p className="text-[11px] text-[var(--app-text-muted)]">
-                  Kombiniert Nachkauf-Radar, Keyword-Trends, Reddit/X-Buzz, Title-Scoring, View-Forecast &amp; beste Upload-Zeit.
+                  100 % marktgetrieben: vidIQ Suchvolumen, Rising Keywords, YouTube-Outliers, Reddit/X-Buzz, View-Forecast &amp; beste Upload-Zeit.
                 </p>
               </div>
               {bestTimes?.recommendedByDay?.[pitchDay] ? (
@@ -575,12 +568,12 @@ export function YoutubeVidiqStudio({
                   <option value="aktienanalyse">Aktienanalyse (Deep Dive)</option>
                   <option value="aktienduell">Aktienduell (Head-to-Head)</option>
                   <option value="quarterly_earnings">Quarterly Earnings</option>
-                  <option value="top5">Top 5 Buy Zone</option>
+                  <option value="top5">Top 5 Trending</option>
                 </select>
                 <input
                   value={pitchFocus}
                   onChange={(e) => setPitchFocus(e.target.value)}
-                  placeholder="Optional: Fokus (z. B. KI, Depot-Kaufzone, ASML)"
+                  placeholder="Optional: Fokus (z. B. AI Chips, Palantir, NVDA, Cybersecurity)"
                   className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)] sm:col-span-2"
                 />
               </div>
@@ -829,13 +822,16 @@ export function YoutubeVidiqStudio({
           <div className="p-4 sm:p-5">
             {visibleOpps.length === 0 ? (
               <p className="text-sm text-[var(--app-text-muted)]">
-                Noch keine Opportunities gespeichert. Klicke oben auf <strong>„Radar-Scan starten“</strong>, um dein Depot-/Watchlist-Universum gegen vidIQ-Suchvolumen & Outliers zu prüfen.
+                Noch keine Opportunities gespeichert. Klicke oben auf <strong>„Radar-Scan starten“</strong>, um live nach steigendem Suchvolumen, Breakout-Keywords &amp; YouTube-Outliers im gesamten Aktienmarkt zu scannen.
               </p>
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
                 {visibleOpps.map((o) => {
                   const badge = TEMPLATE_BADGE[o.recommendedTemplate] ?? TEMPLATE_BADGE.aktienanalyse
-                  const ampel = String(o.fundamentalContext?.ampel ?? '')
+                  const trendDir = String(o.fundamentalContext?.trendDirection ?? '')
+                  const growthPct = typeof o.fundamentalContext?.searchDemandGrowthPct === 'number' ? o.fundamentalContext.searchDemandGrowthPct : null
+                  const maxOutlier = typeof o.fundamentalContext?.maxOutlierMultiplier === 'number' ? o.fundamentalContext.maxOutlierMultiplier : null
+                  const socialMentions = typeof o.fundamentalContext?.socialMentions === 'number' ? o.fundamentalContext.socialMentions : 0
                   const fit = o.fundamentalContext?.channelFit as { mode?: string; totalDelta?: number; sequelBonus?: number; sampleSize?: number; reason?: string } | undefined
                   return (
                     <div key={o.id} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
@@ -849,9 +845,28 @@ export function YoutubeVidiqStudio({
                               {o.ticker}
                               {o.tickerB ? ` vs ${o.tickerB}` : ''}
                             </span>
-                            {ampel && AMPEL_CLS[ampel] ? (
-                              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${AMPEL_CLS[ampel]}`}>
-                                {ampel.toUpperCase()}
+                            {trendDir === 'breakout' ? (
+                              <span className="rounded-full border border-fuchsia-500/40 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-semibold text-fuchsia-200">
+                                BREAKOUT
+                              </span>
+                            ) : trendDir === 'rising' ? (
+                              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                RISING
+                              </span>
+                            ) : null}
+                            {growthPct !== null && growthPct > 0 ? (
+                              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                                +{Math.round(growthPct)}% Growth
+                              </span>
+                            ) : null}
+                            {maxOutlier !== null && maxOutlier >= 2 ? (
+                              <span className="rounded-full border border-amber-500/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                {maxOutlier.toFixed(1)}× Outlier
+                              </span>
+                            ) : null}
+                            {socialMentions > 0 ? (
+                              <span className="rounded-full border border-sky-500/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-200">
+                                {socialMentions}× Social
                               </span>
                             ) : null}
                             {fit?.mode ? (
@@ -967,7 +982,7 @@ export function YoutubeVidiqStudio({
                 <option value="aktienanalyse">Aktienanalyse (Deep Dive)</option>
                 <option value="aktienduell">Aktienduell</option>
                 <option value="quarterly_earnings">Quarterly Earnings</option>
-                <option value="top5">Top 5 Buy Zone</option>
+                <option value="top5">Top 5 Trending</option>
               </select>
               <input
                 value={pkgTicker}
