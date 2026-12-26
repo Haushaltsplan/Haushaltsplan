@@ -4,6 +4,7 @@
  * Aufruf: npm run test:vidiq
  */
 import assert from 'node:assert/strict'
+import { alleMarktTicker } from '../lib/youtube/vidiq/vidiq-market-universe'
 import {
   baueDeterministischeTemplateBlueprints,
   baueKanalFitProfilAusAnalytics,
@@ -13,6 +14,8 @@ import {
   berechneEarningsAttentionScore,
   berechneSocialBuzzByTicker,
   berechneViralOpportunityScore,
+  dedupliziereNachSchluessel,
+  dedupliziereVidiqOutliers,
   extrahiereJsonAusMcpContent,
   extrahiereTickerAusText,
   klassifiziereOutlierFormat,
@@ -20,6 +23,7 @@ import {
   parseVidiqBestTimes,
   parseVidiqChannels,
   parseVidiqCommentInsights,
+  parseVidiqGeneratedThumbnail,
   parseVidiqKeywords,
   parseVidiqOutliers,
   parseVidiqSocialPosts,
@@ -494,6 +498,92 @@ import {
     topQuestion: 'Is ASML still undervalued after export curbs?',
   })
   assert.ok(comment.includes('$ASML') && comment.includes('export curbs'))
+}
+
+// 10) Batch-Deduplizierung (Postgres ON CONFLICT DO UPDATE Schutz)
+{
+  const dupOutliers = dedupliziereVidiqOutliers([
+    {
+      videoId: 'vid-dup',
+      channelId: null,
+      channelTitle: '',
+      title: 'NVDA vs AMD',
+      thumbnailUrl: null,
+      publishedAt: null,
+      views: 12000,
+      channelAvgViews: null,
+      outlierMultiplier: 2.4,
+      detectedTickers: ['NVDA'],
+      formatCluster: 'other',
+      matchesExistingTemplate: null,
+      transcriptSummary: null,
+      commentPainPoints: [],
+      changeHistory: [],
+      rawJson: {},
+      firstSeenAt: '2026-12-26T10:00:00Z',
+      updatedAt: '2026-12-26T10:00:00Z',
+    },
+    {
+      videoId: 'vid-dup',
+      channelId: 'UC99',
+      channelTitle: 'Stock Alpha',
+      title: 'NVDA vs AMD',
+      thumbnailUrl: 'https://i.ytimg.com/vi/vid-dup/hqdefault.jpg',
+      publishedAt: '2026-12-20T10:00:00Z',
+      views: 48000,
+      channelAvgViews: 10000,
+      outlierMultiplier: 4.8,
+      detectedTickers: ['AMD', 'NVDA'],
+      formatCluster: 'aktienduell',
+      matchesExistingTemplate: 'aktienduell',
+      transcriptSummary: null,
+      commentPainPoints: [],
+      changeHistory: [],
+      rawJson: {},
+      firstSeenAt: '2026-12-26T10:05:00Z',
+      updatedAt: '2026-12-26T10:05:00Z',
+    },
+  ])
+  assert.equal(dupOutliers.length, 1, 'Doppelte videoId muss auf 1 Eintrag reduziert werden')
+  assert.equal(dupOutliers[0].views, 48000)
+  assert.equal(dupOutliers[0].outlierMultiplier, 4.8)
+  assert.equal(dupOutliers[0].channelId, 'UC99')
+  assert.equal(dupOutliers[0].formatCluster, 'aktienduell')
+  assert.deepEqual(dupOutliers[0].detectedTickers.sort(), ['AMD', 'NVDA'])
+
+  const dupByKey = dedupliziereNachSchluessel(
+    [
+      { key: 'a', score: 90 },
+      { key: 'b', score: 80 },
+      { key: 'a', score: 50 },
+      { key: '  ', score: 10 },
+    ],
+    (x) => x.key,
+  )
+  assert.equal(dupByKey.length, 2)
+  assert.equal(dupByKey[0].score, 90, 'Erster Eintrag je Key muss erhalten bleiben')
+
+  // Duell-Erkennung für "Mastercard vs. Visa" (MA + V)
+  const maVsV = extrahiereTickerAusText(
+    'Mastercard vs. Visa: Which Stock Is the Better Buy?',
+    alleMarktTicker(),
+  )
+  assert.ok(maVsV.includes('MA'), `Erwarte MA in ${JSON.stringify(maVsV)}`)
+  assert.ok(maVsV.includes('V'), `Erwarte V in ${JSON.stringify(maVsV)}`)
+
+  // Parser für vidiq_generate_thumbnail / vidiq_refine_thumbnail (inkl. job_poll Wrapper)
+  const aiThumb = parseVidiqGeneratedThumbnail({
+    status: 'completed',
+    result: {
+      imageUrl: 'https://cdn.vidiq.com/thumbs/ma-vs-v.png',
+      score: 86,
+      feedback: 'High contrast split-screen works well on mobile.',
+    },
+  })
+  assert.ok(aiThumb, 'Muss Thumbnail-Ergebnis parsen')
+  assert.equal(aiThumb.imageUrl, 'https://cdn.vidiq.com/thumbs/ma-vs-v.png')
+  assert.equal(aiThumb.score, 86)
+  assert.ok(aiThumb.feedback.includes('High contrast'))
 }
 
 console.log('✅ Alle vidIQ-Scoring-, Guard-, Blueprint- und MCP-Parser-Tests erfolgreich bestanden.')

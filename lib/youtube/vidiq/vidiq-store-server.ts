@@ -16,6 +16,8 @@ import {
 import {
   berechneCreditGuardEntscheidung,
   berechneReserveFloor,
+  dedupliziereNachSchluessel,
+  dedupliziereVidiqOutliers,
   extrahiereJsonAusMcpContent,
   parseVidiqBalance,
 } from '@/lib/youtube/vidiq/vidiq-scoring'
@@ -539,7 +541,8 @@ export async function holeVidiqOpportunity(id: string): Promise<VidiqOpportunity
 export async function upsertVidiqOpportunities(
   items: Omit<VidiqOpportunity, 'id' | 'status' | 'agentAuftragId' | 'scannedAt' | 'updatedAt'>[],
 ): Promise<number> {
-  if (!items.length) return 0
+  const uniqueItems = dedupliziereNachSchluessel(items, (i) => i.opportunityKey)
+  if (!uniqueItems.length) return 0
   const owner = requireOwnerUserId()
   const now = new Date().toISOString()
   // Bestehende Status (queued/dismissed/produced) nicht überschreiben
@@ -549,7 +552,7 @@ export async function upsertVidiqOpportunities(
     .eq('owner_user_id', owner)
     .in(
       'opportunity_key',
-      items.map((i) => i.opportunityKey),
+      uniqueItems.map((i) => i.opportunityKey),
     )
   const existingMap = new Map<string, { status: string; agentAuftragId: string | null }>()
   for (const row of (existing ?? []) as Record<string, unknown>[]) {
@@ -559,7 +562,7 @@ export async function upsertVidiqOpportunities(
     })
   }
 
-  const rows = items.map((i) => {
+  const rows = uniqueItems.map((i) => {
     const prev = existingMap.get(i.opportunityKey)
     return {
       owner_user_id: owner,
@@ -650,9 +653,10 @@ export async function listeVidiqCompetitors(): Promise<VidiqCompetitorChannel[]>
 }
 
 export async function upsertVidiqCompetitors(channels: VidiqCompetitorChannel[]): Promise<number> {
-  if (!channels.length) return 0
+  const uniqueChannels = dedupliziereNachSchluessel(channels, (c) => c.channelId)
+  if (!uniqueChannels.length) return 0
   const owner = requireOwnerUserId()
-  const rows = channels.map((c) => ({
+  const rows = uniqueChannels.map((c) => ({
     owner_user_id: owner,
     channel_id: c.channelId,
     channel_title: c.channelTitle,
@@ -722,10 +726,11 @@ export async function listeVidiqOutliers(limit = 60): Promise<VidiqOutlierVideo[
 }
 
 export async function upsertVidiqOutliers(outliers: VidiqOutlierVideo[]): Promise<number> {
-  if (!outliers.length) return 0
+  const uniqueOutliers = dedupliziereVidiqOutliers(outliers)
+  if (!uniqueOutliers.length) return 0
   const owner = requireOwnerUserId()
   const now = new Date().toISOString()
-  const rows = outliers.map((o) => ({
+  const rows = uniqueOutliers.map((o) => ({
     owner_user_id: owner,
     video_id: o.videoId,
     channel_id: o.channelId,
@@ -804,7 +809,8 @@ export async function listeVidiqTemplateBlueprints(): Promise<VidiqTemplateBluep
 export async function upsertVidiqTemplateBlueprints(
   items: Omit<VidiqTemplateBlueprint, 'id' | 'status' | 'createdAt' | 'updatedAt'>[],
 ): Promise<number> {
-  if (!items.length) return 0
+  const uniqueItems = dedupliziereNachSchluessel(items, (i) => i.blueprintKey)
+  if (!uniqueItems.length) return 0
   const owner = requireOwnerUserId()
   const now = new Date().toISOString()
   const { data: existing } = await admin()
@@ -815,7 +821,7 @@ export async function upsertVidiqTemplateBlueprints(
   for (const row of (existing ?? []) as Record<string, unknown>[]) {
     statusMap.set(String(row.blueprint_key), String(row.status))
   }
-  const rows = items.map((i) => ({
+  const rows = uniqueItems.map((i) => ({
     owner_user_id: owner,
     blueprint_key: i.blueprintKey,
     name: i.name,

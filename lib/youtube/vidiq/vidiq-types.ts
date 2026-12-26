@@ -305,9 +305,21 @@ export interface VidiqRescueCandidate {
   reason: string
 }
 
+export interface VidiqAiThumbnailResult {
+  imageUrl: string
+  score: number | null
+  feedback: string
+}
+
 export interface VidiqRescuePackage {
   videoId: string
   currentTitle: string
+  currentThumbnailUrl: string | null
+  detectedFormat: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5'
+  ticker: string
+  tickerB: string | null
+  companyName: string
+  companyNameB: string | null
   titleCandidates: VidiqTitleCandidate[]
   topTitleForecast: VidiqViewForecast | null
   thumbnailPack: VidiqThumbnailPack | null

@@ -1,23 +1,25 @@
 /**
  * 48h Post-Publish Rescue Engine:
  * Erkennt unterperformende Videos aus deinen eigenen Analytics-Snapshots (`< 65%` Kanal-Median oder CTR `< 3,5%`),
- * erzeugt ein komplettes Rescue-Paket (3 neue gescorte Titel, View-Forecast, 3 Brand-Thumbnails A/B/C,
- * Title/Thumbnail-Win-Inspiration & Pinned Comment) und aktualisiert auf expliziten Klick live auf YouTube.
+ * erzeugt ein Rescue-Paket (gescorte Titel-Varianten, View-Forecast, Title/Thumbnail-Win-Inspiration &
+ * korrekter Pinned Comment). KEIN A/B/C-Zwang und KEINE hässlichen CSS-Kacheln mehr:
+ * - Standard: Aktuelles YouTube-Thumbnail unangetastet lassen (nur Titel retten)
+ * - Optional auf Klick: 1 echtes KI-Thumbnail via `vidiq_generate_thumbnail` (+ `vidiq_refine_thumbnail`)
+ * - Optional: Eigenes Thumbnail (PNG/JPG, max. 2 MB) hochladen und live auf YouTube setzen.
  */
 import 'server-only'
 
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { leseAnalyticsConfig } from '@/lib/youtube/analytics/analytics-config'
 import { ladeVideosMitLetztemSnapshot } from '@/lib/youtube/analytics/analytics-store-server'
-import {
-  generiereUndScoreBrandThumbnails,
-  ladeThumbnailBytesAusStorage,
-} from '@/lib/youtube/thumbnail/thumbnail-pipeline-server'
+import { ladeThumbnailBytesAusStorage } from '@/lib/youtube/thumbnail/thumbnail-pipeline-server'
 import type { ThumbnailFormat } from '@/lib/youtube/thumbnail/thumbnail-generator-server'
+import { alleMarktTicker, findeMarktAktie } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
   baueSmartPinnedComment,
   extrahiereTickerAusText,
+  parseVidiqGeneratedThumbnail,
   parseVidiqTitleCandidates,
   parseVidiqTitleScore,
 } from '@/lib/youtube/vidiq/vidiq-scoring'
@@ -27,6 +29,7 @@ import {
 } from '@/lib/youtube/vidiq/vidiq-slot-pitcher-server'
 import { rufeVidiqToolMitCacheUndGuard } from '@/lib/youtube/vidiq/vidiq-store-server'
 import type {
+  VidiqAiThumbnailResult,
   VidiqRescueCandidate,
   VidiqRescuePackage,
   VidiqTitleCandidate,
@@ -37,6 +40,8 @@ import {
   setzeYoutubeThumbnail,
 } from '@/lib/youtube/youtube-upload-server'
 
+const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
+
 function median(nums: number[]): number {
   const s = nums.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b)
   if (!s.length) return 0
@@ -46,9 +51,56 @@ function median(nums: number[]): number {
 
 function mapFormat(videoType: string, title: string): ThumbnailFormat {
   if (/\b(top\s*5|5\s+stocks|five stocks|buy zone)\b/i.test(title)) return 'top5'
-  if (videoType === 'duel') return 'aktienduell'
-  if (videoType === 'earnings') return 'quarterly_earnings'
+  if (videoType === 'duel' || /\b(vs\.?|versus|head to head)\b/i.test(title)) return 'aktienduell'
+  if (videoType === 'earnings' || /\b(earnings|q[1-4]\s*20\d{2}|quarterly results)\b/i.test(title)) {
+    return 'quarterly_earnings'
+  }
   return 'aktienanalyse'
+}
+
+function buildThumbnailCreativeQuery(input: {
+  title: string
+  format?: string
+  ticker?: string
+  tickerB?: string | null
+  companyName?: string
+  companyNameB?: string | null
+  creativeDirection?: string
+}): string {
+  const nameA = input.companyName || input.ticker || 'the company'
+  const nameB = input.companyNameB || input.tickerB || ''
+  const parts: string[] = []
+
+  if (input.format === 'aktienduell' && nameB) {
+    parts.push(
+      `High-contrast YouTube finance thumbnail split-screen showdown: ${nameA} (${input.ticker ?? ''}) vs ${nameB} (${input.tickerB ?? ''}).`,
+      `Editorial, cinematic dark lighting with bold left-vs-right color contrast (emerald/gold vs crimson/blue), clean iconic visual motifs representing both brands, dramatic glowing divider line.`,
+      `Maximum 2 to 3 bold ultra-legible words only (e.g. "BETTER BUY?" or "CLEAR WINNER"), zero small text, zero clutter, designed for mobile YouTube CTR.`,
+    )
+  } else if (input.format === 'quarterly_earnings') {
+    parts.push(
+      `High-contrast YouTube finance thumbnail for ${nameA} (${input.ticker ?? ''}) quarterly earnings analysis.`,
+      `Cinematic editorial style, dramatic rising or falling glowing chart backdrop, crisp corporate visual identity, sharp depth of field.`,
+      `Maximum 2 to 3 bold ultra-legible words only, zero small text, zero clutter, strong curiosity gap for mobile CTR.`,
+    )
+  } else if (input.format === 'top5') {
+    parts.push(
+      `High-contrast YouTube investing thumbnail for "${input.title}".`,
+      `Editorial dark studio composition featuring crisp glowing financial chart visuals and a striking #1 focal spotlight, dramatic color contrast.`,
+      `Maximum 2 to 3 bold ultra-legible words only, zero clutter, engineered for high mobile YouTube CTR.`,
+    )
+  } else {
+    parts.push(
+      `High-contrast YouTube stock analysis thumbnail for ${nameA} (${input.ticker ?? ''}) matching the title "${input.title}".`,
+      `Cinematic editorial financial magazine style, dramatic lighting, crisp focal subject representing ${nameA}, dynamic glowing stock chart depth in background.`,
+      `Maximum 2 to 3 bold ultra-legible words only, zero small text, zero clutter, engineered for high mobile YouTube CTR.`,
+    )
+  }
+
+  if (input.creativeDirection?.trim()) {
+    parts.push(`User direction: ${input.creativeDirection.trim().slice(0, 600)}`)
+  }
+  return parts.join(' ').slice(0, 1900)
 }
 
 export async function ermittleRescueKandidaten(): Promise<{
@@ -83,7 +135,7 @@ export async function ermittleRescueKandidaten(): Promise<{
             : `Liegt bei ${ratioPct}% deines Kanal-Medians (${views} vs. ${channelMedianViews} Views).`
       } else if (ageHours >= 24 && channelMedianViews > 0 && ratioPct < 85) {
         severity = 'watch'
-        reason = `Leicht unter Median (${ratioPct}%) — beobachten oder A/B-Titel testen.`
+        reason = `Leicht unter Median (${ratioPct}%) — beobachten oder neuen Titel testen.`
       }
 
       return {
@@ -119,10 +171,14 @@ export async function generiereRescuePaketMitVidiq(videoId: string): Promise<Vid
   }
 
   const currentTitle = found.video.title
-  const tickers = extrahiereTickerAusText(currentTitle, [])
+  const tickers = extrahiereTickerAusText(currentTitle, alleMarktTicker())
   const ticker = tickers[0] ?? 'STOCK'
   const tickerB = tickers[1] ?? null
+  const companyName = findeMarktAktie(ticker)?.name ?? ticker
+  const companyNameB = tickerB ? (findeMarktAktie(tickerB)?.name ?? tickerB) : null
   const format = mapFormat(found.video.videoType, currentTitle)
+  const currentThumbnailUrl =
+    found.video.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
 
   let titleCandidates: VidiqTitleCandidate[] = [{ title: currentTitle, score: null, source: 'base' }]
   let winInspiration = [] as Awaited<ReturnType<typeof holeTitleThumbnailWinsMitVidiq>>['wins']
@@ -177,44 +233,182 @@ export async function generiereRescuePaketMitVidiq(videoId: string): Promise<Vid
   }
 
   const bestTitle = titleCandidates[0]?.title ?? currentTitle
-  const [forecast, thumbRes] = await Promise.all([
-    prognostiziereViewsMitVidiq({
-      title: bestTitle,
-      contextType: format,
-      caption: found.video.description.slice(0, 400),
-    }).catch(() => null),
-    generiereUndScoreBrandThumbnails({
-      format,
-      ticker,
-      tickerB,
-      companyName: ticker,
-      title: bestTitle,
-      callerContext: 'manual',
-    }).catch(() => null),
-  ])
+  const forecast = await prognostiziereViewsMitVidiq({
+    title: bestTitle,
+    contextType: format,
+    caption: found.video.description.slice(0, 400),
+  }).catch(() => null)
 
   const pinnedComment = baueSmartPinnedComment({
     ticker,
     tickerB,
-    companyName: ticker,
+    companyName,
     template: format,
   })
 
   return {
     videoId,
     currentTitle,
+    currentThumbnailUrl,
+    detectedFormat: format,
+    ticker,
+    tickerB,
+    companyName,
+    companyNameB,
     titleCandidates,
     topTitleForecast: forecast,
-    thumbnailPack: thumbRes?.pack ?? null,
+    thumbnailPack: null,
     winInspiration,
     pinnedComment,
   }
+}
+
+export async function generiereVidiqAiThumbnailFuerVideo(input: {
+  videoId: string
+  title: string
+  creativeDirection?: string
+  description?: string
+  format?: string
+  ticker?: string
+  tickerB?: string | null
+}): Promise<VidiqAiThumbnailResult> {
+  if (!istVidiqKonfiguriert()) {
+    throw new Error('VIDIQ_API_KEY ist nicht konfiguriert.')
+  }
+
+  const tickers =
+    input.ticker
+      ? [input.ticker, ...(input.tickerB ? [input.tickerB] : [])]
+      : extrahiereTickerAusText(input.title, alleMarktTicker())
+  const ticker = tickers[0] ?? 'STOCK'
+  const tickerB = input.tickerB ?? tickers[1] ?? null
+  const format = input.format || mapFormat('', input.title)
+  const companyName = findeMarktAktie(ticker)?.name ?? ticker
+  const companyNameB = tickerB ? (findeMarktAktie(tickerB)?.name ?? tickerB) : null
+
+  const userQuery = buildThumbnailCreativeQuery({
+    title: input.title,
+    format,
+    ticker,
+    tickerB,
+    companyName,
+    companyNameB,
+    creativeDirection: input.creativeDirection,
+  })
+
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_generate_thumbnail',
+    args: {
+      videoId: input.videoId,
+      title: input.title.slice(0, 100),
+      description: input.description?.slice(0, 1500) || undefined,
+      userQuery,
+      purpose: 'thumbnail',
+      orientation: 'landscape',
+    },
+    ttlSeconds: 24 * 3600,
+    callerContext: 'manual',
+    estimatedCredits: 22,
+    pollAsync: true,
+    timeoutMs: 90_000,
+    skipCache: Boolean(input.creativeDirection?.trim()),
+  })
+
+  if (!res.ok || !res.data) {
+    throw new Error(res.reason || 'vidIQ Thumbnail-Generierung fehlgeschlagen.')
+  }
+  const parsed = parseVidiqGeneratedThumbnail(res.data)
+  if (!parsed) {
+    throw new Error('vidIQ hat keine gültige Thumbnail-Bild-URL zurückgegeben.')
+  }
+  return parsed
+}
+
+export async function verfeinereVidiqAiThumbnail(input: {
+  videoId: string
+  title: string
+  sourceThumbnailUrl: string
+  instructions: string
+}): Promise<VidiqAiThumbnailResult> {
+  if (!istVidiqKonfiguriert()) {
+    throw new Error('VIDIQ_API_KEY ist nicht konfiguriert.')
+  }
+  if (!/^https:\/\//i.test(input.sourceThumbnailUrl.trim())) {
+    throw new Error('Ungültige Quell-Thumbnail-URL.')
+  }
+  if (!input.instructions.trim()) {
+    throw new Error('Bitte beschreibe kurz, was geändert werden soll.')
+  }
+
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_refine_thumbnail',
+    args: {
+      sourceThumbnail: input.sourceThumbnailUrl.trim(),
+      instructions: input.instructions.trim().slice(0, 1000),
+      videoId: input.videoId,
+      title: input.title.slice(0, 100),
+      orientation: 'landscape',
+    },
+    ttlSeconds: 24 * 3600,
+    callerContext: 'manual',
+    estimatedCredits: 22,
+    pollAsync: true,
+    timeoutMs: 90_000,
+    skipCache: true,
+  })
+
+  if (!res.ok || !res.data) {
+    throw new Error(res.reason || 'vidIQ Thumbnail-Nachbesserung fehlgeschlagen.')
+  }
+  const parsed = parseVidiqGeneratedThumbnail(res.data)
+  if (!parsed) {
+    throw new Error('vidIQ hat nach dem Nachbessern keine gültige Bild-URL zurückgegeben.')
+  }
+  return parsed
+}
+
+function decodeThumbnailDataUrl(dataUrl: string): { bytes: Buffer; contentType: 'image/png' | 'image/jpeg' } {
+  const m = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/=\s]+)$/i)
+  if (!m) {
+    throw new Error('Ungültiges Bildformat — bitte PNG oder JPG verwenden.')
+  }
+  const rawType = m[1].toLowerCase()
+  const contentType: 'image/png' | 'image/jpeg' = rawType === 'image/png' ? 'image/png' : 'image/jpeg'
+  const bytes = Buffer.from(m[2].replace(/\s+/g, ''), 'base64')
+  if (bytes.length === 0) throw new Error('Leere Bilddatei.')
+  if (bytes.length > MAX_THUMBNAIL_BYTES) {
+    throw new Error(`Thumbnail ist zu groß (${(bytes.length / 1024 / 1024).toFixed(2)} MB). YouTube erlaubt maximal 2 MB.`)
+  }
+  return { bytes, contentType }
+}
+
+async function fetchRemoteThumbnail(imageUrl: string): Promise<{ bytes: Buffer; contentType: 'image/png' | 'image/jpeg' }> {
+  if (!/^https:\/\//i.test(imageUrl)) {
+    throw new Error('Nur HTTPS-Thumbnail-URLs sind erlaubt.')
+  }
+  const res = await fetch(imageUrl, { cache: 'no-store' })
+  if (!res.ok) {
+    throw new Error(`Thumbnail konnte nicht geladen werden (HTTP ${res.status}).`)
+  }
+  const ctHeader = (res.headers.get('content-type') || '').toLowerCase()
+  let contentType: 'image/png' | 'image/jpeg' = ctHeader.includes('jpeg') || ctHeader.includes('jpg') ? 'image/jpeg' : 'image/png'
+  const ab = await res.arrayBuffer()
+  const bytes = Buffer.from(ab)
+  if (bytes.length > MAX_THUMBNAIL_BYTES) {
+    throw new Error(`Thumbnail ist zu groß (${(bytes.length / 1024 / 1024).toFixed(2)} MB). YouTube erlaubt maximal 2 MB.`)
+  }
+  // Magic-Byte Check für JPEG/PNG als zusätzliche Sicherheit
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) contentType = 'image/jpeg'
+  else if (bytes[0] === 0x89 && bytes[1] === 0x50) contentType = 'image/png'
+  return { bytes, contentType }
 }
 
 export async function wendeRescueAufYoutubeAn(input: {
   videoId: string
   newTitle?: string | null
   thumbnailStoragePath?: string | null
+  thumbnailImageUrl?: string | null
+  thumbnailDataUrl?: string | null
   pinnedCommentText?: string | null
   postPinnedComment?: boolean
 }): Promise<{ ok: boolean; updatedTitle?: string; thumbnailUpdated: boolean; commentPosted: boolean; warnings: string[] }> {
@@ -233,10 +427,18 @@ export async function wendeRescueAufYoutubeAn(input: {
     updatedTitle = res.title
   }
 
-  if (input.thumbnailStoragePath?.trim()) {
+  if (input.thumbnailDataUrl?.trim()) {
+    const { bytes, contentType } = decodeThumbnailDataUrl(input.thumbnailDataUrl.trim())
+    await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes: bytes, contentType })
+    thumbnailUpdated = true
+  } else if (input.thumbnailImageUrl?.trim()) {
+    const { bytes, contentType } = await fetchRemoteThumbnail(input.thumbnailImageUrl.trim())
+    await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes: bytes, contentType })
+    thumbnailUpdated = true
+  } else if (input.thumbnailStoragePath?.trim()) {
     const pngBytes = await ladeThumbnailBytesAusStorage(input.thumbnailStoragePath.trim())
     if (pngBytes) {
-      await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes })
+      await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes, contentType: 'image/png' })
       thumbnailUpdated = true
     } else {
       warnings.push('Thumbnail-Datei konnte nicht aus Storage geladen werden.')

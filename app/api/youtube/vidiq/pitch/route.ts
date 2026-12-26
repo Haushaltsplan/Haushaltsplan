@@ -67,6 +67,7 @@ export async function POST(req: Request) {
           wunschFokus: body.wunschFokus ? String(body.wunschFokus) : undefined,
           includeSocialBuzz: body.includeSocialBuzz !== false,
           includeViewForecast: body.includeViewForecast !== false,
+          forceFreshScan: Boolean(body.forceFreshScan),
         })
         return NextResponse.json({ ok: true, ...res })
       }

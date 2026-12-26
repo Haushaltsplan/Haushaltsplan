@@ -69,7 +69,7 @@ export const MARKET_STOCK_CATALOG: MarketStockEntry[] = [
   { ticker: 'MSTR', name: 'MicroStrategy', aliases: ['microstrategy', 'strategy inc'], sector: 'Crypto' },
   { ticker: 'PYPL', name: 'PayPal', aliases: ['paypal'], sector: 'Fintech' },
   { ticker: 'XYZ', name: 'Block Inc.', aliases: ['square inc', 'cash app'], sector: 'Fintech' },
-  { ticker: 'V', name: 'Visa', aliases: ['visa stock', 'visa inc'], sector: 'Payments' },
+  { ticker: 'V', name: 'Visa', aliases: ['visa', 'visa stock', 'visa inc'], sector: 'Payments' },
   { ticker: 'MA', name: 'Mastercard', aliases: ['mastercard'], sector: 'Payments' },
   { ticker: 'NU', name: 'Nu Holdings', aliases: ['nubank', 'nu holdings'], sector: 'Fintech' },
   { ticker: 'MELI', name: 'MercadoLibre', aliases: ['mercadolibre', 'mercado libre'], sector: 'E-Commerce' },

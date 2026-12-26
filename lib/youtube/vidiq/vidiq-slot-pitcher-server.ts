@@ -253,6 +253,7 @@ export async function generiereSlotPitchesMitVidiq(input: {
   wunschFokus?: string
   includeSocialBuzz?: boolean
   includeViewForecast?: boolean
+  forceFreshScan?: boolean
 }): Promise<{
   bestTimes: VidiqBestTimesResult
   socialBuzz: VidiqSocialBuzzSummary
@@ -284,8 +285,18 @@ export async function generiereSlotPitchesMitVidiq(input: {
   const socialBuzz = socialRes.buzz
 
   let opportunities = existingOpps
-  if (opportunities.length === 0) {
-    const radar = await fuehreOpportunityRadarScanAus({ maxKeywordChecks: 6 })
+  const allLegacyOpps =
+    opportunities.length > 0 &&
+    opportunities.every((o) => !Array.isArray(o.fundamentalContext?.discoverySources))
+  const newestScannedMs = opportunities.reduce((max, o) => {
+    const ts = Date.parse(o.scannedAt)
+    return Number.isFinite(ts) && ts > max ? ts : max
+  }, 0)
+  const isStale = opportunities.length > 0 && (newestScannedMs === 0 || Date.now() - newestScannedMs > 24 * 3600 * 1000)
+  const needsRadarScan = Boolean(input.forceFreshScan) || opportunities.length === 0 || allLegacyOpps || isStale
+
+  if (needsRadarScan) {
+    const radar = await fuehreOpportunityRadarScanAus({ maxKeywordChecks: 8 })
     opportunities = radar.opportunities.filter((o) => o.status === 'open')
     warnings.push(...radar.warnings)
   }

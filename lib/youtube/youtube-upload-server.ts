@@ -54,11 +54,12 @@ export async function starteYoutubeUpload(opts: {
   return { uploadUrl }
 }
 
-/** Lädt ein PNG-Thumbnail (1280×720) direkt per YouTube Data API v3 hoch. */
+/** Lädt ein PNG- oder JPEG-Thumbnail (1280×720, max. 2 MB) direkt per YouTube Data API v3 hoch. */
 export async function setzeYoutubeThumbnail(opts: {
   ownerUserId: string
   videoId: string
   pngBytes: Buffer | Uint8Array
+  contentType?: 'image/png' | 'image/jpeg'
 }): Promise<{ ok: boolean }> {
   const tokens = await frischesYoutubeAccessToken(opts.ownerUserId)
   const url = `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(opts.videoId)}&uploadType=media`
@@ -66,7 +67,7 @@ export async function setzeYoutubeThumbnail(opts: {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${tokens.accessToken}`,
-      'Content-Type': 'image/png',
+      'Content-Type': opts.contentType ?? 'image/png',
     },
     body: new Uint8Array(opts.pngBytes),
   })

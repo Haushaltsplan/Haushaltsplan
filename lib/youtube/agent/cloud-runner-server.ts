@@ -122,10 +122,7 @@ import {
   optimierePackagingMitVidiq,
 } from '@/lib/youtube/vidiq/vidiq-packaging-server'
 import { baueSmartPinnedComment } from '@/lib/youtube/vidiq/vidiq-scoring'
-import {
-  generiereUndScoreBrandThumbnails,
-  ladeThumbnailBytesAusStorage,
-} from '@/lib/youtube/thumbnail/thumbnail-pipeline-server'
+import { ladeThumbnailBytesAusStorage } from '@/lib/youtube/thumbnail/thumbnail-pipeline-server'
 import { setzeYoutubeThumbnail } from '@/lib/youtube/youtube-upload-server'
 import { youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 
@@ -1368,34 +1365,12 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       seoLead,
       binge: existingBinge ? { ...existingBinge, views: 0, videoType: 'deep_dive' } : null,
     })
-    let thumbStoragePath: string | null = null
-    let thumbWinnerUrl: string | null = null
-    try {
-      const thumbRes = await generiereUndScoreBrandThumbnails({
-        format: 'aktienanalyse',
-        ticker: signed.faktenblatt.ticker || auftrag.ticker,
-        companyName: signed.faktenblatt.firmenname || auftrag.firmenname || undefined,
-        title: titel,
-        callerContext: 'agent',
-      })
-      const winner = thumbRes.pack.variants.find((v) => v.variant === thumbRes.pack.winnerVariant) ?? thumbRes.pack.variants[0]
-      thumbStoragePath = winner?.storagePath ?? null
-      thumbWinnerUrl = thumbRes.pack.winnerUrl
-      vidiqPkgMeta.thumbnailWinnerUrl = thumbWinnerUrl
-      vidiqPkgMeta.thumbnailVariants = thumbRes.pack.variants.map((v) => ({
-        variant: v.variant,
-        url: v.storageUrl ?? v.previewUrl,
-        score: v.score,
-      }))
-    } catch (e) {
-      console.warn('[agent/thumbnail] Longform-Thumbnail fehlgeschlagen (Fail-Open):', e)
-    }
     const youtubeMeta: CloudYoutubeMeta = {
       title: titel,
       description: finalBeschreibung,
       tags,
-      thumbnailStoragePath: thumbStoragePath,
-      thumbnailUrl: thumbWinnerUrl,
+      thumbnailStoragePath: null,
+      thumbnailUrl: null,
     }
     const analystBericht = cp.analystBericht
       ? { ...cp.analystBericht, packaging: { ...(cp.analystBericht.packaging ?? {}), titel, ...vidiqPkgMeta } }
@@ -1569,38 +1544,6 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       seoLead: duelSeoLead,
       binge: duelBinge ? { ...duelBinge, views: 0, videoType: 'duel' } : null,
     })
-    let duelThumbPath: string | null = null
-    let duelThumbUrl: string | null = null
-    try {
-      const thumbRes = await generiereUndScoreBrandThumbnails({
-        format: 'aktienduell',
-        ticker: plan.tickerA,
-        tickerB: plan.tickerB,
-        companyName: `${plan.tickerA} vs ${plan.tickerB}`,
-        title: duelTitle,
-        callerContext: 'agent',
-      })
-      const winner = thumbRes.pack.variants.find((v) => v.variant === thumbRes.pack.winnerVariant) ?? thumbRes.pack.variants[0]
-      duelThumbPath = winner?.storagePath ?? null
-      duelThumbUrl = thumbRes.pack.winnerUrl
-      if (duelAnalystBericht) {
-        duelAnalystBericht = {
-          ...duelAnalystBericht,
-          packaging: {
-            ...(duelAnalystBericht.packaging ?? { titel: duelTitle }),
-            thumbnailWinnerUrl: duelThumbUrl,
-            thumbnailVariants: thumbRes.pack.variants.map((v) => ({
-              variant: v.variant,
-              url: v.storageUrl ?? v.previewUrl,
-              score: v.score,
-            })),
-          },
-        }
-      }
-    } catch (e) {
-      console.warn('[agent/thumbnail] Duel-Thumbnail fehlgeschlagen (Fail-Open):', e)
-    }
-
     return {
       ...cp,
       phase: 'render_polling',
@@ -1614,8 +1557,8 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
         title: duelTitle,
         description: duelDescription,
         tags: duelTags,
-        thumbnailStoragePath: duelThumbPath,
-        thumbnailUrl: duelThumbUrl,
+        thumbnailStoragePath: null,
+        thumbnailUrl: null,
       },
       visionRepairDone: true,
     }
@@ -1759,37 +1702,6 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     seoLead: qeSeoLead,
     binge: qeBinge ? { ...qeBinge, views: 0, videoType: 'earnings' } : null,
   })
-  let qeThumbPath: string | null = null
-  let qeThumbUrl: string | null = null
-  try {
-    const thumbRes = await generiereUndScoreBrandThumbnails({
-      format: 'quarterly_earnings',
-      ticker: plan.ticker,
-      companyName: plan.companyName,
-      title: qeTitle,
-      callerContext: 'agent',
-    })
-    const winner = thumbRes.pack.variants.find((v) => v.variant === thumbRes.pack.winnerVariant) ?? thumbRes.pack.variants[0]
-    qeThumbPath = winner?.storagePath ?? null
-    qeThumbUrl = thumbRes.pack.winnerUrl
-    if (qeAnalystBericht) {
-      qeAnalystBericht = {
-        ...qeAnalystBericht,
-        packaging: {
-          ...(qeAnalystBericht.packaging ?? { titel: qeTitle }),
-          thumbnailWinnerUrl: qeThumbUrl,
-          thumbnailVariants: thumbRes.pack.variants.map((v) => ({
-            variant: v.variant,
-            url: v.storageUrl ?? v.previewUrl,
-            score: v.score,
-          })),
-        },
-      }
-    }
-  } catch (e) {
-    console.warn('[agent/thumbnail] Earnings-Thumbnail fehlgeschlagen (Fail-Open):', e)
-  }
-
   return {
     ...cp,
     phase: 'render_polling',
@@ -1803,8 +1715,8 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       title: qeTitle,
       description: qeDescription,
       tags: qeTags,
-      thumbnailStoragePath: qeThumbPath,
-      thumbnailUrl: qeThumbUrl,
+      thumbnailStoragePath: null,
+      thumbnailUrl: null,
     },
     visionRepairDone: true,
   }

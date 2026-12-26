@@ -5,6 +5,7 @@
 import type { VideoWithLatestSnapshot } from '@/lib/youtube/analytics/analytics-types'
 import { erkenneMarktTickerUeberFirmennamen } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import type {
+  VidiqAiThumbnailResult,
   VidiqBalanceInfo,
   VidiqBestTimeSlot,
   VidiqBestTimesResult,
@@ -1679,4 +1680,128 @@ export function berechneChannelFitDelta(
     sampleSize,
     reason: parts.join(' '),
   }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Deterministische Batch-Deduplizierung (verhindert Postgres ON CONFLICT Fehler)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dedupliziert beliebige Batch-Items anhand eines Schlüssels (leere Keys werden verworfen).
+ * Der erste Eintrag je Key bleibt erhalten.
+ */
+export function dedupliziereNachSchluessel<T>(items: T[], getKey: (item: T) => string): T[] {
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const item of items) {
+    const key = getKey(item).trim()
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
+/**
+ * Dedupliziert Outlier-Videos streng nach `videoId` und führt bei Kollisionen
+ * (z. B. aus mehreren parallelen `vidiq_outliers` / `vidiq_trending_videos` Queries)
+ * die jeweils stärkeren Kennzahlen und Ticker-Treffer deterministisch zusammen.
+ */
+export function dedupliziereVidiqOutliers(outliers: VidiqOutlierVideo[]): VidiqOutlierVideo[] {
+  const map = new Map<string, VidiqOutlierVideo>()
+  for (const o of outliers) {
+    const id = o.videoId.trim()
+    if (!id) continue
+    const prev = map.get(id)
+    if (!prev) {
+      map.set(id, {
+        ...o,
+        videoId: id,
+        detectedTickers: [...new Set(o.detectedTickers.map((t) => t.trim().toUpperCase()).filter(Boolean))],
+      })
+      continue
+    }
+    const bestMult =
+      prev.outlierMultiplier !== null && o.outlierMultiplier !== null
+        ? Math.max(prev.outlierMultiplier, o.outlierMultiplier)
+        : (prev.outlierMultiplier ?? o.outlierMultiplier)
+    const mergedTickers = [
+      ...new Set([
+        ...prev.detectedTickers.map((t) => t.trim().toUpperCase()).filter(Boolean),
+        ...o.detectedTickers.map((t) => t.trim().toUpperCase()).filter(Boolean),
+      ]),
+    ]
+    map.set(id, {
+      ...prev,
+      channelId: prev.channelId || o.channelId,
+      channelTitle: prev.channelTitle || o.channelTitle,
+      title: prev.title || o.title,
+      thumbnailUrl: prev.thumbnailUrl || o.thumbnailUrl,
+      publishedAt: prev.publishedAt || o.publishedAt,
+      views: Math.max(prev.views, o.views),
+      channelAvgViews: prev.channelAvgViews ?? o.channelAvgViews,
+      outlierMultiplier: bestMult,
+      detectedTickers: mergedTickers,
+      formatCluster: prev.formatCluster !== 'other' ? prev.formatCluster : o.formatCluster,
+      matchesExistingTemplate: prev.matchesExistingTemplate ?? o.matchesExistingTemplate,
+    })
+  }
+  return [...map.values()]
+}
+
+// ---------------------------------------------------------------------------
+// 10. Defensive Parser für vidIQ KI-Thumbnail-Generierung / Refinement
+// ---------------------------------------------------------------------------
+
+/**
+ * Extrahiert `imageUrl`, optionalen `score` (0..100) und `feedback` aus einer
+ * `vidiq_generate_thumbnail`- oder `vidiq_refine_thumbnail`-Antwort (auch aus `vidiq_job_poll`).
+ */
+export function parseVidiqGeneratedThumbnail(raw: unknown): VidiqAiThumbnailResult | null {
+  const rawRec = asRecord(raw)
+  const metaWidget = asRecord(asRecord(rawRec?._meta)?.widgetData)
+  const data = extrahiereJsonAusMcpContent(raw)
+  const dataRec = asRecord(data)
+  const candidates = [
+    asRecord(dataRec?.result),
+    asRecord(dataRec?.thumbnail),
+    asRecord(dataRec?.data),
+    dataRec,
+    asRecord(metaWidget?.result),
+    asRecord(metaWidget?.thumbnail),
+    metaWidget,
+    asRecord(rawRec?.result),
+    rawRec,
+  ].filter((c): c is Record<string, unknown> => Boolean(c))
+
+  let imageUrl: string | null = null
+  let score: number | null = null
+  let feedback = ''
+
+  for (const c of candidates) {
+    if (!imageUrl) {
+      for (const k of ['imageUrl', 'image_url', 'thumbnailUrl', 'thumbnail_url', 'url']) {
+        const val = c[k]
+        if (typeof val === 'string' && /^https:\/\//i.test(val.trim())) {
+          imageUrl = val.trim()
+          break
+        }
+      }
+    }
+    if (score === null) {
+      const sc = asNumber(c.score) ?? asNumber(c.selfScore) ?? asNumber(c.self_score)
+      if (sc !== null && sc >= 0 && sc <= 100) score = Math.round(sc)
+    }
+    if (!feedback) {
+      const fb =
+        asString(c.feedback) ??
+        asString(c.summary) ??
+        asString(c.message) ??
+        asString(c.critique)
+      if (fb) feedback = fb.slice(0, 600)
+    }
+  }
+
+  if (!imageUrl) return null
+  return { imageUrl, score, feedback }
 }

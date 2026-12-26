@@ -2,7 +2,20 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import type { VidiqRescueCandidate, VidiqRescuePackage } from '@/lib/youtube/vidiq/vidiq-types'
+import type {
+  VidiqAiThumbnailResult,
+  VidiqRescueCandidate,
+  VidiqRescuePackage,
+} from '@/lib/youtube/vidiq/vidiq-types'
+
+type ThumbnailMode = 'keep' | 'ai' | 'upload'
+
+const FORMAT_LABEL: Record<string, string> = {
+  aktienanalyse: 'Deep Dive',
+  aktienduell: 'Aktienduell',
+  quarterly_earnings: 'Quarterly Earnings',
+  top5: 'Top 5',
+}
 
 function fmtNum(n: number | null | undefined): string {
   if (typeof n !== 'number' || !Number.isFinite(n)) return '—'
@@ -18,9 +31,17 @@ export function VidiqRescueTab() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [pkg, setPkg] = useState<VidiqRescuePackage | null>(null)
   const [selectedTitle, setSelectedTitle] = useState('')
-  const [selectedThumbPath, setSelectedThumbPath] = useState<string | null>(null)
   const [commentText, setCommentText] = useState('')
   const [applying, setApplying] = useState(false)
+
+  // Thumbnail-Modus: Default = aktuelles YouTube-Thumbnail unangetastet lassen!
+  const [thumbMode, setThumbMode] = useState<ThumbnailMode>('keep')
+  const [creativeDirection, setCreativeDirection] = useState('')
+  const [aiThumb, setAiThumb] = useState<VidiqAiThumbnailResult | null>(null)
+  const [aiThumbBusy, setAiThumbBusy] = useState(false)
+  const [refineText, setRefineText] = useState('')
+  const [uploadDataUrl, setUploadDataUrl] = useState<string | null>(null)
+  const [uploadFileName, setUploadFileName] = useState<string>('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -54,12 +75,14 @@ export function VidiqRescueTab() {
       if (!res.ok || !j.package) throw new Error(j.error || 'Rescue-Paket fehlgeschlagen.')
       setPkg(j.package)
       setSelectedTitle(j.package.titleCandidates[0]?.title ?? j.package.currentTitle)
-      const winner = j.package.thumbnailPack?.variants.find(
-        (v) => v.variant === j.package!.thumbnailPack!.winnerVariant,
-      )
-      setSelectedThumbPath(winner?.storagePath ?? null)
       setCommentText(j.package.pinnedComment)
-      toast.success('Rescue-Paket bereit (3 Titel + 3 Brand-Thumbnails).')
+      setThumbMode('keep')
+      setCreativeDirection('')
+      setAiThumb(null)
+      setRefineText('')
+      setUploadDataUrl(null)
+      setUploadFileName('')
+      toast.success('Rescue-Paket bereit — aktuelles Thumbnail bleibt standardmäßig erhalten.')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Fehler.')
     } finally {
@@ -67,11 +90,94 @@ export function VidiqRescueTab() {
     }
   }
 
-  async function applyRescue() {
+  async function generateAiThumbnail() {
     if (!pkg) return
-    if (!window.confirm(`Titel${selectedThumbPath ? ' und Brand-Thumbnail' : ''} jetzt live auf YouTube aktualisieren?`)) {
+    setAiThumbBusy(true)
+    try {
+      const res = await fetch('/api/youtube/vidiq/rescue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'generate_ai_thumbnail',
+          videoId: pkg.videoId,
+          title: selectedTitle || pkg.currentTitle,
+          creativeDirection: creativeDirection.trim() || undefined,
+          format: pkg.detectedFormat,
+          ticker: pkg.ticker,
+          tickerB: pkg.tickerB,
+        }),
+      })
+      const j = (await res.json()) as { thumbnail?: VidiqAiThumbnailResult; error?: string }
+      if (!res.ok || !j.thumbnail) throw new Error(j.error || 'KI-Thumbnail fehlgeschlagen.')
+      setAiThumb(j.thumbnail)
+      setThumbMode('ai')
+      toast.success('1 KI-Thumbnail erstellt! Prüfe die Vorschau vor dem Live-Setzen.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Fehler bei Thumbnail-Generierung.')
+    } finally {
+      setAiThumbBusy(false)
+    }
+  }
+
+  async function refineAiThumbnail() {
+    if (!pkg || !aiThumb?.imageUrl || !refineText.trim()) return
+    setAiThumbBusy(true)
+    try {
+      const res = await fetch('/api/youtube/vidiq/rescue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'refine_ai_thumbnail',
+          videoId: pkg.videoId,
+          title: selectedTitle || pkg.currentTitle,
+          sourceThumbnailUrl: aiThumb.imageUrl,
+          instructions: refineText.trim(),
+        }),
+      })
+      const j = (await res.json()) as { thumbnail?: VidiqAiThumbnailResult; error?: string }
+      if (!res.ok || !j.thumbnail) throw new Error(j.error || 'Nachbessern fehlgeschlagen.')
+      setAiThumb(j.thumbnail)
+      setRefineText('')
+      toast.success('Thumbnail überarbeitet!')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Fehler.')
+    } finally {
+      setAiThumbBusy(false)
+    }
+  }
+
+  function onFileSelected(file: File | null) {
+    if (!file) return
+    if (!/^image\/(png|jpeg|jpg)$/i.test(file.type)) {
+      toast.error('Bitte nur PNG oder JPG auswählen.')
       return
     }
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Datei ist größer als 2 MB (YouTube-Limit).')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setUploadDataUrl(reader.result)
+        setUploadFileName(file.name)
+        setThumbMode('upload')
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const willUpdateThumbnail =
+    (thumbMode === 'ai' && Boolean(aiThumb?.imageUrl)) ||
+    (thumbMode === 'upload' && Boolean(uploadDataUrl))
+
+  async function applyRescue() {
+    if (!pkg) return
+    const confirmMsg = willUpdateThumbnail
+      ? 'Titel und das gewählte neue Thumbnail jetzt live auf YouTube aktualisieren?'
+      : 'Nur den Titel live auf YouTube aktualisieren? Dein aktuelles Thumbnail bleibt unverändert.'
+    if (!window.confirm(confirmMsg)) return
+
     setApplying(true)
     try {
       const res = await fetch('/api/youtube/vidiq/rescue', {
@@ -81,13 +187,14 @@ export function VidiqRescueTab() {
           action: 'apply_rescue',
           videoId: pkg.videoId,
           newTitle: selectedTitle,
-          thumbnailStoragePath: selectedThumbPath,
+          thumbnailImageUrl: thumbMode === 'ai' ? (aiThumb?.imageUrl ?? null) : null,
+          thumbnailDataUrl: thumbMode === 'upload' ? (uploadDataUrl ?? null) : null,
         }),
       })
       const j = (await res.json()) as { updatedTitle?: string; thumbnailUpdated?: boolean; warnings?: string[]; error?: string }
       if (!res.ok) throw new Error(j.error || 'YouTube-Update fehlgeschlagen.')
       toast.success(
-        `Live aktualisiert!${j.updatedTitle ? ' Titel ✓' : ''}${j.thumbnailUpdated ? ' Thumbnail ✓' : ''}`,
+        `Live aktualisiert!${j.updatedTitle ? ' Titel ✓' : ''}${j.thumbnailUpdated ? ' Thumbnail ✓' : ' (Thumbnail behalten)'}`,
       )
       if (j.warnings?.length) toast(j.warnings[0])
       void load()
@@ -127,9 +234,9 @@ export function VidiqRescueTab() {
       <section className="app-section-shell">
         <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
           <div>
-            <h3 className="text-sm font-semibold text-[var(--app-text)]">48h Post-Publish Rescue &amp; Brand-Thumbnails</h3>
+            <h3 className="text-sm font-semibold text-[var(--app-text)]">48h Post-Publish Rescue</h3>
             <p className="text-[11px] text-[var(--app-text-muted)]">
-              Kanal-Median: <strong className="text-[var(--app-text)]">{fmtNum(medianViews)} Views</strong> — Videos unter 65% oder CTR &lt; 3,5% werden automatisch markiert.
+              Kanal-Median: <strong className="text-[var(--app-text)]">{fmtNum(medianViews)} Views</strong> — Videos unter 65% oder CTR &lt; 3,5% werden markiert. Dein Thumbnail wird nur geändert, wenn du es ausdrücklich wählst.
             </p>
           </div>
           <button
@@ -191,17 +298,27 @@ export function VidiqRescueTab() {
       {pkg ? (
         <section className="app-section-shell">
           <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
-            <h3 className="text-sm font-semibold text-[var(--app-text)]">Rescue-Paket für: {pkg.currentTitle}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-[var(--app-text)]">Rescue-Paket für: {pkg.currentTitle}</h3>
+              <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                {FORMAT_LABEL[pkg.detectedFormat] ?? pkg.detectedFormat} · {pkg.ticker}
+                {pkg.tickerB ? ` vs ${pkg.tickerB}` : ''}
+              </span>
+            </div>
             <button
               type="button"
-              disabled={applying}
+              disabled={applying || aiThumbBusy}
               onClick={() => void applyRescue()}
               className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50"
             >
-              {applying ? 'Aktualisiert…' : 'Titel & Thumbnail live auf YouTube setzen'}
+              {applying
+                ? 'Aktualisiert…'
+                : willUpdateThumbnail
+                  ? 'Titel & neues Thumbnail live auf YouTube setzen'
+                  : 'Nur Titel live auf YouTube setzen'}
             </button>
           </div>
-          <div className="space-y-4 p-4 text-xs sm:p-5">
+          <div className="space-y-5 p-4 text-xs sm:p-5">
             <div className="space-y-1.5">
               <p className="font-semibold text-[var(--app-text)]">1. Gewinner-Titel wählen</p>
               {pkg.titleCandidates.map((tc, i) => (
@@ -240,34 +357,164 @@ export function VidiqRescueTab() {
               </div>
             ) : null}
 
-            {pkg.thumbnailPack ? (
-              <div className="space-y-2">
-                <p className="font-semibold text-[var(--app-text)]">2. Brand-Thumbnail Variante wählen (1280×720 PNG)</p>
-                <div className="grid gap-3 md:grid-cols-3">
-                  {pkg.thumbnailPack.variants.map((v) => (
-                    <button
-                      key={v.variant}
-                      type="button"
-                      onClick={() => setSelectedThumbPath(v.storagePath)}
-                      className={`overflow-hidden rounded-xl border text-left transition ${
-                        selectedThumbPath === v.storagePath
-                          ? 'border-emerald-400 ring-2 ring-emerald-500/40'
-                          : 'border-[var(--app-border)]'
-                      }`}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={v.storageUrl ?? v.previewUrl} alt={v.label} className="aspect-video w-full object-cover" />
-                      <div className="flex items-center justify-between bg-[var(--app-surface)] px-2.5 py-1.5 text-[11px]">
-                        <span className="font-medium text-[var(--app-text)]">{v.label}</span>
-                        <span className="font-mono font-bold text-emerald-300">
-                          {v.score !== null ? `${v.score}/100` : 'Vorschau'}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
+            {/* Schritt 2: Optionales Thumbnail — kein A/B/C-Zwang! */}
+            <div className="space-y-3 border-t border-[var(--app-border)] pt-3">
+              <div>
+                <p className="font-semibold text-[var(--app-text)]">2. Thumbnail (optional — kein A/B/C-Test nötig)</p>
+                <p className="text-[11px] text-[var(--app-text-muted)]">
+                  Standardmäßig bleibt dein aktuelles YouTube-Thumbnail unangetastet. Optional kannst du 1 echtes KI-Thumbnail über vidIQ erstellen oder ein eigenes Bild hochladen.
+                </p>
               </div>
-            ) : null}
+
+              <div className="grid gap-2 md:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => setThumbMode('keep')}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    thumbMode === 'keep'
+                      ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-500/40'
+                      : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)]'
+                  }`}
+                >
+                  <div className="font-semibold text-[var(--app-text)]">Aktuelles behalten</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--app-text-muted)]">0 Credits · Nur Titel ändern</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setThumbMode('ai')}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    thumbMode === 'ai'
+                      ? 'border-indigo-400 bg-indigo-500/10 ring-1 ring-indigo-500/40'
+                      : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)]'
+                  }`}
+                >
+                  <div className="font-semibold text-[var(--app-text)]">1 KI-Thumbnail (vidIQ)</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--app-text-muted)]">~22 Credits · Direkt passend zum Video</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setThumbMode('upload')}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    thumbMode === 'upload'
+                      ? 'border-amber-400 bg-amber-500/10 ring-1 ring-amber-500/40'
+                      : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-muted)]'
+                  }`}
+                >
+                  <div className="font-semibold text-[var(--app-text)]">Eigenes hochladen</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--app-text-muted)]">PNG/JPG (max. 2 MB) · Canva/Photoshop</div>
+                </button>
+              </div>
+
+              {thumbMode === 'keep' && pkg.currentThumbnailUrl ? (
+                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={pkg.currentThumbnailUrl}
+                    alt="Aktuelles YouTube-Thumbnail"
+                    className="aspect-video w-64 rounded-lg border border-[var(--app-border)] object-cover"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[var(--app-text-muted)]">
+                    <p className="font-semibold text-emerald-300">Dieses Thumbnail bleibt unverändert live.</p>
+                    <p>Beim Speichern wird nur dein neuer Gewinner-Titel auf YouTube aktualisiert.</p>
+                  </div>
+                </div>
+              ) : null}
+
+              {thumbMode === 'ai' ? (
+                <div className="space-y-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-3">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      value={creativeDirection}
+                      onChange={(e) => setCreativeDirection(e.target.value)}
+                      placeholder={
+                        pkg.tickerB
+                          ? `Optional: Bild-Idee (z. B. ${pkg.companyName} vs ${pkg.companyNameB} Split-Screen, Kreditkarten-Battle, max. 2 Wörter)`
+                          : `Optional: Bild-Idee (z. B. dramatisches Editorial-Visual für ${pkg.companyName}, starker Kontrast)`
+                      }
+                      className="min-w-[240px] flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs text-[var(--app-text)]"
+                    />
+                    <button
+                      type="button"
+                      disabled={aiThumbBusy}
+                      onClick={() => void generateAiThumbnail()}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {aiThumbBusy ? 'Generiere (kann ~30s dauern)…' : aiThumb ? 'Neu generieren (~22 Credits)' : '1 Profi-Thumbnail generieren (~22 Credits)'}
+                    </button>
+                  </div>
+
+                  {aiThumb ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-start gap-4">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={aiThumb.imageUrl}
+                          alt="vidIQ KI-Thumbnail Vorschau"
+                          className="aspect-video w-full max-w-md rounded-xl border border-indigo-500/40 object-cover"
+                        />
+                        <div className="min-w-[200px] flex-1 space-y-2 text-[11px]">
+                          {aiThumb.score !== null ? (
+                            <div className="inline-block rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono font-bold text-emerald-300">
+                              vidIQ Score: {aiThumb.score}/100
+                            </div>
+                          ) : null}
+                          {aiThumb.feedback ? (
+                            <p className="text-[var(--app-text-muted)]">{aiThumb.feedback}</p>
+                          ) : null}
+                          <a
+                            href={aiThumb.imageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-block font-medium text-indigo-300 underline hover:text-indigo-200"
+                          >
+                            Bild öffnen / speichern →
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 border-t border-[var(--app-border)] pt-2.5">
+                        <input
+                          value={refineText}
+                          onChange={(e) => setRefineText(e.target.value)}
+                          placeholder="Nachbessern (z. B. Hintergrund dunkler, Text größer, weniger Unruhe)"
+                          className="min-w-[220px] flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-xs text-[var(--app-text)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={aiThumbBusy || !refineText.trim()}
+                          onClick={() => void refineAiThumbnail()}
+                          className="rounded-lg border border-indigo-500/40 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/15 disabled:opacity-50"
+                        >
+                          Nachbessern (~22 Credits)
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {thumbMode === 'upload' ? (
+                <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={(e) => onFileSelected(e.target.files?.[0] ?? null)}
+                    className="block w-full text-xs text-[var(--app-text-muted)] file:mr-3 file:rounded-lg file:border-0 file:bg-amber-600 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-white hover:file:bg-amber-500"
+                  />
+                  {uploadDataUrl ? (
+                    <div className="flex flex-wrap items-center gap-4">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={uploadDataUrl}
+                        alt="Eigenes Thumbnail Vorschau"
+                        className="aspect-video w-64 rounded-lg border border-amber-500/40 object-cover"
+                      />
+                      <p className="text-[11px] text-amber-200">Bereit zum Upload: {uploadFileName}</p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
 
             <div className="space-y-1.5 border-t border-[var(--app-border)] pt-3">
               <p className="font-semibold text-[var(--app-text)]">3. Smart Pinned Comment</p>

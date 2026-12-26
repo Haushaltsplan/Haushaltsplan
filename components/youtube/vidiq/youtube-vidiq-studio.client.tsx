@@ -55,6 +55,7 @@ export function YoutubeVidiqStudio({
   const [pitchFocus, setPitchFocus] = useState('')
   const [pitchIncludeSocial, setPitchIncludeSocial] = useState(true)
   const [pitchIncludeForecast, setPitchIncludeForecast] = useState(true)
+  const [pitchForceFreshScan, setPitchForceFreshScan] = useState(false)
   const [pitchBusy, setPitchBusy] = useState(false)
   const [pitches, setPitches] = useState<VidiqSlotPitch[]>([])
   const [bestTimes, setBestTimes] = useState<VidiqBestTimesResult | null>(null)
@@ -300,6 +301,7 @@ export function YoutubeVidiqStudio({
           wunschFokus: pitchFocus.trim() || undefined,
           includeSocialBuzz: pitchIncludeSocial,
           includeViewForecast: pitchIncludeForecast,
+          forceFreshScan: pitchForceFreshScan,
         }),
       })
       const j = (await res.json()) as {
@@ -510,7 +512,7 @@ export function YoutubeVidiqStudio({
             { id: 'pitch', label: 'Slot-Planer (Auto-Pitch)' },
             { id: 'radar', label: `Opportunity Radar (${visibleOpps.length})` },
             { id: 'earnings', label: 'Earnings-Demand (15)' },
-            { id: 'rescue', label: '48h-Rescue & Thumbnails' },
+            { id: 'rescue', label: '48h-Rescue' },
             { id: 'packaging', label: 'Packaging & CTR Studio' },
             { id: 'outliers', label: `Outliers & Templates (${outliers.length} / ${blueprints.length})` },
             { id: 'audit', label: 'Kanal-Audit & MCP-Log' },
@@ -549,6 +551,15 @@ export function YoutubeVidiqStudio({
               ) : null}
             </div>
             <div className="space-y-3 p-4 sm:p-5">
+              <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-[11px] text-[var(--app-text-muted)]">
+                <strong className="text-indigo-200">So einfach geht&apos;s (3 Schritte):</strong>{' '}
+                <span>1. Wochentag &amp; Format wählen</span>
+                <span className="mx-1.5 text-indigo-300">→</span>
+                <span>2. <strong>„Top 3 Video-Pitches vorschlagen“</strong> klicken (scannt automatisch live nach heißen Markt-Aktien, wenn die Daten &gt;24h alt sind)</span>
+                <span className="mx-1.5 text-indigo-300">→</span>
+                <span>3. Favorit mit <strong>„1-Klick einplanen“</strong> in den Wochenplan übernehmen.</span>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <select
                   value={pitchDay}
@@ -586,6 +597,10 @@ export function YoutubeVidiqStudio({
                 <label className="inline-flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
                   <input type="checkbox" checked={pitchIncludeForecast} onChange={(e) => setPitchIncludeForecast(e.target.checked)} />
                   Pre-Publish View Forecast berechnen
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
+                  <input type="checkbox" checked={pitchForceFreshScan} onChange={(e) => setPitchForceFreshScan(e.target.checked)} />
+                  Frischen Live-Markt-Scan erzwingen
                 </label>
                 <button
                   type="button"
@@ -1022,7 +1037,7 @@ export function YoutubeVidiqStudio({
             <div className="flex flex-wrap items-center gap-4">
               <label className="inline-flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
                 <input type="checkbox" checked={pkgGenThumb} onChange={(e) => setPkgGenThumb(e.target.checked)} />
-                KI-Thumbnail-Konzept via vidIQ generieren (+~15 Credits)
+                KI-Thumbnail über vidIQ generieren (+~22 Credits)
               </label>
               <button
                 type="button"
@@ -1159,39 +1174,6 @@ export function YoutubeVidiqStudio({
                   </div>
                 ) : null}
 
-                <div>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-300">
-                    Automatische Brand-Thumbnails (1280×720 · 0 Credits)
-                  </h4>
-                  <div className="grid gap-3 md:grid-cols-3">
-                    {(['A', 'B', 'C'] as const).map((variant) => {
-                      const sp = new URLSearchParams({
-                        format: pkgType,
-                        variant,
-                        ticker: pkgResult.ticker,
-                        title: pkgResult.selectedTitle,
-                      })
-                      if (pkgResult.tickerB) sp.set('tickerB', pkgResult.tickerB)
-                      const url = `/api/youtube/thumbnail/render?${sp.toString()}`
-                      return (
-                        <div key={variant} className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={url} alt={`Brand Thumbnail ${variant}`} className="aspect-video w-full object-cover" />
-                          <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px]">
-                            <span className="font-medium text-[var(--app-text)]">Variante {variant}</span>
-                            <a
-                              href={url}
-                              download={`${pkgResult.ticker}-thumb-${variant}.png`}
-                              className="text-indigo-300 underline hover:text-indigo-200"
-                            >
-                              PNG laden
-                            </a>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
               </div>
             ) : null}
           </div>

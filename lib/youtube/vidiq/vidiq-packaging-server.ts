@@ -9,6 +9,7 @@ import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
   extrahiereJsonAusMcpContent,
   parseVidiqCommentInsights,
+  parseVidiqGeneratedThumbnail,
   parseVidiqKeywords,
   parseVidiqThumbnails,
   parseVidiqThumbnailScore,
@@ -81,18 +82,6 @@ function mergeTagsWithVidiq(keywords: VidiqKeywordMetric[], baseTags: string[]):
     .map((t) => t.trim())
     .filter((t) => t.length >= 2 && t.length <= 60)
   return tagsZusammen(vidiqTags, baseTags)
-}
-
-function extractGeneratedThumbnailUrl(raw: unknown): string | null {
-  const data = extrahiereJsonAusMcpContent(raw)
-  if (!data || typeof data !== 'object') return null
-  const r = data as Record<string, unknown>
-  for (const k of ['thumbnail_url', 'thumbnailUrl', 'image_url', 'imageUrl', 'url']) {
-    if (typeof r[k] === 'string' && /^https?:\/\//i.test(r[k] as string)) {
-      return r[k] as string
-    }
-  }
-  return null
 }
 
 /**
@@ -290,18 +279,24 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
       toolName: 'vidiq_generate_thumbnail',
       args: {
         title: selectedTitle,
-        prompt: `Clean high-contrast finance YouTube thumbnail for ${company} (${ticker}), editorial dark navy background, minimal bold typography, stock chart visual, no clutter`,
+        description: input.baseDescription?.slice(0, 1200) || undefined,
+        userQuery:
+          input.contextType === 'aktienduell' && tickerB
+            ? `High-contrast YouTube finance thumbnail split-screen showdown: ${ticker} vs ${tickerB}, editorial cinematic dark lighting, bold brand contrast, maximum 2 to 3 bold ultra-legible words, no clutter, mobile CTR focus`
+            : `High-contrast YouTube finance thumbnail for ${company} (${ticker}) matching title "${selectedTitle}", cinematic editorial dark background, dramatic stock chart depth, crisp corporate focal subject, maximum 2 to 3 bold ultra-legible words, no clutter`,
+        purpose: 'thumbnail',
+        orientation: 'landscape',
       },
       ttlSeconds: 7 * 24 * 3600,
       callerContext,
-      estimatedCredits: 15,
+      estimatedCredits: 22,
       pollAsync: true,
-      timeoutMs: 45_000,
+      timeoutMs: 90_000,
     })
     if (genThumbRes.ok && genThumbRes.data) {
       usedVidiq = true
       creditsEstimated += genThumbRes.estimatedCredits
-      generatedThumbnailUrl = extractGeneratedThumbnailUrl(genThumbRes.data)
+      generatedThumbnailUrl = parseVidiqGeneratedThumbnail(genThumbRes.data)?.imageUrl ?? null
     }
   }
 
