@@ -1,0 +1,965 @@
+/**
+ * Deterministische Scoring-, Credit-Guard-, Template-Matcher- & Defensive-MCP-Parser-Logik.
+ * Bewusst ohne `server-only`, damit Unit-Tests und UI sie direkt nutzen können.
+ */
+import type {
+  VidiqBalanceInfo,
+  VidiqCallerContext,
+  VidiqCompetitorChannel,
+  VidiqCreditGuardDecision,
+  VidiqFormatCluster,
+  VidiqKeywordMetric,
+  VidiqOutlierVideo,
+  VidiqScoreBreakdown,
+  VidiqTemplateBlueprint,
+  VidiqTemplateKey,
+  VidiqThumbnailBenchmark,
+  VidiqThumbnailScore,
+  VidiqTitleCandidate,
+} from '@/lib/youtube/vidiq/vidiq-types'
+
+// ---------------------------------------------------------------------------
+// 1. Credit-Guard (dynamisch auf Basis von vidiq_balance)
+// ---------------------------------------------------------------------------
+
+const BACKGROUND_CONTEXTS = new Set<VidiqCallerContext>(['radar', 'outliers', 'competitors'])
+const HARD_FLOOR_CREDITS = 15
+
+export function berechneReserveFloor(monthlyLimitHint: number | null | undefined, remainingCredits?: number | null): number {
+  if (typeof monthlyLimitHint === 'number' && Number.isFinite(monthlyLimitHint) && monthlyLimitHint > 0) {
+    return Math.max(100, Math.round(monthlyLimitHint * 0.2))
+  }
+  if (typeof remainingCredits === 'number' && Number.isFinite(remainingCredits) && remainingCredits > 0) {
+    // Schätze vorsichtiges Minimum ohne bekanntes Monatslimit
+    if (remainingCredits >= 4000) return 800
+    if (remainingCredits >= 1500) return 300
+    return 100
+  }
+  return 100
+}
+
+export function berechneCreditGuardEntscheidung(input: {
+  remainingCredits: number | null
+  monthlyLimitHint?: number | null
+  estimatedCost: number
+  callerContext: VidiqCallerContext
+}): VidiqCreditGuardDecision {
+  const cost = Math.max(0, Math.round(input.estimatedCost))
+  const remaining =
+    typeof input.remainingCredits === 'number' && Number.isFinite(input.remainingCredits)
+      ? Math.max(0, Math.floor(input.remainingCredits))
+      : null
+  const reserveFloor = berechneReserveFloor(input.monthlyLimitHint, remaining)
+  const isBackground = BACKGROUND_CONTEXTS.has(input.callerContext)
+
+  if (remaining === null) {
+    // Fail-Open solange noch keine Balance geladen wurde — nur extrem teure Batch-Calls stoppen
+    if (cost > 50) {
+      return {
+        allowed: false,
+        reason: `Unbekanntes Credit-Guthaben und hoher geschätzter Verbrauch (${cost} Credits).`,
+        remainingCredits: null,
+        reserveFloor,
+        hardFloor: HARD_FLOOR_CREDITS,
+        estimatedCost: cost,
+        callerContext: input.callerContext,
+      }
+    }
+    return {
+      allowed: true,
+      reason: 'Balance noch nicht bekannt — Fail-Open für Einzelabfrage.',
+      remainingCredits: null,
+      reserveFloor,
+      hardFloor: HARD_FLOOR_CREDITS,
+      estimatedCost: cost,
+      callerContext: input.callerContext,
+    }
+  }
+
+  const after = remaining - cost
+  if (isBackground && after < reserveFloor) {
+    return {
+      allowed: false,
+      reason: `Dynamischer Credit-Guard aktiv: ${remaining} Credits übrig, Reserve für Studio/Packaging ist ${reserveFloor}. Hintergrund-Scan (${input.callerContext}) pausiert.`,
+      remainingCredits: remaining,
+      reserveFloor,
+      hardFloor: HARD_FLOOR_CREDITS,
+      estimatedCost: cost,
+      callerContext: input.callerContext,
+    }
+  }
+
+  if (!isBackground && after < HARD_FLOOR_CREDITS) {
+    return {
+      allowed: false,
+      reason: `Credit-Boden erreicht: ${remaining} Credits übrig (geschätzt ${cost}, Mindestrest ${HARD_FLOOR_CREDITS}).`,
+      remainingCredits: remaining,
+      reserveFloor,
+      hardFloor: HARD_FLOOR_CREDITS,
+      estimatedCost: cost,
+      callerContext: input.callerContext,
+    }
+  }
+
+  return {
+    allowed: true,
+    reason: isBackground
+      ? `Freigegeben (${remaining} → ca. ${after} Credits, Reserve ${reserveFloor}).`
+      : `Freigegeben für ${input.callerContext} (${remaining} → ca. ${after} Credits).`,
+    remainingCredits: remaining,
+    reserveFloor,
+    hardFloor: HARD_FLOOR_CREDITS,
+    estimatedCost: cost,
+    callerContext: input.callerContext,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Viral Opportunity Score (deterministisch 0..100)
+// ---------------------------------------------------------------------------
+
+export interface ViralScoreInput {
+  searchVolume: number | null
+  trendDirection?: VidiqKeywordMetric['trendDirection']
+  competitionScore: number | null // 0..100 (niedriger = besser)
+  maxOutlierMultiplier?: number | null
+  nachkaufAmpel?: 'gruen' | 'gelb' | 'rot' | 'teuer' | 'grau' | null
+  drawdownPct?: number | null // negativ z. B. -18.5 oder positiv 18.5
+  hasUpcomingEarnings?: boolean
+  estimatedRpmUsd?: number | null
+  daysSinceLastProduced?: number | null
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, n))
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
+export function berechneViralOpportunityScore(input: ViralScoreInput): VidiqScoreBreakdown {
+  // 1) Suchvolumen (0..25, logarithmisch auf 100..250.000)
+  let searchVolumeScore = 0
+  if (typeof input.searchVolume === 'number' && input.searchVolume > 0) {
+    const vol = Math.max(100, Math.min(250_000, input.searchVolume))
+    const norm = (Math.log10(vol) - 2) / (Math.log10(250_000) - 2) // 0..1
+    searchVolumeScore = round2(clamp(norm * 25, 0, 25))
+  }
+
+  // 2) Trend-Momentum (0..20)
+  const trendMap: Record<NonNullable<VidiqKeywordMetric['trendDirection']>, number> = {
+    breakout: 20,
+    rising: 15,
+    stable: 8,
+    unknown: 6,
+    declining: 1,
+  }
+  const momentumScore = trendMap[input.trendDirection ?? 'unknown'] ?? 6
+
+  // 3) Wettbewerb invertiert (0..20)
+  let competitionScore = 10
+  if (typeof input.competitionScore === 'number' && Number.isFinite(input.competitionScore)) {
+    const comp = clamp(input.competitionScore, 0, 100)
+    competitionScore = round2(((100 - comp) / 100) * 20)
+  }
+
+  // 4) Outlier-Faktor in der Nische (0..15)
+  let outlierScore = 0
+  if (typeof input.maxOutlierMultiplier === 'number' && input.maxOutlierMultiplier > 1) {
+    // 2x -> ~3.75, 5x -> ~11.25, 8x+ -> 15
+    outlierScore = round2(clamp(((input.maxOutlierMultiplier - 1) / 6) * 15, 0, 15))
+  }
+
+  // 5) Fundamental-Katalysator (0..15)
+  let fundamental = 0
+  if (input.nachkaufAmpel === 'gruen') fundamental += 10
+  else if (input.nachkaufAmpel === 'gelb') fundamental += 6
+  else if (input.nachkaufAmpel === 'teuer') fundamental += 3
+  else if (input.nachkaufAmpel === 'rot') fundamental += 2
+
+  const ddAbs = typeof input.drawdownPct === 'number' && Number.isFinite(input.drawdownPct) ? Math.abs(input.drawdownPct) : 0
+  if (ddAbs >= 15) fundamental += 3
+  else if (ddAbs >= 10) fundamental += 1.5
+
+  if (input.hasUpcomingEarnings) fundamental += 5
+  const fundamentalCatalystScore = round2(clamp(fundamental, 0, 15))
+
+  // 6) RPM-Potenzial (0..5)
+  let rpmScore = 3 // Standard für englischsprachigen Finanz-Content
+  if (typeof input.estimatedRpmUsd === 'number' && Number.isFinite(input.estimatedRpmUsd) && input.estimatedRpmUsd > 0) {
+    rpmScore = round2(clamp((input.estimatedRpmUsd / 20) * 5, 0, 5))
+  }
+
+  // 7) Freshness-Penalty (-20..0)
+  let freshnessPenalty = 0
+  if (typeof input.daysSinceLastProduced === 'number' && Number.isFinite(input.daysSinceLastProduced) && input.daysSinceLastProduced >= 0) {
+    if (input.daysSinceLastProduced < 14) freshnessPenalty = -20
+    else if (input.daysSinceLastProduced < 30) freshnessPenalty = -15
+    else if (input.daysSinceLastProduced < 60) freshnessPenalty = -8
+    else if (input.daysSinceLastProduced < 90) freshnessPenalty = -4
+  }
+
+  const rawTotal =
+    searchVolumeScore +
+    momentumScore +
+    competitionScore +
+    outlierScore +
+    fundamentalCatalystScore +
+    rpmScore +
+    freshnessPenalty
+  const total = round2(clamp(rawTotal, 0, 100))
+
+  return {
+    searchVolumeScore,
+    momentumScore,
+    competitionScore,
+    outlierScore,
+    fundamentalCatalystScore,
+    rpmScore,
+    freshnessPenalty,
+    total,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Template-Routing & Outlier-Format-Klassifikation
+// ---------------------------------------------------------------------------
+
+export function waehleEmpfohlenesTemplate(input: {
+  hasUpcomingEarnings?: boolean
+  isEarningsKeyword?: boolean
+  hasRivalPair?: boolean
+  isDuelKeyword?: boolean
+  isTop5Basket?: boolean
+}): VidiqTemplateKey {
+  if (input.isTop5Basket) return 'top5'
+  if (input.hasUpcomingEarnings || input.isEarningsKeyword) return 'quarterly_earnings'
+  if (input.hasRivalPair || input.isDuelKeyword) return 'aktienduell'
+  return 'aktienanalyse'
+}
+
+export function klassifiziereOutlierFormat(title: string): {
+  formatCluster: VidiqFormatCluster
+  matchesExistingTemplate: string | null
+} {
+  const t = title.toLowerCase()
+
+  if (/\b(vs\.?|versus|better buy|head to head|which stock)\b/i.test(t)) {
+    return { formatCluster: 'aktienduell', matchesExistingTemplate: 'aktienduell' }
+  }
+  if (/\b(earnings|q[1-4]\s*20\d{2}|quarterly results|guidance|earnings call)\b/i.test(t)) {
+    return { formatCluster: 'quarterly_earnings', matchesExistingTemplate: 'quarterly_earnings' }
+  }
+  if (/\b(top\s*5|5\s+stocks|five stocks|buy zone|5\s+best|best\s+5)\b/i.test(t)) {
+    return { formatCluster: 'top5', matchesExistingTemplate: 'top5' }
+  }
+  if (/\b(\$?10,?000|\$?10k|invested.*years ago|if you bought|1,?000 invested)\b/i.test(t)) {
+    return { formatCluster: 'ten_k_backtest', matchesExistingTemplate: null }
+  }
+  if (/\b(wall street is wrong|everyone is wrong|nobody is talking|hidden risk|contrarian|misunderstood|panic)\b/i.test(t)) {
+    return { formatCluster: 'wall_street_wrong', matchesExistingTemplate: null }
+  }
+  if (/\b(monopoly|secret monopoly|quietly owns|wide moat empire|unstoppable moat|bottleneck)\b/i.test(t)) {
+    return { formatCluster: 'hidden_monopoly', matchesExistingTemplate: null }
+  }
+  if (/\b(dividend snowball|passive income|dividend growth|retire on dividends|monthly dividends)\b/i.test(t)) {
+    return { formatCluster: 'dividend_snowball', matchesExistingTemplate: null }
+  }
+  if (/\b(bull vs\.? bear|bull case|bear case|should you buy or sell|time to sell)\b/i.test(t)) {
+    return { formatCluster: 'bull_vs_bear', matchesExistingTemplate: null }
+  }
+  if (/\b(crash|down \d+%|dropped \d+%|sell-?off|fallen angel|buying the dip|beaten down)\b/i.test(t)) {
+    return { formatCluster: 'crash_opportunity', matchesExistingTemplate: null }
+  }
+  if (/\b(portfolio|my stocks|rating your|what i'?m buying|full portfolio)\b/i.test(t)) {
+    return { formatCluster: 'portfolio_audit', matchesExistingTemplate: null }
+  }
+  if (/\b(stock analysis|deep dive|intrinsic value|fair value|should you buy|full analysis|valuation)\b/i.test(t)) {
+    return { formatCluster: 'aktienanalyse', matchesExistingTemplate: 'aktienanalyse' }
+  }
+  return { formatCluster: 'other', matchesExistingTemplate: null }
+}
+
+const BLUEPRINT_KATALOG: Record<
+  Exclude<VidiqFormatCluster, 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5' | 'other'>,
+  {
+    name: string
+    hookPattern: string
+    targetLengthMinutes: number
+    estimatedRpmUsd: number
+    dataRequirements: string[]
+    chapterOutline: string[]
+    remotionVisualIdeas: string[]
+  }
+> = {
+  ten_k_backtest: {
+    name: '$10,000 Invested — Decade Reality Check',
+    hookPattern: 'If you put $10,000 into [TICKER] 10 years ago vs. the S&P 500 — here is what actually happened (including drawdowns).',
+    targetLengthMinutes: 10,
+    estimatedRpmUsd: 16,
+    dataRequirements: ['10Y Yahoo adjclose', 'SPY benchmark', 'Max drawdown periods', 'Dividend reinvestment totals'],
+    chapterOutline: [
+      '00:00 The $10k Final Score & Surprise Drawdown',
+      '01:30 Year-by-Year Wealth Race vs. S&P 500',
+      '04:00 The 2 Turning Points That Drove 80% of Returns',
+      '06:30 Valuation Today vs. Then (Can It Repeat?)',
+      '08:30 Next-10Y Base/Bull/Bear Scenarios',
+    ],
+    remotionVisualIdeas: ['Animated split-line wealth race', 'Pain-index drawdown underwater chart', 'Interactive decade milestone pop-ups'],
+  },
+  wall_street_wrong: {
+    name: 'Why Wall Street Is Wrong About [TICKER]',
+    hookPattern: 'Analyst consensus says [BEAR/BULL VIEW] — the filings reveal a completely different story.',
+    targetLengthMinutes: 11,
+    estimatedRpmUsd: 18,
+    dataRequirements: ['Analyst price targets & ratings', 'SEC 10-K/10-Q segments', 'Margin & FCF trend', 'Short interest / valuation corridor'],
+    chapterOutline: [
+      '00:00 The Consensus Narrative vs. Hard Filing Data',
+      '02:00 What the Headlines Are Missing',
+      '04:30 Unit Economics & Segment Proof',
+      '07:00 Valuation Implied Expectations (Reverse DCF)',
+      '09:30 Verdict: Opportunity or Value Trap?',
+    ],
+    remotionVisualIdeas: ['Split-screen myth vs. filing stamp card', 'Reverse-DCF slider gauge', 'Red-flag forensic checklist'],
+  },
+  hidden_monopoly: {
+    name: 'The Quiet Monopoly Behind [INDUSTRY]',
+    hookPattern: 'You use this company every day without knowing its name — and it controls [X]% of a critical bottleneck.',
+    targetLengthMinutes: 13,
+    estimatedRpmUsd: 19,
+    dataRequirements: ['Market share evidence', 'ROIC vs. WACC', 'Gross margin stability', 'Switching cost / moat breakdown'],
+    chapterOutline: [
+      '00:00 The Invisible Bottleneck',
+      '02:00 Value Chain Map (Where the Tollbooth Sits)',
+      '05:00 Moat Proof: ROIC vs. WACC & Pricing Power',
+      '08:00 Threats That Could Break the Monopoly',
+      '10:30 Valuation Corridor & Fair Buy Zone',
+    ],
+    remotionVisualIdeas: ['Animated industry tollbooth flowchart', '10Y ROIC-spread moat bar chart', 'Margin fortress timeline'],
+  },
+  dividend_snowball: {
+    name: 'The Dividend Snowball Stress Test',
+    hookPattern: 'How fast does [TICKER] turn $25,000 into real passive income — and is the payout truly safe?',
+    targetLengthMinutes: 10,
+    estimatedRpmUsd: 17,
+    dataRequirements: ['Dividend yield & 10Y growth', 'FCF payout ratio', 'Net debt / EBITDA', 'Buyback yield'],
+    chapterOutline: [
+      '00:00 Income Illusion vs. Real Yield-on-Cost',
+      '02:00 10-Year Dividend & Buyback Track Record',
+      '04:30 FCF Coverage & Balance Sheet Stress Test',
+      '07:00 15-Year Snowball Compounding Simulation',
+      '08:45 Entry Price & Margin of Safety',
+    ],
+    remotionVisualIdeas: ['Compounding snowball curve (Base vs. Reinvest)', 'FCF payout safety meter', 'Total shareholder yield stacked bars'],
+  },
+  bull_vs_bear: {
+    name: 'Bull vs. Bear Steelman Tribunal',
+    hookPattern: 'Two brutally honest cases for [TICKER]: the strongest bull argument vs. the strongest bear argument — scored by numbers.',
+    targetLengthMinutes: 12,
+    estimatedRpmUsd: 17,
+    dataRequirements: ['Fundamental factsheet', 'Bear case risks from filings', 'Valuation multiples', 'Implied 5Y CAGR'],
+    chapterOutline: [
+      '00:00 The Core Debate in 45 Seconds',
+      '01:30 The Steelman Bull Case (3 Proofs)',
+      '04:30 The Steelman Bear Case (3 Risks)',
+      '07:30 Numbers Judge Each Argument',
+      '10:00 Final Asymmetric Risk/Reward Verdict',
+    ],
+    remotionVisualIdeas: ['Courtroom-style green/red split cards', 'Scoreboard tally advancing per proof', 'Asymmetry payoff matrix'],
+  },
+  crash_opportunity: {
+    name: 'Down [X]% — Trap or Generational Dip?',
+    hookPattern: '[TICKER] just dropped [X]% from its high. Using 5 hard quality checks, let us separate panic from structural damage.',
+    targetLengthMinutes: 11,
+    estimatedRpmUsd: 18,
+    dataRequirements: ['Drawdown from 52W/ATH', 'Historical P/E & EV/EBITDA median', 'ROIC & margin trajectory', 'Insider buys / buybacks'],
+    chapterOutline: [
+      '00:00 Why the Stock Fell & Market Reaction',
+      '02:00 Check 1–2: Structural vs. Temporary Pain',
+      '05:00 Check 3–4: Balance Sheet & Cash Flow Floor',
+      '07:30 Check 5: Insider Activity & Buyback Signal',
+      '09:15 Buy Zone Verdict vs. Wait-and-See',
+    ],
+    remotionVisualIdeas: ['ATH drawdown ruler animation', 'Historical valuation band zoom', '5-point green/amber/red diagnostic grid'],
+  },
+  portfolio_audit: {
+    name: 'Quality Portfolio Stress Test',
+    hookPattern: 'Auditing a real [N]-stock compounder portfolio for hidden overlaps, valuation risk, and weakest links.',
+    targetLengthMinutes: 14,
+    estimatedRpmUsd: 20,
+    dataRequirements: ['Portfolio weights', 'Sector exposure', 'Weighted P/E & ROIC', 'Nachkauf-Radar signals'],
+    chapterOutline: [
+      '00:00 Portfolio Snapshot & Biggest Surprise',
+      '02:00 Sector & Currency Concentration Check',
+      '05:00 The 2 Biggest Overvaluation Risks',
+      '08:00 The 3 Highest-Conviction Compounders',
+      '11:30 Rebalancing Plan',
+    ],
+    remotionVisualIdeas: ['Animated portfolio donut & risk heatmap', 'Weighted valuation vs. S&P 500 bar', 'Tier-list sorting board'],
+  },
+}
+
+export function baueDeterministischeTemplateBlueprints(
+  outliers: VidiqOutlierVideo[],
+): Omit<VidiqTemplateBlueprint, 'id' | 'status' | 'createdAt' | 'updatedAt'>[] {
+  const buckets = new Map<string, VidiqOutlierVideo[]>()
+  for (const o of outliers) {
+    if (o.matchesExistingTemplate) continue
+    if (o.formatCluster === 'other') continue
+    if (!(o.formatCluster in BLUEPRINT_KATALOG)) continue
+    const list = buckets.get(o.formatCluster) ?? []
+    list.push(o)
+    buckets.set(o.formatCluster, list)
+  }
+
+  const out: Omit<VidiqTemplateBlueprint, 'id' | 'status' | 'createdAt' | 'updatedAt'>[] = []
+  for (const [cluster, videos] of buckets.entries()) {
+    const spec = BLUEPRINT_KATALOG[cluster as keyof typeof BLUEPRINT_KATALOG]
+    const mults = videos
+      .map((v) => v.outlierMultiplier)
+      .filter((m): m is number => typeof m === 'number' && Number.isFinite(m) && m > 0)
+    const avgMult = mults.length ? round2(mults.reduce((a, b) => a + b, 0) / mults.length) : 1
+    out.push({
+      blueprintKey: cluster,
+      name: spec.name,
+      hookPattern: spec.hookPattern,
+      targetLengthMinutes: spec.targetLengthMinutes,
+      evidenceCount: videos.length,
+      avgOutlierMultiplier: avgMult,
+      estimatedRpmUsd: spec.estimatedRpmUsd,
+      exampleVideoIds: videos.slice(0, 8).map((v) => v.videoId),
+      dataRequirements: spec.dataRequirements,
+      chapterOutline: spec.chapterOutline,
+      remotionVisualIdeas: spec.remotionVisualIdeas,
+    })
+  }
+  return out.sort((a, b) => b.avgOutlierMultiplier * Math.log2(b.evidenceCount + 1) - a.avgOutlierMultiplier * Math.log2(a.evidenceCount + 1))
+}
+
+// ---------------------------------------------------------------------------
+// 4. Ticker-Extraktion mit strenger Stoppwort-Filterung
+// ---------------------------------------------------------------------------
+
+const TICKER_STOPPWOERTER = new Set([
+  'THE', 'AND', 'FOR', 'NOT', 'BUT', 'YOU', 'ARE', 'ALL', 'ANY', 'CAN', 'HAS', 'HAD', 'WAS', 'OUT',
+  'BUY', 'SELL', 'NOW', 'TOP', 'BEST', 'BIG', 'NEW', 'OLD', 'ONE', 'TWO', 'HOW', 'WHY', 'WHO', 'WHAT',
+  'WHEN', 'THIS', 'THAT', 'WITH', 'FROM', 'YOUR', 'WILL', 'JUST', 'MORE', 'MOST', 'NEXT', 'LAST',
+  'HIGH', 'LOW', 'DIP', 'CRASH', 'BOOM', 'BULL', 'BEAR', 'HOLD', 'WATCH', 'LIST', 'FREE', 'REAL',
+  'CEO', 'CFO', 'COO', 'USA', 'USD', 'EUR', 'GBP', 'ETF', 'IPO', 'ATH', 'ROI', 'ROE', 'EPS', 'FCF',
+  'DCF', 'SEC', 'FED', 'CPI', 'GDP', 'AI', 'IT', 'EV', 'PE', 'PS', 'VS', 'Q1', 'Q2', 'Q3', 'Q4',
+  'YOY', 'QOQ', 'TTM', 'CAGR', 'ROIC', 'WACC', 'MOAT', 'DIV', 'STOCK', 'STOCKS', 'VALUE', 'CASH',
+  'DEBT', 'RATE', 'RATES', 'YEAR', 'YEARS', 'TIME', 'GAME', 'HUGE', 'DOWN', 'UP', 'RISK', 'SAFE',
+  'DEEP', 'DIVE', 'FULL', 'NEWS', 'HERE', 'STOP', 'WAIT', 'EVER', 'MUST', 'ZONE', 'FAST', 'ONLY',
+  'LOOK', 'MAKE', 'MADE', 'OPEN', 'TEST', 'BEAT', 'MISS', 'CALL', 'PUTS', 'ZERO', 'WALL', 'GOLD',
+])
+
+export function extrahiereTickerAusText(text: string, knownTickers: string[] = []): string[] {
+  const found = new Set<string>()
+  const knownSet = new Set(
+    knownTickers
+      .map((t) => t.trim().toUpperCase().split('.')[0])
+      .filter((t) => t.length >= 1 && t.length <= 6),
+  )
+
+  // 1) Explizite $TICKER-Mentions
+  for (const m of text.matchAll(/\$([A-Z]{1,5})(?:\.[A-Z]{1,2})?\b/g)) {
+    const t = m[1].toUpperCase()
+    if (!TICKER_STOPPWOERTER.has(t)) found.add(t)
+  }
+
+  // 2) Bekannte Ticker als eigenständiges Wort (case-insensitive für bekannte Namen/Symbole >= 2 Zeichen)
+  const upperText = text.toUpperCase()
+  for (const kt of knownSet) {
+    if (kt.length < 2 || TICKER_STOPPWOERTER.has(kt)) continue
+    const re = new RegExp(`\\b${kt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`)
+    if (re.test(upperText)) found.add(kt)
+  }
+
+  // 3) In Klammern stehende Großbuchstaben-Ticker wie "Microsoft (MSFT)"
+  for (const m of text.matchAll(/\(([A-Z]{1,5})(?:\.[A-Z]{1,2})?\)/g)) {
+    const t = m[1].toUpperCase()
+    if (!TICKER_STOPPWOERTER.has(t)) found.add(t)
+  }
+
+  return [...found].slice(0, 8)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Defensive Parser für vidIQ-MCP-Antworten
+// ---------------------------------------------------------------------------
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+}
+
+function asNumber(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string') {
+    const cleaned = v.replace(/[$,%\s,]/g, '')
+    if (!cleaned) return null
+    const n = Number(cleaned)
+    return Number.isFinite(n) ? n : null
+  }
+  return null
+}
+
+function asString(v: unknown): string | null {
+  if (typeof v === 'string') {
+    const t = v.trim()
+    return t || null
+  }
+  return null
+}
+
+function findArray(raw: unknown, keys: string[]): unknown[] {
+  if (Array.isArray(raw)) return raw
+  const rec = asRecord(raw)
+  if (!rec) return []
+  for (const k of keys) {
+    const v = rec[k]
+    if (Array.isArray(v)) return v
+    const inner = asRecord(v)
+    if (inner) {
+      for (const ik of keys) {
+        if (Array.isArray(inner[ik])) return inner[ik] as unknown[]
+      }
+    }
+  }
+  // Fallback: erstes Array in Werten
+  for (const v of Object.values(rec)) {
+    if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') return v
+  }
+  return []
+}
+
+/**
+ * Extrahiert strukturiertes JSON aus einer MCP `tools/call`-Antwort (`structuredContent`,
+ * `content[{ type: 'text', text }]` oder direktem JSON-Objekt).
+ */
+export function extrahiereJsonAusMcpContent(result: unknown): unknown {
+  const rec = asRecord(result)
+  if (!rec) return result
+  if (rec.structuredContent !== undefined && rec.structuredContent !== null) {
+    return rec.structuredContent
+  }
+  if (Array.isArray(rec.content)) {
+    const textParts = rec.content
+      .map((item) => {
+        const ir = asRecord(item)
+        if (!ir) return ''
+        if (ir.type === 'text' && typeof ir.text === 'string') return ir.text
+        return ''
+      })
+      .filter(Boolean)
+    const combined = textParts.join('\n').trim()
+    if (!combined) return result
+    // Direktes JSON versuchen
+    try {
+      return JSON.parse(combined)
+    } catch {
+      // Markdown-Codeblock ```json ... ```
+      const fence = combined.match(/```(?:json)?\s*([\s\S]*?)```/i)
+      if (fence?.[1]) {
+        try {
+          return JSON.parse(fence[1].trim())
+        } catch {
+          /* ignore */
+        }
+      }
+      // JSON-Objekt/Array aus Mischtext ausschneiden
+      const firstObj = combined.indexOf('{')
+      const lastObj = combined.lastIndexOf('}')
+      if (firstObj !== -1 && lastObj > firstObj) {
+        try {
+          return JSON.parse(combined.slice(firstObj, lastObj + 1))
+        } catch {
+          /* ignore */
+        }
+      }
+      const firstArr = combined.indexOf('[')
+      const lastArr = combined.lastIndexOf(']')
+      if (firstArr !== -1 && lastArr > firstArr) {
+        try {
+          return JSON.parse(combined.slice(firstArr, lastArr + 1))
+        } catch {
+          /* ignore */
+        }
+      }
+      return { text: combined }
+    }
+  }
+  return result
+}
+
+export function parseVidiqBalance(raw: unknown): VidiqBalanceInfo {
+  const rawRec = asRecord(raw)
+  const widgetData = asRecord(asRecord(rawRec?._meta)?.widgetData)
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data) ?? {}
+  const nested = asRecord(rec.balance) ?? asRecord(rec.credits) ?? asRecord(rec.data) ?? rec
+
+  let remaining =
+    asNumber(nested.totalCredits) ??
+    asNumber(widgetData?.totalCredits) ??
+    asNumber(nested.renewableCredits) ??
+    asNumber(widgetData?.renewableCredits) ??
+    asNumber(nested.remaining) ??
+    asNumber(nested.remaining_credits) ??
+    asNumber(nested.remainingCredits) ??
+    asNumber(nested.balance) ??
+    asNumber(nested.credits_remaining) ??
+    asNumber(nested.available) ??
+    asNumber(rec.remaining_credits) ??
+    asNumber(rec.balance)
+
+  const monthlyLimit =
+    asNumber(nested.maxRenewableCredits) ??
+    asNumber(widgetData?.maxRenewableCredits) ??
+    asNumber(nested.limit) ??
+    asNumber(nested.monthly_limit) ??
+    asNumber(nested.monthlyLimit) ??
+    asNumber(nested.total) ??
+    asNumber(nested.quota) ??
+    asNumber(rec.monthly_limit)
+
+  const renewableRemaining =
+    asNumber(nested.renewableCredits) ?? asNumber(widgetData?.renewableCredits)
+
+  let usedCredits =
+    asNumber(nested.used) ??
+    asNumber(nested.used_credits) ??
+    asNumber(nested.usedCredits) ??
+    asNumber(rec.used_credits)
+
+  if (usedCredits === null && monthlyLimit !== null && renewableRemaining !== null) {
+    usedCredits = Math.max(0, Math.floor(monthlyLimit - renewableRemaining))
+  }
+
+  if (remaining === null && typeof rec.text === 'string') {
+    const m = rec.text.match(/(\d[\d,]*)\s*(?:credits?|remaining)/i)
+    if (m?.[1]) remaining = asNumber(m[1])
+  }
+
+  return {
+    remainingCredits: remaining !== null ? Math.max(0, Math.floor(remaining)) : null,
+    monthlyLimit: monthlyLimit !== null ? Math.max(0, Math.floor(monthlyLimit)) : null,
+    usedCredits: usedCredits !== null ? Math.max(0, Math.floor(usedCredits)) : null,
+    planName:
+      asString(widgetData?.planName) ??
+      asString(nested.planName) ??
+      asString(nested.plan) ??
+      asString(nested.plan_name) ??
+      asString(rec.plan) ??
+      null,
+    resetsAt:
+      asString(nested.renewableResetsAt) ??
+      asString(widgetData?.renewableResetsAt) ??
+      asString(nested.resets_at) ??
+      asString(nested.reset_at) ??
+      asString(nested.resetsAt) ??
+      null,
+    raw: data,
+    fetchedAt: new Date().toISOString(),
+  }
+}
+
+function normalisiereTrend(raw: unknown): VidiqKeywordMetric['trendDirection'] {
+  const s = String(raw ?? '').toLowerCase()
+  if (/breakout|explod|surge|viral|spike/.test(s)) return 'breakout'
+  if (/rising|up|grow|increas/.test(s)) return 'rising'
+  if (/declin|down|fall|drop/.test(s)) return 'declining'
+  if (/stable|flat|steady/.test(s)) return 'stable'
+  return 'unknown'
+}
+
+export function parseVidiqKeywords(raw: unknown, fallbackSeed = ''): VidiqKeywordMetric[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data)
+  const items = findArray(data, ['keywords', 'related_keywords', 'relatedKeywords', 'results', 'items', 'data', 'suggestions'])
+  const out: VidiqKeywordMetric[] = []
+  const seen = new Set<string>()
+
+  const pushEntry = (item: unknown) => {
+    const r = asRecord(item)
+    if (!r) {
+      const s = asString(item)
+      if (s && !seen.has(s.toLowerCase())) {
+        seen.add(s.toLowerCase())
+        out.push({
+          keyword: s,
+          searchVolume: null,
+          competitionScore: null,
+          overallScore: null,
+          trendDirection: 'unknown',
+          relatedKeywords: [],
+        })
+      }
+      return
+    }
+    const kw = asString(r.keyword) ?? asString(r.term) ?? asString(r.query) ?? asString(r.name) ?? fallbackSeed
+    if (!kw || seen.has(kw.toLowerCase())) return
+    seen.add(kw.toLowerCase())
+    const relatedRaw = r.related ?? r.related_keywords ?? r.relatedKeywords
+    const relatedKeywords = Array.isArray(relatedRaw)
+      ? relatedRaw.map((x) => (typeof x === 'string' ? x : asString(asRecord(x)?.keyword) ?? '')).filter(Boolean).slice(0, 12)
+      : []
+    out.push({
+      keyword: kw,
+      searchVolume:
+        asNumber(r.search_volume) ??
+        asNumber(r.searchVolume) ??
+        asNumber(r.volume) ??
+        asNumber(r.monthly_volume) ??
+        asNumber(r.estimated_monthly_search),
+      competitionScore:
+        asNumber(r.competition) ??
+        asNumber(r.competition_score) ??
+        asNumber(r.competitionScore) ??
+        asNumber(r.comp_score),
+      overallScore:
+        asNumber(r.overall) ??
+        asNumber(r.overall_score) ??
+        asNumber(r.overallScore) ??
+        asNumber(r.score),
+      trendDirection: normalisiereTrend(r.trend ?? r.trend_direction ?? r.trendDirection ?? r.growth),
+      relatedKeywords,
+      estimatedCpmUsd: asNumber(r.cpm) ?? asNumber(r.estimated_cpm) ?? asNumber(r.rpm),
+    })
+  }
+
+  // Wenn Root selbst Keyword-Metriken enthält, zuerst aufnehmen
+  if (rec && (rec.search_volume !== undefined || rec.volume !== undefined || rec.competition !== undefined || rec.competition_score !== undefined)) {
+    pushEntry(rec)
+  }
+  for (const it of items) pushEntry(it)
+  return out
+}
+
+export function parseVidiqOutliers(
+  raw: unknown,
+  knownTickers: string[] = [],
+): VidiqOutlierVideo[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const items = findArray(data, ['videos', 'outliers', 'results', 'items', 'data'])
+  const now = new Date().toISOString()
+  const out: VidiqOutlierVideo[] = []
+  const seen = new Set<string>()
+
+  for (const it of items) {
+    const r = asRecord(it)
+    if (!r) continue
+    const videoId =
+      asString(r.video_id) ??
+      asString(r.videoId) ??
+      asString(r.id) ??
+      (asString(r.url)?.match(/[?&]v=([a-zA-Z0-9_-]{6,})/)?.[1] ?? null)
+    const title = asString(r.title) ?? ''
+    if (!videoId || !title || seen.has(videoId)) continue
+    seen.add(videoId)
+
+    const views = Math.max(0, Math.round(asNumber(r.views) ?? asNumber(r.view_count) ?? asNumber(r.viewCount) ?? 0))
+    const avg = asNumber(r.channel_avg_views) ?? asNumber(r.channelAvgViews) ?? asNumber(r.avg_views) ?? asNumber(r.baseline_views)
+    let mult =
+      asNumber(r.outlier_score) ??
+      asNumber(r.outlier_multiplier) ??
+      asNumber(r.outlierMultiplier) ??
+      asNumber(r.multiplier) ??
+      asNumber(r.ratio)
+    if ((mult === null || mult <= 0) && avg && avg > 0 && views > 0) {
+      mult = round2(views / avg)
+    }
+    const cls = klassifiziereOutlierFormat(title)
+    out.push({
+      videoId,
+      channelId: asString(r.channel_id) ?? asString(r.channelId) ?? null,
+      channelTitle: asString(r.channel_title) ?? asString(r.channelTitle) ?? asString(r.channel_name) ?? '',
+      title,
+      thumbnailUrl:
+        asString(r.thumbnail_url) ??
+        asString(r.thumbnailUrl) ??
+        asString(r.thumbnail) ??
+        `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      publishedAt: asString(r.published_at) ?? asString(r.publishedAt) ?? null,
+      views,
+      channelAvgViews: avg !== null && avg > 0 ? Math.round(avg) : null,
+      outlierMultiplier: mult !== null && mult > 0 ? round2(mult) : null,
+      detectedTickers: extrahiereTickerAusText(title, knownTickers),
+      formatCluster: cls.formatCluster,
+      matchesExistingTemplate: cls.matchesExistingTemplate,
+      transcriptSummary: null,
+      commentPainPoints: [],
+      changeHistory: [],
+      rawJson: r,
+      firstSeenAt: now,
+      updatedAt: now,
+    })
+  }
+  return out
+}
+
+export function parseVidiqTitleCandidates(raw: unknown): VidiqTitleCandidate[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const items = findArray(data, ['titles', 'suggestions', 'ideas', 'results', 'items', 'data'])
+  const out: VidiqTitleCandidate[] = []
+  const seen = new Set<string>()
+  for (const it of items) {
+    if (typeof it === 'string') {
+      const t = it.trim().slice(0, 100)
+      if (t && !seen.has(t.toLowerCase())) {
+        seen.add(t.toLowerCase())
+        out.push({ title: t, score: null, source: 'vidiq_generated' })
+      }
+      continue
+    }
+    const r = asRecord(it)
+    if (!r) continue
+    const t = (asString(r.title) ?? asString(r.text) ?? asString(r.name) ?? '').slice(0, 100)
+    if (!t || seen.has(t.toLowerCase())) continue
+    seen.add(t.toLowerCase())
+    out.push({
+      title: t,
+      score: asNumber(r.score) ?? asNumber(r.title_score) ?? asNumber(r.overall_score),
+      source: 'vidiq_generated',
+      verdict: asString(r.verdict) ?? asString(r.rating) ?? undefined,
+      reasons: Array.isArray(r.reasons) ? r.reasons.map(String).slice(0, 4) : undefined,
+    })
+  }
+  return out
+}
+
+export function parseVidiqTitleScore(raw: unknown): { score: number | null; verdict?: string; reasons: string[] } {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data) ?? {}
+  const score =
+    asNumber(rec.score) ??
+    asNumber(rec.title_score) ??
+    asNumber(rec.titleScore) ??
+    asNumber(rec.overall_score) ??
+    asNumber(asRecord(rec.result)?.score) ??
+    null
+  const reasonsRaw = rec.reasons ?? rec.feedback ?? rec.suggestions ?? rec.tips
+  const reasons = Array.isArray(reasonsRaw)
+    ? reasonsRaw.map((x) => (typeof x === 'string' ? x : asString(asRecord(x)?.message) ?? asString(asRecord(x)?.text) ?? '')).filter(Boolean).slice(0, 5)
+    : []
+  return {
+    score: score !== null ? clamp(round2(score), 0, 100) : null,
+    verdict: asString(rec.verdict) ?? asString(rec.rating) ?? undefined,
+    reasons,
+  }
+}
+
+export function parseVidiqThumbnails(raw: unknown): VidiqThumbnailBenchmark[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const items = findArray(data, ['thumbnails', 'videos', 'results', 'items', 'data'])
+  const out: VidiqThumbnailBenchmark[] = []
+  const seen = new Set<string>()
+  for (const it of items) {
+    const r = asRecord(it)
+    if (!r) continue
+    const videoId = asString(r.video_id) ?? asString(r.videoId) ?? asString(r.id) ?? ''
+    const url =
+      asString(r.thumbnail_url) ??
+      asString(r.thumbnailUrl) ??
+      asString(r.image_url) ??
+      asString(r.url) ??
+      (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null)
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    out.push({
+      videoId: videoId || url.slice(-16),
+      title: asString(r.title) ?? '',
+      thumbnailUrl: url,
+      channelTitle: asString(r.channel_title) ?? asString(r.channelTitle) ?? undefined,
+      views: asNumber(r.views) ?? asNumber(r.view_count),
+      outlierMultiplier: asNumber(r.outlier_score) ?? asNumber(r.outlier_multiplier) ?? asNumber(r.multiplier),
+    })
+  }
+  return out.slice(0, 12)
+}
+
+export function parseVidiqThumbnailScore(raw: unknown): VidiqThumbnailScore {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data) ?? {}
+  const score = asNumber(rec.score) ?? asNumber(rec.overall_score) ?? asNumber(rec.thumbnail_score) ?? null
+  const strengths = Array.isArray(rec.strengths) ? rec.strengths.map(String).slice(0, 5) : []
+  const improvements = Array.isArray(rec.improvements ?? rec.suggestions ?? rec.recommendations)
+    ? ((rec.improvements ?? rec.suggestions ?? rec.recommendations) as unknown[]).map(String).slice(0, 5)
+    : []
+  return {
+    score: score !== null ? clamp(round2(score), 0, 100) : null,
+    summary: asString(rec.summary) ?? asString(rec.feedback) ?? asString(rec.text) ?? '',
+    strengths,
+    improvements,
+    raw: data,
+  }
+}
+
+export function parseVidiqCommentInsights(raw: unknown): string[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data)
+  const listCandidates = [
+    ...findArray(data, ['questions', 'themes', 'insights', 'pain_points', 'topics', 'comments', 'results', 'items']),
+  ]
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of listCandidates) {
+    let text = ''
+    if (typeof item === 'string') text = item.trim()
+    else {
+      const r = asRecord(item)
+      text =
+        asString(r?.question) ??
+        asString(r?.theme) ??
+        asString(r?.summary) ??
+        asString(r?.insight) ??
+        asString(r?.text) ??
+        asString(r?.comment) ??
+        ''
+    }
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 220)
+    if (clean.length < 8 || seen.has(clean.toLowerCase())) continue
+    seen.add(clean.toLowerCase())
+    out.push(clean)
+    if (out.length >= 10) break
+  }
+  if (!out.length && typeof rec?.text === 'string') {
+    for (const line of rec.text.split(/\r?\n/)) {
+      const clean = line.replace(/^[-*•\d.)\s]+/, '').trim().slice(0, 220)
+      if (clean.length >= 12 && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase())
+        out.push(clean)
+        if (out.length >= 8) break
+      }
+    }
+  }
+  return out
+}
+
+export function parseVidiqChannels(raw: unknown): VidiqCompetitorChannel[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const items = findArray(data, ['channels', 'competitors', 'results', 'items', 'data'])
+  const now = new Date().toISOString()
+  const out: VidiqCompetitorChannel[] = []
+  const seen = new Set<string>()
+  for (const it of items) {
+    const r = asRecord(it)
+    if (!r) continue
+    const channelId = asString(r.channel_id) ?? asString(r.channelId) ?? asString(r.id) ?? ''
+    if (!channelId || seen.has(channelId)) continue
+    seen.add(channelId)
+    out.push({
+      channelId,
+      channelTitle: asString(r.channel_title) ?? asString(r.channelTitle) ?? asString(r.title) ?? asString(r.name) ?? channelId,
+      channelHandle: asString(r.handle) ?? asString(r.custom_url) ?? asString(r.channel_handle) ?? null,
+      subscriberCount: asNumber(r.subscribers) ?? asNumber(r.subscriber_count) ?? asNumber(r.subscriberCount),
+      avgViews: asNumber(r.avg_views) ?? asNumber(r.avgViews) ?? asNumber(r.average_views),
+      nicheTag: asString(r.niche) ?? asString(r.category) ?? null,
+      active: true,
+      lastScannedAt: null,
+      metaJson: r,
+      createdAt: now,
+    })
+  }
+  return out
+}

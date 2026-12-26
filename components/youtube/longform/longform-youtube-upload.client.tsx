@@ -13,6 +13,7 @@ import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 import { tagsSichtbar } from '@/lib/youtube/youtube-tags'
 import { ladeMp4ZuYoutube, youtubeStudioUrl, youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 import { YoutubeEigeneTags } from '@/components/youtube/youtube-eigene-tags'
+import { VidiqPackagingWidget } from '@/components/youtube/vidiq/vidiq-packaging-widget.client'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER } from './longform-api'
 
 type YtStatus = { configured: boolean; connected: boolean; channelTitle: string | null }
@@ -253,6 +254,26 @@ export function LongformYoutubeUpload({
             </button>
           </div>
         </div>
+
+        <VidiqPackagingWidget
+          contextType="aktienanalyse"
+          ticker={zustand.faktenblatt.ticker}
+          companyName={zustand.faktenblatt.firmenname}
+          baseTitle={titel || baueLongformYoutubeTitel(zustand)}
+          baseDescription={beschreibung}
+          baseTags={sichtbareTags}
+          onApply={(patch) => {
+            if (patch.title) setTitel(patch.title.slice(0, 100))
+            if (patch.tags) setEigeneTags(patch.tags)
+            if (patch.descriptionLead) {
+              setBeschreibung((prev) =>
+                prev.startsWith(patch.descriptionLead!)
+                  ? prev
+                  : `${patch.descriptionLead}\n\n${prev}`.slice(0, 4900),
+              )
+            }
+          }}
+        />
 
         <label className="block text-xs font-medium text-[var(--app-text)]">
           Titel ({titel.trim().length}/100)

@@ -168,6 +168,11 @@ export type AgentPackagingMeta = {
   titleOptions?: string[]
   pinnedComment?: string
   youtubeChapters?: { timestamp: string; title: string }[]
+  vidiqBaseScore?: number | null
+  vidiqBestScore?: number | null
+  vidiqKeywords?: string[]
+  vidiqPackagingRunId?: string | null
+  vidiqCommentInsights?: string[]
 }
 
 export type AgentAnalystBericht = {

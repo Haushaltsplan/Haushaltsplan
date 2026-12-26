@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfolio-analyse/pa-aktien-suche-input'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
+import { VidiqPackagingWidget } from '@/components/youtube/vidiq/vidiq-packaging-widget.client'
 import {
   ELEVENLABS_V4_SIMILARITY_DEFAULT,
   ELEVENLABS_V4_STABILITY_DEFAULT,
@@ -1059,6 +1060,23 @@ export function Top5Studio() {
                 </div>
 
                 <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5 text-xs">
+                  <VidiqPackagingWidget
+                    contextType="top5"
+                    ticker={plan.comparison.stocks.map((s) => s.ticker).join(', ')}
+                    companyName="Top 5 Wide-Moat Buy Zone Stocks"
+                    baseTitle={plan.youtubeMeta.title}
+                    baseDescription={plan.youtubeMeta.description}
+                    baseTags={plan.youtubeMeta.tags}
+                    onApply={(patch) => {
+                      const nextMeta = { ...plan.youtubeMeta }
+                      if (patch.title) nextMeta.title = patch.title.slice(0, 100)
+                      if (patch.tags) nextMeta.tags = patch.tags
+                      if (patch.descriptionLead && !nextMeta.description.startsWith(patch.descriptionLead)) {
+                        nextMeta.description = `${patch.descriptionLead}\n\n${nextMeta.description}`.slice(0, 4900)
+                      }
+                      persistPlan({ ...plan, youtubeMeta: nextMeta })
+                    }}
+                  />
                   <label className="block space-y-1">
                     <span className="text-[var(--app-text-muted)]">YouTube-Titel</span>
                     <input

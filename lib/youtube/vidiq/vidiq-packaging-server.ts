@@ -1,0 +1,409 @@
+/**
+ * Packaging & CTR Booster (vidIQ Keywords, Titel-Schmiede + Scoring, Tag-Optimierung,
+ * Thumbnail-Benchmarks/-Scoring & Kommentar-Pain-Points).
+ * 100 % Fail-Open: Wenn vidIQ fehlt oder blockiert ist, werden die bestehenden Defaults zurückgegeben.
+ */
+import 'server-only'
+
+import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
+import {
+  extrahiereJsonAusMcpContent,
+  parseVidiqCommentInsights,
+  parseVidiqKeywords,
+  parseVidiqThumbnails,
+  parseVidiqThumbnailScore,
+  parseVidiqTitleCandidates,
+  parseVidiqTitleScore,
+} from '@/lib/youtube/vidiq/vidiq-scoring'
+import {
+  rufeVidiqToolMitCacheUndGuard,
+  speichereVidiqPackagingRun,
+} from '@/lib/youtube/vidiq/vidiq-store-server'
+import type {
+  VidiqCallerContext,
+  VidiqKeywordMetric,
+  VidiqPackagingResult,
+  VidiqThumbnailBenchmark,
+  VidiqThumbnailScore,
+  VidiqTitleCandidate,
+} from '@/lib/youtube/vidiq/vidiq-types'
+import { tagsZusammen } from '@/lib/youtube/youtube-tags'
+
+export interface VidiqPackagingInput {
+  contextType: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5' | 'manual'
+  ticker: string
+  tickerB?: string | null
+  companyName?: string
+  baseTitle: string
+  baseDescription?: string
+  baseTags?: string[]
+  draftThumbnailUrl?: string | null
+  topicHint?: string
+  callerContext?: VidiqCallerContext
+  generateThumbnailConcept?: boolean
+  fetchCommentInsights?: boolean
+  agentAuftragId?: string | null
+  youtubeVideoId?: string | null
+}
+
+function cleanCompanyName(raw: string | undefined, fallback: string): string {
+  const s = (raw ?? '').replace(/\b(Inc\.?|Corp\.?|Corporation|Ltd\.?|PLC|S\.A\.?|N\.V\.?|AG|SE)\b/gi, '').trim()
+  return s || fallback
+}
+
+function buildSeoLead(opts: {
+  company: string
+  ticker: string
+  tickerB?: string | null
+  contextType: string
+  primaryKeyword: string
+  secondaryKeywords: string[]
+}): string {
+  const kw2 = opts.secondaryKeywords[0] ?? 'intrinsic value'
+  const kw3 = opts.secondaryKeywords[1] ?? 'economic moat'
+  if (opts.contextType === 'aktienduell' && opts.tickerB) {
+    return `${opts.ticker} vs. ${opts.tickerB} — in this ${opts.primaryKeyword} showdown we compare 10-year returns, ${kw3}, ROIC vs. WACC, and ${kw2} to find the better long-term buy.`
+  }
+  if (opts.contextType === 'quarterly_earnings') {
+    return `${opts.company} (${opts.ticker}) earnings breakdown: ${opts.primaryKeyword}, guidance vs. expectations, margin trends, and what it means for ${kw2}.`
+  }
+  if (opts.contextType === 'top5') {
+    return `${opts.primaryKeyword}: 5 wide-moat compounders trading in the buy zone right now — ranked by ${kw3}, balance sheet strength, and ${kw2}.`
+  }
+  return `${opts.company} (${opts.ticker}) deep dive: ${opts.primaryKeyword}, ${kw3}, 10-year financial track record, valuation corridor, and fair buy zone (${kw2}).`
+}
+
+function mergeTagsWithVidiq(keywords: VidiqKeywordMetric[], baseTags: string[]): string[] {
+  const vidiqTags = keywords
+    .flatMap((k) => [k.keyword, ...k.relatedKeywords])
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && t.length <= 60)
+  return tagsZusammen(vidiqTags, baseTags)
+}
+
+function extractGeneratedThumbnailUrl(raw: unknown): string | null {
+  const data = extrahiereJsonAusMcpContent(raw)
+  if (!data || typeof data !== 'object') return null
+  const r = data as Record<string, unknown>
+  for (const k of ['thumbnail_url', 'thumbnailUrl', 'image_url', 'imageUrl', 'url']) {
+    if (typeof r[k] === 'string' && /^https?:\/\//i.test(r[k] as string)) {
+      return r[k] as string
+    }
+  }
+  return null
+}
+
+/**
+ * Vollständiger Packaging- & CTR-Optimierungslauf (Fail-Open).
+ */
+export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Promise<VidiqPackagingResult> {
+  const ticker = input.ticker.trim().toUpperCase()
+  const tickerB = input.tickerB ? input.tickerB.trim().toUpperCase() : null
+  const company = cleanCompanyName(input.companyName, ticker)
+  const callerContext: VidiqCallerContext = input.callerContext ?? 'packaging'
+  const baseTags = input.baseTags ?? []
+
+  const primaryQuery =
+    input.contextType === 'aktienduell' && tickerB
+      ? `${ticker} vs ${tickerB} stock`
+      : input.contextType === 'quarterly_earnings'
+        ? `${company} earnings`
+        : input.contextType === 'top5'
+          ? 'best wide moat stocks to buy now'
+          : `${company} stock analysis`
+
+  const fallbackResult = (reason: string): VidiqPackagingResult => ({
+    runId: null,
+    usedVidiq: false,
+    fallbackReason: reason,
+    contextType: input.contextType,
+    ticker,
+    tickerB,
+    primaryKeyword: primaryQuery,
+    keywords: [],
+    baseTitle: input.baseTitle,
+    baseTitleScore: null,
+    titleCandidates: [{ title: input.baseTitle, score: null, source: 'base' }],
+    selectedTitle: input.baseTitle,
+    selectedTitleScore: null,
+    optimizedTags: tagsZusammen(baseTags, []),
+    seoDescriptionLead: buildSeoLead({
+      company,
+      ticker,
+      tickerB,
+      contextType: input.contextType,
+      primaryKeyword: primaryQuery,
+      secondaryKeywords: [],
+    }),
+    thumbnailBenchmarks: [],
+    thumbnailScore: null,
+    generatedThumbnailUrl: null,
+    commentPainPoints: [],
+    creditsEstimated: 0,
+  })
+
+  if (!istVidiqKonfiguriert()) {
+    return fallbackResult('VIDIQ_API_KEY nicht konfiguriert.')
+  }
+
+  let creditsEstimated = 0
+  let usedVidiq = false
+  let keywords: VidiqKeywordMetric[] = []
+  let titleCandidates: VidiqTitleCandidate[] = []
+  let baseTitleScore: number | null = null
+  let thumbnailBenchmarks: VidiqThumbnailBenchmark[] = []
+  let thumbnailScore: VidiqThumbnailScore | null = null
+  let generatedThumbnailUrl: string | null = null
+  let commentPainPoints: string[] = []
+
+  // 1) Keyword-Research (48h Cache)
+  const kwRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_keyword_research',
+    args: { query: primaryQuery, limit: 15 },
+    ttlSeconds: 48 * 3600,
+    callerContext,
+    estimatedCredits: 5,
+  })
+  if (kwRes.ok && kwRes.data) {
+    usedVidiq = true
+    creditsEstimated += kwRes.estimatedCredits
+    keywords = parseVidiqKeywords(kwRes.data, primaryQuery)
+  } else if (kwRes.blockedByGuard) {
+    return fallbackResult(kwRes.reason ?? 'Credit-Guard hat Packaging pausiert.')
+  }
+
+  // 2) Titel-Ideen generieren
+  const genTitleRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_generate_titles',
+    args: {
+      topic: input.topicHint || input.baseTitle,
+      query: primaryQuery,
+      title: input.baseTitle,
+      count: 5,
+    },
+    ttlSeconds: 24 * 3600,
+    callerContext,
+    estimatedCredits: 5,
+  })
+  if (genTitleRes.ok && genTitleRes.data) {
+    usedVidiq = true
+    creditsEstimated += genTitleRes.estimatedCredits
+    titleCandidates.push(...parseVidiqTitleCandidates(genTitleRes.data))
+  }
+
+  // 3) Base-Title & Top-3 Varianten deterministisch gegenscoren
+  const uniqueToScore: VidiqTitleCandidate[] = [
+    { title: input.baseTitle.slice(0, 100), score: null, source: 'base' },
+    ...titleCandidates.filter((c) => c.title.toLowerCase() !== input.baseTitle.toLowerCase()).slice(0, 4),
+  ]
+
+  const scoredCandidates: VidiqTitleCandidate[] = []
+  for (const cand of uniqueToScore) {
+    if (cand.score !== null) {
+      scoredCandidates.push(cand)
+      if (cand.source === 'base') baseTitleScore = cand.score
+      continue
+    }
+    const scRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_score_title',
+      args: { title: cand.title, query: primaryQuery },
+      ttlSeconds: 48 * 3600,
+      callerContext,
+      estimatedCredits: 5,
+    })
+    if (scRes.ok && scRes.data) {
+      usedVidiq = true
+      creditsEstimated += scRes.estimatedCredits
+      const parsed = parseVidiqTitleScore(scRes.data)
+      if (cand.source === 'base') baseTitleScore = parsed.score
+      scoredCandidates.push({
+        ...cand,
+        score: parsed.score,
+        verdict: parsed.verdict,
+        reasons: parsed.reasons,
+      })
+    } else {
+      scoredCandidates.push(cand)
+      if (scRes.blockedByGuard) break
+    }
+  }
+
+  // Sortiere nach Score (höchster zuerst; fehlende Scores nach hinten)
+  scoredCandidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
+  const best = scoredCandidates[0] ?? { title: input.baseTitle, score: null, source: 'base' as const }
+  const shouldUseBest =
+    best.source !== 'base' &&
+    best.score !== null &&
+    (baseTitleScore === null || best.score >= baseTitleScore)
+  const selectedTitle = (shouldUseBest ? best.title : input.baseTitle).slice(0, 100)
+  const selectedTitleScore = shouldUseBest ? best.score : baseTitleScore
+
+  // 4) Thumbnail-Benchmarks (nur außerhalb extrem knapper Agent-Budgets)
+  if (callerContext !== 'agent') {
+    const thumbRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_similar_thumbnails',
+      args: { query: primaryQuery, title: selectedTitle, limit: 8 },
+      ttlSeconds: 48 * 3600,
+      callerContext,
+      estimatedCredits: 5,
+    })
+    if (thumbRes.ok && thumbRes.data) {
+      usedVidiq = true
+      creditsEstimated += thumbRes.estimatedCredits
+      thumbnailBenchmarks = parseVidiqThumbnails(thumbRes.data)
+    }
+  }
+
+  // 5) Optional: Draft-Thumbnail bewerten
+  if (input.draftThumbnailUrl?.trim()) {
+    const tsRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_score_thumbnail',
+      args: {
+        thumbnail_url: input.draftThumbnailUrl.trim(),
+        title: selectedTitle,
+      },
+      ttlSeconds: 24 * 3600,
+      callerContext,
+      estimatedCredits: 5,
+    })
+    if (tsRes.ok && tsRes.data) {
+      usedVidiq = true
+      creditsEstimated += tsRes.estimatedCredits
+      thumbnailScore = parseVidiqThumbnailScore(tsRes.data)
+    }
+  }
+
+  // 6) Optional (nur explizit per Opt-in wegen Credit-Kosten): KI-Thumbnail generieren
+  if (input.generateThumbnailConcept) {
+    const genThumbRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_generate_thumbnail',
+      args: {
+        title: selectedTitle,
+        prompt: `Clean high-contrast finance YouTube thumbnail for ${company} (${ticker}), editorial dark navy background, minimal bold typography, stock chart visual, no clutter`,
+      },
+      ttlSeconds: 7 * 24 * 3600,
+      callerContext,
+      estimatedCredits: 15,
+      pollAsync: true,
+      timeoutMs: 45_000,
+    })
+    if (genThumbRes.ok && genThumbRes.data) {
+      usedVidiq = true
+      creditsEstimated += genThumbRes.estimatedCredits
+      generatedThumbnailUrl = extractGeneratedThumbnailUrl(genThumbRes.data)
+    }
+  }
+
+  // 7) Optional: Zuschauerfragen aus Konkurrenz-Kommentaren
+  if (input.fetchCommentInsights) {
+    commentPainPoints = await holeVidiqZuschauerFragenFuerTicker(ticker, company, callerContext)
+  }
+
+  const optimizedTags = mergeTagsWithVidiq(keywords, baseTags)
+  const secondaryKws = keywords
+    .map((k) => k.keyword)
+    .filter((k) => k.toLowerCase() !== primaryQuery.toLowerCase())
+    .slice(0, 4)
+  const seoDescriptionLead = buildSeoLead({
+    company,
+    ticker,
+    tickerB,
+    contextType: input.contextType,
+    primaryKeyword: keywords[0]?.keyword ?? primaryQuery,
+    secondaryKeywords: secondaryKws,
+  })
+
+  const result: VidiqPackagingResult = {
+    runId: null,
+    usedVidiq,
+    contextType: input.contextType,
+    ticker,
+    tickerB,
+    primaryKeyword: keywords[0]?.keyword ?? primaryQuery,
+    keywords: keywords.slice(0, 12),
+    baseTitle: input.baseTitle,
+    baseTitleScore,
+    titleCandidates: scoredCandidates.slice(0, 6),
+    selectedTitle,
+    selectedTitleScore,
+    optimizedTags,
+    seoDescriptionLead,
+    thumbnailBenchmarks,
+    thumbnailScore,
+    generatedThumbnailUrl,
+    commentPainPoints,
+    creditsEstimated,
+  }
+
+  result.runId = await speichereVidiqPackagingRun(result, {
+    agentAuftragId: input.agentAuftragId ?? null,
+    youtubeVideoId: input.youtubeVideoId ?? null,
+  })
+
+  return result
+}
+
+/**
+ * Leichtgewichtiger Briefing-Helfer für Skript-Pipelines (72h Cache, 100 % Fail-Open):
+ * Findet das Top-Konkurrenzvideo zur Aktie und zieht häufige Zuschauerfragen aus den Kommentaren.
+ */
+export async function holeVidiqZuschauerFragenFuerTicker(
+  ticker: string,
+  companyName?: string,
+  callerContext: VidiqCallerContext = 'agent',
+): Promise<string[]> {
+  if (!istVidiqKonfiguriert()) return []
+  const company = cleanCompanyName(companyName, ticker)
+  const searchRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_youtube_search',
+    args: { query: `${company} ${ticker} stock analysis`, limit: 5 },
+    ttlSeconds: 72 * 3600,
+    callerContext,
+    estimatedCredits: 5,
+  })
+  if (!searchRes.ok || !searchRes.data) return []
+
+  const data = extrahiereJsonAusMcpContent(searchRes.data)
+  const items = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object'
+      ? ((data as Record<string, unknown>).videos ??
+          (data as Record<string, unknown>).results ??
+          (data as Record<string, unknown>).items ??
+          [])
+      : []
+  const first = Array.isArray(items) ? (items[0] as Record<string, unknown> | undefined) : undefined
+  const videoId =
+    (typeof first?.video_id === 'string' && first.video_id) ||
+    (typeof first?.videoId === 'string' && first.videoId) ||
+    (typeof first?.id === 'string' && first.id) ||
+    null
+  if (!videoId) return []
+
+  const insightsRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_comment_insights',
+    args: { video_id: videoId },
+    ttlSeconds: 72 * 3600,
+    callerContext,
+    estimatedCredits: 10,
+    pollAsync: true,
+    timeoutMs: 35_000,
+  })
+  if (insightsRes.ok && insightsRes.data) {
+    const parsed = parseVidiqCommentInsights(insightsRes.data)
+    if (parsed.length) return parsed.slice(0, 6)
+  }
+
+  // Fallback auf einfache Kommentar-Liste
+  const commentsRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_video_comments',
+    args: { video_id: videoId, limit: 20 },
+    ttlSeconds: 72 * 3600,
+    callerContext,
+    estimatedCredits: 5,
+  })
+  if (commentsRes.ok && commentsRes.data) {
+    return parseVidiqCommentInsights(commentsRes.data).slice(0, 6)
+  }
+  return []
+}

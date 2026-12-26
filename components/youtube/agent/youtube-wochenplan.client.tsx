@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfolio-analyse/pa-aktien-suche-input'
 import type { YoutubeKanalStatus } from '@/components/youtube/youtube-hub.client'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
+import { VidiqRadarStrip } from '@/components/youtube/vidiq/vidiq-radar-strip.client'
 import { parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
 import type {
   AgentAuftrag,
@@ -560,6 +561,8 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
           ) : null}
         </div>
       </div>
+
+      <VidiqRadarStrip onQueued={() => void ladeAuftraege(true)} />
 
       {/* Laufender Auftrag */}
       {laufender ? (

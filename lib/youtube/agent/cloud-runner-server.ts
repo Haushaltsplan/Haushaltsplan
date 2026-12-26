@@ -113,6 +113,11 @@ import {
   formatiereGeminiUsageLog,
   resetGeminiPipelineUsage,
 } from '@/lib/youtube/gemini-pipeline-config'
+import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
+import {
+  holeVidiqZuschauerFragenFuerTicker,
+  optimierePackagingMitVidiq,
+} from '@/lib/youtube/vidiq/vidiq-packaging-server'
 import { youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 
 export type CloudAgentPhase =
@@ -381,7 +386,19 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
       await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
       throw new Error(`Daten-Audit blockiert ${auftrag.ticker}: ${contentKritisch.join('; ')}`)
     }
-    z = { ...z, thema: formatKombinierterFokus(auftrag.thema, auftrag.hinweise, repairRes.analystBriefing) }
+    if (istVidiqKonfiguriert()) {
+      try {
+        const fragen = await holeVidiqZuschauerFragenFuerTicker(auftrag.ticker, z.faktenblatt.firmenname || auftrag.firmenname || auftrag.ticker, 'agent')
+        if (fragen.length > 0) {
+          const hintLines = fragen.slice(0, 4).map((q) => `vidIQ Viewer Question: ${q}`)
+          analystBericht.analystBriefing = [...analystBericht.analystBriefing, ...hintLines]
+          analystBericht.packaging = { ...(analystBericht.packaging ?? { titel: auftrag.thema }), vidiqCommentInsights: fragen.slice(0, 6) }
+        }
+      } catch (e) {
+        console.warn('[agent/vidiq] Briefing-Kommentare fehlgeschlagen (Fail-Open):', e)
+      }
+    }
+    z = { ...z, thema: formatKombinierterFokus(auftrag.thema, auftrag.hinweise, analystBericht.analystBriefing) }
     await speichereProjekt(projektId, z)
 
     return {
@@ -448,7 +465,21 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
       await aktualisiereAgentAuftrag(auftrag.id, { analyst_bericht: analystBericht }).catch(() => undefined)
       throw new Error(`Duel Daten-Audit blockiert ${slug}: ${contentKritisch.join('; ')}`)
     }
-    const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, repairRes.analystBriefing)
+    if (istVidiqKonfiguriert()) {
+      try {
+        const fragen = await holeVidiqZuschauerFragenFuerTicker(auftrag.ticker, cmp.companyA.companyName || auftrag.ticker, 'agent')
+        if (fragen.length > 0) {
+          analystBericht.analystBriefing = [
+            ...analystBericht.analystBriefing,
+            ...fragen.slice(0, 4).map((q) => `vidIQ Viewer Question: ${q}`),
+          ]
+          analystBericht.packaging = { ...(analystBericht.packaging ?? { titel: auftrag.thema }), vidiqCommentInsights: fragen.slice(0, 6) }
+        }
+      } catch (e) {
+        console.warn('[agent/vidiq] Duel-Briefing fehlgeschlagen (Fail-Open):', e)
+      }
+    }
+    const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, analystBericht.analystBriefing)
     await schritt(auftrag.id, `Generiere 7-Kapitel-Duel-Skript (${slug})…`, 28, { analyst_bericht: analystBericht })
     const plan = await mitRetry(
       () =>
@@ -526,7 +557,21 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
     throw new Error(`Earnings Daten-Audit blockiert ${auftrag.ticker}: ${contentKritisch.join('; ')}`)
   }
   const projectId = `${ex.ticker}-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
-  const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, repairRes.analystBriefing)
+  if (istVidiqKonfiguriert()) {
+    try {
+      const fragen = await holeVidiqZuschauerFragenFuerTicker(ex.ticker, ex.companyName || ex.ticker, 'agent')
+      if (fragen.length > 0) {
+        analystBericht.analystBriefing = [
+          ...analystBericht.analystBriefing,
+          ...fragen.slice(0, 4).map((q) => `vidIQ Viewer Question: ${q}`),
+        ]
+        analystBericht.packaging = { ...(analystBericht.packaging ?? { titel: auftrag.thema }), vidiqCommentInsights: fragen.slice(0, 6) }
+      }
+    } catch (e) {
+      console.warn('[agent/vidiq] Earnings-Briefing fehlgeschlagen (Fail-Open):', e)
+    }
+  }
+  const combinedAngle = formatKombinierterFokus(auftrag.thema, auftrag.hinweise, analystBericht.analystBriefing)
   await schritt(auftrag.id, `Generiere 5-Kapitel-Earnings-Skript (${ex.quarterLabel})…`, 32, { analyst_bericht: analystBericht })
   const plan = await mitRetry(
     () =>
@@ -1165,14 +1210,49 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       )
     }
 
-    const titel = baueLongformYoutubeTitel(signed)
+    const baseTitel = baueLongformYoutubeTitel(signed)
+    const baseBeschreibung = baueLongformYoutubeBeschreibung(signed, [])
+    const baseTags = baueLongformYoutubeTags(signed)
+    let titel = baseTitel
+    let tags = baseTags
+    let vidiqPkgMeta: Partial<NonNullable<AgentAnalystBericht['packaging']>> = {}
+    if (istVidiqKonfiguriert()) {
+      try {
+        const pkg = await optimierePackagingMitVidiq({
+          contextType: 'aktienanalyse',
+          ticker: signed.faktenblatt.ticker || auftrag.ticker,
+          companyName: signed.faktenblatt.firmenname || auftrag.firmenname || undefined,
+          baseTitle: baseTitel,
+          baseDescription: baseBeschreibung,
+          baseTags,
+          topicHint: auftrag.thema,
+          callerContext: 'agent',
+          generateThumbnailConcept: false,
+          fetchCommentInsights: false,
+          agentAuftragId: auftrag.id,
+        })
+        if (pkg.usedVidiq) {
+          titel = pkg.selectedTitle.slice(0, 100)
+          tags = pkg.optimizedTags
+          vidiqPkgMeta = {
+            titleOptions: pkg.titleCandidates.map((c) => c.title),
+            vidiqBaseScore: pkg.baseTitleScore,
+            vidiqBestScore: pkg.selectedTitleScore,
+            vidiqKeywords: pkg.keywords.slice(0, 8).map((k) => k.keyword),
+            vidiqPackagingRunId: pkg.runId,
+          }
+        }
+      } catch (e) {
+        console.warn('[agent/vidiq] Longform-Packaging fehlgeschlagen (Fail-Open):', e)
+      }
+    }
     const youtubeMeta: CloudYoutubeMeta = {
       title: titel,
-      description: baueLongformYoutubeBeschreibung(signed, []),
-      tags: baueLongformYoutubeTags(signed),
+      description: baseBeschreibung,
+      tags,
     }
     const analystBericht = cp.analystBericht
-      ? { ...cp.analystBericht, packaging: { ...(cp.analystBericht.packaging ?? {}), titel } }
+      ? { ...cp.analystBericht, packaging: { ...(cp.analystBericht.packaging ?? {}), titel, ...vidiqPkgMeta } }
       : null
 
     const tickerSlug = (z.faktenblatt.ticker || auftrag.ticker).replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'VIDEO'
@@ -1293,18 +1373,61 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       { versuche: 3, basisMs: 3000, label: `Lambda Duel-Render ${tickerSlug}` },
     )
 
+    let duelTitle = plan.youtubeMeta.title.slice(0, 100)
+    let duelTags = plan.youtubeMeta.tags
+    let duelAnalystBericht = cp.analystBericht
+    if (istVidiqKonfiguriert()) {
+      try {
+        const pkg = await optimierePackagingMitVidiq({
+          contextType: 'aktienduell',
+          ticker: plan.tickerA,
+          tickerB: plan.tickerB,
+          companyName: `${plan.tickerA} vs ${plan.tickerB}`,
+          baseTitle: duelTitle,
+          baseDescription: plan.youtubeMeta.description,
+          baseTags: duelTags,
+          topicHint: auftrag.thema,
+          callerContext: 'agent',
+          generateThumbnailConcept: false,
+          fetchCommentInsights: false,
+          agentAuftragId: auftrag.id,
+        })
+        if (pkg.usedVidiq) {
+          duelTitle = pkg.selectedTitle.slice(0, 100)
+          duelTags = pkg.optimizedTags
+          duelAnalystBericht = cp.analystBericht
+            ? {
+                ...cp.analystBericht,
+                packaging: {
+                  ...(cp.analystBericht.packaging ?? {}),
+                  titel: duelTitle,
+                  titleOptions: pkg.titleCandidates.map((c) => c.title),
+                  vidiqBaseScore: pkg.baseTitleScore,
+                  vidiqBestScore: pkg.selectedTitleScore,
+                  vidiqKeywords: pkg.keywords.slice(0, 8).map((k) => k.keyword),
+                  vidiqPackagingRunId: pkg.runId,
+                },
+              }
+            : null
+        }
+      } catch (e) {
+        console.warn('[agent/vidiq] Duel-Packaging fehlgeschlagen (Fail-Open):', e)
+      }
+    }
+
     return {
       ...cp,
       phase: 'render_polling',
       duelPlan: plan,
+      analystBericht: duelAnalystBericht,
       vorabVisionQa: visionQa,
       qaZeitpunkte: zeitpunkte,
       lambdaToken: job.token,
       lambdaDateiname: dateiname,
       youtubeMeta: {
-        title: plan.youtubeMeta.title.slice(0, 100),
+        title: duelTitle,
         description: plan.youtubeMeta.description,
-        tags: plan.youtubeMeta.tags,
+        tags: duelTags,
       },
       visionRepairDone: true,
     }
@@ -1399,18 +1522,60 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     { versuche: 3, basisMs: 3000, label: `Lambda Earnings-Render ${tickerSlug}` },
   )
 
+  let qeTitle = plan.youtubeMeta.title.slice(0, 100)
+  let qeTags = plan.youtubeMeta.tags
+  let qeAnalystBericht = cp.analystBericht
+  if (istVidiqKonfiguriert()) {
+    try {
+      const pkg = await optimierePackagingMitVidiq({
+        contextType: 'quarterly_earnings',
+        ticker: plan.ticker,
+        companyName: plan.companyName,
+        baseTitle: qeTitle,
+        baseDescription: plan.youtubeMeta.description,
+        baseTags: qeTags,
+        topicHint: auftrag.thema,
+        callerContext: 'agent',
+        generateThumbnailConcept: false,
+        fetchCommentInsights: false,
+        agentAuftragId: auftrag.id,
+      })
+      if (pkg.usedVidiq) {
+        qeTitle = pkg.selectedTitle.slice(0, 100)
+        qeTags = pkg.optimizedTags
+        qeAnalystBericht = cp.analystBericht
+          ? {
+              ...cp.analystBericht,
+              packaging: {
+                ...(cp.analystBericht.packaging ?? {}),
+                titel: qeTitle,
+                titleOptions: pkg.titleCandidates.map((c) => c.title),
+                vidiqBaseScore: pkg.baseTitleScore,
+                vidiqBestScore: pkg.selectedTitleScore,
+                vidiqKeywords: pkg.keywords.slice(0, 8).map((k) => k.keyword),
+                vidiqPackagingRunId: pkg.runId,
+              },
+            }
+          : null
+      }
+    } catch (e) {
+      console.warn('[agent/vidiq] Earnings-Packaging fehlgeschlagen (Fail-Open):', e)
+    }
+  }
+
   return {
     ...cp,
     phase: 'render_polling',
     earningsPlan: plan,
+    analystBericht: qeAnalystBericht,
     vorabVisionQa: visionQa,
     qaZeitpunkte: zeitpunkte,
     lambdaToken: job.token,
     lambdaDateiname: dateiname,
     youtubeMeta: {
-      title: plan.youtubeMeta.title.slice(0, 100),
+      title: qeTitle,
       description: plan.youtubeMeta.description,
-      tags: plan.youtubeMeta.tags,
+      tags: qeTags,
     },
     visionRepairDone: true,
   }

@@ -8,6 +8,7 @@ import { Top5Studio } from '@/components/youtube/top5/top5-studio.client'
 import { LongformStudio } from '@/components/youtube/longform/longform-studio.client'
 import { YoutubeWochenplan } from '@/components/youtube/agent/youtube-wochenplan.client'
 import { YoutubeAnalyticsStudio } from '@/components/youtube/analytics/youtube-analytics-studio.client'
+import { YoutubeVidiqStudio } from '@/components/youtube/vidiq/youtube-vidiq-studio.client'
 import { PageChrome, PageHero } from '@/components/page-shell'
 
 export type YoutubeKanalStatus = {
@@ -16,7 +17,7 @@ export type YoutubeKanalStatus = {
   channelTitle: string | null
 }
 
-type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'top5' | 'analytics'
+type YoutubeModus = 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'top5' | 'analytics' | 'vidiq'
 
 const TABS: { id: YoutubeModus; label: string; badge?: string }[] = [
   { id: 'wochenplan', label: 'KI-Agent (Planung)', badge: 'Auto' },
@@ -25,6 +26,7 @@ const TABS: { id: YoutubeModus; label: string; badge?: string }[] = [
   { id: 'earnings', label: 'Quarterly Earnings' },
   { id: 'top5', label: 'Top 5 Buy Zone', badge: 'Neu' },
   { id: 'analytics', label: 'YouTube Analytics', badge: 'KI' },
+  { id: 'vidiq', label: 'vidIQ Growth', badge: 'MCP' },
 ]
 
 export function YoutubeHubClient() {
@@ -56,7 +58,8 @@ export function YoutubeHubClient() {
       modusParam === 'duel' ||
       modusParam === 'wochenplan' ||
       modusParam === 'top5' ||
-      modusParam === 'analytics'
+      modusParam === 'analytics' ||
+      modusParam === 'vidiq'
     ) {
       setModus(modusParam)
     } else if (modusParam === 'moat' || modusParam === 'race') {
@@ -130,7 +133,9 @@ export function YoutubeHubClient() {
             ? 'Top 5 Buy Zone (Countdown · ~12 Min.)'
             : modus === 'analytics'
               ? 'YouTube Analytics & KI-Musteranalyse'
-              : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
+              : modus === 'vidiq'
+                ? 'vidIQ Growth Engine (Trends, Packaging & Outliers)'
+                : 'Quarterly Earnings (6–8 Min. · 5 Kapitel)'
 
   const heroDescription =
     modus === 'wochenplan'
@@ -143,7 +148,9 @@ export function YoutubeHubClient() {
             ? 'Wähle 5 Qualitätsaktien (#5 → #1) mit optionaler eigener Note. Automatisierter Drawdown-Chart, ehrlicher Bear Case, 5 rotierende Moat-Visuals (YPP-Schutz), 10Y-Bewertungskorridor & Master-Vergleichsmatrix — 100 % Clean Voice ohne Musik.'
             : modus === 'analytics'
               ? 'Automatisierter Abruf über YouTube Data API v3 & Analytics API v2 mit Snapshot-Historie, Template-Versionierung, Retention-Drop-Erkennung, harten statistischen Leitplanken und kanalübergreifenden KI-Reports (Human-in-the-Loop).'
-              : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
+              : modus === 'vidiq'
+                ? 'Live-Anbindung an den offiziellen vidIQ MCP-Server: Trend→Template Opportunity Radar, Titel-/Tag-/Thumbnail-Booster, Outlier- & Blueprint-Lab sowie dynamischer Credit-Guard.'
+                : '2-Spalten-Input (Schätzungen vs. Ergebnisse/Präsentation/Call) + After-Hours-Kursreaktion. 5 Kapitel im 1,1×-Export-Tempo mit deterministischer Finanz-Mathematik & Anti-Halluzinations-Grounding.'
 
   return (
     <PageChrome>
@@ -229,6 +236,7 @@ export function YoutubeHubClient() {
       {modus === 'earnings' ? <EarningsStudio /> : null}
       {modus === 'top5' ? <Top5Studio /> : null}
       {modus === 'analytics' ? <YoutubeAnalyticsStudio ytStatus={yt} /> : null}
+      {modus === 'vidiq' ? <YoutubeVidiqStudio ytStatus={yt} onSwitchTab={wechsleModus} /> : null}
     </PageChrome>
   )
 }

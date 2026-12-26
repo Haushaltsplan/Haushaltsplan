@@ -21,6 +21,24 @@
     "app/api/youtube/analytics/cron/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/vidiq/status/route.ts": {
+      "maxDuration": 60
+    },
+    "app/api/youtube/vidiq/radar/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/vidiq/packaging/route.ts": {
+      "maxDuration": 180
+    },
+    "app/api/youtube/vidiq/outliers/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/vidiq/analytics/route.ts": {
+      "maxDuration": 180
+    },
+    "app/api/youtube/vidiq/cron/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/youtube/top5/load/route.ts": {
       "maxDuration": 300
     },
@@ -158,6 +176,10 @@
     {
       "path": "/api/youtube/analytics/cron",
       "schedule": "30 6 * * 1"
+    },
+    {
+      "path": "/api/youtube/vidiq/cron",
+      "schedule": "0 7 * * 1"
     },
     {
       "path": "/api/shop-ueberwachung/cron",
