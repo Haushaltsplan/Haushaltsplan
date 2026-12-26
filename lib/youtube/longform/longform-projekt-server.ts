@@ -11,7 +11,8 @@ import { generiereMoatKiBewertung, ladeMoatKiCache } from '@/lib/portfolio-analy
 import type { MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
 import { ladeYahooHolders } from '@/lib/portfolio-analyse/yahoo-holders-server'
 import { findeMoatShortLogo } from '@/lib/youtube/moat-short-logo-server'
-import { pct } from '@/lib/youtube/longform/longform-format'
+import { pct, scorecardTextEnglisch } from '@/lib/youtube/longform/longform-format'
+import { moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
 import { waehleVarianten } from '@/lib/youtube/longform/longform-abwechslung'
 import { ladeHerunter, ladeHoch, ladeProjekt, ladeVerlauf, legeProjektAn, projektPfad, speichereProjekt } from '@/lib/youtube/longform/longform-db-server'
 import { baueFaktenblatt, haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
@@ -341,13 +342,59 @@ export async function ergaenzeKapitelAusExport(id: string, z: LongformProjektZus
         }
         const ohneReihe = z.faktenblatt.fakten.filter((f) => !f.id.startsWith('reihe.'))
         const ids = new Set(ohneReihe.map((f) => f.id))
+        const moatScoreSync =
+          z.faktenblatt.moat?.score != null && Number.isFinite(z.faktenblatt.moat.score)
+            ? z.faktenblatt.moat.score
+            : null
+        const rohScorecard = neu.scorecard?.length ? neu.scorecard : z.faktenblatt.scorecard
+        const mergedScorecard = (rohScorecard ?? []).map((sp) => {
+          const istMoat = sp.titel.toLowerCase() === 'moat'
+          const score = istMoat && moatScoreSync != null ? moatScoreSync : sp.score
+          const balken = sp.balken.map((b) => {
+            const label = scorecardTextEnglisch(b.label)
+            const istMoatStatus = istMoat && label.toLowerCase().includes('moat status')
+            const wertText = istMoatStatus && score != null ? moatStatusTitelAusScore(score, scorecardTextEnglisch(b.wertText)) : scorecardTextEnglisch(b.wertText)
+            const position = istMoatStatus && score != null ? Math.max(0, Math.min(1, score / 10)) : b.position
+            return { ...b, label, wertText, position }
+          })
+          return { ...sp, score, balken }
+        })
+        const mergedFakten = [...ohneReihe, ...neu.fakten.filter((f) => f.id.startsWith('reihe.') || !ids.has(f.id))]
+        if (moatScoreSync != null) {
+          const scBurg = mergedFakten.find((f) => f.id === 'sc.burggraben')
+          if (scBurg) {
+            scBurg.wert = moatScoreSync
+            scBurg.text = `${moatScoreSync} out of 10`
+          }
+        }
+        const numCols = mergedScorecard.filter((sp) => sp.score != null && Number.isFinite(sp.score))
+        if (numCols.length > 0) {
+          const gesamt = Math.round(numCols.reduce((sum, sp) => sum + (sp.score ?? 0), 0) * 10) / 10
+          const max = numCols.length * 10
+          const scGes = mergedFakten.find((f) => f.id === 'sc.gesamt')
+          if (scGes) {
+            scGes.label = `Scorecard: Total score (out of ${max})`
+            scGes.wert = gesamt
+            scGes.text = `${gesamt} out of ${max}`
+          } else {
+            mergedFakten.push({
+              id: 'sc.gesamt',
+              label: `Scorecard: Total score (out of ${max})`,
+              wert: gesamt,
+              text: `${gesamt} out of ${max}`,
+              einheit: 'score',
+              stichtag: z.faktenblatt.exportDatum.slice(0, 10),
+              quelle: 'Scorecard der App (deterministische Summe)',
+            })
+          }
+        }
         faktenblatt = {
           ...z.faktenblatt,
-          fakten: [...ohneReihe, ...neu.fakten.filter((f) => f.id.startsWith('reihe.') || !ids.has(f.id))],
+          fakten: mergedFakten,
           reihen: neu.reihen,
           segmente: neu.segmente ?? z.faktenblatt.segmente,
           geografien: neu.geografien ?? z.faktenblatt.geografien,
-          scorecard: neu.scorecard?.length ? neu.scorecard : z.faktenblatt.scorecard,
+          scorecard: mergedScorecard,
         }
       }
     } catch (e) {

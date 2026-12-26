@@ -3,6 +3,7 @@ import { CameraMotionBlur } from '@remotion/motion-blur'
 import { Video } from '@remotion/media'
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from 'remotion'
 import { Logo, ein, oeffentlichSrc, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import { fahrtArt, fahrtTransform } from './long-kamera'
 import { LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_RAND_Y, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
 
@@ -111,7 +112,25 @@ export function LongTitelKarte(sp: SzeneProps) {
 }
 
 /** Volle Kapitel-Einleitungsfolie vor Stimme und Szene. */
-export function LongBumper({ nummer, titel, akzent, gesamt = 7, dauer = 45 }: { nummer: number; titel: string; akzent: string; gesamt?: number; dauer?: number }) {
+export function LongBumper({
+  nummer,
+  titel,
+  akzent,
+  gesamt = 7,
+  dauer = 45,
+  ticker,
+  firmenname,
+  logoUrl,
+}: {
+  nummer: number
+  titel: string
+  akzent: string
+  gesamt?: number
+  dauer?: number
+  ticker?: string
+  firmenname?: string
+  logoUrl?: string | null
+}) {
   const frame = useCurrentFrame()
   const rein = ein(frame, 0, 8)
   const raus = interpolate(frame, [Math.max(8, dauer - 8), dauer], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
@@ -124,7 +143,36 @@ export function LongBumper({ nummer, titel, akzent, gesamt = 7, dauer = 45 }: { 
           opacity: raus,
         }}
       />
+      {ticker ? (
+        <div
+          style={{
+            position: 'absolute',
+            right: 84,
+            top: '50%',
+            transform: 'translateY(-50%)',
+            opacity: raus * ein(frame, 1, 10),
+            pointerEvents: 'none',
+          }}
+        >
+          <LongCompanyLogo ticker={ticker} companyName={firmenname} logoUrl={logoUrl} color={akzent} size={460} variant="watermark" />
+        </div>
+      ) : null}
       <AbsoluteFill style={{ justifyContent: 'center', paddingLeft: LONG_RAND_X, opacity: raus }}>
+        {ticker ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 22, opacity: ein(frame, 0, 5) }}>
+            <LongCompanyLogo ticker={ticker} companyName={firmenname} logoUrl={logoUrl} color={akzent} size={64} variant="hero" />
+            <div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 4, color: LONG_MUTED }}>
+                {ticker}
+              </div>
+              {firmenname ? (
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 28, color: LONG_TEXT, marginTop: 2 }}>
+                  {firmenname}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         <div style={{ fontFamily: LONG_MONO, fontSize: 28, letterSpacing: 6, color: akzent, opacity: ein(frame, 0, 4) }}>
           CHAPTER {String(nummer).padStart(2, '0')}
         </div>

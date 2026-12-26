@@ -7,6 +7,7 @@ import { ermittleForensicTriggerFrame } from '../../lib/youtube/longform/longfor
 import { berechneJahresAchse, bereinigeBewertungsReihen, waehleSchuldenNetCashOverride } from '../../lib/youtube/longform/longform-sync'
 import type { LongformJahresGross, LongformJahreslinie, LongformJahrespunkt, LongformJahresreihe } from '../../lib/youtube/longform/longform-types'
 import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import { aktiveMarke, mitJahre, satzZahlen, type ZahlenMarke } from './long-zahlen-satz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_LINIE, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_TEXT, mitAlpha } from './long-look'
 
@@ -514,9 +515,10 @@ export function LongJahresChart(sp: SzeneProps) {
 
   return (
     <AbsoluteFill style={{ opacity: einblend }}>
-      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 78, maxWidth: hero || schuldenOverride || introHero || reihe.linien.length > 1 ? 860 : 1200 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, top: 76, maxWidth: hero || schuldenOverride || introHero || reihe.linien.length > 1 ? 920 : 1240 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={44} variant="badge" />
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 62, color: LONG_TEXT, lineHeight: 1.05 }}>
             {fcfComboLinie ? 'Revenue & Free Cash Flow' : reihe.label}
           </div>
           {headerBadge ? (
@@ -559,7 +561,7 @@ export function LongJahresChart(sp: SzeneProps) {
             </span>
           ) : null}
         </div>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 2, color: LONG_MUTED, marginTop: 8 }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 2, color: LONG_MUTED, marginTop: 8, marginLeft: 60 }}>
           {von}–{bis}
           {hatSchaetzung ? ' · estimates marked' : ''}
         </div>
@@ -716,7 +718,7 @@ export function LongJahresChart(sp: SzeneProps) {
             </g>
           )
         })() : null}
-        <text x={X0} y={Y0 - 16} fill={ACHSE} fontFamily={LONG_MONO} fontSize={14} letterSpacing={1.5}>
+        <text x={X0} y={Y0 - 22} fill={ACHSE} fontFamily={LONG_MONO} fontSize={14} letterSpacing={1.5}>
           {einheitTitel(reihe.einheit, waehrung)}
         </text>
         {hero?.spanne && hero.jahre.length >= 2 && (hero.id.endsWith('.wachstum') || hero.id.startsWith('km.')) && heroEin > 0 ? (
@@ -724,13 +726,13 @@ export function LongJahresChart(sp: SzeneProps) {
             <line
               x1={geo.x(Math.min(...hero.jahre))}
               x2={geo.x(Math.max(...hero.jahre))}
-              y1={Y0 - 36}
-              y2={Y0 - 36}
+              y1={Y0 - 8}
+              y2={Y0 - 8}
               stroke={markeFarbe(hero)}
-              strokeWidth={2}
+              strokeWidth={2.5}
             />
-            <line x1={geo.x(Math.min(...hero.jahre))} x2={geo.x(Math.min(...hero.jahre))} y1={Y0 - 36} y2={Y0 - 22} stroke={markeFarbe(hero)} strokeWidth={2} />
-            <line x1={geo.x(Math.max(...hero.jahre))} x2={geo.x(Math.max(...hero.jahre))} y1={Y0 - 36} y2={Y0 - 22} stroke={markeFarbe(hero)} strokeWidth={2} />
+            <line x1={geo.x(Math.min(...hero.jahre))} x2={geo.x(Math.min(...hero.jahre))} y1={Y0 - 8} y2={Y0} stroke={markeFarbe(hero)} strokeWidth={2.5} />
+            <line x1={geo.x(Math.max(...hero.jahre))} x2={geo.x(Math.max(...hero.jahre))} y1={Y0 - 8} y2={Y0} stroke={markeFarbe(hero)} strokeWidth={2.5} />
           </g>
         ) : null}
         {geo.ticks.map((t) => (
@@ -877,28 +879,33 @@ export function LongJahresChart(sp: SzeneProps) {
                       })
                     : null}
                   {linie.punkte.map((p, pi) => {
-                    const an = stufe(p.jahr) === 'an' && (!hero?.linieId || hero.linieId === linie.id)
+                    const isMultiLine = reihe.linien.length > 1
+                    const isActiveLine = !hero?.linieId || hero.linieId === linie.id
+                    const an = stufe(p.jahr) === 'an' && isActiveLine
                     const istLetzterPunkt =
                       (korridorLetzterPunkt != null && p.jahr === korridorLetzterPunkt.jahr) ||
                       (!hero && pi === linie.punkte.length - 1)
-                    const pulse = istLetzterPunkt ? 0.5 + 0.5 * Math.sin(frame * 0.16) : 0
+                    // Bei Multi-Line-Charts (z. B. Margins) nur die aktive Linie pulsieren lassen -> keine Punkt-Kollision am rechten Rand!
+                    const zeigePulse = istLetzterPunkt && zeichnen >= 0.99 && (!isMultiLine || (hero?.linieId === linie.id))
+                    const pulse = zeigePulse ? 0.5 + 0.5 * Math.sin(frame * 0.16) : 0
                     const dotColor =
                       korridorLetzterPunkt && p.jahr === korridorLetzterPunkt.jahr && korridorGuenstiger != null
                         ? (korridorGuenstiger ? CASH : LONG_ROT)
                         : farbe
+                    const dotR = an ? 6.5 : korridorLetzterPunkt && p.jahr === korridorLetzterPunkt.jahr ? 7 : isMultiLine ? 4 : istLetzterPunkt ? 6 : 4.2
                     return (
                       <g key={`${linie.id}-punkt-${p.jahr}`} opacity={punktAlpha(p.jahr, linie.id)}>
                         {an ? <line x1={geo.x(p.jahr)} x2={geo.x(p.jahr)} y1={geo.y(p.wert) + 8} y2={Y1} stroke={farbe} strokeWidth={1.5} strokeDasharray="4 4" opacity={0.28} /> : null}
-                        {istLetzterPunkt && zeichnen >= 0.99 ? (
+                        {zeigePulse ? (
                           <circle cx={geo.x(p.jahr)} cy={geo.y(p.wert)} r={11 + pulse * 8} fill={mitAlpha(dotColor, 0.28 * (1 - pulse * 0.5))} />
                         ) : null}
                         <circle
                           cx={geo.x(p.jahr)}
                           cy={geo.y(p.wert)}
-                          r={an || (korridorLetzterPunkt && p.jahr === korridorLetzterPunkt.jahr) ? 7 : istLetzterPunkt ? 6 : 4.5}
+                          r={dotR}
                           fill={p.schaetzung ? '#0C0C0E' : dotColor}
                           stroke={dotColor}
-                          strokeWidth={an ? 3 : 2}
+                          strokeWidth={an ? 2.5 : isMultiLine ? 1.8 : 2}
                         />
                       </g>
                     )
@@ -971,8 +978,24 @@ export function LongJahresChart(sp: SzeneProps) {
       ) : fcfComboLinie && !hero && !schuldenOverride && !introHero ? (
         <Legende linien={[...reihe.linien, fcfComboLinie]} fort={fort} farben={[GOLD, CASH]} />
       ) : null}
-      <div style={{ position: 'absolute', left: LONG_RAND_X, bottom: 36, fontFamily: LONG_MONO, fontSize: 16, color: mitAlpha(LONG_TEXT, 0.45) }}>
+      <div style={{ position: 'absolute', left: LONG_RAND_X, bottom: 32, fontFamily: LONG_MONO, fontSize: 16, color: mitAlpha(LONG_TEXT, 0.45) }}>
         {reihe.quelle}
+      </div>
+      <div
+        style={{
+          position: 'absolute',
+          right: LONG_RAND_X,
+          bottom: 26,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          opacity: 0.78,
+        }}
+      >
+        <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={26} variant="badge" />
+        <span style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 1.5, color: mitAlpha(LONG_TEXT, 0.65) }}>
+          {sp.p.ticker} · {sp.p.firmenname.toUpperCase()}
+        </span>
       </div>
     </AbsoluteFill>
   )

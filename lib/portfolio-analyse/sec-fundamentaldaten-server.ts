@@ -66,6 +66,8 @@ type SecFeld =
   | 'leaseKurzfristig'
   | 'leaseGesamt'
   | 'bargeld'
+  | 'bargeld_nur_cash'
+  | 'kurzfristige_anlagen'
   | 'forderungen'
   | 'vorraete'
   | 'goodwill'
@@ -243,11 +245,15 @@ const TAG_KETTEN: Record<SecFeld, string[]> = {
     'LongTermDebtAndCapitalLeaseObligations',
     'LongTermDebt',
     'LongTermBorrowings',
+    'ConvertibleDebtNoncurrent',
+    'ConvertibleLongTermNotesPayable',
   ],
   kurzfristigeSchulden: [
     'LongTermDebtCurrent',
     'ShortTermBorrowings',
     'CommercialPaper',
+    'ConvertibleDebtCurrent',
+    'ConvertibleNotesPayableCurrent',
     // Nur Fallback wenn keine Teilleisten — sonst Doppelzählung mit CPLTD/ST
     'DebtCurrent',
     'LongTermDebtAndCapitalLeaseObligationsCurrent',
@@ -260,6 +266,18 @@ const TAG_KETTEN: Record<SecFeld, string[]> = {
     'CashAndCashEquivalentsAtCarryingValue',
     'CashAndCashEquivalents',
     'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents',
+  ],
+  bargeld_nur_cash: [
+    'CashAndCashEquivalentsAtCarryingValue',
+    'CashAndCashEquivalents',
+    'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents',
+  ],
+  kurzfristige_anlagen: [
+    'MarketableSecuritiesCurrent',
+    'ShortTermInvestments',
+    'AvailableForSaleSecuritiesDebtSecuritiesCurrent',
+    'AvailableForSaleSecuritiesCurrent',
+    'OtherShortTermInvestments',
   ],
   forderungen: [
     'AccountsReceivableNetCurrent',
@@ -566,7 +584,13 @@ function sammleRohfakten(facts: CompanyFactsJson, waehrung: string, feld: SecFel
 }
 
 /** Additive ST-Debt-Tags; DebtCurrent nur wenn keine Teilleisten. */
-const ST_DEBT_TEILE = ['LongTermDebtCurrent', 'ShortTermBorrowings', 'CommercialPaper'] as const
+const ST_DEBT_TEILE = [
+  'LongTermDebtCurrent',
+  'ShortTermBorrowings',
+  'CommercialPaper',
+  'ConvertibleDebtCurrent',
+  'ConvertibleNotesPayableCurrent',
+] as const
 const ST_DEBT_FALLBACK = [
   'DebtCurrent',
   'LongTermDebtAndCapitalLeaseObligationsCurrent',
@@ -949,6 +973,250 @@ function zaehle(zeile: FundamentalMetrikZeile | undefined, isoListe: string[]): 
   }).length
 }
 
+/**
+ * Ergänzt `bargeld` um `MarketableSecuritiesCurrent` / `ShortTermInvestments`,
+ * ausschließlich in Perioden, die NICHT bereits über den kombinierten Tag
+ * `CashCashEquivalentsAndShortTermInvestments` gefüllt wurden (verhindert Doppelzählung
+ * und schließt die 80–95%-Cash-Einbrüche bei Tech-/Growth-Werten).
+ */
+function ergaenzeBargeldUmKurzfristigeAnlagen(
+  facts: CompanyFactsJson,
+  waehrung: string,
+  labels: Map<string, number>,
+  bargeld: Map<string, Treffer> | undefined,
+  nurCash: Map<string, Treffer> | undefined,
+  anlagen: Map<string, Treffer> | undefined,
+  quartal: boolean,
+): void {
+  if (!bargeld || !nurCash || !anlagen || anlagen.size === 0) return
+  const kombiniert = quartal
+    ? new Set<string>()
+    : (() => {
+        const set = new Set<string>()
+        for (const namespace of Object.values(facts.facts ?? {})) {
+          const liste = einheitenFuerFeld(
+            namespace.CashCashEquivalentsAndShortTermInvestments,
+            'bargeld',
+            waehrung,
+          )
+          for (const e of liste) {
+            if (!e.end || e.val == null || !Number.isFinite(e.val) || e.start) continue
+            if (!e.form || !JAHRESFORMULARE.has(e.form)) continue
+            const kanon = endeImLabel(e.end, labels)
+            if (kanon) set.add(kanon)
+          }
+        }
+        return set
+      })()
+
+  for (const [iso, sec] of anlagen) {
+    if (kombiniert.has(iso)) continue
+    const cashOnly = nurCash.get(iso)
+    const cur = bargeld.get(iso)
+    if (!cashOnly || !cur) continue
+    // Nur addieren, wenn der bisherige Wert wirklich nur dem reinen Cash-Wert entspricht (±1%)
+    if (Math.abs(cur.wert - cashOnly.wert) > Math.max(0.5, Math.abs(cashOnly.wert) * 0.01)) continue
+    if (sec.wert <= 0) continue
+    bargeld.set(iso, {
+      ...cur,
+      wert: cur.wert + sec.wert,
+    })
+  }
+}
+
+type SubmissionsJson = {
+  filings?: {
+    recent?: { form?: string[]; filingDate?: string[]; reportDate?: string[]; accessionNumber?: string[] }
+    files?: Array<{ name?: string; filingFrom?: string; filingTo?: string }>
+  }
+}
+
+function findeLueckenJahreFuerCapex(
+  labels: Map<string, number>,
+  capex: Map<string, Treffer>,
+  umsatz: Map<string, Treffer>,
+): number[] {
+  const capexJahre = [...capex.keys()].map((iso) => labels.get(iso) ?? Number(iso.slice(0, 4))).filter(Number.isFinite)
+  const umsatzJahre = [...umsatz.keys()].map((iso) => labels.get(iso) ?? Number(iso.slice(0, 4))).filter(Number.isFinite)
+  if (!umsatzJahre.length) return []
+  const minJahr = capexJahre.length ? Math.min(...capexJahre) : Math.max(Math.min(...umsatzJahre), new Date().getUTCFullYear() - 12)
+  const maxJahr = Math.max(...umsatzJahre, ...(capexJahre.length ? capexJahre : [0]))
+  const vorhanden = new Set(capexJahre)
+  const fehlend: number[] = []
+  for (let y = minJahr; y <= maxJahr; y++) {
+    if (!vorhanden.has(y)) fehlend.push(y)
+  }
+  return fehlend
+}
+
+function parseHtmlCellNumber(raw: string): number | null {
+  const cleaned = raw
+    // Legacy SEC XBRL R*.htm bettet den Tag-Namen in einem versteckten <span style="display:none"> ein
+    .replace(/<span[^>]*display\s*:\s*none[^>]*>[\s\S]*?<\/span>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;|&#xA0;/gi, ' ')
+    .replace(/[$€£¥,]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned || cleaned === '—' || cleaned === '-' || cleaned === '–') return null
+  const neg = /^\(.*\)$/.test(cleaned)
+  const numStr = cleaned.replace(/[()]/g, '').trim()
+  if (!/^-?\d+(?:\.\d+)?$/.test(numStr)) return null
+  const val = Number(numStr)
+  if (!Number.isFinite(val)) return null
+  return neg ? -Math.abs(val) : val
+}
+
+function parseCashFlowCapexFromRHtml(html: string): Map<number, number> {
+  const out = new Map<number, number>()
+  // Einheit aus Tabellen-Kopf erkennen
+  const headerText = html.slice(0, 6000).replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ')
+  const scaleToMio = /in\s+thousands/i.test(headerText)
+    ? 0.001
+    : /in\s+billions/i.test(headerText)
+      ? 1000
+      : /in\s+millions/i.test(headerText)
+        ? 1
+        : 0.000001
+
+  const rows = [...html.matchAll(/<tr[\s\S]*?<\/tr>/gi)].map((m) => m[0])
+  let years: number[] = []
+  for (const row of rows.slice(0, 6)) {
+    const thMatches = [...row.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)].map((m) =>
+      m[1]!.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ').trim(),
+    )
+    const foundYears = thMatches
+      .map((t) => t.match(/\b(20\d{2})\b/)?.[1])
+      .filter((y): y is string => Boolean(y))
+      .map(Number)
+    if (foundYears.length >= 2) {
+      years = foundYears
+      break
+    }
+  }
+  if (!years.length) return out
+
+  const CAPEX_LINE_RE =
+    /(?:purchases?|additions?|payments?)\s+(?:related\s+to|of|for)\s+(?:property(?:\s*,?\s*plant)?\s+and\s+equipment|productive\s+assets)|capital\s+expenditures?/i
+  const EXCLUDE_LINE_RE =
+    /(?:incurred\s+but\s+not\s+yet\s+paid|principal\s+payments|proceeds|disposal|sale\s+of|non-?cash|accrued|lease\s+payments|software\s+development|deferred|interest|tax|supplemental)/i
+
+  for (const row of rows) {
+    const cells = [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) => m[1]!)
+    if (cells.length < years.length + 1) continue
+    const label = cells[0]!.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!label || !CAPEX_LINE_RE.test(label) || EXCLUDE_LINE_RE.test(label)) continue
+    const valCells = cells.slice(1, 1 + years.length)
+    for (let i = 0; i < years.length; i++) {
+      const yr = years[i]!
+      const num = parseHtmlCellNumber(valCells[i] ?? '')
+      if (num == null) continue
+      const mio = Math.abs(num) * scaleToMio
+      if (!Number.isFinite(mio) || mio <= 0) continue
+      if (!out.has(yr)) out.set(yr, mio)
+    }
+    if (out.size >= years.length) break
+  }
+  return out
+}
+
+/**
+ * Füllt fehlende CapEx-Jahre aus offiziellen SEC 10-K Cash-Flow-Statement-Tabellen (`FilingSummary.xml` -> `R*.htm`),
+ * wenn Firmen in älteren 10-Ks Custom-XBRL-Extension-Tags genutzt haben (die in CompanyFacts fehlen).
+ */
+async function ergaenzeCapexAusSec10kCashFlow(
+  cik: number,
+  labels: Map<string, number>,
+  capex: Map<string, Treffer>,
+  umsatz: Map<string, Treffer>,
+): Promise<void> {
+  const fehlend = findeLueckenJahreFuerCapex(labels, capex, umsatz)
+  if (fehlend.length === 0) return
+
+  const isoFuerJahr = new Map<number, string>()
+  for (const [iso, yr] of labels) isoFuerJahr.set(yr, iso)
+
+  const subRes = await secFetch(`https://data.sec.gov/submissions/CIK${padCik(cik)}.json`).catch(() => null)
+  if (!subRes?.ok) return
+  const sub = (await leseAlsJson<SubmissionsJson>(subRes)) ?? null
+  if (!sub?.filings?.recent) return
+
+  const ks: Array<{ reportDate: string; reportYear: number; acc: string; filed: string }> = []
+  const pushFromBlock = (blk?: { form?: string[]; filingDate?: string[]; reportDate?: string[]; accessionNumber?: string[] }) => {
+    const forms = blk?.form ?? []
+    for (let i = 0; i < forms.length; i++) {
+      if (forms[i] !== '10-K') continue
+      const reportDate = blk?.reportDate?.[i] ?? ''
+      const acc = blk?.accessionNumber?.[i] ?? ''
+      const filed = blk?.filingDate?.[i] ?? reportDate
+      const reportYear = Number(reportDate.slice(0, 4))
+      if (!acc || !Number.isFinite(reportYear) || reportYear < 2005) continue
+      ks.push({ reportDate, reportYear, acc, filed })
+    }
+  }
+  pushFromBlock(sub.filings.recent)
+
+  const minFehlend = Math.min(...fehlend)
+  const oldestRecent = ks.length ? Math.min(...ks.map((k) => k.reportYear)) : 9999
+  if (minFehlend < oldestRecent && sub.filings.files?.length) {
+    for (const f of sub.filings.files) {
+      if (!f.name || (f.filingTo && Number(f.filingTo.slice(0, 4)) < minFehlend)) continue
+      const aRes = await secFetch(`https://data.sec.gov/submissions/${f.name}`).catch(() => null)
+      if (!aRes?.ok) continue
+      const a = (await leseAlsJson<{ form?: string[]; filingDate?: string[]; reportDate?: string[]; accessionNumber?: string[] }>(aRes)) ?? null
+      if (a) pushFromBlock(a)
+    }
+  }
+
+  // Deduplizieren pro reportYear (neuestes Filing) und absteigend sortieren
+  const byYr = new Map<number, { reportDate: string; reportYear: number; acc: string; filed: string }>()
+  for (const k of ks) {
+    const alt = byYr.get(k.reportYear)
+    if (!alt || k.filed > alt.filed) byYr.set(k.reportYear, k)
+  }
+
+  // Greedy minimale 10-K-Auswahl (jedes 10-K deckt [yr-2, yr-1, yr] ab)
+  const offen = new Set(fehlend)
+  const gewaehlt: Array<{ reportDate: string; reportYear: number; acc: string; filed: string }> = []
+  const sortiert = [...byYr.values()].sort((a, b) => b.reportYear - a.reportYear)
+  while (offen.size > 0 && gewaehlt.length < 5) {
+    let bester: (typeof sortiert)[number] | null = null
+    let bestHits = 0
+    for (const k of sortiert) {
+      const hits = [k.reportYear, k.reportYear - 1, k.reportYear - 2].filter((y) => offen.has(y)).length
+      if (hits > bestHits) {
+        bestHits = hits
+        bester = k
+      }
+    }
+    if (!bester || bestHits === 0) break
+    gewaehlt.push(bester)
+    for (const y of [bester.reportYear, bester.reportYear - 1, bester.reportYear - 2]) offen.delete(y)
+  }
+
+  for (const k of gewaehlt) {
+    const accNoDash = k.acc.replace(/-/g, '')
+    const base = `https://www.sec.gov/Archives/edgar/data/${cik}/${accNoDash}`
+    const fsRes = await secFetch(`${base}/FilingSummary.xml`).catch(() => null)
+    if (!fsRes?.ok) continue
+    const xml = await fsRes.text().catch(() => '')
+    const cf = [...xml.matchAll(/<Report[\s\S]*?<\/Report>/g)].find(
+      (m) => /cash\s*flow/i.test(m[0]) && !/parenthetical|supplemental/i.test(m[0]),
+    )
+    const htmlFile = cf?.[0].match(/<HtmlFileName>([^<]+)<\/HtmlFileName>/)?.[1]
+    if (!htmlFile) continue
+    const cfRes = await secFetch(`${base}/${htmlFile}`).catch(() => null)
+    if (!cfRes?.ok) continue
+    const cfHtml = await cfRes.text().catch(() => '')
+    const parsed = parseCashFlowCapexFromRHtml(cfHtml)
+    for (const [yr, mioAbs] of parsed) {
+      const iso = isoFuerJahr.get(yr)
+      if (!iso || capex.has(iso)) continue
+      capex.set(iso, { wert: mioAbs, filed: k.filed, periodenEnde: iso })
+    }
+  }
+}
+
 export async function ladeSecFundamentaldaten(
   ident: MacrotrendsIdent,
   frequenz: FundamentalFrequenz = 'jahr',
@@ -980,6 +1248,25 @@ export async function ladeSecFundamentaldaten(
   const sgaReihe = reihen.get('sga')
   if (sgaReihe) {
     ergaenzeSgaAusTeilen(sgaReihe, reihen.get('sga_verkauf'), reihen.get('sga_verwaltung'))
+  }
+  // Bargeld: wenn nur CashAndCashEquivalents vorhanden (ohne Kombinierten Tag), MarketableSecuritiesCurrent addieren
+  ergaenzeBargeldUmKurzfristigeAnlagen(
+    facts,
+    waehrung,
+    labels,
+    reihen.get('bargeld'),
+    reihen.get('bargeld_nur_cash'),
+    reihen.get('kurzfristige_anlagen'),
+    quartal,
+  )
+  // CapEx-Lücken durch Custom-XBRL-Extension-Tags (z. B. nvda:PurchasesOfPropertyAndEquipmentAndIntangibleAssets)
+  // deterministisch aus den offiziellen SEC 10-K Cash-Flow-Statement-Tabellen (FilingSummary.xml -> R*.htm) füllen.
+  if (!quartal) {
+    const capexReihe = reihen.get('capex')
+    const umsatzRef = reihen.get('umsatz')
+    if (capexReihe && umsatzRef) {
+      await ergaenzeCapexAusSec10kCashFlow(cik, labels, capexReihe, umsatzRef)
+    }
   }
   const umsatzReihe = reihen.get('umsatz')
   const ebitReihe = reihen.get('ebit')
@@ -1040,8 +1327,13 @@ export async function ladeSecFundamentaldaten(
   for (const def of ZEILEN) {
     if (def.id === 'ebitda' || def.id === 'gesamtverschuldung') continue
     if (!def.feld) continue
-    // Hilfsfelder nur intern (SG&A-Teile) — nicht als Chart-Zeile
-    if (def.feld === 'sga_verkauf' || def.feld === 'sga_verwaltung') continue
+    // Hilfsfelder nur intern (SG&A-Teile, Cash-Teile) — nicht als Chart-Zeile
+    if (
+      def.feld === 'sga_verkauf' ||
+      def.feld === 'sga_verwaltung' ||
+      def.feld === 'bargeld_nur_cash' ||
+      def.feld === 'kurzfristige_anlagen'
+    ) continue
     const reihe = reihen.get(def.feld)
     const ttm = mitTtm
       ? ttmAusQuartalen(

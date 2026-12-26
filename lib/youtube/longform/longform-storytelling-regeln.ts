@@ -202,12 +202,12 @@ export const YPP_ANTI_SCHABLONEN_REGELN = `YPP ORIGINALITY & ANTI-TEMPLATE RULES
    - Keep the existing clean Dark-UI design system intact, but vary the sequence, pacing emphasis, callout badge wording (highlightBadge), and quote-card ordering to fit each company's narrative arc so consecutive videos never follow an identical second-by-second mechanical template.`
 
 export const ELEVENLABS_V4_PROSODY_REGELN = `ELEVENLABS V4 VOICE PROSODY & INLINE AUDIO TAG RULES (STRICT):
-- Max 1 to 2 inline audio tags per paragraph (NEVER spam tags; never sound theatrical or exaggerated — keep a calm, authoritative, serious finance tone).
-- Use ONLY these exact whitelisted inline tags matched strictly to context:
-  * Hook, open questions & Risks: [curious], [serious], [leaning in]
-  * Financial figures, margins, cash flows & balance sheet: [calm, measured]
-  * Escalation / right before a sharp punchline or contrast: [pause]
-- RHYTHM & PAUSES: Deliberately mix crisp 4–6 word punchy sentences ("Look closer at the cash.", "One number changed everything.") between longer explanatory sentences, and use em-dashes ("—") for natural breathing pauses.
+- Max 1 subtle inline audio tag per paragraph (keep a calm, grounded, natural analyst voice — NEVER theatrical, whispered, or movie-trailer exaggerated).
+- Use ONLY these two whitelisted inline tags:
+  * Calm pacing before dense financial figures: [calm, measured]
+  * Brief beat right before a sharp contrast or takeaway: [pause]
+- FORBIDDEN theatrical tags: [curious], [serious], [leaning in], [excited], [dramatic].
+- RHYTHM & PAUSES: Let natural sentence structure create emphasis — mix crisp 4–6 word punchy sentences ("Look closer at the cash.", "One number changed everything.") between longer explanatory sentences, and use em-dashes ("—") for natural breathing pauses.
 - NEVER output SSML XML tags (<break>, <prosody>, <phoneme>, etc.).`
 
 /**

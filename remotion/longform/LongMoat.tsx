@@ -16,6 +16,8 @@ import {
   type SyncSatzEingabe,
 } from '../../lib/youtube/longform/longform-sync'
 import { aktiverSatz, ein, satzLaeufe, zaehleText, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
+import { GeografieWeltkarte, GeschaeftArchetyp, SEG_PALETTE, SegmentSankeyAnsicht } from './LongGeschaeftVisuals'
 import { feder } from './long-motion'
 import {
   LONG_DISPLAY,
@@ -143,6 +145,10 @@ function produktChips(sp: SzeneProps): string[] {
  * Rein typografisch (ohne Logos), ohne doppelten Text in Box 1.
  */
 function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
+  return <GeschaeftArchetyp sp={sp} lauf={lauf} />
+}
+
+function _LegacyGeschaeftUnused({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const local = useCurrentFrame()
   const frame = local + lauf.from
   const { p } = sp
@@ -229,10 +235,16 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
 
   return (
     <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'space-between' }}>
-      <div style={{ opacity: ein(local, 0, 14) }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>VALUE CREATION FLOW</div>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 8 }}>
-          How {firma} Turns Activity Into Profit
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', opacity: ein(local, 0, 14) }}>
+        <div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>VALUE CREATION FLOW</div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 8 }}>
+            How {firma} Turns Activity Into Profit
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 16px 8px 8px', borderRadius: 999, background: 'rgba(243,241,236,0.04)', border: '1px solid rgba(243,241,236,0.12)' }}>
+          <LongCompanyLogo ticker={p.ticker} companyName={firma} logoUrl={p.logoUrl} color={akzent} size={40} variant="badge" />
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 1.5, color: LONG_TEXT }}>{p.ticker}</span>
         </div>
       </div>
 
@@ -286,8 +298,13 @@ function Geschaeft({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                   ) : null}
                 </div>
 
-                <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.14, color: LONG_TEXT, marginTop: 16 }}>
-                  {node.title}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 16 }}>
+                  {node.tickerBadge ? (
+                    <LongCompanyLogo ticker={p.ticker} companyName={firma} logoUrl={p.logoUrl} color={node.color} size={56} variant="hero" />
+                  ) : null}
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 38, lineHeight: 1.14, color: LONG_TEXT }}>
+                    {node.title}
+                  </div>
                 </div>
 
                 {node.subtitle ? (
@@ -583,8 +600,11 @@ function Pfeiler({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
               boxShadow: `0 24px 64px ${mitAlpha(farbe, 0.14)}`,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: farbe }}>4-PILLAR ECONOMIC MOAT</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={farbe} size={34} variant="badge" />
+                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: farbe }}>4-PILLAR ECONOMIC MOAT</div>
+              </div>
               {nur.score === minScore && minScore <= 8 ? (
                 <span style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.5, padding: '5px 12px', borderRadius: 999, background: mitAlpha(farbe, 0.16), color: farbe }}>
                   KEY LIMITATION
@@ -730,9 +750,12 @@ function Scorecard({ sp }: { sp: SzeneProps }) {
         </div>
         <div style={{ flex: 1, minWidth: 0, background: LONG_PANEL, borderRadius: 28, padding: '38px 44px', border: `1px solid ${LONG_LINIE}`, opacity: ein(frame, 4, 16) }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 30 }}>
-            <div>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: badgeColor }}>MOAT VERDICT</div>
-              <div style={{ fontFamily: LONG_SERIF, fontSize: 56, color: LONG_TEXT, marginTop: 4 }}>{urteil}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+              <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={badgeColor} size={58} variant="hero" />
+              <div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: badgeColor }}>MOAT VERDICT · {sp.p.ticker}</div>
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 56, color: LONG_TEXT, marginTop: 4 }}>{urteil}</div>
+              </div>
             </div>
             <div
               style={{
@@ -810,10 +833,16 @@ function Finanzen({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   const cols = karten.length <= 2 ? karten.length : karten.length === 4 ? 2 : 3
   return (
     <AbsoluteFill style={{ padding: '110px 100px 80px', justifyContent: 'center' }}>
-      <div style={{ marginBottom: 42, opacity: ein(frame, 0, 14) }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>FINANCIAL MOAT EVIDENCE</div>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
-          The Numbers Behind the Moat
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 42, opacity: ein(frame, 0, 14) }}>
+        <div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>FINANCIAL MOAT EVIDENCE</div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 64, color: LONG_TEXT, marginTop: 8 }}>
+            The Numbers Behind the Moat
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 16px 8px 8px', borderRadius: 999, background: 'rgba(243,241,236,0.04)', border: '1px solid rgba(243,241,236,0.12)' }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={akzent} size={40} variant="badge" />
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 1.5, color: LONG_TEXT }}>{sp.p.ticker}</span>
         </div>
       </div>
 
@@ -995,8 +1024,6 @@ function SegmentKarte({
   )
 }
 
-const SEG_PALETTE = ['#E9B44C', '#6FD39A', '#7FB3FF', '#C49BFF', '#F48C72', '#64D2FF', '#9EA3B0']
-
 function holeGeografien(sp: SzeneProps): { name: string; anteilPct: number }[] {
   if (sp.p.geografien?.eintraege?.length) {
     return sp.p.geografien.eintraege.map((g) => ({ name: g.name, anteilPct: g.anteilPct }))
@@ -1042,18 +1069,51 @@ function GeografieAnsicht({
   frame: number
   akzent: string
 }) {
+  return (
+    <GeografieWeltkarte
+      sp={sp}
+      geos={geos}
+      aktivIdx={aktivIdx}
+      local={local}
+      frame={frame}
+      akzent={akzent}
+    />
+  )
+}
+
+function _LegacyGeografieUnused({
+  sp,
+  geos,
+  aktivIdx,
+  local,
+  frame,
+  akzent,
+}: {
+  sp: SzeneProps
+  geos: { name: string; anteilPct: number }[]
+  aktivIdx: number | null
+  local: number
+  frame: number
+  akzent: string
+}) {
   const grow = ein(local, 0, 18)
   const total = geos.reduce((s, x) => s + x.anteilPct, 0) || 100
   const cols = geos.length <= 2 ? 2 : geos.length === 3 ? 3 : 2
 
   return (
     <AbsoluteFill style={{ padding: '96px 100px 64px' }}>
-      <div style={{ marginBottom: 38, opacity: ein(local, 0, 12) }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>
-          GEOGRAPHIC DISTRIBUTION{sp.p.segmente?.jahr ? ` · FISCAL ${sp.p.segmente.jahr}` : ''}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 38, opacity: ein(local, 0, 12) }}>
+        <div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>
+            GEOGRAPHIC DISTRIBUTION{sp.p.segmente?.jahr ? ` · FISCAL ${sp.p.segmente.jahr}` : ''}
+          </div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 68, color: LONG_TEXT, marginTop: 8 }}>
+            Where the Revenue Comes From
+          </div>
         </div>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 68, color: LONG_TEXT, marginTop: 8 }}>
-          Where the Revenue Comes From
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 16px 8px 8px', borderRadius: 999, background: 'rgba(243,241,236,0.04)', border: '1px solid rgba(243,241,236,0.12)' }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={akzent} size={40} variant="badge" />
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 1.5, color: LONG_TEXT }}>{sp.p.ticker}</span>
         </div>
       </div>
 
@@ -1308,13 +1368,56 @@ function Segmente({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
   })()
 
   return (
+    <SegmentSankeyAnsicht
+      sp={sp}
+      seg={seg}
+      idx={idx}
+      aktiv={aktiv}
+      modus={modus}
+      fort={fort}
+      gewachsen={gewachsen}
+      karte={karte}
+      karteMenge={karteMenge}
+      filingInsight={filingInsight}
+      local={local}
+      frame={frame}
+      akzent={akzent}
+    />
+  )
+}
+
+function _LegacySegmenteUnused(opts: {
+  sp: SzeneProps
+  seg: { jahr: number | null; eintraege: { name: string; anteilPct: number; margePct: number | null; wachstumPct: number | null }[] }
+  akzent: string
+  firma: string
+  local: number
+  frame: number
+  gewachsen: number
+  aktiv: { name: string; anteilPct: number; margePct: number | null; wachstumPct: number | null } | null
+  idx: number | null
+  hatRechteSpalte: boolean
+  karte: { name: string; anteilPct: number; margePct: number | null; wachstumPct: number | null } | null
+  karteMenge: number
+  modus: 'share' | 'marge' | 'wachstum' | null
+  fort: number
+  filingInsight: { direction: 'gegenwind' | 'rueckenwind'; calloutText: string; alpha: number } | null
+}) {
+  const { sp, seg, akzent, firma, local, frame, gewachsen, aktiv, idx, hatRechteSpalte, karte, karteMenge, modus, fort, filingInsight } = opts
+  return (
     <AbsoluteFill style={{ padding: '86px 100px 64px', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ marginBottom: 30, opacity: ein(local, 0, 14) }}>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>
-          REVENUE MIX{seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 30, opacity: ein(local, 0, 14) }}>
+        <div>
+          <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: akzent }}>
+            REVENUE MIX{seg.jahr ? ` · FISCAL ${seg.jahr}` : ''}
+          </div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 6 }}>
+            What {firma} Actually Sells
+          </div>
         </div>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 66, color: LONG_TEXT, marginTop: 6 }}>
-          What {firma} Actually Sells
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 16px 8px 8px', borderRadius: 999, background: 'rgba(243,241,236,0.04)', border: '1px solid rgba(243,241,236,0.12)' }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={firma} logoUrl={sp.p.logoUrl} color={akzent} size={40} variant="badge" />
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, letterSpacing: 1.5, color: LONG_TEXT }}>{sp.p.ticker}</span>
         </div>
       </div>
 

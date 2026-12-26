@@ -7,11 +7,8 @@
 import { entferneSsmlTags } from '@/lib/youtube/elevenlabs-modell'
 import { bereinigeDoppelteArtikel } from '@/lib/youtube/longform/longform-sync'
 
-/** Verbindliche Whitelist erlaubter ElevenLabs-v4-Inline-Audio-Tags (seriöse Finance-Moderation). */
+/** Verbindliche Whitelist erlaubter ElevenLabs-v4-Inline-Audio-Tags (ruhige, seriöse Finance-Moderation ohne Schauspiel-Übertreibung). */
 export const ELEVENLABS_V4_AUDIO_TAGS = [
-  'curious',
-  'serious',
-  'leaning in',
   'calm, measured',
   'pause',
 ] as const

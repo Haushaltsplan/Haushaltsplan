@@ -1,7 +1,8 @@
 /** Gemeinsame Bausteine: Hintergrund mit Korn, Medienquellen, Zähl-Animation, Satz-Läufe. */
 import { AbsoluteFill, staticFile, useCurrentFrame } from 'remotion'
 import type { LongformSzenenTyp } from '../../lib/youtube/longform/longform-types'
-import { LONG_BG, LONG_DISPLAY, LONG_TEXT, mitAlpha } from './long-look'
+import { LONG_BG, mitAlpha } from './long-look'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import type { LongBlock, LongTimeline } from './long-timeline'
 import type { AktienAnalyseProps } from './long-types'
 
@@ -34,28 +35,17 @@ export function oeffentlichSrc(rel: string): string {
   return staticFile(rel.replace(/^\/+/, ''))
 }
 
-/** Rein typografischer Ticker-Badge ohne externe Unternehmenslogos. */
-export function Logo({ groesse, ticker }: { url?: string | null; groesse: number; ticker: string }) {
-  const breite = Math.round(groesse * 1.72)
+/** Firmenlogo mit sauberem Fallback auf Inline-SVG oder Ticker-Emblem. */
+export function Logo({ url, groesse, ticker, firmenname, akzent }: { url?: string | null; groesse: number; ticker: string; firmenname?: string; akzent?: string }) {
   return (
-    <div
-      style={{
-        width: breite,
-        height: groesse,
-        borderRadius: groesse * 0.22,
-        background: 'rgba(243,241,236,0.08)',
-        border: '1px solid rgba(243,241,236,0.16)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontFamily: LONG_DISPLAY,
-        fontWeight: 800,
-        fontSize: groesse * 0.34,
-        color: LONG_TEXT,
-      }}
-    >
-      {ticker.slice(0, 5)}
-    </div>
+    <LongCompanyLogo
+      ticker={ticker}
+      companyName={firmenname}
+      logoUrl={url}
+      color={akzent || '#E8C36A'}
+      size={groesse}
+      variant={groesse >= 64 ? 'hero' : 'badge'}
+    />
   )
 }
 

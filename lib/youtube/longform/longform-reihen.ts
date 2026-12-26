@@ -3,6 +3,7 @@
  * Schätzjahre, die schon eine Zahl haben. Eine Lücke im Kalender wird nicht erfunden;
  * die füllt `fuelleJahresluecken` aus Yahoo, wenn die JSON das Jahr nicht hat.
  */
+import { aktienreiheSplitBereinigt } from '@/lib/portfolio-analyse/fundamentaldaten-format'
 import type { FundamentaldatenPaket, FundamentalPeriode } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { istFundamentalSchaetzungIso } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { multiple, pct, usd } from '@/lib/youtube/longform/longform-format'
@@ -137,6 +138,29 @@ function reihe(
 }
 
 /** True, wenn zwischen dem ersten und dem letzten Jahr ein Kalenderjahr ohne Punkt liegt. */
+function bereinigeAktienSplitPunkte(punkte: Punkt[]): Punkt[] {
+  const sortiert = [...punkte].sort((a, b) => a.jahr - b.jahr)
+  const actuals = sortiert.filter((p) => !p.schaetzung && p.wert > 0)
+  if (actuals.length < 3) return sortiert
+
+  // Zuerst bekannte Split-Faktoren rückwärts anwenden
+  const skaliert = aktienreiheSplitBereinigt(actuals.map((p) => p.wert))
+  const mapped = actuals.map((p, i) => ({ ...p, wert: Math.round(skaliert[i]! * 1000) / 1000 }))
+
+  // Danach unklare Struktur-/Einheitenbrüche (>2.2x) von hinten nach vorne abschneiden
+  let startJahr = mapped[0]!.jahr
+  for (let i = mapped.length - 1; i >= 1; i--) {
+    const prev = mapped[i - 1]!.wert
+    const curr = mapped[i]!.wert
+    if (prev > 0 && curr > 0 && Math.max(curr / prev, prev / curr) > 2.2) {
+      startJahr = mapped[i]!.jahr
+      break
+    }
+  }
+  const estimates = sortiert.filter((p) => p.schaetzung && p.jahr >= startJahr)
+  return [...mapped.filter((p) => p.jahr >= startJahr), ...estimates]
+}
+
 export function hatKalenderluecke(reihe: { linien?: { punkte: { jahr: number }[] }[] } | null | undefined): boolean {
   const jahre = new Set<number>()
   for (const l of reihe?.linien ?? []) for (const p of l.punkte) jahre.add(p.jahr)
@@ -234,8 +258,10 @@ export function reihenAusZeilen(paket: FundamentaldatenPaket): LongformJahresrei
     }
   }
 
-  const aktien = punkteAus(paket, 'aktien')
-  if (aktien) {
+  const aktienRoh = punkteAus(paket, 'aktien')
+  if (aktienRoh) {
+    // Unbereinigte Split-Sprünge / frühe Einheitenfehler deterministisch bereinigen (alle Code-Pfade)
+    const aktien = bereinigeAktienSplitPunkte(aktienRoh)
     const linien = [{ id: 'aktien', label: 'Shares outstanding', punkte: aktien }]
     const a = aktienAenderung(aktien)
     out.push(

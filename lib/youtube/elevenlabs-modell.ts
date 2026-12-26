@@ -1,11 +1,11 @@
 /** Gemeinsames ElevenLabs-Modell für Long-Form und Moat-Shorts. */
 
 export const ELEVENLABS_MODELL_STANDARD = 'eleven_v4'
-export const ELEVENLABS_V4_STABILITY_DEFAULT = 0.35
-export const ELEVENLABS_V4_STABILITY_MIN = 0.3
-export const ELEVENLABS_V4_STABILITY_MAX = 0.42
+export const ELEVENLABS_V4_STABILITY_DEFAULT = 0.54
+export const ELEVENLABS_V4_STABILITY_MIN = 0.44
+export const ELEVENLABS_V4_STABILITY_MAX = 0.68
 export const ELEVENLABS_V4_SIMILARITY_DEFAULT = 0.72
-export const ELEVENLABS_V4_CLONE_STRENGTH_PVC = 0.2
+export const ELEVENLABS_V4_CLONE_STRENGTH_PVC = 0.45
 
 export function elevenLabsModell(): string {
   return process.env.ELEVENLABS_MODEL_ID?.trim() || ELEVENLABS_MODELL_STANDARD

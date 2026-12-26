@@ -148,25 +148,25 @@ export function formatiereFuerElevenLabs(raw: string, opts?: TtsFormatOptions): 
   ]
   for (const { rePrefix, word } of CCY_PATTERNS) {
     t = t.replace(
-      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
-      (_, sign, num, suf) => {
+      new RegExp(`(^|[,(:/—–-]\\s*|\\s+)([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*([KMBT])\\b`, 'gi'),
+      (_, lead, sign, num, suf) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
         const scaleWord = SCALE_WORDS[String(suf).toLowerCase()] ?? ''
-        return `${prefix}${num} ${scaleWord} ${word}`
+        return `${lead}${prefix}${num} ${scaleWord} ${word}`
       },
     )
     t = t.replace(
-      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
-      (_, sign, num, scale) => {
+      new RegExp(`(^|[,(:/—–-]\\s*|\\s+)([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s+(thousand|million|billion|trillion)\\b`, 'gi'),
+      (_, lead, sign, num, scale) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-        return `${prefix}${num} ${String(scale).toLowerCase()} ${word}`
+        return `${lead}${prefix}${num} ${String(scale).toLowerCase()} ${word}`
       },
     )
     t = t.replace(
-      new RegExp(`([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
-      (_, sign, num) => {
+      new RegExp(`(^|[,(:/—–-]\\s*|\\s+)([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
+      (_, lead, sign, num) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-        return `${prefix}${num} ${word}`
+        return `${lead}${prefix}${num} ${word}`
       },
     )
   }
@@ -177,14 +177,14 @@ export function formatiereFuerElevenLabs(raw: string, opts?: TtsFormatOptions): 
     return `${prefix}${num} ${word}`
   })
 
-  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
+  t = t.replace(/(^|[,(:/—–-]\s*|\s+)([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, lead, sign, whole, dec) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return dec && !/^0+$/.test(dec) ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+    return `${lead}${dec && !/^0+$/.test(dec) ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`}`
   })
-  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, sign, whole, dec, unit) => {
+  t = t.replace(/(^|[,(:/—–-]\s*|\s+)([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, lead, sign, whole, dec, unit) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
     const cleanUnit = String(unit).toLowerCase()
-    return /^0+$/.test(dec) ? `${prefix}${whole} ${cleanUnit}` : `${prefix}${whole} point ${dec} ${cleanUnit}`
+    return `${lead}${/^0+$/.test(dec) ? `${prefix}${whole} ${cleanUnit}` : `${prefix}${whole} point ${dec} ${cleanUnit}`}`
   })
 
   t = t.replace(/(?<![A-Za-z0-9])([+-])(\d+(?:\.\d+)?)\s+(percentage points|percent)\b/gi, (_, sign, num, unit) => {

@@ -28,7 +28,8 @@ import { aktualisiereEarningsBeschreibung } from '@/lib/youtube/earnings/earning
 import { schreibeEarningsKapitelUm } from '@/lib/youtube/earnings/earnings-script-server'
 import { EARNINGS_WORT_BUDGET, type EarningsKapitelId, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
-import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { pruefeFazitStruktur, pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import { forensicZahlenTexte } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
   haengeLikeAnMoat,
@@ -520,6 +521,18 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
       kapitelHinweise.set(a.id, list)
       kapitelKritischeHinweise.set(a.id, kritList)
     }
+    const fazitStrukturFehler = pruefeFazitStruktur(skript, z.faktenblatt)
+    if (fazitStrukturFehler.length > 0) {
+      const prevList = kapitelHinweise.get('fazit') ?? []
+      const prevKrit = kapitelKritischeHinweise.get('fazit') ?? []
+      for (const err of fazitStrukturFehler) {
+        detKrit += 1
+        prevList.push(`[fazit_struktur] ${err}`)
+        prevKrit.push(`[fazit_struktur] ${err}`)
+      }
+      kapitelHinweise.set('fazit', prevList)
+      kapitelKritischeHinweise.set('fazit', prevKrit)
+    }
     detKritischGesamt = detKrit
     spracheFehler = langKrit
 
@@ -534,7 +547,7 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
       kapitelTexte: skript.abschnitte.map((a) => ({
         id: a.id,
         titel: a.titel,
-        text: a.saetze.map((s) => s.text).join(' '),
+        text: a.saetze.map((s) => `[${s.visual.szene}] ${s.text}`).join(' '),
         deterministischeHinweise: kapitelHinweise.get(a.id) ?? [],
       })),
     })
@@ -578,15 +591,18 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
           satzId: null,
           anweisung: `Behebe exakt diese Prüfpunkte und verifiziere jede Zahl gegen das Faktenblatt:\n${probleme.slice(0, 6).join('\n')}`,
           dokumente: opts.dokumente,
-          useFastModel: true,
+          useFastModel: false,
         })
         if (!neueSaetze.length) continue
         const abschnitte = z.skript!.abschnitte.map((a) =>
           a.id === abschnittId ? { ...a, saetze: neueSaetze } : a,
         )
         if (abschnittId === 'fazit') {
+          const fazitAbs = abschnitte.find((a) => a.id === 'fazit')
+          if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
           setzeFazit(abschnitte, z.faktenblatt)
           haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+          if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
         }
         if (abschnittId === 'burggraben')
           haengeLikeAnMoat(abschnitte, {
@@ -627,8 +643,11 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
         if (neueSaetze.length > 0) {
           const abschnitte = z.skript!.abschnitte.map((x) => (x.id === a.id ? { ...x, saetze: neueSaetze } : x))
           if (a.id === 'fazit') {
+            const fazitAbs = abschnitte.find((x) => x.id === 'fazit')
+            if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
             setzeFazit(abschnitte, z.faktenblatt)
             haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+            if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
           }
           if (a.id === 'burggraben')
             haengeLikeAnMoat(abschnitte, {

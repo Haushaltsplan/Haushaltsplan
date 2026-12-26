@@ -258,6 +258,25 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     hinweise.push('Kein Moat-Check vorhanden — die Pfeiler-Szene entfällt.')
   }
 
+  // Deterministischer Gesamtscore über alle numerischen Scorecard-Säulen (nach Moat-Sync)
+  const numerischeSpalten = scorecard.filter((sp) => sp.score != null && Number.isFinite(sp.score))
+  if (numerischeSpalten.length > 0) {
+    const gesamtScore = Math.round(numerischeSpalten.reduce((sum, sp) => sum + (sp.score ?? 0), 0) * 10) / 10
+    const maxScore = numerischeSpalten.length * 10
+    const scGesamtText = `${gesamtScore} out of ${maxScore}`
+    const vorhanden = fakten.find((f) => f.id === 'sc.gesamt')
+    if (vorhanden) {
+      vorhanden.label = `Scorecard: Total score (out of ${maxScore})`
+      vorhanden.wert = gesamtScore
+      vorhanden.text = scGesamtText
+    } else {
+      add(
+        { id: 'sc.gesamt', label: `Scorecard: Total score (out of ${maxScore})`, wert: gesamtScore, text: scGesamtText, einheit: 'score' },
+        { stichtag: exportTag, quelle: 'Scorecard der App (deterministische Summe)' },
+      )
+    }
+  }
+
   const { produkt: segmente, geo: geografien, warnungen: segWarnungen } = beideSegmenteAus(paket)
   for (const w of segWarnungen) hinweise.push(w)
   const secKpiBlock = baueSecKpiYoutubeBlock(baueVerifizierteSecKpiSummary(e.secKpis))

@@ -6,6 +6,9 @@ import 'server-only'
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  ELEVENLABS_V4_STABILITY_DEFAULT,
+  ELEVENLABS_V4_STABILITY_MAX,
+  ELEVENLABS_V4_STABILITY_MIN,
   elevenLabsModell,
   elevenLabsVoiceSettings,
   pruefePvcVoiceKompatibilitaet,
@@ -55,7 +58,12 @@ export function normiereEinstellungen(
   basis: LongformStimmeEinstellungen,
 ): LongformStimmeEinstellungen {
   return {
-    stability: klemme(Number(e?.stability), 0.3, 0.42, klemme(basis.stability, 0.3, 0.42, 0.35)),
+    stability: klemme(
+      Number(e?.stability),
+      ELEVENLABS_V4_STABILITY_MIN,
+      ELEVENLABS_V4_STABILITY_MAX,
+      klemme(basis.stability, ELEVENLABS_V4_STABILITY_MIN, ELEVENLABS_V4_STABILITY_MAX, ELEVENLABS_V4_STABILITY_DEFAULT),
+    ),
     similarity: klemme(Number(e?.similarity), 0, 1, basis.similarity),
     style: 0,
     speed: 1,

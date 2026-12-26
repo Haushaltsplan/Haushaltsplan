@@ -3,7 +3,8 @@ import type { AktienAnalyseProps, LongSatzProps } from '@/remotion/longform/long
 import { LONGFORM_KANAL_LOGO, LONGFORM_KANAL_NAME } from '@/lib/youtube/longform/longform-kanal'
 import { industrieZeileEnglisch } from '@/lib/youtube/longform/longform-en'
 import type { LongformMusikTrack } from '@/lib/youtube/longform/longform-musik'
-import { bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeFirmenname, korrigiereFazitSzenen, moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
+import { scorecardTextEnglisch } from '@/lib/youtube/longform/longform-format'
 import { baueDeterministischeGuardrails, berechneRenditeSpanne5J } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
   LONGFORM_ABSCHNITT_TITEL,
@@ -106,10 +107,24 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
     fakten[f.id] = { text: f.text, label: f.label, wert: f.wert, logoUrl: null }
   }
 
+  const moatScoreSync = fb.moat?.score != null && Number.isFinite(fb.moat.score) ? fb.moat.score : null
+  const scorecard = (fb.scorecard ?? []).map((sp) => {
+    const istMoat = sp.titel.toLowerCase() === 'moat'
+    const score = istMoat && moatScoreSync != null ? moatScoreSync : sp.score
+    const balken = sp.balken.map((b) => {
+      const label = scorecardTextEnglisch(b.label)
+      const istMoatStatus = istMoat && label.toLowerCase().includes('moat status')
+      const wertText = istMoatStatus && score != null ? moatStatusTitelAusScore(score, scorecardTextEnglisch(b.wertText)) : scorecardTextEnglisch(b.wertText)
+      const position = istMoatStatus && score != null ? Math.max(0, Math.min(1, score / 10)) : b.position
+      return { ...b, label, wertText, position }
+    })
+    return { ...sp, score, balken }
+  })
+
   return {
     ticker: fb.ticker,
     firmenname: bereinigeFirmenname(fb.firmenname),
-    logoUrl: null,
+    logoUrl: fb.logoUrl ?? null,
     waehrung: fb.waehrung || 'USD',
     branche: industrieZeileEnglisch(fb.sektor, fb.branche),
     leitfrage: skript.leitfrage,
@@ -117,7 +132,7 @@ export function baueAnalyseProps(z: LongformProjektZustand, _katalog: LongformMu
     chart: normalisiereChart(fb.chart),
     moat: fb.moat,
     burggraben: fb.burggraben,
-    scorecard: fb.scorecard ?? [],
+    scorecard,
     segmente: fb.segmente
       ? {
           ...fb.segmente,

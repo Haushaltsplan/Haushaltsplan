@@ -7,6 +7,7 @@ import { bereinigeFirmenname, ermittleChart10kHud, findeDrawdownIndizes } from '
 import { LONGFORM_INVEST_USD } from '../../lib/youtube/longform/longform-types'
 import { createTimeXScale, extractCleanYearTicks } from '../duel/duel-look'
 import { aktiverSatz, ein, zaehleText, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import {
   LONG_DISPLAY,
   LONG_GRUEN,
@@ -212,11 +213,14 @@ export function LongChart(sp: SzeneProps) {
   return (
     <AbsoluteFill>
       <div style={{ position: 'absolute', left: LONG_RAND_X, top: 68, maxWidth: 920 }}>
-        <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, opacity: ein(frame, 0, 18) }}>
-          {usd(LONGFORM_INVEST_USD)} in {firma}
-          {geo.spy ? <span style={{ color: LONG_MUTED, fontSize: 40 }}> vs S&amp;P 500{geo.sektor ? ` · ${sektLabel}` : ''}</span> : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18, opacity: ein(frame, 0, 18) }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={firma} logoUrl={sp.p.logoUrl} color={akzent} size={54} variant="badge" />
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, lineHeight: 1.05 }}>
+            {usd(LONGFORM_INVEST_USD)} in {firma}
+            {geo.spy ? <span style={{ color: LONG_MUTED, fontSize: 40 }}> vs S&amp;P 500{geo.sektor ? ` · ${sektLabel}` : ''}</span> : null}
+          </div>
         </div>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 19, color: LONG_MUTED, marginTop: 8, letterSpacing: 1, opacity: ein(frame, 8, 18) }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 19, color: LONG_MUTED, marginTop: 8, marginLeft: 72, letterSpacing: 1, opacity: ein(frame, 8, 18) }}>
           {monatJahr(c.punkte[0]?.d || c.startDatum).toUpperCase()} – {monatJahr(c.punkte[c.punkte.length - 1]?.d || c.endDatum).toUpperCase()} · USD
         </div>
       </div>
@@ -402,6 +406,40 @@ export function LongChart(sp: SzeneProps) {
             )
           })() : null}
         </svg>
+
+        {/* Kurven-Endpunkt-Medaillon: dezentes Markenlogo direkt rechts neben dem Endwert der Aktie */}
+        {zeichnen >= 0.96 ? (() => {
+          const endX = geo.x(c.punkte.length - 1)
+          const endY = geo.y(c.punkte[c.punkte.length - 1]!.aktie)
+          const medEin = ein(frame, Math.max(0, Math.min(frame, 1)), 12)
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                left: Math.min(1920 - LONG_RAND_X - 180, endX + 20),
+                top: Math.max(Y0, Math.min(Y1 - 54, endY - 24)),
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '6px 12px 6px 6px',
+                borderRadius: 999,
+                background: 'rgba(12,12,14,0.92)',
+                border: `1.5px solid ${mitAlpha(akzent, 0.55)}`,
+                boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                opacity: medEin,
+                pointerEvents: 'none',
+              }}
+            >
+              <LongCompanyLogo ticker={sp.p.ticker} companyName={firma} logoUrl={sp.p.logoUrl} color={akzent} size={36} variant="medallion" />
+              <div style={{ lineHeight: 1.05 }}>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.2, color: LONG_MUTED }}>{sp.p.ticker}</div>
+                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 18, color: akzent, fontVariantNumeric: 'tabular-nums' }}>
+                  {usd(c.endwertGesamt)}
+                </div>
+              </div>
+            </div>
+          )
+        })() : null}
 
         {geo.dd && ddAktiv && c.drawdown ? (
           <div

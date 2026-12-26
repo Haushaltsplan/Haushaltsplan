@@ -1958,9 +1958,10 @@ export function ermittleScorecardReveals(opts: {
       aktivIndex = k
     }
     if (offen[k]) {
-      laufenderGesamtScore += Math.round(opts.spalten[k]!.score ?? 0)
+      laufenderGesamtScore += opts.spalten[k]!.score ?? 0
     }
   }
+  laufenderGesamtScore = Math.round(laufenderGesamtScore * 10) / 10
   const letzterRevealRel = aktivIndex >= 0 ? (revealRelFrames[aktivIndex] ?? -1) : -1
   return { revealRelFrames, offen, aktivIndex, laufenderGesamtScore, letzterRevealRel }
 }
@@ -2233,49 +2234,103 @@ const VALUATION_TRANSITION_RE =
 /**
  * Sichert die streng monotone Szenen-Reihenfolge in Kapitel 7
  * (risiko_karte -> scorecard_spalten -> fazit_antwort -> disclaimer -> schluss),
- * damit nach der Scorecard niemals auf „Bull Case vs. Key Risks“ zurückgesprungen wird.
+ * damit nach der Scorecard niemals auf „Bull Case vs. Key Risks“ zurückgesprungen wird
+ * und rhetorische Wörter wie „buy zone“ im Risiko-Einstieg niemals Risiko oder Scorecard verschlucken.
  */
 export function korrigiereFazitSzenen<
   T extends { text: string; faktIds: string[]; visual: { szene: string; fokus?: string | null } },
 >(saetze: T[]): T[] {
-  let stage = 0
-  return saetze.map((s) => {
-    const sz = s.visual.szene
-    if (sz === 'disclaimer' || sz === 'schluss') {
-      stage = 3
-      return s
-    }
-    const hatRisk = s.faktIds.some((id) => id.startsWith('risk.'))
-    const hatSc = s.faktIds.some((id) => id.startsWith('sc.'))
-    const hatVal = s.faktIds.some((id) => id.startsWith('val.') || id.startsWith('reihe.') || id === 'fazit.urteil')
-    const willVal = hatVal || VALUATION_TRANSITION_RE.test(s.text)
+  const isTail = (s: T) => s.visual.szene === 'disclaimer' || s.visual.szene === 'schluss'
+  const isGuardrail = (s: T) => s.visual.fokus === 'guardrails_hold' || s.visual.fokus === 'guardrails_exit'
+  const isValFakt = (s: T) =>
+    s.faktIds.some((id) => id.startsWith('val.') || id.startsWith('reihe.') || id === 'fazit.urteil')
+  const isScFakt = (s: T) => !isGuardrail(s) && !isValFakt(s) && s.faktIds.some((id) => id.startsWith('sc.'))
+  const isRiskFakt = (s: T) => !isGuardrail(s) && !isValFakt(s) && s.faktIds.some((id) => id.startsWith('risk.'))
+  const isScText = (s: T) =>
+    !isGuardrail(s) && !isValFakt(s) && !isRiskFakt(s) && /\bquality\s+scorecard\b|\bscorecard\b/i.test(s.text)
 
-    if (stage === 0) {
-      if (sz === 'scorecard_spalten' || (hatSc && !hatRisk)) {
-        if (willVal && !hatSc) {
-          stage = 2
-          return { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
-        }
-        stage = 1
-        return { ...s, visual: { ...s.visual, szene: 'scorecard_spalten' } }
-      }
-      if (sz === 'fazit_antwort' || (willVal && !hatRisk)) {
-        stage = 2
-        return { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
-      }
-      return s
-    }
+  const firstTail = saetze.findIndex(isTail)
+  const tailStart = firstTail >= 0 ? firstTail : saetze.length
 
-    if (stage === 1) {
-      if (sz === 'scorecard_spalten' && !willVal) return s
-      if (sz === 'risiko_karte' && hatSc && !willVal) {
-        return { ...s, visual: { ...s.visual, szene: 'scorecard_spalten' } }
-      }
-      stage = 2
-      return sz === 'fazit_antwort' ? s : { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
-    }
+  const setzeSzene = (s: T, szene: string): T =>
+    s.visual.szene === szene ? s : { ...s, visual: { ...s.visual, szene } }
 
-    // stage >= 2 (fazit_antwort läuft): kein Rücksprung mehr auf Risiko oder Scorecard
-    return sz === 'fazit_antwort' ? s : { ...s, visual: { ...s.visual, szene: 'fazit_antwort' } }
+  // Anker-Grenzen für scorecard_spalten (Pass 1)
+  let firstScFaktIdx = -1
+  let lastScFaktIdx = -1
+  for (let i = 0; i < tailStart; i++) {
+    if (isScFakt(saetze[i]!)) {
+      if (firstScFaktIdx === -1) firstScFaktIdx = i
+      lastScFaktIdx = i
+    }
+  }
+
+  let scStart = firstScFaktIdx
+  let scEnd = lastScFaktIdx
+
+  if (scStart >= 0) {
+    // Optionalen Scorecard-Intro-Satz direkt vor den sc.*-Sätzen mitnehmen
+    while (scStart > 0) {
+      const prev = saetze[scStart - 1]!
+      if (isRiskFakt(prev) || isValFakt(prev) || isGuardrail(prev)) break
+      if (prev.visual.szene === 'scorecard_spalten' || isScText(prev)) {
+        scStart -= 1
+      } else {
+        break
+      }
+    }
+  } else {
+    // Fallback ohne sc.*-Fakten: explizite scorecard_spalten- oder Scorecard-Text-Sätze suchen
+    for (let i = 0; i < tailStart; i++) {
+      const s = saetze[i]!
+      if (isRiskFakt(s) || isValFakt(s) || isGuardrail(s)) continue
+      if (s.visual.szene === 'scorecard_spalten' || isScText(s)) {
+        if (scStart === -1) scStart = i
+        scEnd = i
+      } else if (scStart !== -1) {
+        break
+      }
+    }
+  }
+
+  // Case A: Scorecard vorhanden -> harte 3-Phasen-Teilung vor dem Tail
+  if (scStart >= 0) {
+    return saetze.map((s, i) => {
+      if (i >= tailStart) return s
+      if (i < scStart) return setzeSzene(s, 'risiko_karte')
+      if (i <= scEnd) return setzeSzene(s, 'scorecard_spalten')
+      return setzeSzene(s, 'fazit_antwort')
+    })
+  }
+
+  // Case B: Kein Scorecard-Anker -> Risiko-Anker schützen, erst danach zu fazit_antwort wechseln
+  let firstValFaktIdx = -1
+  for (let i = 0; i < tailStart; i++) {
+    if (isValFakt(saetze[i]!)) {
+      firstValFaktIdx = i
+      break
+    }
+  }
+  const riskBound = firstValFaktIdx >= 0 ? firstValFaktIdx : tailStart
+  let lastRiskIdx = -1
+  for (let i = 0; i < riskBound; i++) {
+    if (isRiskFakt(saetze[i]!)) lastRiskIdx = i
+  }
+
+  let inFazit = false
+  return saetze.map((s, i) => {
+    if (i >= tailStart) return s
+    if (lastRiskIdx >= 0 && i <= lastRiskIdx) return setzeSzene(s, 'risiko_karte')
+    if (inFazit) return setzeSzene(s, 'fazit_antwort')
+    const willVal =
+      isValFakt(s) ||
+      isGuardrail(s) ||
+      s.visual.szene === 'fazit_antwort' ||
+      VALUATION_TRANSITION_RE.test(s.text)
+    if (willVal) {
+      inFazit = true
+      return setzeSzene(s, 'fazit_antwort')
+    }
+    return setzeSzene(s, 'risiko_karte')
   })
 }

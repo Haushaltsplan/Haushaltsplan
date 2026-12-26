@@ -10,7 +10,7 @@ import { ladeYahooJahresGuV } from '@/lib/portfolio-analyse/fundamentaldaten-yah
 import { ladeStockanalysisStatementsRoh } from '@/lib/portfolio-analyse/stockanalysis-statements-server'
 
 const STEUER = 0.21
-const MAX_ROIC = 80
+const MAX_ROIC = 200
 
 function jahrAusIso(iso: string): number | null {
   const m = iso.match(/^(\d{4})-\d{2}-\d{2}/)

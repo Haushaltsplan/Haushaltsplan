@@ -2,7 +2,7 @@
  * Browser-sichere TTS-Aufbereitung & Sanity-Prüfung für Quarterly Earnings (kein `node:crypto` / `server-only`).
  * Wandelt Finanzkürzel (bps, cRPO, NDR, Non-GAAP, Währungen, %, Multiples) in sauber aussprechbares Englisch.
  */
-import { entferneSsmlTags, klemmeV4Stability } from '@/lib/youtube/elevenlabs-modell'
+import { ELEVENLABS_V4_STABILITY_DEFAULT, entferneSsmlTags, klemmeV4Stability } from '@/lib/youtube/elevenlabs-modell'
 import {
   bereinigeDisplayText,
   bereinigeUndBegrenzeAudioTags,
@@ -293,13 +293,13 @@ export function formatiereEarningsFuerElevenLabs(raw: string, opts?: EarningsTts
     return `${prefix}${numStr} ${scaleWord}`
   })
 
-  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, sign, whole, dec) => {
+  t = t.replace(/(^|[,(:/—–-]\s*|\s+)([+-])?\s*(\d+)(?:\.(\d+))?\s*%/g, (_, lead, sign, whole, dec) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`
+    return `${lead}${dec ? `${prefix}${whole} point ${dec} percent` : `${prefix}${whole} percent`}`
   })
-  t = t.replace(/(?<![A-Za-z0-9])([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, sign, whole, dec, unit) => {
+  t = t.replace(/(^|[,(:/—–-]\s*|\s+)([+-])?\s*(\d+)\.(\d+)\s+(percentage points|percent)\b/gi, (_, lead, sign, whole, dec, unit) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
-    return `${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
+    return `${lead}${prefix}${whole} point ${dec} ${String(unit).toLowerCase()}`
   })
 
   t = t.replace(/(?<![A-Za-z0-9])([+-])?(\d+(?:\.\d+)?)x\b/gi, (_, sign, num) => {
@@ -326,16 +326,16 @@ export function earningsKapitelStabilityV4(
   override?: number,
 ): number {
   if (override != null && Number.isFinite(override)) {
-    return klemmeV4Stability(override, 0.35)
+    return klemmeV4Stability(override, ELEVENLABS_V4_STABILITY_DEFAULT)
   }
   if (
     kapitelId === 'ch01_verdict' ||
     kapitelId === 'ch04_call_decoder' ||
     kapitelId === 'ch05_guidance_thesis'
   ) {
-    return 0.32
+    return 0.5
   }
-  return 0.4
+  return 0.58
 }
 
 export function baueEarningsTtsUndDisplayText(

@@ -1,6 +1,7 @@
 /** Schluss: Like-Satz, großer Disclaimer, Cheers. Alles gesprochen, nichts über einem Foto. */
 import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion'
 import { Blende, ein, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SERIF, LONG_TEXT } from './long-look'
 
 function Karte({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
@@ -19,8 +20,15 @@ function Karte({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     return (
       <AbsoluteFill style={{ background: '#0C0C0E', justifyContent: 'center', alignItems: 'center' }}>
         <div style={{ fontFamily: LONG_SERIF, fontSize: 140, color: LONG_TEXT, opacity: o }}>Cheers</div>
-        <div style={{ marginTop: 28, fontFamily: LONG_MONO, fontSize: 28, letterSpacing: 4, color: LONG_MUTED, opacity: ein(frame, 12, 14) }}>
-          {(sp.p.kanalName ?? 'DailyMoat').toUpperCase()}
+        <div style={{ marginTop: 32, display: 'flex', alignItems: 'center', gap: 18, opacity: ein(frame, 12, 14) }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={44} variant="badge" />
+          <span style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 3, color: LONG_TEXT }}>
+            {sp.p.firmenname.toUpperCase()}
+          </span>
+          <span style={{ width: 6, height: 6, borderRadius: 3, background: LONG_MUTED }} />
+          <span style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 4, color: LONG_MUTED }}>
+            {(sp.p.kanalName ?? 'DailyMoat').toUpperCase()}
+          </span>
         </div>
       </AbsoluteFill>
     )

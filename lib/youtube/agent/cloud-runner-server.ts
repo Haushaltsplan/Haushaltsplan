@@ -76,14 +76,21 @@ import {
 } from '@/lib/youtube/longform/longform-db-server'
 import { moatTexteEnglisch } from '@/lib/youtube/longform/longform-moat-en-server'
 import { haengeRisikoUndFazit } from '@/lib/youtube/longform/longform-fakten'
-import { ergaenzeKapitelAusExport, erstelleProjekt, ladeDokumente } from '@/lib/youtube/longform/longform-projekt-server'
+import {
+  ergaenzeKapitelAusExport,
+  erstelleProjekt,
+  ladeDokumente,
+  ladeOderErzeugeQuellenDigest,
+} from '@/lib/youtube/longform/longform-projekt-server'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   erzeugeLeitfrage,
   erzeugeSkript,
   haengeLikeAnMoat,
   haengeSchlussAn,
+  kapitelMitDokumenten,
   setzeFazit,
   ueberarbeite,
 } from '@/lib/youtube/longform/longform-skript-server'
@@ -725,7 +732,10 @@ async function phaseSkriptUndCritic(
     let z = projekt.zustand
     z = { ...z, faktenblatt: haengeRisikoUndFazit(z.faktenblatt) }
     if (z.skript?.abschnitte.some((a) => a.id === 'fazit')) {
+      const fazitAbs = z.skript.abschnitte.find((a) => a.id === 'fazit')
+      if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
       setzeFazit(z.skript.abschnitte, z.faktenblatt)
+      if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
       await speichereProjekt(projektId, z)
     }
 
@@ -759,8 +769,10 @@ async function phaseSkriptUndCritic(
         await speichereProjekt(projektId, z)
       }
 
-      z = await ergaenzeKapitelAusExport(projektId, z)
-      z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+      if (z.faktenblatt.reihen.length === 0) {
+        z = await ergaenzeKapitelAusExport(projektId, z)
+        z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+      }
 
       for (let i = 0; i < LONGFORM_AKTIVE_ABSCHNITTE.length; i++) {
         const abschnittId = LONGFORM_AKTIVE_ABSCHNITTE[i]!
@@ -774,10 +786,18 @@ async function phaseSkriptUndCritic(
           return { cp: pausedCp, fertig: false }
         }
 
+        if (abschnittId === 'geschaeft' || abschnittId === 'burggraben' || abschnittId === 'fazit') {
+          z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+        }
+        if (z.quellen.length && kapitelMitDokumenten(abschnittId)) {
+          z = await ladeOderErzeugeQuellenDigest(z)
+        }
+        const kapitelDoks = !z.quellenDigest?.text && kapitelMitDokumenten(abschnittId) ? dokumente : []
+
         const pct = 30 + Math.round(((i + 1) / LONGFORM_AKTIVE_ABSCHNITTE.length) * 18)
         await schritt(auftrag.id, `Schreibe Kapitel ${i + 1}/${LONGFORM_AKTIVE_ABSCHNITTE.length} (${abschnittId})…`, pct)
         const teil = await mitRetry(
-          () => erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId }),
+          () => erzeugeSkript({ zustand: z, hook, dokumente: kapitelDoks, nur: abschnittId }),
           { versuche: 3, basisMs: 2500, label: `Kapitel ${abschnittId} (${auftrag.ticker})` },
         )
         const stueck = teil.abschnitte[0]
@@ -789,8 +809,11 @@ async function phaseSkriptUndCritic(
           return alt ? [alt] : []
         })
         if (abschnittId === 'fazit') {
+          const fazitAbs = abschnitte.find((a) => a.id === 'fazit')
+          if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
           setzeFazit(abschnitte, z.faktenblatt)
           haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+          if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
         }
         const skript: LongformSkript = pruefeSkript(
           {
@@ -1203,6 +1226,12 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
     let signed = await mitUrls(z)
     let props = baueAnalyseProps(signed, [])
     if (!props) throw new Error('AktienAnalyseStudio-Props konnten nicht gebaut werden.')
+    const resolvedLogoUrl = await loeseLambdaLogoUrl(
+      z.faktenblatt.logoUrl,
+      z.faktenblatt.ticker || auftrag.ticker,
+      z.faktenblatt.firmenname,
+    )
+    if (resolvedLogoUrl) props = { ...props, logoUrl: resolvedLogoUrl }
 
     const ohneStimme = props.saetze.filter((s) => !s.audioUrl).length
     const contentKritisch = [...cp.contentKritisch]

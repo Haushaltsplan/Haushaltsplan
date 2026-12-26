@@ -3,6 +3,7 @@ import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import { pct } from '../../lib/youtube/longform/longform-format'
 import { ermittleBesitzFokus } from '../../lib/youtube/longform/longform-sync'
 import { aktiverSatz, ein, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import { InstLogo } from './LongInstLogo'
 import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SANS, LONG_TEXT } from './long-look'
 
@@ -178,12 +179,16 @@ export function LongBesitz(sp: SzeneProps) {
             alignItems: 'center',
             justifyContent: 'center',
             textAlign: 'center',
-            opacity: ein(lokal, 0, 10),
+            opacity: eine ? ein(lokal, 0, 10) : Math.max(0.92, ein(frame, 0, 10)),
           }}
         >
-          {eine ? <InstLogo name={eine.label} gruppe={eine.gruppe} farbe={eine.farbe} url={eine.logoUrl} groesse={76} /> : null}
+          {eine ? (
+            <InstLogo name={eine.label} gruppe={eine.gruppe} farbe={eine.farbe} url={eine.logoUrl} groesse={76} />
+          ) : (
+            <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={68} variant="hero" />
+          )}
           {mitteZahl ? (
-            <div style={{ marginTop: eine ? 10 : 0, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 64, lineHeight: 0.95, color: LONG_TEXT }}>{mitteZahl}</div>
+            <div style={{ marginTop: 10, fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 64, lineHeight: 0.95, color: LONG_TEXT }}>{mitteZahl}</div>
           ) : null}
           <div style={{ marginTop: 8, maxWidth: 240, fontFamily: LONG_SANS, fontWeight: 600, fontSize: 18, lineHeight: 1.25, color: LONG_MUTED }}>{mitteLabel}</div>
         </div>
@@ -191,7 +196,10 @@ export function LongBesitz(sp: SzeneProps) {
       <div style={{ flex: 1, paddingLeft: 36 }}>
         <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 4, color: LONG_MUTED, opacity: ein(frame, 0, 8) }}>WHO OWNS IT</div>
         <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 42, color: LONG_TEXT }}>{sp.p.firmenname}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={42} variant="badge" />
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 42, color: LONG_TEXT }}>{sp.p.firmenname}</div>
+          </div>
           {instFakt ? (
             <div
               style={{

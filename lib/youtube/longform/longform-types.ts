@@ -411,7 +411,7 @@ export type LongformStimmeEinstellungen = {
  * style/speed bleiben im Typ für ältere Takes, werden an v4 nicht gesendet.
  */
 export const LONGFORM_STIMME_STANDARD: LongformStimmeEinstellungen = {
-  stability: 0.35,
+  stability: 0.54,
   similarity: 0.72,
   style: 0,
   speed: 1,

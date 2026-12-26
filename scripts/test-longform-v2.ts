@@ -3605,10 +3605,10 @@ test('Zero-Touch Automatik: Transienter Fehler-Check, Proxy-Freigabe & 5-Minuten
   }
 })
 
-test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC clone_strength), display_text vs tts_text, Finanz-Dictionary, atempo-Timestamps & Hook-Test', () => {
+test('ElevenLabs v4 TTS-Pipeline: Settings (0.54 / 0.72 / Speaker Boost / PVC clone_strength), display_text vs tts_text, Finanz-Dictionary, atempo-Timestamps & Hook-Test', () => {
   // 1. Voice Settings & SSML-Strip
-  const v4Std = elevenLabsVoiceSettings({ stability: 0.35, similarity: 0.72, style: 0.5, speed: 1.15, modell: 'eleven_v4' })
-  assert.equal(v4Std.stability, 0.35)
+  const v4Std = elevenLabsVoiceSettings({ stability: 0.54, similarity: 0.72, style: 0.5, speed: 1.15, modell: 'eleven_v4' })
+  assert.equal(v4Std.stability, 0.54)
   assert.equal(v4Std.similarity_boost, 0.72)
   assert.equal(v4Std.use_speaker_boost, true)
   assert.equal('speed' in v4Std, false)
@@ -3616,12 +3616,12 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC cl
   assert.equal('clone_strength' in v4Std, false)
 
   const v4ClampedLow = elevenLabsVoiceSettings({ stability: 0.1, similarity: 0.72, modell: 'eleven_v4' })
-  assert.equal(v4ClampedLow.stability, 0.3)
+  assert.equal(v4ClampedLow.stability, 0.44)
   const v4ClampedHigh = elevenLabsVoiceSettings({ stability: 0.85, similarity: 0.72, modell: 'eleven_v4' })
-  assert.equal(v4ClampedHigh.stability, 0.42)
+  assert.equal(v4ClampedHigh.stability, 0.68)
 
-  const v4Pvc = elevenLabsVoiceSettings({ stability: 0.35, similarity: 0.72, cloneStrength: 0.2, modell: 'eleven_v4' })
-  assert.equal(v4Pvc.clone_strength, 0.2)
+  const v4Pvc = elevenLabsVoiceSettings({ stability: 0.54, similarity: 0.72, cloneStrength: 0.45, modell: 'eleven_v4' })
+  assert.equal(v4Pvc.clone_strength, 0.45)
   assert.equal(entferneSsmlTags('Revenue rose <break time="0.5s"/> by <emphasis>20%</emphasis>.'), 'Revenue rose by 20%.')
 
   // 2. Trennung tts_text vs. display_text & Begrenzung auf max 2 Audio-Tags pro Absatz
@@ -3637,10 +3637,10 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC cl
   assert.ok(display_text.includes('$NOW'), display_text)
   assert.ok(display_text.includes('19.1x'), display_text)
 
-  assert.ok(tts_text.includes('[curious]'), tts_text)
+  assert.ok(!tts_text.includes('[curious]'), `Theater-Tag [curious] muss gefiltert werden: ${tts_text}`)
   assert.ok(tts_text.includes('[calm, measured]'), tts_text)
   assert.ok(!tts_text.includes('[shouts]'), `Unerlaubter Tag blieb erhalten: ${tts_text}`)
-  assert.ok(!tts_text.includes('[serious]'), `3. Tag im selben Absatz hätte gekappt werden müssen: ${tts_text}`)
+  assert.ok(!tts_text.includes('[serious]'), `Theater-Tag [serious] muss gefiltert werden: ${tts_text}`)
   assert.ok(tts_text.includes('ServiceNow'), tts_text)
   assert.ok(tts_text.includes('E-bit-dah'), tts_text)
   assert.ok(tts_text.includes('non-gap'), tts_text)
@@ -3654,11 +3654,11 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.35 / 0.72 / Speaker Boost / PVC cl
   assert.ok(nakedTicker.includes('NOW trades at 19.1 times E-bit-dah'), nakedTicker)
   assert.equal(pruefeTtsSanity(nakedTicker).length, 0)
   assert.ok(FINANCE_TTS_DICTIONARY.length >= 20)
-  assert.deepEqual([...ELEVENLABS_V4_AUDIO_TAGS], ['curious', 'serious', 'leaning in', 'calm, measured', 'pause'])
+  assert.deepEqual([...ELEVENLABS_V4_AUDIO_TAGS], ['calm, measured', 'pause'])
 
-  // 3. Multi-Paragraph Tag-Cap (max 2 pro Absatz)
+  // 3. Multi-Paragraph Tag-Cap (max 2 pro Absatz, nur ruhige Tags)
   const twoPara = bereinigeUndBegrenzeAudioTags(
-    '[curious] First [pause] second [serious] third.\n\n[leaning in] Fourth [calm, measured] fifth [pause] sixth.',
+    '[calm, measured] First [pause] second [pause] third.\n\n[leaning in] Fourth [calm, measured] fifth [pause] sixth.',
     2,
   )
   assert.equal((twoPara.match(/\[[^\]]+\]/g) ?? []).length, 4)
@@ -3948,16 +3948,16 @@ async function runAsyncOriginalityAndAuditTest() {
       assert.match(hex, /^#[0-9A-F]{6}$/i, `Ungültige Akzentfarbe für ${sample.ticker}: ${hex}`)
     }
 
-    // 6. Dynamische ElevenLabs-v4-Stability pro Kapitel
-    assert.equal(kapitelStabilityV4('ch01_reality_check'), 0.32)
-    assert.equal(kapitelStabilityV4('ch03_economic_moat'), 0.32)
-    assert.equal(kapitelStabilityV4('ch07_risks_scorecard_action'), 0.32)
-    assert.equal(kapitelStabilityV4('ch02_business_model'), 0.4)
-    assert.equal(kapitelStabilityV4('ch04_cash_machine'), 0.4)
-    assert.equal(kapitelStabilityV4('ch05_capital_allocation'), 0.4)
-    assert.equal(kapitelStabilityV4('ch06_valuation_corridor'), 0.4)
-    assert.equal(kapitelStabilityV4('ch01_reality_check', 0.37), 0.37)
-    assert.equal(kapitelStabilityV4('ch04_cash_machine', 0.1), 0.3)
+    // 6. Dynamische ElevenLabs-v4-Stability pro Kapitel (ausbalanciert 0.44–0.68)
+    assert.equal(kapitelStabilityV4('ch01_reality_check'), 0.5)
+    assert.equal(kapitelStabilityV4('ch03_economic_moat'), 0.5)
+    assert.equal(kapitelStabilityV4('ch07_risks_scorecard_action'), 0.5)
+    assert.equal(kapitelStabilityV4('ch02_business_model'), 0.58)
+    assert.equal(kapitelStabilityV4('ch04_cash_machine'), 0.58)
+    assert.equal(kapitelStabilityV4('ch05_capital_allocation'), 0.58)
+    assert.equal(kapitelStabilityV4('ch06_valuation_corridor'), 0.58)
+    assert.equal(kapitelStabilityV4('ch01_reality_check', 0.56), 0.56)
+    assert.equal(kapitelStabilityV4('ch04_cash_machine', 0.1), 0.44)
 
     // 7. Pre-Upload Quality Audit (`quality_audit.md`) — FAIL & PASS Cases
     const badPlan = structuredClone(DEFAULT_VIDEO_PLAN)

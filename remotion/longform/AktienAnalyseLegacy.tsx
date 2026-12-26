@@ -153,6 +153,9 @@ export function AktienAnalyse(p: AktienAnalyseProps) {
             akzent={bereinigt.varianten.akzent}
             gesamt={LONG_KAPITEL_REIHE.length}
             dauer={b.dauer}
+            ticker={bereinigt.ticker}
+            firmenname={bereinigt.firmenname}
+            logoUrl={bereinigt.logoUrl}
           />
         </Sequence>
       ))}

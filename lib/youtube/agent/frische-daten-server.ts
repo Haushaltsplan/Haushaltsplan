@@ -7,7 +7,9 @@ import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-ser
 import { ladeFundamentaldaten } from '@/lib/portfolio-analyse/fundamentaldaten-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { loesePortfolioIsin } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { holeYahooFinanceAuth, YAHOO_FINANCE_FETCH_HEADERS } from '@/lib/portfolio-analyse/yahoo-finance-auth-server'
 import { leseLongformExport, type LongformExportEingabe } from '@/lib/youtube/longform/longform-projekt-server'
+import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 
 export type FrischeUnternehmensdaten = {
   ticker: string
@@ -60,6 +62,36 @@ export async function holeFrischeUnternehmensdaten(eingabe: {
     throw new Error(
       `Live-Datenabruf für ${ticker} fehlgeschlagen: ${paket.fehler || 'Keine aktuellen Kennzahlen verfügbar.'}`,
     )
+  }
+
+  // Falls Firmenname nur der Ticker ist (z. B. "NVDA"), sauberen Anzeigenamen über Yahoo Quote auflösen
+  const roherName = (paket.firmenname || '').trim()
+  const istNurTicker = !roherName || roherName.toUpperCase() === ticker || roherName.toUpperCase() === symbolYahoo.toUpperCase()
+  if (istNurTicker) {
+    try {
+      const auth = await holeYahooFinanceAuth()
+      const u = new URL('https://query1.finance.yahoo.com/v7/finance/quote')
+      u.searchParams.set('symbols', symbolYahoo)
+      if (auth?.crumb) u.searchParams.set('crumb', auth.crumb)
+      const qRes = await fetch(u.toString(), {
+        headers: { ...YAHOO_FINANCE_FETCH_HEADERS, Cookie: auth?.cookie ?? '' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8_000),
+      })
+      if (qRes.ok) {
+        const qJson = (await qRes.json()) as {
+          quoteResponse?: { result?: Array<{ shortName?: string; longName?: string }> }
+        }
+        const first = qJson.quoteResponse?.result?.[0]
+        const kandidat = first?.shortName || first?.longName || ''
+        const sauber = bereinigeFirmenname(kandidat)
+        if (sauber && sauber.toUpperCase() !== ticker) {
+          paket.firmenname = sauber
+        }
+      }
+    } catch {
+      /* Fallback: bisheriger Name */
+    }
   }
 
   const geholtAm = new Date().toISOString()

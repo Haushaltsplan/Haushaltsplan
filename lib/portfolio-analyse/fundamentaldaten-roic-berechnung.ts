@@ -13,9 +13,9 @@ import { FUNDAMENTAL_TTM_KEY } from '@/lib/portfolio-analyse/fundamentaldaten-ty
 import { wertAusMapFuerIso } from '@/lib/portfolio-analyse/fundamentaldaten-wert-fuer-iso'
 
 const DEFAULT_TAX = 0.21
-/** Ex-Goodwill > 100 % ist fast immer ein Nenner-Artefakt. */
-const MAX_ROIC_EX_GW = 100
-const MAX_ROIC = 80
+/** Ex-Goodwill > 250 % ist fast immer ein Nenner-Artefakt. */
+const MAX_ROIC_EX_GW = 250
+const MAX_ROIC = 200
 
 function wert(zeilen: FundamentalMetrikZeile[], id: string, key: string): number | null {
   return wertAusMapFuerIso(zeilen.find((z) => z.id === id)?.werte, key)

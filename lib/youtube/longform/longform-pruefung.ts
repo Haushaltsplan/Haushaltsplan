@@ -110,7 +110,10 @@ export function pruefeSatz(satz: LongformSatz, ctx: PruefKontext): LongformSatz 
   for (const z of zahlenImText(textOhneEigennamen(cleanText))) {
     const referenziert = faktIds.map((id) => byId.get(id)!).some((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
     if (referenziert) continue
-    const passend = ctx.faktenblatt.fakten.find((f) => erlaubteWerte(f).some((v) => istNahe(z.wert, v)))
+    const passend = ctx.faktenblatt.fakten.find((f) => {
+      if (f.einheit === 'score' && z.einheit !== 'zahl') return false
+      return erlaubteWerte(f).some((v) => istNahe(z.wert, v))
+    })
     if (passend) {
       faktIds.push(passend.id)
       continue
@@ -161,4 +164,21 @@ export function anzahlKritisch(skript: LongformSkript): number {
       ),
     0,
   )
+}
+
+/**
+ * Deterministisches Struktur-Gate für Kapitel 7 (`fazit`):
+ * Verhindert, dass Agent oder Critic ein Skript ohne Risiko-Tafel oder Step-by-Step Scorecard freigeben.
+ */
+export function pruefeFazitStruktur(skript: LongformSkript, fb: LongformFaktenblatt): string[] {
+  const fazit = skript.abschnitte.find((a) => a.id === 'fazit')
+  if (!fazit) return []
+  const fehler: string[] = []
+  if ((fb.scorecard?.length ?? 0) > 0 && !fazit.saetze.some((s) => s.visual.szene === 'scorecard_spalten')) {
+    fehler.push('Kapitel fazit fehlt die Pflichtszene scorecard_spalten (Quality Scorecard step-by-step).')
+  }
+  if (fb.fakten.some((f) => f.id.startsWith('risk.')) && !fazit.saetze.some((s) => s.visual.szene === 'risiko_karte')) {
+    fehler.push('Kapitel fazit fehlt die Pflichtszene risiko_karte (Bull Case vs. Key Risks).')
+  }
+  return fehler
 }

@@ -89,16 +89,23 @@ export function auditiereFaktenblattAlsAnalyst(
   const fcfReihe = fb.reihen.find((r) => r.id === 'fcf')
   const margeReihe = fb.reihen.find((r) => r.id === 'marge')
   const roicReihe = fb.reihen.find((r) => r.id === 'roic')
+  const capexReihe = fb.reihen.find((r) => r.id === 'capex')
+  const schuldenReihe = fb.reihen.find((r) => r.id === 'schulden')
   const aktienReihe = fb.reihen.find((r) => r.id === 'aktien')
   const kgvReihe = fb.reihen.find((r) => r.id === 'kgv')
   const evReihe = fb.reihen.find((r) => r.id === 'ev_ebitda')
 
-  const kernReihen = [umsatzReihe, gewinnReihe, fcfReihe, margeReihe, roicReihe, aktienReihe]
+  const kernReihen = [umsatzReihe, gewinnReihe, fcfReihe, margeReihe, roicReihe, capexReihe, schuldenReihe, aktienReihe]
   const lueckenDetails: string[] = []
+  let kritischeLuecken = false
+  const kritischeIds = new Set(['umsatz', 'gewinn', 'fcf', 'capex', 'marge'])
   for (const r of kernReihen) {
     if (!r) continue
     const l = findeLueckenInReihe(actualPoints(r))
-    if (l.length > 0) lueckenDetails.push(`${r.id}: ${l.join(',')}`)
+    if (l.length > 0) {
+      lueckenDetails.push(`${r.id}: ${l.join(',')}`)
+      if (kritischeIds.has(r.id) && l.length >= 3) kritischeLuecken = true
+    }
   }
 
   const reihenCount = fb.reihen.length
@@ -106,10 +113,15 @@ export function auditiereFaktenblattAlsAnalyst(
     id: 'finanzreihen_vollstaendigkeit',
     kategorie: 'finanzreihen',
     label: 'Finanzreihen & Kalenderlücken',
-    severity: reihenCount < 3 || !umsatzReihe ? 'kritisch' : reihenCount < 6 || lueckenDetails.length > 0 ? 'warnung' : 'ok',
+    severity:
+      reihenCount < 3 || !umsatzReihe || kritischeLuecken
+        ? 'kritisch'
+        : reihenCount < 6 || lueckenDetails.length > 0
+          ? 'warnung'
+          : 'ok',
     detail:
       lueckenDetails.length > 0
-        ? `${reihenCount} Reihen vorhanden, aber fehlende Zwischenjahre erkannt (${lueckenDetails.slice(0, 3).join('; ')}).`
+        ? `${reihenCount} Reihen vorhanden, aber fehlende Zwischenjahre erkannt (${lueckenDetails.slice(0, 4).join('; ')}).`
         : `${reihenCount} verifizierte Jahresreihen ohne interne Kalenderlücken.`,
     autoReparierbar: lueckenDetails.length > 0 || reihenCount < 6,
     reparaturAktion: lueckenDetails.length > 0 || reihenCount < 6 ? 'fill_series_gaps' : undefined,

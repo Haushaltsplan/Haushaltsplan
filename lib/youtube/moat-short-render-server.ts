@@ -537,7 +537,6 @@ async function starteRender(opts: {
       '--overwrite',
       '--image-format=jpeg',
       '--jpeg-quality=92',
-      '--x264-preset=veryfast',
       '--hardware-acceleration=if-possible',
       ...(opts.longform ? [concurrencyFlag, '--timeout=120000'] : []),
     ],

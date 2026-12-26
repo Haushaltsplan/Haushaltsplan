@@ -92,10 +92,10 @@ export function baueKapitelAlignmentArtefakt(opts: {
 }
 
 /**
- * Dynamische ElevenLabs-v4-Stability pro Kapitel:
- * - Hook (Ch1), Moat-Spannung (Ch3) und Risiken/Fazit (Ch7) -> 0.32 (ausdrucksstark, 0.30–0.34)
- * - Sachliche Zahlen-Kapitel (Ch2, Ch4, Ch5, Ch6) -> 0.40 (ruhig, stabil, souverän)
- * Ein explizites CLI-Override (`--stability=...`) überschreibt beide Werte (geklemmt auf 0.30–0.42).
+ * Dynamische ElevenLabs-v4-Stability pro Kapitel (ausbalanciert: lebendig ohne Übertreibung):
+ * - Hook (Ch1), Moat-Spannung (Ch3) und Risiken/Fazit (Ch7) -> 0.50
+ * - Sachliche Zahlen-Kapitel (Ch2, Ch4, Ch5, Ch6) -> 0.58
+ * Ein explizites CLI-Override (`--stability=...`) überschreibt beide Werte (geklemmt auf 0.44–0.68).
  */
 export function kapitelStabilityV4(kapitelId: KapitelId, override?: number): number {
   if (override != null && Number.isFinite(override)) {
@@ -106,9 +106,9 @@ export function kapitelStabilityV4(kapitelId: KapitelId, override?: number): num
     kapitelId === 'ch03_economic_moat' ||
     kapitelId === 'ch07_risks_scorecard_action'
   ) {
-    return 0.32
+    return 0.5
   }
-  return 0.4
+  return 0.58
 }
 import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 

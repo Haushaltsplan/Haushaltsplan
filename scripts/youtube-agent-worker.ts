@@ -86,14 +86,17 @@ import {
   ergaenzeKapitelAusExport,
   erstelleProjekt,
   ladeDokumente,
+  ladeOderErzeugeQuellenDigest,
 } from '@/lib/youtube/longform/longform-projekt-server'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   erzeugeLeitfrage,
   erzeugeSkript,
   haengeLikeAnMoat,
   haengeSchlussAn,
+  kapitelMitDokumenten,
   setzeFazit,
   ueberarbeite,
 } from '@/lib/youtube/longform/longform-skript-server'
@@ -526,9 +529,18 @@ async function verarbeiteAktienanalyse(
       const abschnittId = LONGFORM_AKTIVE_ABSCHNITTE[i]!
       const fortschritt = 30 + Math.round(((i + 1) / LONGFORM_AKTIVE_ABSCHNITTE.length) * 18)
       await schrittUpdate(aid, `Schreibe Kapitel ${i + 1}/${LONGFORM_AKTIVE_ABSCHNITTE.length} (${abschnittId})…`, fortschritt)
-      z = await ergaenzeKapitelAusExport(projektId, z)
-      z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
-      const teil = await erzeugeSkript({ zustand: z, hook, dokumente, nur: abschnittId })
+      if (z.faktenblatt.reihen.length === 0) {
+        z = await ergaenzeKapitelAusExport(projektId, z)
+        z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+      }
+      if (abschnittId === 'geschaeft' || abschnittId === 'burggraben' || abschnittId === 'fazit') {
+        z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+      }
+      if (z.quellen.length && kapitelMitDokumenten(abschnittId)) {
+        z = await ladeOderErzeugeQuellenDigest(z)
+      }
+      const kapitelDoks = !z.quellenDigest?.text && kapitelMitDokumenten(abschnittId) ? dokumente : []
+      const teil = await erzeugeSkript({ zustand: z, hook, dokumente: kapitelDoks, nur: abschnittId })
       const stueck = teil.abschnitte[0]
       if (!stueck?.saetze.length) throw new Error(`Kapitel ${abschnittId} wurde leer generiert.`)
       const bisher = (z.skript?.abschnitte ?? []).filter((a) => a.id !== abschnittId)
@@ -538,8 +550,11 @@ async function verarbeiteAktienanalyse(
         return alt ? [alt] : []
       })
       if (abschnittId === 'fazit') {
+        const fazitAbs = abschnitte.find((a) => a.id === 'fazit')
+        if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
         setzeFazit(abschnitte, z.faktenblatt)
         haengeSchlussAn(abschnitte, z.faktenblatt, z.investiert)
+        if (fazitAbs) fazitAbs.saetze = korrigiereFazitSzenen(fazitAbs.saetze)
       }
       const skript: LongformSkript = pruefeSkript(
         {

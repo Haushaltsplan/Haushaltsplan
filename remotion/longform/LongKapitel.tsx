@@ -12,6 +12,7 @@ import {
   moatStatusTitelAusScore,
 } from '../../lib/youtube/longform/longform-sync'
 import { Blende, ein, oeffentlichSrc, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { LongCompanyLogo } from './LongCompanyLogo'
 import { feder } from './long-motion'
 import { besitzBereit, LongBesitz } from './LongBesitz'
 import { LONG_DISPLAY, LONG_GRUEN, LONG_MONO, LONG_MUTED, LONG_RAND_X, LONG_ROT, LONG_SERIF, LONG_SERIF_KURSIV, LONG_TEXT } from './long-look'
@@ -154,7 +155,10 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: sp.p.varianten.akzent }}>THESIS CHECK</div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 60, color: LONG_TEXT, marginTop: 4 }}>Bull Case vs. Key Risks</div>
         </div>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>{sp.p.ticker}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={38} variant="badge" />
+          <div style={{ fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 2, color: LONG_MUTED }}>{sp.p.ticker}</div>
+        </div>
       </div>
 
       {/* Split-Screen Bull- vs. Bear-Card (links grüne Checkmarks, rechts rote Warn-Icons) */}
@@ -341,7 +345,10 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         style={{
           position: 'absolute',
           left: LONG_RAND_X,
-          top: 84,
+          top: 76,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 14,
           fontFamily: LONG_MONO,
           fontSize: 18,
           letterSpacing: 4,
@@ -349,7 +356,8 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           opacity: ein(frame, 0, 12),
         }}
       >
-        QUALITY SCORECARD · {sp.p.ticker}
+        <LongCompanyLogo ticker={sp.p.ticker} companyName={sp.p.firmenname} logoUrl={sp.p.logoUrl} color={sp.p.varianten.akzent} size={36} variant="badge" />
+        <span>QUALITY SCORECARD · {sp.p.ticker}</span>
       </div>
       <div
         style={{
@@ -410,7 +418,7 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                   moatKarte && (b.label.toLowerCase().includes('moat status') || /^(warning|achtung)$/i.test(b.wertText.trim()))
                 const wertAnzeige = istMoatStatus && s.score != null ? moatStatusTitelAusScore(s.score, b.wertText) : b.wertText
                 return (
-                  <div key={b.label} style={{ marginTop: 15 }}>
+                  <div key={b.label} style={{ marginTop: 15, opacity: istOffen ? 0.35 + 0.65 * zahlAuf : 0.28 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, fontFamily: LONG_MONO, fontSize: 13, lineHeight: 1.25 }}>
                       <span style={{ color: LONG_MUTED, minWidth: 0 }}>{b.label}</span>
                       <span style={{ color: istMoatStatus && (s.score ?? 0) >= 7 ? LONG_GRUEN : LONG_TEXT, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
@@ -418,7 +426,7 @@ function Scorecard({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                       </span>
                     </div>
                     <div style={{ marginTop: 6, height: 8, borderRadius: 4, background: 'rgba(243,241,236,0.08)' }}>
-                      <div style={{ width: `${Math.max(0, Math.min(1, b.position ?? 0)) * 100}%`, height: '100%', borderRadius: 4, background: sp.p.varianten.akzent }} />
+                      <div style={{ width: `${Math.max(0, Math.min(1, b.position ?? 0)) * zahlAuf * 100}%`, height: '100%', borderRadius: 4, background: sp.p.varianten.akzent }} />
                     </div>
                   </div>
                 )
@@ -477,8 +485,15 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
     reihen: sp.p.reihen,
     fazitFaktIds,
   })
-  const scoreCols = sp.p.scorecard ?? []
-  const gesamtScore = scoreCols.length ? Math.round(scoreCols.reduce((sum, col) => sum + (col.score ?? 0), 0)) : null
+  const moatScoreSync = sp.p.moat?.score != null && Number.isFinite(sp.p.moat.score) ? sp.p.moat.score : null
+  const scoreCols = (sp.p.scorecard ?? []).map((col) =>
+    col.titel.toLowerCase() === 'moat' && moatScoreSync != null
+      ? { ...col, score: moatScoreSync }
+      : col,
+  )
+  const gesamtScore = scoreCols.length
+    ? Math.round(scoreCols.reduce((sum, col) => sum + (col.score ?? 0), 0) * 10) / 10
+    : null
   const maxScore = scoreCols.length * 10
 
   if (!bewertung && !urteil && !scoreCols.length) {
@@ -639,6 +654,7 @@ function Fazit({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             TOTAL {gesamtScore} / {maxScore}
           </span>
         ) : null}
+        <LongCompanyLogo ticker={sp.p.ticker} companyName={firma} logoUrl={sp.p.logoUrl} color={akzent} size={40} variant="badge" />
         <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 38, color: LONG_TEXT }}>{sp.p.ticker}</div>
       </div>
 

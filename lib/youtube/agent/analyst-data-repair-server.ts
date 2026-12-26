@@ -321,14 +321,30 @@ export async function repariereUndVertiefeFaktenblatt(opts: {
   }
 
   if (aktionen.has('fill_series_gaps')) {
+    const zaehleLuecken = (fb: LongformFaktenblatt): number =>
+      fb.reihen.reduce((sum, r) => {
+        const jahre = [...new Set(r.linien.flatMap((l) => l.punkte.filter((p) => !p.schaetzung).map((p) => p.jahr)))].sort((a, b) => a - b)
+        if (jahre.length < 2) return sum
+        const set = new Set(jahre)
+        let n = 0
+        for (let y = jahre[0]!; y <= jahre[jahre.length - 1]!; y++) if (!set.has(y)) n++
+        return sum + n
+      }, 0)
+    const vorherLuecken = zaehleLuecken(z.faktenblatt)
     try {
       z = await ergaenzeKapitelAusExport(opts.projektId, z)
       z = { ...z, faktenblatt: await moatTexteEnglisch(z.faktenblatt).catch(() => z.faktenblatt) }
+      const nachherLuecken = zaehleLuecken(z.faktenblatt)
+      const reduziert = nachherLuecken < vorherLuecken || nachherLuecken === 0
       reparaturen.push({
         aktion: 'fill_series_gaps',
         problem: 'Fehlende Zwischenjahre in Finanzreihen',
-        loesung: 'Jahreslücken via Yahoo Finance & StockAnalysis aufgefüllt',
-        erfolgreich: true,
+        loesung: reduziert
+          ? nachherLuecken === 0
+            ? `Alle ${vorherLuecken} Jahreslücken geschlossen`
+            : `Jahreslücken von ${vorherLuecken} auf ${nachherLuecken} reduziert`
+          : `Keine zusätzlichen Quellen gefunden (${nachherLuecken} Lücken verbleiben)`,
+        erfolgreich: reduziert,
       })
     } catch (e) {
       reparaturen.push({
