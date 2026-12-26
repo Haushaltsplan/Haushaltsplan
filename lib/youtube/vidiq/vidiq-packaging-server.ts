@@ -5,12 +5,15 @@
  */
 import 'server-only'
 
+import { findeMarktAktie } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
+  baueOptimierteVidiqSeoTags,
   extrahiereJsonAusMcpContent,
   parseVidiqCommentInsights,
   parseVidiqGeneratedThumbnail,
   parseVidiqKeywords,
+  parseVidiqSearchSuggestions,
   parseVidiqThumbnails,
   parseVidiqThumbnailScore,
   parseVidiqTitleCandidates,
@@ -30,7 +33,6 @@ import type {
   VidiqTitleCandidate,
   VidiqViewForecast,
 } from '@/lib/youtube/vidiq/vidiq-types'
-import { tagsZusammen } from '@/lib/youtube/youtube-tags'
 
 export interface VidiqPackagingInput {
   contextType: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5' | 'manual'
@@ -76,14 +78,6 @@ function buildSeoLead(opts: {
   return `${opts.company} (${opts.ticker}) deep dive: ${opts.primaryKeyword}, ${kw3}, 10-year financial track record, valuation corridor, and fair buy zone (${kw2}).`
 }
 
-function mergeTagsWithVidiq(keywords: VidiqKeywordMetric[], baseTags: string[]): string[] {
-  const vidiqTags = keywords
-    .flatMap((k) => [k.keyword, ...k.relatedKeywords])
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2 && t.length <= 60)
-  return tagsZusammen(vidiqTags, baseTags)
-}
-
 /**
  * Vollständiger Packaging- & CTR-Optimierungslauf (Fail-Open).
  */
@@ -91,6 +85,7 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
   const ticker = input.ticker.trim().toUpperCase()
   const tickerB = input.tickerB ? input.tickerB.trim().toUpperCase() : null
   const company = cleanCompanyName(input.companyName, ticker)
+  const companyB = tickerB ? (findeMarktAktie(tickerB)?.name ?? tickerB) : null
   const callerContext: VidiqCallerContext = input.callerContext ?? 'packaging'
   const baseTags = input.baseTags ?? []
 
@@ -117,7 +112,16 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     titleCandidates: [{ title: input.baseTitle, score: null, source: 'base' }],
     selectedTitle: input.baseTitle,
     selectedTitleScore: null,
-    optimizedTags: tagsZusammen(baseTags, []),
+    optimizedTags: baueOptimierteVidiqSeoTags({
+      ticker,
+      tickerB,
+      companyName: company,
+      companyNameB: companyB,
+      contextType: input.contextType,
+      primaryKeyword: primaryQuery,
+      keywords: [],
+      baseTags,
+    }),
     seoDescriptionLead: buildSeoLead({
       company,
       ticker,
@@ -300,12 +304,42 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     }
   }
 
-  // 7) Optional: Zuschauerfragen aus Konkurrenz-Kommentaren
+  // 7) Live YouTube-Autocomplete für Long-Tail SEO-Tags (48h Cache, Fail-Open)
+  let autocompleteSuggestions: string[] = []
+  const suggestRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_channel_analytics_extended',
+    args: {
+      report: 'search_suggestions',
+      query: primaryQuery,
+      language: 'en',
+      country: 'US',
+    },
+    ttlSeconds: 48 * 3600,
+    callerContext,
+    estimatedCredits: 5,
+  })
+  if (suggestRes.ok && suggestRes.data) {
+    usedVidiq = true
+    creditsEstimated += suggestRes.estimatedCredits
+    autocompleteSuggestions = parseVidiqSearchSuggestions(suggestRes.data)
+  }
+
+  // 8) Optional: Zuschauerfragen aus Konkurrenz-Kommentaren
   if (input.fetchCommentInsights) {
     commentPainPoints = await holeVidiqZuschauerFragenFuerTicker(ticker, company, callerContext)
   }
 
-  const optimizedTags = mergeTagsWithVidiq(keywords, baseTags)
+  const optimizedTags = baueOptimierteVidiqSeoTags({
+    ticker,
+    tickerB,
+    companyName: company,
+    companyNameB: companyB,
+    contextType: input.contextType,
+    primaryKeyword: keywords[0]?.keyword ?? primaryQuery,
+    keywords,
+    autocompleteSuggestions,
+    baseTags,
+  })
   const secondaryKws = keywords
     .map((k) => k.keyword)
     .filter((k) => k.toLowerCase() !== primaryQuery.toLowerCase())

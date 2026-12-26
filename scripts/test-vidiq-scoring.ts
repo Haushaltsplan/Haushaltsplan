@@ -4,10 +4,12 @@
  * Aufruf: npm run test:vidiq
  */
 import assert from 'node:assert/strict'
+import { berechneTagZeichen, tagsZusammen } from '../lib/youtube/youtube-tags'
 import { alleMarktTicker } from '../lib/youtube/vidiq/vidiq-market-universe'
 import {
   baueDeterministischeTemplateBlueprints,
   baueKanalFitProfilAusAnalytics,
+  baueOptimierteVidiqSeoTags,
   baueSmartPinnedComment,
   berechneChannelFitDelta,
   berechneCreditGuardEntscheidung,
@@ -26,6 +28,7 @@ import {
   parseVidiqGeneratedThumbnail,
   parseVidiqKeywords,
   parseVidiqOutliers,
+  parseVidiqSearchSuggestions,
   parseVidiqSocialPosts,
   parseVidiqThumbnails,
   parseVidiqThumbnailScore,
@@ -584,6 +587,63 @@ import {
   assert.equal(aiThumb.imageUrl, 'https://cdn.vidiq.com/thumbs/ma-vs-v.png')
   assert.equal(aiThumb.score, 86)
   assert.ok(aiThumb.feedback.includes('High contrast'))
+
+  // 11) Optimaler 500-Zeichen SEO-Tag-Packer & YouTube-Autocomplete-Parser
+  const parsedSug = parseVidiqSearchSuggestions({
+    suggestions: [
+      'mastercard vs visa which is better',
+      { query: 'visa vs mastercard stock 2027' },
+      'mastercard vs visa which is better', // Duplikat
+    ],
+  })
+  assert.equal(parsedSug.length, 2)
+
+  const packed = baueOptimierteVidiqSeoTags({
+    ticker: 'MA',
+    tickerB: 'V',
+    companyName: 'Mastercard',
+    companyNameB: 'Visa',
+    contextType: 'aktienduell',
+    primaryKeyword: 'mastercard vs visa stock',
+    keywords: [
+      {
+        keyword: 'low priority declining kw',
+        searchVolume: 100,
+        competitionScore: 95,
+        overallScore: 20,
+        trendDirection: 'declining',
+        relatedKeywords: ['unrelated dog food'],
+      },
+      {
+        keyword: 'visa vs mastercard moat',
+        searchVolume: 18000,
+        competitionScore: 22,
+        overallScore: 82,
+        trendDirection: 'breakout',
+        relatedKeywords: ['best payment stocks to buy'],
+      },
+    ],
+    autocompleteSuggestions: parsedSug,
+    baseTags: ['generic channel tag', 'finance video'],
+  })
+  const packedLen = berechneTagZeichen(packed)
+  assert.ok(packedLen <= 500, `Tags überschreiten 500 Zeichen (${packedLen})`)
+  assert.equal(packed[0], 'mastercard vs visa stock', 'Primary Keyword muss Tag #1 sein')
+  assert.ok(packed.some((t) => t.toLowerCase() === 'ma vs v'))
+  assert.ok(packed.some((t) => t.toLowerCase() === 'mastercard vs visa'))
+  assert.ok(
+    packed.indexOf('visa vs mastercard moat') < packed.indexOf('generic channel tag'),
+    'Gerankte vidIQ-Keywords müssen VOR generischen baseTags stehen',
+  )
+  assert.ok(!packed.includes('unrelated dog food'), 'Irrelevante Spam-Tags müssen gefiltert werden')
+
+  // tagsZusammen darf bei einem zu langen Zwischentag nicht abbrechen, sondern muss kürzere weiterpacken
+  const gapPacked = tagsZusammen(
+    ['a'.repeat(40), 'short tag'],
+    ['b'.repeat(475)],
+  )
+  assert.ok(gapPacked.includes('short tag'), 'Kürzerer Tag muss Restplatz nach zu langem Tag füllen')
+  assert.ok(berechneTagZeichen(gapPacked) <= 500)
 }
 
 console.log('✅ Alle vidIQ-Scoring-, Guard-, Blueprint- und MCP-Parser-Tests erfolgreich bestanden.')

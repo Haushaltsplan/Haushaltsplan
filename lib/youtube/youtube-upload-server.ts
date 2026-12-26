@@ -78,14 +78,14 @@ export async function setzeYoutubeThumbnail(opts: {
   return { ok: true }
 }
 
-/** Aktualisiert Titel (und optional Beschreibung/Tags) eines bestehenden YouTube-Videos unter Erhalt von categoryId. */
+/** Aktualisiert Titel und/oder Beschreibung/Tags eines bestehenden YouTube-Videos unter Erhalt von categoryId. */
 export async function aktualisiereYoutubeVideoMetadaten(opts: {
   ownerUserId: string
   videoId: string
-  title: string
+  title?: string | null
   description?: string
   tags?: string[]
-}): Promise<{ ok: boolean; title: string }> {
+}): Promise<{ ok: boolean; title: string; tagsUpdated: boolean }> {
   const tokens = await frischesYoutubeAccessToken(opts.ownerUserId)
   const getUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(opts.videoId)}`
   const getRes = await fetch(getUrl, {
@@ -104,7 +104,7 @@ export async function aktualisiereYoutubeVideoMetadaten(opts: {
   }
 
   const nextSnippet = {
-    title: opts.title.trim().slice(0, 100),
+    title: (opts.title?.trim() || existing.title || '').slice(0, 100),
     description: (opts.description ?? existing.description ?? '').slice(0, 4900),
     tags: (opts.tags ?? existing.tags ?? []).slice(0, 30),
     categoryId: existing.categoryId || '27',
@@ -126,7 +126,7 @@ export async function aktualisiereYoutubeVideoMetadaten(opts: {
     const text = await putRes.text()
     throw new Error(`YouTube Video-Update ${putRes.status}: ${text.slice(0, 260)}`)
   }
-  return { ok: true, title: nextSnippet.title }
+  return { ok: true, title: nextSnippet.title, tagsUpdated: Boolean(opts.tags) }
 }
 
 /** Postet einen Top-Level-Kommentar (benötigt `youtube.force-ssl` Scope — Nutzer ggf. einmal neu verbinden). */

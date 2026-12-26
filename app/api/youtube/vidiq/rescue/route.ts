@@ -85,6 +85,10 @@ export async function POST(req: Request) {
         const res = await wendeRescueAufYoutubeAn({
           videoId,
           newTitle: action === 'apply_rescue' && body.newTitle ? String(body.newTitle) : null,
+          newTags:
+            action === 'apply_rescue' && Array.isArray(body.newTags)
+              ? body.newTags.map((t) => String(t)).filter(Boolean)
+              : null,
           thumbnailStoragePath:
             action === 'apply_rescue' && body.thumbnailStoragePath ? String(body.thumbnailStoragePath) : null,
           thumbnailImageUrl:

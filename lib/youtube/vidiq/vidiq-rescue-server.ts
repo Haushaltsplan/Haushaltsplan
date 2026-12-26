@@ -17,9 +17,12 @@ import type { ThumbnailFormat } from '@/lib/youtube/thumbnail/thumbnail-generato
 import { alleMarktTicker, findeMarktAktie } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
+  baueOptimierteVidiqSeoTags,
   baueSmartPinnedComment,
   extrahiereTickerAusText,
   parseVidiqGeneratedThumbnail,
+  parseVidiqKeywords,
+  parseVidiqSearchSuggestions,
   parseVidiqTitleCandidates,
   parseVidiqTitleScore,
 } from '@/lib/youtube/vidiq/vidiq-scoring'
@@ -179,12 +182,24 @@ export async function generiereRescuePaketMitVidiq(videoId: string): Promise<Vid
   const format = mapFormat(found.video.videoType, currentTitle)
   const currentThumbnailUrl =
     found.video.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+  const currentTags = found.video.tags ?? []
+
+  const primaryQuery =
+    format === 'aktienduell' && tickerB
+      ? `${ticker} vs ${tickerB} stock`
+      : format === 'quarterly_earnings'
+        ? `${companyName} earnings`
+        : format === 'top5'
+          ? 'best stocks to buy now'
+          : `${companyName} stock analysis`
 
   let titleCandidates: VidiqTitleCandidate[] = [{ title: currentTitle, score: null, source: 'base' }]
   let winInspiration = [] as Awaited<ReturnType<typeof holeTitleThumbnailWinsMitVidiq>>['wins']
+  let keywords = [] as ReturnType<typeof parseVidiqKeywords>
+  let autocompleteSuggestions: string[] = []
 
   if (istVidiqKonfiguriert()) {
-    const [genRes, winsRes] = await Promise.all([
+    const [genRes, winsRes, kwRes, suggestRes] = await Promise.all([
       rufeVidiqToolMitCacheUndGuard({
         toolName: 'vidiq_generate_titles',
         args: {
@@ -200,12 +215,44 @@ export async function generiereRescuePaketMitVidiq(videoId: string): Promise<Vid
         estimatedCredits: 5,
       }),
       holeTitleThumbnailWinsMitVidiq('stock market investing analysis', false),
+      rufeVidiqToolMitCacheUndGuard({
+        toolName: 'vidiq_keyword_research',
+        args: {
+          mode: 'research',
+          keyword: primaryQuery,
+          includeRelated: true,
+          language: 'en',
+          country: 'US',
+          limit: 15,
+        },
+        ttlSeconds: 48 * 3600,
+        callerContext: 'manual',
+        estimatedCredits: 5,
+      }),
+      rufeVidiqToolMitCacheUndGuard({
+        toolName: 'vidiq_channel_analytics_extended',
+        args: {
+          report: 'search_suggestions',
+          query: primaryQuery,
+          language: 'en',
+          country: 'US',
+        },
+        ttlSeconds: 48 * 3600,
+        callerContext: 'manual',
+        estimatedCredits: 5,
+      }),
     ])
 
     if (genRes.ok && genRes.data) {
       titleCandidates.push(...parseVidiqTitleCandidates(genRes.data))
     }
     winInspiration = winsRes.wins.slice(0, 4)
+    if (kwRes.ok && kwRes.data) {
+      keywords = parseVidiqKeywords(kwRes.data, primaryQuery)
+    }
+    if (suggestRes.ok && suggestRes.data) {
+      autocompleteSuggestions = parseVidiqSearchSuggestions(suggestRes.data)
+    }
 
     const unique = titleCandidates.slice(0, 4)
     const scored: VidiqTitleCandidate[] = []
@@ -239,6 +286,18 @@ export async function generiereRescuePaketMitVidiq(videoId: string): Promise<Vid
     caption: found.video.description.slice(0, 400),
   }).catch(() => null)
 
+  const optimizedTags = baueOptimierteVidiqSeoTags({
+    ticker,
+    tickerB,
+    companyName,
+    companyNameB,
+    contextType: format,
+    primaryKeyword: keywords[0]?.keyword ?? primaryQuery,
+    keywords,
+    autocompleteSuggestions,
+    baseTags: currentTags,
+  })
+
   const pinnedComment = baueSmartPinnedComment({
     ticker,
     tickerB,
@@ -250,6 +309,8 @@ export async function generiereRescuePaketMitVidiq(videoId: string): Promise<Vid
     videoId,
     currentTitle,
     currentThumbnailUrl,
+    currentTags,
+    optimizedTags,
     detectedFormat: format,
     ticker,
     tickerB,
@@ -406,36 +467,65 @@ async function fetchRemoteThumbnail(imageUrl: string): Promise<{ bytes: Buffer; 
 export async function wendeRescueAufYoutubeAn(input: {
   videoId: string
   newTitle?: string | null
+  newTags?: string[] | null
   thumbnailStoragePath?: string | null
   thumbnailImageUrl?: string | null
   thumbnailDataUrl?: string | null
   pinnedCommentText?: string | null
   postPinnedComment?: boolean
-}): Promise<{ ok: boolean; updatedTitle?: string; thumbnailUpdated: boolean; commentPosted: boolean; warnings: string[]; error?: string }> {
+}): Promise<{
+  ok: boolean
+  updatedTitle?: string
+  tagsUpdated: boolean
+  thumbnailUpdated: boolean
+  commentPosted: boolean
+  warnings: string[]
+  error?: string
+}> {
   const owner = requireOwnerUserId()
   const warnings: string[] = []
   let updatedTitle: string | undefined
+  let tagsUpdated = false
   let thumbnailUpdated = false
   let commentPosted = false
   let attemptedUpdate = false
 
-  if (input.newTitle?.trim()) {
+  const cleanNewTitle = input.newTitle?.trim() || null
+  const cleanNewTags = Array.isArray(input.newTags) && input.newTags.length > 0 ? input.newTags : null
+
+  if (cleanNewTitle || cleanNewTags) {
     attemptedUpdate = true
     try {
       const res = await aktualisiereYoutubeVideoMetadaten({
         ownerUserId: owner,
         videoId: input.videoId,
-        title: input.newTitle.trim(),
+        title: cleanNewTitle ?? undefined,
+        tags: cleanNewTags ?? undefined,
       })
-      updatedTitle = res.title
+      if (cleanNewTitle) updatedTitle = res.title
+      if (cleanNewTags && res.tagsUpdated) tagsUpdated = true
     } catch (e) {
       const rawMsg = e instanceof Error ? e.message : String(e)
       if (/UPDATE_TITLE_NOT_ALLOWED_DURING_TEST_AND_COMPARE|TEST_AND_COMPARE/i.test(rawMsg)) {
         warnings.push(
           'Titel konnte nicht geändert werden: Auf diesem Video läuft in YouTube Studio gerade ein aktiver „Test & Compare“ (A/B-Test). Bitte beende den Test zuerst in YouTube Studio → Video-Details → Testen & Vergleichen.',
         )
+        // Falls zusätzlich neue SEO-Tags gewünscht sind, diese getrennt OHNE Titeländerung setzen!
+        if (cleanNewTags) {
+          try {
+            const tagOnly = await aktualisiereYoutubeVideoMetadaten({
+              ownerUserId: owner,
+              videoId: input.videoId,
+              tags: cleanNewTags,
+            })
+            if (tagOnly.tagsUpdated) tagsUpdated = true
+          } catch (tagErr) {
+            const tagMsg = tagErr instanceof Error ? tagErr.message : String(tagErr)
+            warnings.push(`SEO-Tags-Update fehlgeschlagen: ${tagMsg}`)
+          }
+        }
       } else {
-        warnings.push(`Titel-Update fehlgeschlagen: ${rawMsg}`)
+        warnings.push(`${cleanNewTitle ? 'Titel-' : ''}Metadaten-Update fehlgeschlagen: ${rawMsg}`)
       }
     }
   }
@@ -508,11 +598,12 @@ export async function wendeRescueAufYoutubeAn(input: {
     }
   }
 
-  const anySuccess = Boolean(updatedTitle) || thumbnailUpdated || commentPosted
+  const anySuccess = Boolean(updatedTitle) || tagsUpdated || thumbnailUpdated || commentPosted
   if (attemptedUpdate && !anySuccess) {
     return {
       ok: false,
       updatedTitle,
+      tagsUpdated,
       thumbnailUpdated,
       commentPosted,
       warnings,
@@ -520,5 +611,5 @@ export async function wendeRescueAufYoutubeAn(input: {
     }
   }
 
-  return { ok: true, updatedTitle, thumbnailUpdated, commentPosted, warnings }
+  return { ok: true, updatedTitle, tagsUpdated, thumbnailUpdated, commentPosted, warnings }
 }

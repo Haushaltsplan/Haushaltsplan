@@ -36,6 +36,7 @@ export function VidiqRescueTab() {
 
   // Thumbnail-Modus: Default = aktuelles YouTube-Thumbnail unangetastet lassen!
   const [thumbMode, setThumbMode] = useState<ThumbnailMode>('keep')
+  const [applySeoTags, setApplySeoTags] = useState(true)
   const [creativeDirection, setCreativeDirection] = useState('')
   const [aiThumb, setAiThumb] = useState<VidiqAiThumbnailResult | null>(null)
   const [aiThumbBusy, setAiThumbBusy] = useState(false)
@@ -77,6 +78,7 @@ export function VidiqRescueTab() {
       setSelectedTitle(j.package.titleCandidates[0]?.title ?? j.package.currentTitle)
       setCommentText(j.package.pinnedComment)
       setThumbMode('keep')
+      setApplySeoTags((j.package.optimizedTags?.length ?? 0) > 0)
       setCreativeDirection('')
       setAiThumb(null)
       setRefineText('')
@@ -171,16 +173,23 @@ export function VidiqRescueTab() {
   const willUpdateThumbnail =
     (thumbMode === 'ai' && Boolean(aiThumb?.imageUrl)) ||
     (thumbMode === 'upload' && Boolean(uploadDataUrl))
-  const hasAnyChange = willUpdateTitle || willUpdateThumbnail
+  const willUpdateTags = Boolean(applySeoTags && pkg?.optimizedTags?.length)
+  const hasAnyChange = willUpdateTitle || willUpdateThumbnail || willUpdateTags
+
+  const changeParts = [
+    ...(willUpdateTitle ? ['Titel'] : []),
+    ...(willUpdateThumbnail ? ['neues Thumbnail'] : []),
+    ...(willUpdateTags ? ['SEO-Tags'] : []),
+  ]
+  const buttonLabel = applying
+    ? 'Aktualisiert…'
+    : !hasAnyChange
+      ? 'Keine Änderung gewählt'
+      : `${changeParts.join(' & ')} live auf YouTube setzen`
 
   async function applyRescue() {
     if (!pkg || !hasAnyChange) return
-    const confirmMsg =
-      willUpdateTitle && willUpdateThumbnail
-        ? 'Titel und das gewählte neue Thumbnail jetzt live auf YouTube aktualisieren?'
-        : willUpdateThumbnail
-          ? 'Nur das neue Thumbnail live auf YouTube aktualisieren? Dein Titel bleibt unverändert.'
-          : 'Nur den Titel live auf YouTube aktualisieren? Dein aktuelles Thumbnail bleibt unverändert.'
+    const confirmMsg = `Folgende Änderungen jetzt live auf YouTube aktualisieren: ${changeParts.join(', ')}?`
     if (!window.confirm(confirmMsg)) return
 
     setApplying(true)
@@ -192,14 +201,22 @@ export function VidiqRescueTab() {
           action: 'apply_rescue',
           videoId: pkg.videoId,
           newTitle: willUpdateTitle ? selectedTitle.trim() : null,
+          newTags: willUpdateTags ? pkg.optimizedTags : null,
           thumbnailImageUrl: thumbMode === 'ai' ? (aiThumb?.imageUrl ?? null) : null,
           thumbnailDataUrl: thumbMode === 'upload' ? (uploadDataUrl ?? null) : null,
         }),
       })
-      const j = (await res.json()) as { ok?: boolean; updatedTitle?: string; thumbnailUpdated?: boolean; warnings?: string[]; error?: string }
+      const j = (await res.json()) as {
+        ok?: boolean
+        updatedTitle?: string
+        tagsUpdated?: boolean
+        thumbnailUpdated?: boolean
+        warnings?: string[]
+        error?: string
+      }
       if (!res.ok || j.ok === false) throw new Error(j.error || j.warnings?.[0] || 'YouTube-Update fehlgeschlagen.')
       toast.success(
-        `Live aktualisiert!${j.updatedTitle ? ' Titel ✓' : ''}${j.thumbnailUpdated ? ' Thumbnail ✓' : ''}`,
+        `Live aktualisiert!${j.updatedTitle ? ' Titel ✓' : ''}${j.tagsUpdated ? ' SEO-Tags ✓' : ''}${j.thumbnailUpdated ? ' Thumbnail ✓' : ''}`,
       )
       if (j.warnings?.length) toast(j.warnings[0])
       void load()
@@ -316,15 +333,7 @@ export function VidiqRescueTab() {
               onClick={() => void applyRescue()}
               className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50"
             >
-              {applying
-                ? 'Aktualisiert…'
-                : !hasAnyChange
-                  ? 'Keine Änderung gewählt'
-                  : willUpdateTitle && willUpdateThumbnail
-                    ? 'Titel & neues Thumbnail live auf YouTube setzen'
-                    : willUpdateThumbnail
-                      ? 'Nur neues Thumbnail live auf YouTube setzen'
-                      : 'Nur Titel live auf YouTube setzen'}
+              {buttonLabel}
             </button>
           </div>
           <div className="space-y-5 p-4 text-xs sm:p-5">
@@ -525,8 +534,48 @@ export function VidiqRescueTab() {
               ) : null}
             </div>
 
+            {pkg.optimizedTags?.length ? (
+              <div className="space-y-2 border-t border-[var(--app-border)] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-[var(--app-text)]">
+                    <input
+                      type="checkbox"
+                      checked={applySeoTags}
+                      onChange={(e) => setApplySeoTags(e.target.checked)}
+                    />
+                    <span>
+                      3. Optimierte vidIQ SEO-Tags ({pkg.optimizedTags.join(',').length}/500 Zeichen · {pkg.optimizedTags.length} Tags)
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(pkg.optimizedTags.join(', '))
+                      toast.success('SEO-Tags kopiert.')
+                    }}
+                    className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-[11px] hover:bg-[var(--app-surface-muted)]"
+                  >
+                    Tags kopieren
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--app-text-muted)]">
+                  Kern-Anker → gerankte vidIQ-Keywords (hohes Volumen &amp; niedriger Wettbewerb) → YouTube-Autocomplete. Funktioniert auch bei laufendem Titel-Test!
+                </p>
+                <div className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5">
+                  {pkg.optimizedTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] text-indigo-100"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5 border-t border-[var(--app-border)] pt-3">
-              <p className="font-semibold text-[var(--app-text)]">3. Smart Pinned Comment</p>
+              <p className="font-semibold text-[var(--app-text)]">{pkg.optimizedTags?.length ? '4.' : '3.'} Smart Pinned Comment</p>
               <textarea
                 rows={2}
                 value={commentText}

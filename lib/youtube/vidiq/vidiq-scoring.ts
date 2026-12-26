@@ -4,6 +4,7 @@
  */
 import type { VideoWithLatestSnapshot } from '@/lib/youtube/analytics/analytics-types'
 import { erkenneMarktTickerUeberFirmennamen } from '@/lib/youtube/vidiq/vidiq-market-universe'
+import { tagsZusammen } from '@/lib/youtube/youtube-tags'
 import type {
   VidiqAiThumbnailResult,
   VidiqBalanceInfo,
@@ -1804,4 +1805,148 @@ export function parseVidiqGeneratedThumbnail(raw: unknown): VidiqAiThumbnailResu
 
   if (!imageUrl) return null
   return { imageUrl, score, feedback }
+}
+
+// ---------------------------------------------------------------------------
+// 11. YouTube-Autocomplete-Parser & Optimaler 500-Zeichen-SEO-Tag-Packer
+// ---------------------------------------------------------------------------
+
+/**
+ * Extrahiert YouTube-Autocomplete-Suchphrasen aus `vidiq_channel_analytics_extended`
+ * (`report: 'search_suggestions'`).
+ */
+export function parseVidiqSearchSuggestions(raw: unknown): string[] {
+  const data = unwrapWidgetOrData(raw)
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (val: unknown) => {
+    const s =
+      typeof val === 'string'
+        ? val.trim()
+        : asString(asRecord(val)?.query) ??
+          asString(asRecord(val)?.keyword) ??
+          asString(asRecord(val)?.suggestion) ??
+          asString(asRecord(val)?.text) ??
+          asString(asRecord(val)?.question)
+    if (!s) return
+    const cleaned = s.replace(/\s+/g, ' ').trim()
+    if (cleaned.length < 2 || cleaned.length > 65) return
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(cleaned)
+  }
+
+  const arr = findArray(data, ['suggestions', 'questions', 'keywords', 'queries', 'results', 'items', 'data'])
+  for (const item of arr) push(item)
+
+  const rec = asRecord(data)
+  if (rec) {
+    for (const key of ['suggestions', 'questions', 'expanded', 'related']) {
+      if (Array.isArray(rec[key])) {
+        for (const item of rec[key] as unknown[]) push(item)
+      }
+    }
+  }
+  return out.slice(0, 30)
+}
+
+const FINANCE_TAG_RE =
+  /\b(stock|stocks|share|shares|invest|investing|valuation|moat|earnings|dividend|buy|sell|forecast|analysis|price|target|roic|wacc|dcf|guidance|revenue|margin|growth|market|etf|portfolio|compounder|fundamental|fair value|intrinsic|vs|versus|q[1-4]|20\d{2})\b/i
+
+function scoreKeywordOpportunity(k: VidiqKeywordMetric): number {
+  const overall = (k.overallScore ?? 0) * 1.5
+  const vol = Math.log10(Math.max(10, k.searchVolume ?? 10)) * 12
+  const lowComp = (100 - clamp(k.competitionScore ?? 55, 0, 100)) * 0.4
+  const trendBonus = k.trendDirection === 'breakout' ? 20 : k.trendDirection === 'rising' ? 12 : 0
+  return overall + vol + lowComp + trendBonus
+}
+
+/**
+ * Baut optimal gepackte YouTube SEO-Tags (bis 500 Zeichen / 30 Tags) in strenger Prioritätsreihenfolge:
+ * 1) Kern-Anker (Primary Keyword, Ticker, Firmennamen, Duell-/Format-Phrasen)
+ * 2) vidIQ-Keywords sortiert nach Opportunity-Score (Volumen + niedriger Wettbewerb + Trend)
+ * 3) Live YouTube-Autocomplete-Suchphrasen
+ * 4) Generische `baseTags` nur als Nachrücker für verbleibenden Platz
+ */
+export function baueOptimierteVidiqSeoTags(input: {
+  ticker: string
+  tickerB?: string | null
+  companyName?: string
+  companyNameB?: string | null
+  contextType: string
+  primaryKeyword: string
+  keywords: VidiqKeywordMetric[]
+  autocompleteSuggestions?: string[]
+  baseTags?: string[]
+}): string[] {
+  const t = input.ticker.trim().toUpperCase()
+  const tBase = t.split('.')[0]
+  const tb = input.tickerB?.trim().toUpperCase() || null
+  const tbBase = tb ? tb.split('.')[0] : null
+  const nameA = (input.companyName || '').replace(/\b(Inc\.?|Corp\.?|Corporation|Ltd\.?|PLC|S\.A\.?|N\.V\.?|AG|SE)\b/gi, '').trim()
+  const nameB = (input.companyNameB || '').replace(/\b(Inc\.?|Corp\.?|Corporation|Ltd\.?|PLC|S\.A\.?|N\.V\.?|AG|SE)\b/gi, '').trim()
+
+  const anchorTerms = [
+    tBase.toLowerCase(),
+    ...(tbBase ? [tbBase.toLowerCase()] : []),
+    ...(nameA && nameA.length >= 2 ? [nameA.toLowerCase()] : []),
+    ...(nameB && nameB.length >= 2 ? [nameB.toLowerCase()] : []),
+  ]
+
+  const isRelevantTag = (raw: string): boolean => {
+    const s = raw.trim()
+    if (s.length < 2 || s.length > 60) return false
+    const lower = s.toLowerCase()
+    if (anchorTerms.some((a) => a && lower.includes(a))) return true
+    return FINANCE_TAG_RE.test(lower)
+  }
+
+  // Tier 1: Exakte Kern-Anker
+  const tier1: string[] = []
+  if (input.primaryKeyword.trim()) tier1.push(input.primaryKeyword.trim())
+  if (input.contextType === 'aktienduell' && tbBase) {
+    tier1.push(`${tBase} vs ${tbBase}`, `${tBase} vs ${tbBase} stock`)
+    if (nameA && nameB && nameA.toUpperCase() !== tBase && nameB.toUpperCase() !== tbBase) {
+      tier1.push(`${nameA} vs ${nameB}`, `${nameA} vs ${nameB} stock`)
+    }
+    tier1.push(`${tBase} stock`, `${tbBase} stock`)
+    if (nameA && nameA.toUpperCase() !== tBase) tier1.push(`${nameA} stock`)
+    if (nameB && nameB.toUpperCase() !== tbBase) tier1.push(`${nameB} stock`)
+    tier1.push('which stock is a better buy')
+  } else if (input.contextType === 'quarterly_earnings') {
+    if (nameA && nameA.toUpperCase() !== tBase) tier1.push(`${nameA} earnings`, `${nameA} stock`)
+    tier1.push(`${tBase} earnings`, `${tBase} stock`)
+    if (nameA && nameA.toUpperCase() !== tBase) tier1.push(`${nameA} stock analysis`)
+    tier1.push('earnings analysis')
+  } else if (input.contextType === 'top5') {
+    tier1.push('best stocks to buy now', 'top 5 stocks to buy', 'wide moat stocks', 'quality investing')
+    if (tBase && tBase !== 'STOCK' && tBase !== 'TOP 5') tier1.push(`${tBase} stock`)
+  } else {
+    if (nameA && nameA.toUpperCase() !== tBase) tier1.push(`${nameA} stock analysis`, `${nameA} stock`)
+    tier1.push(`${tBase} stock analysis`, `${tBase} stock`)
+    if (nameA && nameA.toUpperCase() !== tBase) tier1.push(`${nameA} valuation`)
+    tier1.push(`${tBase} valuation`)
+  }
+
+  // Tier 2: vidIQ Keywords sortiert nach Opportunity-Score
+  const rankedKws = [...input.keywords].sort((a, b) => scoreKeywordOpportunity(b) - scoreKeywordOpportunity(a))
+  const tier2: string[] = []
+  for (const k of rankedKws) {
+    if (isRelevantTag(k.keyword)) tier2.push(k.keyword)
+  }
+  for (const k of rankedKws) {
+    for (const rel of k.relatedKeywords) {
+      if (isRelevantTag(rel)) tier2.push(rel)
+    }
+  }
+
+  // Tier 3: Live YouTube-Autocomplete Suggestions
+  const tier3 = (input.autocompleteSuggestions ?? []).filter(isRelevantTag)
+
+  // Tier 4: Bisherige / generische Base-Tags nur als Nachrücker
+  const tier4 = (input.baseTags ?? []).filter((bt) => bt.trim().length >= 2 && bt.trim().length <= 60)
+
+  // WICHTIG: als 2. Argument an `tagsZusammen` übergeben, damit exakt Tier 1 -> 2 -> 3 -> 4 priorisiert wird!
+  return tagsZusammen([], [...tier1, ...tier2, ...tier3, ...tier4])
 }

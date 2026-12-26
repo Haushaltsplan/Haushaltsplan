@@ -315,6 +315,8 @@ export interface VidiqRescuePackage {
   videoId: string
   currentTitle: string
   currentThumbnailUrl: string | null
+  currentTags: string[]
+  optimizedTags: string[]
   detectedFormat: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5'
   ticker: string
   tickerB: string | null
