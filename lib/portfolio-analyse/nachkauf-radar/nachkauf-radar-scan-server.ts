@@ -40,6 +40,7 @@ import {
   ergaenzeInsiderKaeufe,
   ladeInsiderKaeufeFuerPosition,
 } from './insider-kaeufe-server'
+import { formatSecKpiKurzFuerScan } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import {
   ergaenzeDatenVollstaendigkeit,
   formatZusatzSignaleKurz,
@@ -124,6 +125,7 @@ async function generiereKiBegruendung(opts: {
   beatMissText: string
   capitalAllocText: string
   strukturText: string
+  secKpiText: string
   prognoseText: string
   earningsSummary: string
   secSummary: string
@@ -149,6 +151,7 @@ async function generiereKiBegruendung(opts: {
     `Beat/Miss-Historie: ${opts.beatMissText}`,
     `Capital Allocation: ${opts.capitalAllocText}`,
     `Struktur & Verhalten: ${opts.strukturText}`,
+    opts.secKpiText ? `Verifizierte SEC-KPIs & Segment-Margen: ${opts.secKpiText}` : '',
     `Analysten-Prognose (Mehrjahr): ${opts.prognoseText}`,
     '',
     opts.earningsSummary
@@ -373,6 +376,7 @@ async function scanneEinenTitel(opts: {
     beatMissText,
     capitalAllocText,
     strukturText,
+    secKpiText: formatSecKpiKurzFuerScan(zusatz.secKpiKompakt) ?? '',
     prognoseText,
     earningsSummary: neuesteEarnings,
     secSummary: neuesteSec,

@@ -23,6 +23,7 @@ import {
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
+import { formatSecKpiPromptBlockEn } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { buildEarningsPinnedComment, buildEarningsTitleOptions, computeRemotionYoutubeChapters } from '@/lib/youtube/earnings/earnings-packaging'
 import {
   baueEarningsTtsUndDisplayText,
@@ -466,7 +467,10 @@ PULL-FORWARD / DEMAND DURABILITY CHECK:
 ${JSON.stringify(ex.forensicQuality?.pullForward ?? { detected: false, summary: 'No pull-forward flagged.' })}
 
 FACT SHEET (Ch 2):
-${factBlock(ex, 'ch2.')}${priorQuarterPromptBlock(ex, 'ch02_growth_kpis')}
+${factBlock(ex, 'ch2.')}${priorQuarterPromptBlock(ex, 'ch02_growth_kpis')}${(() => {
+  const b = formatSecKpiPromptBlockEn(ex.secKpiBaseline, { maxSegments: 4, maxKpis: 4, historicalBaselineOnly: true })
+  return b ? `\n\n${b}` : ''
+})()}
 
 INSTRUCTIONS:
 - Narrative Mission: Uncover the real operational engine moving the stock framed through ${branchenFokus.label} levers (${branchenFokus.kernHebel}).
@@ -524,7 +528,10 @@ ${JSON.stringify({
 })}
 
 FACT SHEET (Ch 3):
-${factBlock(ex, 'ch3.')}${priorQuarterPromptBlock(ex, 'ch03_margins_cash')}
+${factBlock(ex, 'ch3.')}${priorQuarterPromptBlock(ex, 'ch03_margins_cash')}${(() => {
+  const b = formatSecKpiPromptBlockEn(ex.secKpiBaseline, { maxSegments: 4, maxKpis: 4, historicalBaselineOnly: true })
+  return b ? `\n\n${b}` : ''
+})()}
 
 INSTRUCTIONS:
 - Narrative Mission: Perform the Forensic Stress Test — "Real cash machine or accounting illusion?" Never use "Stepping into...", "Moving to...", or "On capital allocation,...". Mix punchy 4–10 word contrast lines with crisp analytical sentences.

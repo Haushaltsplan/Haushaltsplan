@@ -167,6 +167,7 @@ export type Top5StockData = {
   netDebtToEbitda: number | null
   annualSeries: Top5AnnualMetric[]
   valuation: Top5ValuationSummary
+  verifiedSecKpis?: import('@/lib/portfolio-analyse/sec-company-kpis-summary').SecKpiYoutubeBlock | null
 }
 
 export type Top5Fact = {
@@ -250,4 +251,6 @@ export type Top5VideoPlan = {
     tags: string[]
     privacy: 'private' | 'unlisted' | 'public'
   }
+  /** Pre-Voice-Critic Prüfbericht (Agent 3, vor ElevenLabs-Vertonung). */
+  criticReport?: import('@/lib/youtube/top5/top5-critic-logik').Top5CriticReport | null
 }

@@ -4,6 +4,8 @@ import 'server-only'
 import { resolveCoachProviderFromMode, runCoachCompletion, type CoachMessage } from '@/lib/ki-coach-backend'
 import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-server'
+import { analyseTickerFuerPosition } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { generiereMoatKiBewertung, ladeMoatKiCache } from '@/lib/portfolio-analyse/moat-ki-server'
 import type { MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
@@ -86,7 +88,7 @@ export async function erstelleProjekt(
 ): Promise<LongformProjekt> {
   const { paket, isin } = eingabe
   const ticker = (paket.symbolYahoo?.split('.')[0] || paket.ticker).trim().toUpperCase()
-  const [chart, moatKi, logoUrl, depot, verlauf, hook] = await Promise.all([
+  const [chart, moatKi, logoUrl, depot, verlauf, hook, secCompanyKpis] = await Promise.all([
     paket.symbolYahoo
       ? ladeChart10k(paket.symbolYahoo, 10, paket.sektor).catch(() => null)
       : Promise.resolve(null),
@@ -98,9 +100,10 @@ export async function erstelleProjekt(
       console.warn('[longform] Hook-Karten:', e)
       return { karten: [], basis: { marketCap: null, wkn: null, isin } }
     }),
+    ladeSecCompanyKpisAusCache(analyseTickerFuerPosition(isin ?? '', paket.symbolYahoo ?? ticker)).catch(() => null),
   ])
   const faktenblatt = await moatTexteEnglisch(
-    baueFaktenblatt({ paket, isin, exportDatum: eingabe.exportDatum, chart, moatKi, logoUrl, imDepot: depot }),
+    baueFaktenblatt({ paket, isin, exportDatum: eingabe.exportDatum, chart, moatKi, logoUrl, imDepot: depot, secKpis: secCompanyKpis }),
   )
   faktenblatt.hookKarten = hook.karten
   faktenblatt.hookBasis = hook.basis

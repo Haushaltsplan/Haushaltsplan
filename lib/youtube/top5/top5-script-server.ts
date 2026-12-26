@@ -130,6 +130,19 @@ function buildStockContext(plan: Top5VideoPlan): string {
         },
         owned: s.owned,
         creatorUserNote: s.userNote || null,
+        verifiedSecSegmentMargins: s.verifiedSecKpis?.segments.slice(0, 4).map((seg) => ({
+          name: seg.name,
+          sharePct: seg.sharePct,
+          operatingMarginPct: seg.operatingMarginPct,
+          marginDeltaPp: seg.marginDeltaPp,
+          yoyGrowthPct: seg.yoyGrowthPct,
+        })) ?? [],
+        verifiedSecOperationalKpis: s.verifiedSecKpis?.operationalKpis.slice(0, 3).map((kpi) => ({
+          name: kpi.name,
+          value: kpi.latestValueText,
+          period: kpi.latestPeriod,
+          yoyPct: kpi.yoyPct,
+        })) ?? [],
       }),
     )
     .join('\n')

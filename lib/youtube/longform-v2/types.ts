@@ -355,6 +355,7 @@ export type AppEnrichmentContext = {
     pillarReasons?: Partial<Record<MoatPillarId, string>>
     destructionScenarios?: string[]
   } | null
+  secCompanyKpis?: import('@/lib/portfolio-analyse/sec-company-kpis-summary').SecKpiYoutubeBlock | null
 }
 
 export type FundamentalsPayload = {

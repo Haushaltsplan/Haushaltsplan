@@ -383,8 +383,8 @@ export function geminiProPaidModelKandidaten(opts?: { primaryEnvKeys?: string[] 
         'NACHKAUF_KAUFEMPFEHLUNG_GEMINI_MODEL',
       ],
     fallbackEnvKey: 'NACHKAUF_DEEP_RESEARCH_GEMINI_MODEL_FALLBACKS',
-    defaultPrimary: 'gemini-4-neon',
-    defaultFallbacks: ['gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools'],
+    defaultPrimary: 'gemini-4-carbon',
+    defaultFallbacks: ['gemini-4-neon', 'gemini-4-argon', 'gemini-3.1-pro-preview'],
   })
 }
 

@@ -13,6 +13,14 @@ import { ladeUnitEconomics } from '@/lib/portfolio-analyse/unit-economics-server
 import { ladeGaapAdjEpsLuecke } from '@/lib/portfolio-analyse/stockanalysis-gaap-adj-eps-server'
 import { ladeSecCompanyFacts } from '@/lib/portfolio-analyse/sec-edgar-companyfacts-server'
 import { cikFuerTicker } from '@/lib/portfolio-analyse/sec-edgar-common-server'
+import { analyseTickerFuerPosition } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
+import {
+  baueSecKpiNachkaufKompakt,
+  baueVerifizierteSecKpiSummary,
+  formatSecKpiKurzFuerScan,
+  type SecKpiNachkaufKompakt,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { berechneQualitaetSignaleAusPaket } from './nachkauf-qualitaet-signale'
 import type { NachkaufBewertungsSignale } from './nachkauf-radar-types'
 import type { NachkaufPrognoseProfil } from './nachkauf-prognose-server'
@@ -155,6 +163,8 @@ export type NachkaufZusatzSignale = {
   secKiZusammenfassung?: string | null
   /** Management-Sentiment −100…+100 aus Earnings-Call-KI. */
   earningsSentimentScore?: number | null
+  /** Kompakte, qualitätsgeprüfte SEC 10-K/10-Q KPIs & Segment-Profitabilität (Ebene A + verif. Ebene B). */
+  secKpiKompakt?: SecKpiNachkaufKompakt | null
   /** 0–100: wie viele Kern-Signale befüllt sind. */
   datenVollstaendigkeitPct: number
   /** Erkanntes Kapital-System — steuert Anwendbarkeit der Struktur-Kennzahlen. */
@@ -515,9 +525,10 @@ export async function ladeNachkaufZusatzSignale(opts: {
     }
   }
 
-  const [unitEc, gaapAdj, secKennz, debtMatRaw, rdKapRaw] = await Promise.all([
-  // Unit Economics mit US-Bare-Ticker (nicht H11/RMS.PA)
-  ladeUnitEconomics(opts.ticker.split('.')[0]!).catch(() => null),
+  const secKpiTicker = analyseTickerFuerPosition(opts.isin ?? '', sym)
+  const [unitEc, gaapAdj, secKennz, debtMatRaw, rdKapRaw, secCompanyKpisRaw] = await Promise.all([
+    // Unit Economics mit US-Bare-Ticker (nicht H11/RMS.PA)
+    ladeUnitEconomics(opts.ticker.split('.')[0]!).catch(() => null),
     ladeGaapAdjEpsLuecke({
       symbolYahoo: sym,
       isin: opts.isin,
@@ -538,7 +549,9 @@ export async function ladeNachkaufZusatzSignale(opts: {
     erw?.rdKapitalisierung
       ? Promise.resolve(erw.rdKapitalisierung)
       : ladeRdKapitalisierung(sym.split('.')[0]!).catch(() => null),
+    secKpiTicker ? ladeSecCompanyKpisAusCache(secKpiTicker).catch(() => null) : Promise.resolve(null),
   ])
+  const secKpiKompakt = baueSecKpiNachkaufKompakt(baueVerifizierteSecKpiSummary(secCompanyKpisRaw))
 
   let debtMat = debtMatRaw
   let rdKap = rdKapRaw
@@ -721,6 +734,7 @@ export async function ladeNachkaufZusatzSignale(opts: {
     pePerzentil10y: qualitaet.pePerzentil10y,
     gaapAdjEpsLueckePct: qualitaet.gaapAdjEpsLueckePct,
     cashEpsVsGaapLueckePct: qualitaet.cashEpsVsGaapLueckePct,
+    secKpiKompakt,
   }
 
   return {
@@ -839,6 +853,8 @@ export function formatZusatzSignaleKurz(z: NachkaufZusatzSignale): string {
   if (z.pensionVerpflichtungMio != null && z.pensionVerpflichtungMio > 500) {
     teile.push(`Pension ~$${z.pensionVerpflichtungMio} Mio.`)
   }
+  const secKpiKurz = formatSecKpiKurzFuerScan(z.secKpiKompakt)
+  if (secKpiKurz) teile.push(secKpiKurz)
   teile.push(`Datenabdeckung ${z.datenVollstaendigkeitPct} %`)
   return teile.length > 1 ? teile.join(' · ') : 'begrenzte Strukturdaten'
 }

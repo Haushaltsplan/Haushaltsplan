@@ -80,6 +80,7 @@ export function Top5Studio() {
   const [generatingScript, setGeneratingScript] = useState(false)
   const [revisionText, setRevisionText] = useState<Record<string, string>>({})
   const [revisingId, setRevisingId] = useState<string | null>(null)
+  const [runningCritic, setRunningCritic] = useState(false)
 
   // Stimme (ElevenLabs v4 — KEINE Musik!)
   const [stability, setStability] = useState(ELEVENLABS_V4_STABILITY_DEFAULT)
@@ -230,9 +231,9 @@ export function Top5Studio() {
     }
   }
 
-  async function kapitelUeberarbeiten(chapterId: Top5KapitelId) {
+  async function kapitelUeberarbeiten(chapterId: Top5KapitelId, overrideInstruction?: string) {
     if (!plan) return
-    const instruction = revisionText[chapterId]?.trim()
+    const instruction = (overrideInstruction ?? revisionText[chapterId] ?? '').trim()
     if (!instruction) {
       toast.error('Bitte kurze Änderungsanweisung eingeben.')
       return
@@ -244,12 +245,31 @@ export function Top5Studio() {
         json: { plan, chapterId, instruction },
       })
       persistPlan(res.plan)
-      setRevisionText((prev) => ({ ...prev, [chapterId]: '' }))
+      if (!overrideInstruction) {
+        setRevisionText((prev) => ({ ...prev, [chapterId]: '' }))
+      }
       toast.success('Kapitel überarbeitet.')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Revision fehlgeschlagen.')
     } finally {
       setRevisingId(null)
+    }
+  }
+
+  async function preVoiceCriticPruefen() {
+    if (!plan) return
+    setRunningCritic(true)
+    try {
+      const res = await lfApi<{ ok: true; plan: Top5VideoPlan }>('/api/youtube/top5/script', {
+        method: 'POST',
+        json: { plan, criticOnly: true },
+      })
+      persistPlan(res.plan)
+      toast.success('Pre-Voice-Critic abgeschlossen!')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Pre-Voice-Critic fehlgeschlagen.')
+    } finally {
+      setRunningCritic(false)
     }
   }
 
@@ -737,6 +757,77 @@ export function Top5Studio() {
                 {validation.warnings.length > 0 ? (
                   <ul className="mt-1 list-disc pl-4 text-amber-200">
                     {validation.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Pre-Voice-Critic (Agent 3 — vor teurer ElevenLabs-Vertonung) */}
+            {plan ? (
+              <div
+                className={`space-y-2 rounded-xl border p-3 text-xs ${
+                  plan.criticReport
+                    ? plan.criticReport.readyForVoice
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-muted)]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-[var(--app-text)]">
+                      Pre-Voice-Critic (vor ElevenLabs){' '}
+                      {plan.criticReport
+                        ? `· ${plan.criticReport.overallScore}/100 · ${
+                            plan.criticReport.readyForVoice ? 'Bereit für ElevenLabs' : 'Vor Vertonung nachbessern'
+                          }`
+                        : '· noch nicht geprüft'}
+                    </p>
+                    {plan.criticReport?.summary ? (
+                      <p className="mt-0.5 text-[var(--app-text-muted)]">{plan.criticReport.summary}</p>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={runningCritic || !plan}
+                    onClick={() => void preVoiceCriticPruefen()}
+                    className={LF_KNOPF}
+                  >
+                    {runningCritic ? 'Prüft…' : 'Pre-Voice-Critic prüfen'}
+                  </button>
+                </div>
+                {plan.criticReport?.findings?.length ? (
+                  <ul className="space-y-1.5 pt-1">
+                    {plan.criticReport.findings.map((f, i) => (
+                      <li
+                        key={`${f.chapterId}-${i}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5"
+                      >
+                        <div className="space-y-0.5">
+                          <span
+                            className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                              f.severity === 'blocker'
+                                ? 'bg-red-500/20 text-red-300'
+                                : f.severity === 'warn'
+                                  ? 'bg-amber-500/20 text-amber-200'
+                                  : 'bg-sky-500/20 text-sky-200'
+                            }`}
+                          >
+                            {f.severity}
+                          </span>
+                          <span className="font-mono text-[10px] text-[var(--app-text-muted)]">{f.chapterId}</span>{' '}
+                          <span className="text-[var(--app-text)]">{f.issue}</span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={revisingId === f.chapterId}
+                          onClick={() => void kapitelUeberarbeiten(f.chapterId, f.fixInstruction)}
+                          className={`${LF_KNOPF} shrink-0 text-[11px]`}
+                        >
+                          {revisingId === f.chapterId ? 'Fixt…' : 'Mit KI fixen'}
+                        </button>
+                      </li>
+                    ))}
                   </ul>
                 ) : null}
               </div>

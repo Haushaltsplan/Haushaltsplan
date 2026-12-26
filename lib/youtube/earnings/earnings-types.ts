@@ -429,6 +429,8 @@ export type EarningsExtraction = {
   extractedAt: string
   warnings: string[]
   facts: Record<string, EarningsFact>
+  /** Qualitaetsgepruefte historische SEC-10-K/10-Q Baseline (nicht aktuelle Quartalswerte). */
+  secKpiBaseline?: import('@/lib/portfolio-analyse/sec-company-kpis-summary').SecKpiYoutubeBlock | null
 }
 
 export type EarningsChapterPlan = {

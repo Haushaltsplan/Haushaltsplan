@@ -60,8 +60,12 @@ Stark negativ (≤ −6) blockiert Grün ohne Kauftrigger.
 | Stufe | Modell | Trigger | Output |
 |-------|--------|---------|--------|
 | A – Scan | `gemini-3.8-flash` (**Flex, Billing-Key**) | Manuell / Vercel Cron | Score 0–100, Ampel, KI-Begründung |
-| B – Deep Research | `gemini-4-neon` (**Flex, Billing**, Fallback `3.1-pro-preview`) | Manuell pro Position | Langes Memo (~2000 Wörter) |
-| C – Kaufempfehlung | `gemini-4-neon` (**Flex, Billing**, Fallback `3.1-pro-preview`) | Manuell | Budget-Allokation mit Begründung |
+| B – Deep Research | `gemini-4-carbon` (**Flex, `thinkingLevel: 'medium'`, Billing**, Fallback `gemini-4-neon` → `gemini-4-argon` → `gemini-3.1-pro-preview`) | Manuell pro Position | Langes Memo (~2000 Wörter) |
+| C – Kaufempfehlung | `gemini-4-carbon` (**Flex, `thinkingLevel: 'medium'`, Billing**, Fallback `gemini-4-neon` → `gemini-4-argon` → `gemini-3.1-pro-preview`) | Manuell | Budget-Allokation mit Begründung |
+
+## Verifizierte SEC-KPIs (Dez 2026)
+
+`sec-company-kpis-summary.ts` prüft `sec_company_kpis_cache` deterministisch (Ebene-B-Gate ≥ 75 % verifiziert, Plausibilitätsgrenzen für Margen/YoY/Reclassifications). Kompaktes `secKpiKompakt` fließt in `datenSignale`, Struktur-Aufschlüsselung (`sec_seg_marge`, `sec_kpi_dynamik`), Scan, Deep Research & Kaufempfehlung ein.
 
 ## Gemini-Keys — nicht vermischen
 

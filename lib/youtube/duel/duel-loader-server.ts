@@ -19,6 +19,12 @@ import {
   type SecExportPaket,
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-anreichern-server'
 import { ladeFundamentalNews } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
+import { analyseTickerFuerPosition } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
+import {
+  baueSecKpiYoutubeBlock,
+  formatSecKpiPromptBlockEn,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import {
   baueSecBerichtEintrag,
@@ -194,7 +200,7 @@ async function loadSingleSide(opts: {
   const ticker = (paket.symbolYahoo?.split('.')[0] || paket.ticker || opts.ticker).trim().toUpperCase()
   const symYahoo = paket.symbolYahoo || ticker
 
-  const [chart, logoUrl, depotOwned, anreicherung, news] = await Promise.all([
+  const [chart, logoUrl, depotOwned, anreicherung, news, secCompanyKpisRaw] = await Promise.all([
     ladeChart10k(symYahoo, 10, paket.sektor).catch(() => null),
     findeMoatShortLogo({
       ticker,
@@ -217,6 +223,7 @@ async function loadSingleSide(opts: {
       aktienanalyse: null,
     })),
     ladeFundamentalNews(ticker, paket.firmenname).catch(() => []),
+    ladeSecCompanyKpisAusCache(analyseTickerFuerPosition(isin ?? '', symYahoo)).catch(() => null),
   ])
 
   const hasSec = Boolean(anreicherung.secBerichte?.berichte?.some((b) => b.zusammenfassung || b.textAuszug))
@@ -238,15 +245,18 @@ async function loadSingleSide(opts: {
     moatKi: null,
     logoUrl,
     imDepot: depotOwned,
+    secKpis: secCompanyKpisRaw,
   })
   const fb = await moatTexteEnglisch(rawFb)
-  const corpus = buildSourceCorpus({
+  const secKpiTxt = formatSecKpiPromptBlockEn(fb.secKpiBlock)
+  const corpusBase = buildSourceCorpus({
     vollExport: exportEingabe.vollExport,
     dbEarnings,
     dbSec: anreicherung.secBerichte,
     liveSec,
     newsTitles: news.map((n) => n.titel),
   })
+  const corpus = secKpiTxt ? `${corpusBase}\n---\n${secKpiTxt}` : corpusBase
 
   return { exportEingabe, fb, chart, corpus }
 }
@@ -447,6 +457,7 @@ function buildCompanyData(opts: {
   thesisHoldsIf: string
   exitTriggerIf: string
   guardrailQuote: string | null
+  verifiedSecKpis?: ReturnType<typeof baueSecKpiYoutubeBlock>
 }): DuelCompanyData {
   const { paket, fb } = opts
   const revPts = seriesPoints(fb, 'umsatz')
@@ -673,6 +684,7 @@ function buildCompanyData(opts: {
       sourceLabel: opts.guardrailQuote ? '10-K / Earnings Call' : 'Financial KPIs',
       groundingStatus: opts.guardrailQuote ? 'unverified' : 'deterministic_kpi',
     },
+    verifiedSecKpis: opts.verifiedSecKpis ?? fb.secKpiBlock ?? null,
   }
 }
 
@@ -752,6 +764,7 @@ export async function loadDuelComparisonData(opts: {
     thesisHoldsIf: extracted?.thesisHoldsA ?? '',
     exitTriggerIf: extracted?.exitTriggerA ?? '',
     guardrailQuote: extracted?.guardrailQuoteA ?? null,
+    verifiedSecKpis: sideA.fb.secKpiBlock ?? null,
   })
 
   const companyB = buildCompanyData({
@@ -771,6 +784,7 @@ export async function loadDuelComparisonData(opts: {
     thesisHoldsIf: extracted?.thesisHoldsB ?? '',
     exitTriggerIf: extracted?.exitTriggerB ?? '',
     guardrailQuote: extracted?.guardrailQuoteB ?? null,
+    verifiedSecKpis: sideB.fb.secKpiBlock ?? null,
   })
 
   // Vergleichende, kalibrierte Head-to-Head-Moat-Bewertung (immer frisch, auf identischem Maßstab)

@@ -176,11 +176,11 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId, hatForwardFazit =
     case 'chart10k':
       return id.startsWith('k10.')
     case 'geschaeft':
-      return id.startsWith('seg.') || id.startsWith('geo.')
+      return id.startsWith('seg.') || id.startsWith('geo.') || id.startsWith('kpi.seg.') || id.startsWith('kpi.op.')
     case 'burggraben':
-      return id.startsWith('moat.') || id.startsWith('km.') || id === 'sc.burggraben'
+      return id.startsWith('moat.') || id.startsWith('km.') || id === 'sc.burggraben' || id.startsWith('kpi.seg.') || id.startsWith('kpi.op.')
     case 'zahlen':
-      return reihe != null && ZAHLEN_REIHEN.has(reihe)
+      return (reihe != null && ZAHLEN_REIHEN.has(reihe)) || id.startsWith('kpi.seg.') || id.startsWith('kpi.op.')
     case 'inhaber':
       return (
         id.startsWith('own.') ||
@@ -199,6 +199,7 @@ function faktPasst(id: string, abschnitt: LongformAbschnittId, hatForwardFazit =
       return (
         id.startsWith('sc.') ||
         id.startsWith('risk.') ||
+        id.startsWith('kpi.op.') ||
         id === 'val.fwd_ev_ebitda' ||
         id === 'val.fwd_ev_ebitda_abstand' ||
         (!hatForwardFazit && (id === 'val.ev_ebitda_abstand' || id === 'val.ev_ebitda_mitte')) ||

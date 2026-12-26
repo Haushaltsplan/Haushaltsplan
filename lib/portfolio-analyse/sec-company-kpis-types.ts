@@ -168,4 +168,6 @@ export type SecCompanyKpisPaket = {
   cacheVersion: number
   status: SecKpiStatus
   hinweis: string | null
+  /** Event-gesteuerte Anomalie-Prüfung (Agent 2 — nur bei Validator-Triggern ausgeführt). */
+  anomaliePruefung?: import('@/lib/portfolio-analyse/sec-company-kpis-anomalie-logik').SecKpiAnomalieBericht | null
 }

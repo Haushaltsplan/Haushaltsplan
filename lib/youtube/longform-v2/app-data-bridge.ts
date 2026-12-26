@@ -14,6 +14,12 @@
 import { createClient } from '@supabase/supabase-js'
 import { promises as fs } from 'node:fs'
 import { waehleVerifizierteSegmente, type RohSegmentEingabe } from '@/lib/youtube/longform-v2/data-quality-gate'
+import {
+  baueSecKpiYoutubeBlock,
+  baueVerifizierteSecKpiSummary,
+  type SecKpiYoutubeBlock,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
+import type { SecCompanyKpisPaket } from '@/lib/portfolio-analyse/sec-company-kpis-types'
 import type {
   AppEnrichmentContext,
   FundamentalsPayload,
@@ -361,18 +367,26 @@ export async function reichereFundamentalsMitAppDatenAn(opts: {
     }
   }
 
-  // --- 2. Automatischer Supabase-Cache-Lookup (Segmente/Geo, Moat-KI, Earnings Calls, SEC Summaries) ---
+  // --- 2. Automatischer Supabase-Cache-Lookup (Segmente/Geo, Moat-KI, Earnings Calls, SEC Summaries, SEC KPIs) ---
+  let secCompanyKpis: SecKpiYoutubeBlock | null = null
   const sb = supabaseAdminCli()
   if (sb) {
     const kandidaten = tickerKandidaten(ticker)
-    const [secSegRes, segStrRes, pakRes, moatRes, ecRes, secKiRes] = await Promise.all([
+    const [secSegRes, segStrRes, pakRes, moatRes, ecRes, secKiRes, secKpiRes] = await Promise.all([
       sb.from('sec_segment_historie_cache').select('paket_json').in('ticker', kandidaten).limit(1).maybeSingle(),
       sb.from('segment_struktur_cache').select('paket_json').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
       sb.from('fundamentaldaten_paket_cache').select('paket_json').in('ticker', kandidaten).eq('frequenz', 'jahr').order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
       sb.from('portfolio_moat_ki').select('payload').in('ticker', kandidaten).limit(1).maybeSingle(),
       sb.from('portfolio_earnings_call_ki').select('quartal_id, zusammenfassung').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(3),
       sb.from('portfolio_sec_bericht_ki').select('bericht_id, zusammenfassung').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(3),
+      sb.from('sec_company_kpis_cache').select('paket_json').in('ticker', kandidaten).order('aktualisiert_am', { ascending: false }).limit(1).maybeSingle(),
     ])
+    secCompanyKpis = baueSecKpiYoutubeBlock(
+      baueVerifizierteSecKpiSummary((secKpiRes.data?.paket_json as SecCompanyKpisPaket | undefined) ?? null),
+    )
+    if (secCompanyKpis) {
+      sourcesUsed.push(`Supabase sec_company_kpis_cache (${secCompanyKpis.filingsCountLabel})`)
+    }
 
     // 2a) Produkt- & Geo-Segmente aus SEC-Historie / Struktur-Cache / Paket-Cache (streng umsatz-abgestimmt)
     const pak = pakRes.data?.paket_json as {
@@ -467,9 +481,56 @@ export async function reichereFundamentalsMitAppDatenAn(opts: {
     }
   }
 
+  // Backfill fehlender Segment-Margen & -Wachstumsraten aus verifizierten SEC-KPIs (Ebene A)
+  if (secCompanyKpis?.segments.length && segments.length) {
+    const normSeg = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const byNorm = new Map(secCompanyKpis.segments.map((s) => [normSeg(s.name), s]))
+    segments = segments.map((seg) => {
+      const hit = byNorm.get(normSeg(seg.name))
+      if (!hit) return seg
+      return {
+        ...seg,
+        operatingMarginPct: seg.operatingMarginPct ?? hit.operatingMarginPct,
+        growthPct: seg.growthPct ?? hit.yoyGrowthPct,
+      }
+    })
+  }
+
   // --- 3. Angereicherte Segmente & Fakten in FundamentalsPayload zurückschreiben ---
   data.chapter2.segments = segments
   data.chapter2.geographies = geographies
+
+  if (secCompanyKpis) {
+    secCompanyKpis.segments.slice(0, 6).forEach((seg, idx) => {
+      if (seg.operatingMarginPct != null) {
+        data.facts[`ch2.kpi.seg.${idx}.margin`] = {
+          id: `ch2.kpi.seg.${idx}.margin`,
+          label: `SEC segment op margin: ${seg.name} (${seg.filing})`,
+          value: seg.operatingMarginPct,
+          text: `${seg.operatingMarginPct.toFixed(1)}%`,
+          unit: 'pct',
+        }
+      }
+      if (seg.yoyGrowthPct != null) {
+        data.facts[`ch2.kpi.seg.${idx}.growth`] = {
+          id: `ch2.kpi.seg.${idx}.growth`,
+          label: `SEC segment YoY growth: ${seg.name} (${seg.filing})`,
+          value: seg.yoyGrowthPct,
+          text: `${seg.yoyGrowthPct > 0 ? '+' : ''}${seg.yoyGrowthPct.toFixed(1)}%`,
+          unit: 'pct',
+        }
+      }
+    })
+    secCompanyKpis.operationalKpis.slice(0, 6).forEach((kpi) => {
+      data.facts[`ch3.kpi.${kpi.id}`] = {
+        id: `ch3.kpi.${kpi.id}`,
+        label: `${kpi.name} (${kpi.latestPeriod}, ${kpi.filing})`,
+        value: null,
+        text: `${kpi.latestValueText}${kpi.yoyPct != null ? ` (${kpi.yoyPct > 0 ? '+' : ''}${kpi.yoyPct.toFixed(1)}% YoY)` : ''}`,
+        unit: 'text',
+      }
+    })
+  }
 
   segments.forEach((seg, i) => {
     data.facts[`ch2.seg.${i}`] = {
@@ -538,6 +599,7 @@ export async function reichereFundamentalsMitAppDatenAn(opts: {
     beatMissSummary,
     capitalAllocationNotes,
     moatKiNotes,
+    secCompanyKpis,
   }
 
   return data

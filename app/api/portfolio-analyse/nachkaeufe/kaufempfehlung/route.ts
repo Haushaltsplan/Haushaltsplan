@@ -18,7 +18,7 @@ import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { ownerUserIdAusRequest } from '@/lib/supabase-user'
 import { jsonMitOwner } from '@/lib/request-owner'
 
-export const maxDuration = 60
+export const maxDuration = 180
 
 export async function POST(req: Request) {
   return jsonMitOwner(req, async () => {
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     if (!parsed.ok) return parsed.response
     const budgetEur = parsed.data.budget
 
-    let ergebnisse = await ladeNachkaufScanAusCloud()
+    const ergebnisse = await ladeNachkaufScanAusCloud()
     if (ergebnisse.length === 0) {
       return NextResponse.json(
         { ok: false, fehler: 'Keine Scan-Ergebnisse vorhanden. Bitte zuerst den monatlichen Scan ausführen.' },

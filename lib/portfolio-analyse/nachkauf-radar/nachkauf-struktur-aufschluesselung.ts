@@ -465,5 +465,40 @@ export function berechneStrukturMitAufschluesselung(
     pts += push(zeilen, 'dpo', 'DPO-Trend', `${zusatz.dpoTrendDelta.toFixed(0)} Tage`, -1)
   }
 
+  // Verifizierte US-SEC Segment-Profitabilität & operative MD&A-KPIs (streng qualitätsgefiltert)
+  const secKpi = zusatz.secKpiKompakt
+  if (secKpi?.kernSegmentName && secKpi.kernSegmentMargeDeltaPp != null) {
+    const kernSeg = secKpi.topSegmente.find((s) => s.name === secKpi.kernSegmentName)
+    const segGrowth = kernSeg?.yoyPct ?? null
+    let d = 0
+    if (secKpi.kernSegmentMargeDeltaPp >= 2.0 && (segGrowth == null || segGrowth >= 0)) d = 1
+    else if (secKpi.kernSegmentMargeDeltaPp <= -3.5) d = -2
+    const mText = secKpi.kernSegmentMargePct != null ? `${secKpi.kernSegmentMargePct.toFixed(1)} % · ` : ''
+    const sign = secKpi.kernSegmentMargeDeltaPp > 0 ? '+' : ''
+    pts += push(
+      zeilen,
+      'sec_seg_marge',
+      `SEC Segment-Marge (${secKpi.kernSegmentName})`,
+      `${mText}${sign}${secKpi.kernSegmentMargeDeltaPp.toFixed(1)} Pp. YoY`,
+      d,
+    )
+  }
+  if (
+    secKpi &&
+    secKpi.anzahlOperativeKpis >= 2 &&
+    (secKpi.verifiziertAnteilPct == null || secKpi.verifiziertAnteilPct >= 80)
+  ) {
+    let d = 0
+    if (secKpi.operativePositivCount >= 2 && secKpi.operativeNegativCount === 0) d = 1
+    else if (secKpi.operativeNegativCount >= 2 && secKpi.operativeNegativCount > secKpi.operativePositivCount) d = -1
+    pts += push(
+      zeilen,
+      'sec_kpi_dynamik',
+      'SEC Operative KPIs',
+      `${secKpi.operativePositivCount}↑ / ${secKpi.operativeNegativCount}↓ (${secKpi.standPeriode}${secKpi.verifiziertAnteilPct != null ? `, ${secKpi.verifiziertAnteilPct} % verif.` : ''})`,
+      d,
+    )
+  }
+
   return { punkte: clamp(pts, -12, 6), zeilen }
 }

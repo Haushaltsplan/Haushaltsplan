@@ -18,6 +18,7 @@ import {
   type GeminiUsageMetadataLike,
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
+import { formatSecKpiPromptBlockEn } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { aktualisiereDuelBeschreibung, normalizeDuelDirectives } from '@/lib/youtube/duel/duel-math'
 import {
   buildDuelPinnedComment,
@@ -388,6 +389,11 @@ INSTRUCTIONS:
     }
 
     case 'ch02_business_model': {
+      const kpiA = formatSecKpiPromptBlockEn(a.verifiedSecKpis, { maxSegments: 4, maxKpis: 4 })
+      const kpiB = formatSecKpiPromptBlockEn(b.verifiedSecKpis, { maxSegments: 4, maxKpis: 4 })
+      const secKpiSection = kpiA || kpiB
+        ? `\n\n${kpiA ? `[${a.ticker}] ${kpiA}` : ''}${kpiA && kpiB ? '\n\n' : ''}${kpiB ? `[${b.ticker}] ${kpiB}` : ''}`
+        : ''
       return {
         allowedVisuals: ['segment_donuts_split', 'filing_insight_footer'],
         prompt: `${header}
@@ -399,7 +405,7 @@ BUSINESS MODELS & SEGMENTS:
   Verified Filing Insight: ${a.businessModel.filingInsight.headline} — ${a.businessModel.filingInsight.detail} [Source: ${a.businessModel.filingInsight.sourceLabel} | Quote: "${a.businessModel.filingInsight.evidenceQuote}"]
 - ${b.ticker} (${b.businessModel.revenueModelTag}): ${b.businessModel.summary}
   Segments: ${JSON.stringify(b.businessModel.segments)}
-  Verified Filing Insight: ${b.businessModel.filingInsight.headline} — ${b.businessModel.filingInsight.detail} [Source: ${b.businessModel.filingInsight.sourceLabel} | Quote: "${b.businessModel.filingInsight.evidenceQuote}"]
+  Verified Filing Insight: ${b.businessModel.filingInsight.headline} — ${b.businessModel.filingInsight.detail} [Source: ${b.businessModel.filingInsight.sourceLabel} | Quote: "${b.businessModel.filingInsight.evidenceQuote}"]${secKpiSection}
 
 FACT SHEET:
 ${factLines(cmp, ['a.seg.', 'b.seg.'])}
@@ -428,6 +434,11 @@ INSTRUCTIONS:
         companyName: a.companyName,
         rivalName: b.companyName,
       })
+      const moatKpiA = formatSecKpiPromptBlockEn(a.verifiedSecKpis, { maxSegments: 3, maxKpis: 4 })
+      const moatKpiB = formatSecKpiPromptBlockEn(b.verifiedSecKpis, { maxSegments: 3, maxKpis: 4 })
+      const moatKpiSection = moatKpiA || moatKpiB
+        ? `\n\n${moatKpiA ? `[${a.ticker}] ${moatKpiA}` : ''}${moatKpiA && moatKpiB ? '\n\n' : ''}${moatKpiB ? `[${b.ticker}] ${moatKpiB}` : ''}`
+        : ''
       return {
         allowedVisuals: ['moat_comparison_cards'],
         prompt: `${header}
@@ -435,7 +446,7 @@ INSTRUCTIONS:
 MOAT DATA:
 - Competitive Overlap vs. Differentiation: ${cmp.competitiveOverlapNote}
 - ${a.ticker} (${a.moat.verdict} Moat, ${a.moat.averageScore}/10): ${JSON.stringify(a.moat.pillars)} | Edge: ${a.moat.edgeSummary} | Quote (${a.moat.sourceLabel}): "${a.moat.evidenceQuote}"
-- ${b.ticker} (${b.moat.verdict} Moat, ${b.moat.averageScore}/10): ${JSON.stringify(b.moat.pillars)} | Edge: ${b.moat.edgeSummary} | Quote (${b.moat.sourceLabel}): "${b.moat.evidenceQuote}"
+- ${b.ticker} (${b.moat.verdict} Moat, ${b.moat.averageScore}/10): ${JSON.stringify(b.moat.pillars)} | Edge: ${b.moat.edgeSummary} | Quote (${b.moat.sourceLabel}): "${b.moat.evidenceQuote}"${moatKpiSection}
 
 FACT SHEET:
 ${factLines(cmp, ['a.moat.', 'b.moat.'])}

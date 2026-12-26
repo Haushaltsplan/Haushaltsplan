@@ -1,4 +1,5 @@
 /** Long-Form-Aktienanalyse: Projektzustand, Faktenblatt, Skript, Stimme. Client und Server. */
+import type { SecKpiYoutubeBlock } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 
 export const LONGFORM_INVEST_USD = 10_000
 
@@ -225,6 +226,8 @@ export type LongformFaktenblatt = {
   forensicInsights?: LongformForensicInsights | null
   /** Deterministisch berechnete 5-Jahres-Renditespanne aus Konsens-Wachstum & Exit-Multiples. */
   renditeSpanne5J?: LongformRenditeSpanne5J | null
+  /** Qualitaetsgepruefte US-SEC 10-K/10-Q KPIs & Segment-Profitabilitaet (100 % Englisch). */
+  secKpiBlock?: SecKpiYoutubeBlock | null
 }
 
 /** Insight 1 (Kapitel 2): Konkreter Segment-Treiber oder -Gegenwind aus Filing/Call. */

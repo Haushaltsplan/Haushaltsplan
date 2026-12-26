@@ -3,6 +3,7 @@
  * Ziel-Laufzeit: 12–13 Minuten (striktes Wort-Budget: 1.550–1.750 englische Wörter).
  * Browser- & Remotion-sicher (kein `server-only`, kein `node:*`).
  */
+import type { SecKpiYoutubeBlock } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 
 export const DUEL_FPS = 30
 export const DUEL_WIDTH = 1920
@@ -284,6 +285,7 @@ export type DuelCompanyData = {
     sourceLabel: string
     groundingStatus: DuelGroundingStatus
   }
+  verifiedSecKpis?: SecKpiYoutubeBlock | null
 }
 
 export type DuelBacktestPoint = {

@@ -29,6 +29,7 @@ import {
   baueQuellZahlenIndex,
   extrahiereKpiKandidatenAusSecHtml,
 } from '@/lib/portfolio-analyse/sec-company-kpis-html-extraktor'
+import { pruefeSecKpiAnomalienMitAgent } from '@/lib/portfolio-analyse/sec-company-kpis-anomalie-agent-server'
 import { runKpiGeminiJsonCall } from '@/lib/portfolio-analyse/sec-company-kpis-ki-router-server'
 import {
   baueSegmentProfitabilitaetAusFilings,
@@ -877,6 +878,15 @@ ${fq.text.slice(0, 48_000)}`
   }
 
   if (paket.ok) {
+    // Agent 2: Event-gesteuerter Anomalie-Prüfer (0 LLM-Calls bei sauberen Aktien)
+    const anomaliePruefung = await pruefeSecKpiAnomalienMitAgent({
+      paket,
+      statistik,
+      filingTextAuszug: null,
+    }).catch(() => null)
+    if (anomaliePruefung) {
+      paket.anomaliePruefung = anomaliePruefung
+    }
     await speichereSecCompanyKpisInCache(paket)
   }
 

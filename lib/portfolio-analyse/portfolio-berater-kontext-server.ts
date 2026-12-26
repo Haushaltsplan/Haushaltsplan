@@ -163,6 +163,26 @@ function datenSignaleKompakt(
     if (z.prognoseProfil?.zusammenfassung) {
       out.prognoseKurz = kuerze(z.prognoseProfil.zusammenfassung, 180)
     }
+    if (z.secKpiKompakt) {
+      out.secKpiKompakt = {
+        standPeriode: z.secKpiKompakt.standPeriode,
+        verifiziertAnteilPct: z.secKpiKompakt.verifiziertAnteilPct,
+        kernSegmentName: z.secKpiKompakt.kernSegmentName,
+        kernSegmentMargePct: z.secKpiKompakt.kernSegmentMargePct,
+        kernSegmentMargeDeltaPp: z.secKpiKompakt.kernSegmentMargeDeltaPp,
+        mixShiftPositiv: z.secKpiKompakt.mixShiftPositiv,
+        topSegmente: z.secKpiKompakt.topSegmente.slice(0, 3),
+        topKpis: z.secKpiKompakt.topKpis.slice(0, 3),
+      }
+    }
+  } else if (z.secKpiKompakt?.kernSegmentName) {
+    out.secKpiKompakt = {
+      standPeriode: z.secKpiKompakt.standPeriode,
+      kernSegmentName: z.secKpiKompakt.kernSegmentName,
+      kernSegmentMargePct: z.secKpiKompakt.kernSegmentMargePct,
+      kernSegmentMargeDeltaPp: z.secKpiKompakt.kernSegmentMargeDeltaPp,
+      anzahlOperativeKpis: z.secKpiKompakt.anzahlOperativeKpis,
+    }
   }
   return out
 }

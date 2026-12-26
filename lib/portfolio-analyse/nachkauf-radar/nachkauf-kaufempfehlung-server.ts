@@ -9,9 +9,11 @@
 import 'server-only'
 
 import {
+  geminiProPaidModelKandidaten,
   resolveCoachProviderFromMode,
   runCoachCompletion,
 } from '@/lib/ki-coach-backend'
+import { formatSecKpiKurzFuerKaufempfehlung } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import {
   istWatchlistNeukauf,
   risikoCapLabel,
@@ -26,6 +28,11 @@ import {
   filterVerkaufKandidaten,
 } from './nachkauf-trim-signal'
 import { berechneRegelAllokation, waehleMonatsNachkaufKandidaten } from './nachkauf-radar-score'
+import { pruefeNachkaufWidersprueche } from './nachkauf-widerspruch-auditor-server'
+import {
+  formatiereWiderspruchAuditFuerPrompt,
+  type NachkaufWiderspruchAuditBericht,
+} from './nachkauf-widerspruch-logik'
 
 const DEFAULT_BUDGET_EUR = 500
 /**
@@ -208,6 +215,8 @@ function baueKandidatenText(kandidaten: NachkaufScanEintrag[], budgetEur: number
     const struktur = strukturRoh
       ? `Geschäftsstruktur:\n${strukturRoh.length > 400 ? strukturRoh.slice(0, 400).trimEnd() + ' […]' : strukturRoh}`
       : ''
+    const secKpiLine = formatSecKpiKurzFuerKaufempfehlung(e.datenSignale?.secKpiKompakt)
+    const secKpiText = secKpiLine ? `Verifizierte SEC-KPIs: ${secKpiLine}` : ''
 
     const neukaufHinweis = istWatchlistNeukauf(e.isin, e.depotGewichtPct, e.kandidatenQuelle)
       ? '⚠️ WATCHLIST-KANDIDAT — noch NICHT im Depot: Kauf wäre ein NEUKAUF (neue Position). Höhere Hürde als Nachkauf: nur bei klar besserem Chance/Risiko als bestehende Kandidaten.'
@@ -226,6 +235,7 @@ function baueKandidatenText(kandidaten: NachkaufScanEintrag[], budgetEur: number
       e.disziplinHinweis ? `Disziplin: ${e.disziplinHinweis}` : '',
       prognose,
       struktur,
+      secKpiText,
       '',
       dr ? `**Deep Research Kernaussagen:**\n${kuerzerMemo(dr.memo)}` : '_Kein Deep Research vorhanden_',
     ].filter(Boolean).join('\n')
@@ -259,6 +269,10 @@ function baueVerkaufKandidatenText(kandidaten: NachkaufScanEintrag[]): string {
       e.datenSignale?.prognoseProfil && e.datenSignale.prognoseProfil.anzahlJahre >= 2
         ? `Prognose: ${e.datenSignale.prognoseProfil.zusammenfassung}`
         : '',
+      (() => {
+        const sk = formatSecKpiKurzFuerKaufempfehlung(e.datenSignale?.secKpiKompakt)
+        return sk ? `Verifizierte SEC-KPIs: ${sk}` : ''
+      })(),
       '',
       '**Regelbasierte Faktoren:**',
       faktoren,
@@ -296,6 +310,7 @@ function bauePrompt(
   basisAllokation: SparplanPosten[],
   basisVerkauf: VerkaufPosten[],
   budgetEur: number,
+  widerspruchAudit?: NachkaufWiderspruchAuditBericht | null,
 ): string {
   const basisText = basisAllokation.length > 0
     ? basisAllokation.map((p) => `  • ${p.ticker}: ${p.betragEur} € (${p.begruendung})`).join('\n')
@@ -343,6 +358,9 @@ ${basisText}
 
 ## Regelbasierte Verkaufs-Hinweise (Euro — selten, nur klare Fälle)
 ${basisVerkaufText}
+
+## Widerspruchs-Audit (Pflicht-Prüfpunkte vor Allokation)
+${formatiereWiderspruchAuditFuerPrompt(widerspruchAudit)}
 
 ## Verkaufs-Kandidaten Teil-/Vollverkauf (kritisch prüfen, nicht automatisch umsetzen)
 
@@ -395,6 +413,8 @@ export type KaufempfehlungErgebnis = {
   kiEmpfehlungText: string
   /** Geparstes Ergebnis für die UI-Karte */
   monatsEmpfehlung: MonatsEmpfehlung
+  /** Unabhängiges Widerspruchs-Audit (Agent 1, deterministisch + Flash Red-Team) */
+  widerspruchAudit?: NachkaufWiderspruchAuditBericht | null
   erstellt_am: string
   fehler?: string
 }
@@ -436,8 +456,13 @@ export async function generiereKaufempfehlung(
     }
   }
 
-  // Nur Verkäufe/Beobachtung, keine Käufe — trotzdem KI-Synthese
+  // Nur Verkäufe/Beobachtung, keine Käufe — trotzdem Audit + KI-Synthese
   if (allokationQuelle.length === 0) {
+    const widerspruchAudit = await pruefeNachkaufWidersprueche({
+      kaufKandidaten: [],
+      verkaufKandidaten: verkaufKandidaten.slice(0, 6),
+      beobachtungsKandidaten: beobachtungsKandidaten.slice(0, 6),
+    }).catch(() => null)
     const prompt = bauePrompt(
       [],
       verkaufKandidaten.slice(0, 6),
@@ -445,6 +470,7 @@ export async function generiereKaufempfehlung(
       [],
       basisVerkaufAllokation,
       budgetEur,
+      widerspruchAudit,
     )
     const kiText = await rufeKiAuf(prompt)
     return {
@@ -455,6 +481,7 @@ export async function generiereKaufempfehlung(
       basisVerkaufAllokation,
       kiEmpfehlungText: kiText.text,
       monatsEmpfehlung: { typ: 'beobachten', text: kiText.text },
+      widerspruchAudit,
       erstellt_am: jetzt,
       fehler: kiText.fehler,
     }
@@ -462,6 +489,13 @@ export async function generiereKaufempfehlung(
 
   // Regelbasierte Basis-Allokation (verbindliche Euro-Beträge) — identisch zum Radar-Banner
   const basisAllokation = berechneRegelAllokation(allokationQuelle, budgetEur)
+
+  // Agent 1: Unabhängiges Widerspruchs-Audit vor Stufe C (ändert niemals Euro-Beträge)
+  const widerspruchAudit = await pruefeNachkaufWidersprueche({
+    kaufKandidaten: allokationQuelle.slice(0, 8),
+    verkaufKandidaten: verkaufKandidaten.slice(0, 6),
+    beobachtungsKandidaten: beobachtungsKandidaten.slice(0, 6),
+  }).catch(() => null)
 
   // Gemini-Synthese (Käufe + Verkäufe + Beobachtung) — KI darf nur kürzen/streichen, nicht erhöhen/erweitern
   const prompt = bauePrompt(
@@ -471,6 +505,7 @@ export async function generiereKaufempfehlung(
     basisAllokation,
     basisVerkaufAllokation,
     budgetEur,
+    widerspruchAudit,
   )
   const kiResult = await rufeKiAuf(prompt)
   let kiText = kiResult.text
@@ -507,6 +542,7 @@ export async function generiereKaufempfehlung(
     basisVerkaufAllokation,
     kiEmpfehlungText: kiText,
     monatsEmpfehlung,
+    widerspruchAudit,
     erstellt_am: jetzt,
     fehler,
   }
@@ -529,38 +565,33 @@ async function rufeKiAuf(prompt: string): Promise<{ text: string; fehler?: strin
   if (!provider || provider.provider !== 'gemini') {
     fehler = 'Kein Gemini-API-Key konfiguriert.'
   } else {
-    const pro =
-      process.env.NACHKAUF_KAUFEMPFEHLUNG_GEMINI_MODEL?.trim() ||
-      process.env.NACHKAUF_DEEP_RESEARCH_GEMINI_MODEL?.trim() ||
-      'gemini-4-neon'
-    const modelle = [...new Set([pro, 'gemini-3.1-pro-preview', 'gemini-3.8-flash'])]
+    const modelle = geminiProPaidModelKandidaten({
+      primaryEnvKeys: ['NACHKAUF_KAUFEMPFEHLUNG_GEMINI_MODEL', 'NACHKAUF_DEEP_RESEARCH_GEMINI_MODEL'],
+    })
     const system =
       'Du bist ein rationaler Investmentassistent für Langfrist-Investoren. Antworte auf Deutsch. Verkäufe sind selten — Halten ist der Default.'
     try {
-      for (let i = 0; i < modelle.length; i++) {
-        const timeoutMs = i === 0 ? 32_000 : i === 1 ? 15_000 : 10_000
-        const result = await runCoachCompletion(
-          provider.provider,
-          provider.apiKey,
-          system,
-          [{ role: 'user', content: prompt }],
-          {
-            temperature: 0.3,
-            skipMessageTrim: true,
-            geminiForcePaidApiKey: true,
-            geminiServiceTier: 'flex',
-            thinkingMinimal: true,
-            timeoutMs,
-            geminiTotalBudgetMs: timeoutMs + 1_000,
-            maxOutputTokens: 3_072,
-            geminiModels: [modelle[i]!],
-          },
-        )
-        if (result.ok && result.reply?.trim()) {
-          kiText = result.reply.trim()
-          break
-        }
-        if (!result.ok) fehler = result.hint ?? 'Unbekannter Fehler'
+      const result = await runCoachCompletion(
+        provider.provider,
+        provider.apiKey,
+        system,
+        [{ role: 'user', content: prompt }],
+        {
+          temperature: 0.3,
+          skipMessageTrim: true,
+          geminiForcePaidApiKey: true,
+          geminiServiceTier: 'flex',
+          thinkingLevel: 'medium',
+          timeoutMs: 95_000,
+          geminiTotalBudgetMs: 160_000,
+          maxOutputTokens: 6_144,
+          geminiModels: modelle,
+        },
+      )
+      if (result.ok && result.reply?.trim()) {
+        kiText = result.reply.trim()
+      } else if (!result.ok) {
+        fehler = result.hint ?? 'Unbekannter Fehler'
       }
     } catch (e) {
       fehler = e instanceof Error ? e.message : String(e)

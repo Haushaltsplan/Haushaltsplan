@@ -18,6 +18,13 @@ import {
   type ParsedEarningsAttachment,
 } from '@/lib/youtube/earnings/earnings-file-parser'
 import { detectExcludeGrossMarginFromNotes, recalculateAndGroundExtraction } from '@/lib/youtube/earnings/earnings-math'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
+import {
+  baueSecKpiYoutubeBlock,
+  baueVerifizierteSecKpiSummary,
+  formatSecKpiPromptBlockEn,
+  type SecKpiYoutubeBlock,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import {
   baueGeminiThinkingConfig,
   erfasseGeminiPipelineUsage,
@@ -783,6 +790,13 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
     ...parsedCol3.map((p) => p.warning).filter((w): w is string => Boolean(w)),
   ]
 
+  let secKpiBaseline: SecKpiYoutubeBlock | null = null
+  const hintTicker = input.tickerHint?.trim().toUpperCase()
+  if (hintTicker) {
+    const rawKpis = await ladeSecCompanyKpisAusCache(hintTicker).catch(() => null)
+    secKpiBaseline = baueSecKpiYoutubeBlock(baueVerifizierteSecKpiSummary(rawKpis))
+  }
+
   const col1FreeText = (input.estimatesText ?? input.consensusText ?? '').trim()
   const col2FreeText = (input.actualsText ?? input.transcriptText ?? '').trim()
   const col3FreeText = (input.priorQuartersText ?? '').trim()
@@ -891,6 +905,14 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
     parts.push({
       text: `=== COLUMN 3: PRIOR QUARTERS CONTEXT (HISTORICAL REPORTS & CALLS — READ-ONLY CONTEXT, NEVER USE FOR CURRENT-QUARTER ACTUALS!) ===\n${col3Section.join('\n\n')}`,
     })
+  }
+  const secBaselineTxt = formatSecKpiPromptBlockEn(secKpiBaseline, {
+    maxSegments: 4,
+    maxKpis: 4,
+    historicalBaselineOnly: true,
+  })
+  if (secBaselineTxt) {
+    parts.push({ text: `=== ${secBaselineTxt} ===` })
   }
 
   promptBlocks.push(
@@ -1327,6 +1349,7 @@ export async function extractQuarterlyEarnings(input: EarningsExtractInput): Pro
       : null,
     extractedAt: new Date().toISOString(),
     warnings: [],
+    secKpiBaseline,
   }
 
   const grounded = recalculateAndGroundExtraction(normalized, currentCorpusText, fullCorpusText)

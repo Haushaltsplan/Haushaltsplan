@@ -14,6 +14,7 @@ STRIKTE REGELN:
 - Hohe Bewertung (KGV, FCF-Yield) ist ein valider Grund, diesen Monat zu sparen — kein Fehler.
 - Fokus: Ist die Investment-These noch intakt? Ist der Preis attraktiv für einen langfristigen Investor?
 - Risikoklasse aus dem Prompt (konservativ/moderat/spekulativ) ist verbindlich — widersprich ihr nicht (kein „spekulativer Turnaround“ bei konservativ).
+- Verifizierte SEC-Segment-Margen und operative 10-K/10-Q-KPIs (falls geliefert) als harte Primärevidenz gewichten.
 
 Ausgabe: 2–3 prägnante deutsche Sätze. Kein Markdown, keine Aufzählungen, kein Fettdruck.
 Struktur: [Qualitäts-Einschätzung]. [Bewertungs-Einschätzung]. [Empfehlung diesen Monat.]

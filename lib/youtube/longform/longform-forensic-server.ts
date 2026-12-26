@@ -16,6 +16,12 @@ import {
   type SecExportPaket,
 } from '@/lib/portfolio-analyse/fundamentaldaten-export-anreichern-server'
 import { ladeFundamentalNews, type FundamentalNewsArtikel } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
+import {
+  baueSecKpiYoutubeBlock,
+  baueVerifizierteSecKpiSummary,
+  formatSecKpiPromptBlockEn,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import {
   baueSecBerichtEintrag,
   ladeSecEdgarBerichteHistorie,
@@ -86,6 +92,7 @@ function baueQuellenPaket(opts: {
   dbSec: SecExportPaket | null
   liveSec?: SecExportPaket['berichte']
   newsArtikel?: FundamentalNewsArtikel[]
+  secKpiPromptText?: string | null
 }): string {
   const tabs = (opts.vollExport?.tabs ?? {}) as {
     earningsCalls?: EarningsExportPaket | null
@@ -172,6 +179,9 @@ function baueQuellenPaket(opts: {
     pushBlock(`[RECENT NEWS HEADLINES — subordinate context only]\n${zeilen.join('\n')}\n`)
   }
 
+  if (opts.secKpiPromptText?.trim()) {
+    bloecke.push(opts.secKpiPromptText.trim())
+  }
   return bloecke.join('\n---\n')
 }
 
@@ -283,12 +293,16 @@ export async function extrahiereForensicInsights(opts: {
       (dbAnreicherung.earningsCalls?.quartale?.some((q) => Boolean(q.zusammenfassung || q.transcriptText)) ?? false)
     const hatStrukturSignal = anomalien.beschreibungen.some((b) => b.includes('CRITICAL STRUCTURAL CHECK'))
 
-    const [liveSec, newsArtikel] = await Promise.all([
+    const [liveSec, newsArtikel, secCompanyKpisRaw] = await Promise.all([
       !hatSecQuellen || hatStrukturSignal
         ? mitTimeout(holeLiveSecFallbackBerichte(ticker).catch(() => []), 35_000, [])
         : Promise.resolve([]),
       mitTimeout(ladeFundamentalNews(ticker, faktenblatt.firmenname).catch(() => []), 8_000, []),
+      ladeSecCompanyKpisAusCache(ticker).catch(() => null),
     ])
+    const secKpiPromptText = formatSecKpiPromptBlockEn(
+      faktenblatt.secKpiBlock ?? baueSecKpiYoutubeBlock(baueVerifizierteSecKpiSummary(secCompanyKpisRaw)),
+    )
 
     if (!hatEarningsQuellen) {
       await mitTimeout(
@@ -306,6 +320,7 @@ export async function extrahiereForensicInsights(opts: {
       dbSec: dbAnreicherung.secBerichte,
       liveSec,
       newsArtikel,
+      secKpiPromptText,
     })
     if (quellenText.trim().length < 80) {
       if (!anomalien.deterministicFallback) return null

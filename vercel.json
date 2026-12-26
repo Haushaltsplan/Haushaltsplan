@@ -34,7 +34,7 @@
       "maxDuration": 300
     },
     "app/api/portfolio-analyse/nachkaeufe/kaufempfehlung/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 180
     },
     "app/api/portfolio-analyse/nachkaeufe/cron-scan/route.ts": {
       "maxDuration": 300

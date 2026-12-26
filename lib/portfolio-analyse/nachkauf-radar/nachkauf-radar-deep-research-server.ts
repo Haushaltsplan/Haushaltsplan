@@ -8,7 +8,12 @@
 import 'server-only'
 
 import { ladeFundamentaldaten } from '@/lib/portfolio-analyse/fundamentaldaten-server'
-import { isinKenntnis } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { analyseTickerFuerPosition, isinKenntnis } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
+import {
+  baueVerifizierteSecKpiSummary,
+  formatSecKpiBlockFuerDeepResearch,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { ladeSecBerichtKiCacheFuerTicker } from '@/lib/portfolio-analyse/sec-berichte-ki-cache-server'
 import { ladeEarningsCallKiCacheFuerTicker } from '@/lib/portfolio-analyse/earnings-call-unternehmen-cache-server'
 import {
@@ -109,6 +114,7 @@ function baueKontextText(opts: {
   scanEintrag?: NachkaufScanEintrag | null
   historischerMedianPe?: number | null
   segmentStrukturKontext?: string | null
+  secKpiBlockText?: string | null
 }): string {
   const gewichtHinweis =
     opts.depotGewichtPct != null
@@ -222,6 +228,12 @@ function baueKontextText(opts: {
     teile.push('')
   }
 
+  if (opts.secKpiBlockText) {
+    teile.push('--- VERIFIZIERTE SEC UNTERNEHMENS-KPIs & SEGMENT-PROFITABILITÄT (10-K/10-Q) ---')
+    teile.push(opts.secKpiBlockText)
+    teile.push('')
+  }
+
   teile.push('Erstelle jetzt die ausführliche Nachkauf-Memo gemäß dem System-Prompt.')
 
   return teile.join('\n')
@@ -303,9 +315,16 @@ export async function fuhreDeepResearchDurch(
     formatDepotDashboardKontext(resolvedIsin),
   ])
 
-  // KI-Summaries aus Caches
-  const earningsMap = await ladeEarningsCallKiCacheFuerTicker(ticker)
-  const secMap = await ladeSecBerichtKiCacheFuerTicker(ticker)
+  const secKpiTicker = analyseTickerFuerPosition(resolvedIsin, symbolYahoo)
+  // KI-Summaries & verifizierte SEC-KPIs parallel aus Caches
+  const [earningsMap, secMap, secCompanyKpisRaw] = await Promise.all([
+    ladeEarningsCallKiCacheFuerTicker(ticker),
+    ladeSecBerichtKiCacheFuerTicker(ticker),
+    secKpiTicker ? ladeSecCompanyKpisAusCache(secKpiTicker).catch(() => null) : Promise.resolve(null),
+  ])
+  const secKpiBlockText = formatSecKpiBlockFuerDeepResearch(
+    baueVerifizierteSecKpiSummary(secCompanyKpisRaw),
+  )
 
   const earningsList = [...earningsMap.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
@@ -356,6 +375,7 @@ export async function fuhreDeepResearchDurch(
     segmentStrukturKontext:
       zusatz?.segmentStrukturKontext ??
       formatSegmentStrukturKontext(paket.erweitert?.secSegmentHistorie, paket.erweitert?.secStruktur),
+    secKpiBlockText,
   })
 
   // LLM-Aufruf mit Gemini Pro
@@ -374,6 +394,10 @@ export async function fuhreDeepResearchDurch(
       skipMessageTrim: true,
       geminiForcePaidApiKey: true,
       geminiServiceTier: 'flex',
+      thinkingLevel: 'medium',
+      maxOutputTokens: 16_384,
+      timeoutMs: 110_000,
+      geminiTotalBudgetMs: 240_000,
       geminiModels: geminiProPaidModelKandidaten(),
     },
   )

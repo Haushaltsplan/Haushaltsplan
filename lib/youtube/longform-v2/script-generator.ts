@@ -17,6 +17,7 @@ import {
 } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { baueDeterministischesDeepResearch } from '@/lib/youtube/longform-v2/deep-research'
+import { formatSecKpiPromptBlockEn } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longform-v2/tts-sanitizer'
 import { HOOK_VARIANT_META, loeseMarkenAkzentFarbe } from '@/lib/youtube/longform-v2/video-history'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
@@ -276,13 +277,15 @@ INSTRUCTIONS:
       const ecText = enr?.earningsCallHighlights?.length
         ? `\nRECENT EARNINGS CALL GROWTH CONTEXT (translate meaning, never quote German, never invent extra numbers):\n${enr.earningsCallHighlights.map((e) => `- ${e.quarter}: ${e.summary}`).join('\n')}`
         : ''
+      const secKpiTxt = formatSecKpiPromptBlockEn(enr?.secCompanyKpis, { maxSegments: 5, maxKpis: 4 })
+      const secKpiBlock = secKpiTxt ? `\n\n${secKpiTxt}` : ''
       return {
         allowedVisuals: ['value_flow_diagram', 'stacked_segments_geo'],
         prompt: `${header}
 OPEN LOOP TO KEEP ALIVE (do not answer yet): ${openLoopQuestion}
 
 BUSINESS DESCRIPTION:
-${data.businessSummary || '(Use sector/industry and segment data only)'}${moatBiz}${ecText}
+${data.businessSummary || '(Use sector/industry and segment data only)'}${moatBiz}${ecText}${secKpiBlock}
 
 SEGMENTS DATA:
 ${JSON.stringify(data.chapter2.segments)}
@@ -342,6 +345,8 @@ INSTRUCTIONS:
       const secHints = enr?.secRiskHighlights?.length
         ? `\nREAL 10-K / SEC FILING CONSTRAINTS:\n${enr.secRiskHighlights.map((s) => `- ${s.filing}: ${s.summary}`).join('\n')}`
         : ''
+      const moatSecKpi = formatSecKpiPromptBlockEn(enr?.secCompanyKpis, { maxSegments: 4, maxKpis: 5 })
+      const moatSecKpiBlock = moatSecKpi ? `\n${moatSecKpi}\n` : ''
       const hasVerifiedQuote = Boolean(deepResearch.verifiedQuote?.quote?.trim() && deepResearch.verifiedQuote?.source?.trim())
       const allowedMoatVisuals: VisualType[] = hasVerifiedQuote
         ? ['moat_radar_pillars', 'quote_card', 'bear_vs_bull_split']
@@ -368,7 +373,7 @@ VERIFIED DEEP-RESEARCH BRIEF (SOURCE-GROUNDED — ZERO FABRICATION):
 - Sharpest vulnerability: ${deepResearch.realWorldMoat.vulnerability} [Source: ${deepResearch.realWorldMoat.source}]
 
 BUSINESS SUMMARY:
-${data.businessSummary.slice(0, 1400)}${moatHints}${peerHints}${secHints}
+${data.businessSummary.slice(0, 1400)}${moatHints}${peerHints}${secHints}${moatSecKpiBlock}
 
 FACT SHEET (Chapter 3):
 ${factBlock(data, 'ch3.')}
@@ -411,12 +416,14 @@ INSTRUCTIONS:
         ? `DYNAMIC EDITORIAL FOCUS: Capital intensity (${data.chapter4.capexPctOfRevenue ?? 'N/A'}% of revenue) or FCF conversion (${data.chapter4.fcfConversionNetIncomePct ?? 'N/A'}%) is a central debate for ${cleanName} — keep routine revenue summary tight and spend deeper analytical trade-off words on cash conversion vs. CapEx demands.`
         : `DYNAMIC EDITORIAL FOCUS: Cash conversion is healthy — keep routine margin/top-line recital concise and focus deeper on sustainability of value spread (ROIC vs. WACC) and margin durability.`
       const spot = deepResearch.metricSpotlight
+      const ch4SecKpi = formatSecKpiPromptBlockEn(data.enrichment?.secCompanyKpis, { maxSegments: 5, maxKpis: 4 })
+      const ch4SecKpiBlock = ch4SecKpi ? `\n${ch4SecKpi}\n` : ''
       return {
         allowedVisuals: ['combo_rev_fcf', 'dual_margin_lines', 'roic_wacc_spread', 'metric_spotlight'],
         prompt: `${header}
 OPEN LOOP: ${openLoopQuestion}
 
-${editorialCue}
+${editorialCue}${ch4SecKpiBlock}
 
 KEY METRIC SPOTLIGHT FOR THIS CHAPTER (5–8s fullscreen interrupt):
 ${spot ? `- ${spot.label}: ${spot.primaryValue} (${spot.secondaryValue ?? ''}) — ${spot.caption} [Source: ${spot.source ?? 'SEC EDGAR 10-K / TTM'}]` : '- Focus on real owner cash flow vs. reported earnings.'}

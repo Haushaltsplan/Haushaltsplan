@@ -14,6 +14,14 @@ import { ladeDepotRadarAktien } from '@/lib/portfolio-analyse/depot-gewichte-ser
 import { ladeFundamentalNews } from '@/lib/portfolio-analyse/fundamentaldaten-news-server'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
+import { analyseTickerFuerPosition } from '@/lib/portfolio-analyse/isin-kenntnisse'
+import { ladeSecCompanyKpisAusCache } from '@/lib/portfolio-analyse/sec-company-kpis-cloud-server'
+import {
+  baueSecKpiYoutubeBlock,
+  baueVerifizierteSecKpiSummary,
+  formatSecKpiPromptBlockEn,
+  type SecKpiYoutubeBlock,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { baueFaktenblatt } from '@/lib/youtube/longform/longform-fakten'
@@ -128,6 +136,7 @@ async function extrahiereQualitativeMoatUndBearCase(opts: {
   revCagr5yPct: number | null
   newsHeadlines: string[]
   userNote: string
+  secKpiBlock?: SecKpiYoutubeBlock | null
 }): Promise<{
   bearCaseSummary: string
   moatArguments: string[]
@@ -163,7 +172,7 @@ HARD FACTS (use ONLY these numbers — never invent figures):
 - Operating Margin: ${opts.operatingMarginPct != null ? `${opts.operatingMarginPct.toFixed(1)}%` : 'N/A'}
 - FCF Margin: ${opts.fcfMarginPct != null ? `${opts.fcfMarginPct.toFixed(1)}%` : 'N/A'}
 - 5Y Revenue CAGR: ${opts.revCagr5yPct != null ? `${opts.revCagr5yPct.toFixed(1)}%` : 'N/A'}
-${opts.userNote ? `- Creator editorial angle: ${opts.userNote}` : ''}
+${opts.secKpiBlock ? `${formatSecKpiPromptBlockEn(opts.secKpiBlock, { maxSegments: 4, maxKpis: 4 }) ?? ''}\n` : ''}${opts.userNote ? `- Creator editorial angle: ${opts.userNote}` : ''}
 - Recent news headlines:
 ${opts.newsHeadlines.slice(0, 6).map((h) => `  * ${h}`).join('\n') || '  * (none)'}
 
@@ -245,7 +254,7 @@ async function ladeEinzelAktie(
   const companyName = bereinigeFirmenname(frisch.firmenname || ticker)
 
   const symbolYahoo = frisch.paket.symbolYahoo || ticker
-  const [chart1y, logoUrl, newsRes] = await Promise.all([
+  const [chart1y, logoUrl, newsRes, secCompanyKpisRaw] = await Promise.all([
     ladeYahoo1YKurse(symbolYahoo),
     findeMoatShortLogo({
       ticker,
@@ -255,7 +264,9 @@ async function ladeEinzelAktie(
       symbolYahoo,
     }).catch(() => null),
     ladeFundamentalNews(symbolYahoo, companyName).catch(() => []),
+    ladeSecCompanyKpisAusCache(analyseTickerFuerPosition(frisch.isin ?? '', symbolYahoo)).catch(() => null),
   ])
+  const verifiedSecKpis = baueSecKpiYoutubeBlock(baueVerifizierteSecKpiSummary(secCompanyKpisRaw))
 
   const dd = computeDrawdownSeries(chart1y.points)
   if (dd.series.length === 0) {
@@ -383,6 +394,7 @@ async function ladeEinzelAktie(
     revCagr5yPct,
     newsHeadlines,
     userNote: input.userNote?.trim() ?? '',
+    secKpiBlock: verifiedSecKpis,
   })
 
   const owned =
@@ -425,6 +437,7 @@ async function ladeEinzelAktie(
     netDebtToEbitda: netDebtToEbitda != null ? round1(netDebtToEbitda) : null,
     annualSeries,
     valuation,
+    verifiedSecKpis,
   }
 }
 

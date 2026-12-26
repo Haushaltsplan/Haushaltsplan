@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
+import { kritisiereTop5Skript } from '@/lib/youtube/top5/top5-critic-server'
 import { generiereTop5Skript, schreibeTop5KapitelUm } from '@/lib/youtube/top5/top5-script-server'
 import type { Top5KapitelId, Top5VideoPlan } from '@/lib/youtube/top5/top5-types'
 import { pruefeTop5VideoPlan } from '@/lib/youtube/top5/top5-validator'
@@ -16,9 +17,22 @@ export async function POST(req: Request) {
         customAngle?: string
         chapterId?: Top5KapitelId
         instruction?: string
+        criticOnly?: boolean
       }
       if (!body.plan?.comparison?.stocks?.length) {
         return NextResponse.json({ ok: false, error: 'Ungültiger Top5VideoPlan.' }, { status: 400 })
+      }
+
+      // Agent 3: Pre-Voice-Critic on demand
+      if (body.criticOnly) {
+        const criticReport = await kritisiereTop5Skript(body.plan)
+        const nextPlan: Top5VideoPlan = { ...body.plan, criticReport }
+        return NextResponse.json({
+          ok: true,
+          plan: nextPlan,
+          criticReport,
+          validation: pruefeTop5VideoPlan(nextPlan),
+        })
       }
 
       if (body.chapterId && body.instruction?.trim()) {
@@ -27,6 +41,7 @@ export async function POST(req: Request) {
           ...body.plan,
           updatedAt: new Date().toISOString(),
           chapters: body.plan.chapters.map((c) => (c.id === body.chapterId ? updatedChapter : c)),
+          criticReport: null,
         }
         return NextResponse.json({
           ok: true,
@@ -37,10 +52,14 @@ export async function POST(req: Request) {
       }
 
       const nextPlan = await generiereTop5Skript(body.plan, { customAngle: body.customAngle })
+      // Automatischer Pre-Voice-Critic nach Voll-Generierung (fail-open, < $0.01)
+      const criticReport = await kritisiereTop5Skript(nextPlan).catch(() => null)
+      const withCritic: Top5VideoPlan = criticReport ? { ...nextPlan, criticReport } : nextPlan
       return NextResponse.json({
         ok: true,
-        plan: nextPlan,
-        validation: pruefeTop5VideoPlan(nextPlan),
+        plan: withCritic,
+        criticReport,
+        validation: pruefeTop5VideoPlan(withCritic),
       })
     } catch (e) {
       return NextResponse.json(

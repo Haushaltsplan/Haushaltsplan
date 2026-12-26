@@ -5,6 +5,11 @@
 import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecard'
 import type { FundamentaldatenPaket } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { gesamtScoreAusPfeilern, type MoatKiBewertung } from '@/lib/portfolio-analyse/moat-ki-types'
+import {
+  baueSecKpiYoutubeBlock,
+  baueVerifizierteSecKpiSummary,
+} from '@/lib/portfolio-analyse/sec-company-kpis-summary'
+import type { SecCompanyKpisPaket } from '@/lib/portfolio-analyse/sec-company-kpis-types'
 import { istMuellSegmentName, sektorBrancheEnglisch } from '@/lib/youtube/longform/longform-en'
 import { bereinigeFirmenname, bewertungsFazitAusForward, moatStatusTitelAusScore } from '@/lib/youtube/longform/longform-sync'
 import { berechneRenditeSpanne5J } from '@/lib/youtube/longform/longform-forensic-logik'
@@ -76,6 +81,8 @@ export type FaktenblattEingabe = {
   moatKi: MoatKiBewertung | null
   logoUrl: string | null
   imDepot: boolean | null
+  /** Optional: gecachte US-SEC Unternehmens-KPIs (werden deterministisch geprüft). */
+  secKpis?: SecCompanyKpisPaket | null
 }
 
 export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
@@ -253,6 +260,17 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
 
   const { produkt: segmente, geo: geografien, warnungen: segWarnungen } = beideSegmenteAus(paket)
   for (const w of segWarnungen) hinweise.push(w)
+  const secKpiBlock = baueSecKpiYoutubeBlock(baueVerifizierteSecKpiSummary(e.secKpis))
+  if (segmente && secKpiBlock?.segments.length) {
+    const normSeg = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const byNorm = new Map(secKpiBlock.segments.map((s) => [normSeg(s.name), s]))
+    for (const entry of segmente.eintraege) {
+      const hit = byNorm.get(normSeg(entry.name))
+      if (!hit) continue
+      if (entry.margePct == null && hit.operatingMarginPct != null) entry.margePct = hit.operatingMarginPct
+      if (entry.wachstumPct == null && hit.yoyGrowthPct != null) entry.wachstumPct = hit.yoyGrowthPct
+    }
+  }
   if (segmente) {
     const s = { stichtag: exportTag, quelle: `SEC-Segmente ${segmente.art === 'geo' ? 'nach Region' : 'nach Produkt'}${segmente.jahr ? ` FY${segmente.jahr}` : ''}` }
     segmente.eintraege.forEach((x, i) => {
@@ -275,6 +293,34 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     })
   } else if (!segWarnungen.length) {
     hinweise.push('Kein Umsatzmix im Export (bei EU/CH/UK üblich). Lade ein IR-Dokument hoch, sonst entfällt die Segmentgrafik.')
+  }
+  if (secKpiBlock) {
+    secKpiBlock.segments.slice(0, 6).forEach((seg, idx) => {
+      const q = { stichtag: secKpiBlock.asOfDate, quelle: `SEC 10-K/10-Q (${seg.filing})` }
+      if (seg.operatingMarginPct != null) {
+        add(
+          { id: `kpi.seg.${idx}.margin`, label: `Operating margin: ${seg.name}`, wert: seg.operatingMarginPct, text: pct(seg.operatingMarginPct), einheit: 'pct' },
+          q,
+        )
+      }
+      if (seg.yoyGrowthPct != null) {
+        add(
+          { id: `kpi.seg.${idx}.growth`, label: `Segment YoY growth: ${seg.name}`, wert: seg.yoyGrowthPct, text: pct(seg.yoyGrowthPct, { vorzeichen: true }), einheit: 'pct' },
+          q,
+        )
+      }
+    })
+    secKpiBlock.operationalKpis.slice(0, 6).forEach((kpi) => {
+      const details = [
+        kpi.latestValueText,
+        kpi.yoyPct != null ? `${kpi.yoyPct > 0 ? '+' : ''}${kpi.yoyPct.toFixed(1)}% YoY` : '',
+        kpi.cagr3yPct != null ? `3Y CAGR ${kpi.cagr3yPct > 0 ? '+' : ''}${kpi.cagr3yPct.toFixed(1)}%` : '',
+      ].filter(Boolean)
+      add(
+        { id: `kpi.op.${kpi.id}`, label: kpi.name, wert: null, text: details.join(' | '), einheit: 'text' },
+        { stichtag: secKpiBlock.asOfDate, quelle: kpi.filing },
+      )
+    })
   }
   if (geografien && geografien !== segmente) {
     const sg = { stichtag: exportTag, quelle: `SEC-Segmente nach Region${geografien.jahr ? ` FY${geografien.jahr}` : ''}` }
@@ -332,6 +378,7 @@ export function baueFaktenblatt(e: FaktenblattEingabe): LongformFaktenblatt {
     sektor: sektorBrancheEnglisch(paket.sektor),
     branche: sektorBrancheEnglisch(paket.branche),
     beschreibung: paket.beschreibung,
+    secKpiBlock,
     website: paket.website,
     exportDatum: exportTag,
     kursDatum: c?.endDatum ?? null,
