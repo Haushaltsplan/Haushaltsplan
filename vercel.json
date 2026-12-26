@@ -30,6 +30,15 @@
     "app/api/youtube/vidiq/pitch/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/vidiq/rescue/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/vidiq/earnings-demand/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/youtube/thumbnail/render/route.ts": {
+      "maxDuration": 60
+    },
     "app/api/youtube/vidiq/packaging/route.ts": {
       "maxDuration": 180
     },

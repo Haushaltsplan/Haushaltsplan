@@ -252,6 +252,65 @@ export interface VidiqTitleThumbnailWin {
   vphBefore: number | null
   vphAfter: number | null
   changeType: string | null
+  takeaway?: string | null
+}
+
+export type VidiqThumbnailVariantKey = 'A' | 'B' | 'C'
+
+export interface VidiqGeneratedThumbnailVariant {
+  variant: VidiqThumbnailVariantKey
+  label: string
+  headline: string
+  badge: string
+  previewUrl: string
+  storageUrl: string | null
+  storagePath: string | null
+  score: number | null
+  summary: string
+}
+
+export interface VidiqThumbnailPack {
+  winnerVariant: VidiqThumbnailVariantKey
+  winnerUrl: string | null
+  variants: VidiqGeneratedThumbnailVariant[]
+}
+
+export interface VidiqEarningsDemandItem {
+  ticker: string
+  companyName: string
+  attentionScore: number
+  earningsSearchVolume: number | null
+  competitionScore: number | null
+  growthPct: number | null
+  topQuestions: string[]
+  relatedTerms: string[]
+  matchingOutliers: { videoId: string; title: string; views: number; breakoutScore: number | null }[]
+  recommendedTitle: string
+}
+
+export interface VidiqRescueCandidate {
+  videoId: string
+  title: string
+  publishedAt: string
+  ageHours: number
+  views: number
+  channelMedianViews: number
+  performanceRatioPct: number
+  avgViewPercentage: number
+  impressionsCtr: number | null
+  needsRescue: boolean
+  severity: 'ok' | 'watch' | 'rescue'
+  reason: string
+}
+
+export interface VidiqRescuePackage {
+  videoId: string
+  currentTitle: string
+  titleCandidates: VidiqTitleCandidate[]
+  topTitleForecast: VidiqViewForecast | null
+  thumbnailPack: VidiqThumbnailPack | null
+  winInspiration: VidiqTitleThumbnailWin[]
+  pinnedComment: string
 }
 
 export interface VidiqSlotPitch {

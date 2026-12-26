@@ -103,11 +103,17 @@ export async function holeBesteUploadZeitenMitVidiq(timezoneOffsetMinutes = 60):
   }
   if (!istVidiqKonfiguriert()) return fallback
 
+  const sign = timezoneOffsetMinutes >= 0 ? '+' : '-'
+  const absMin = Math.abs(Math.round(timezoneOffsetMinutes))
+  const hh = String(Math.floor(absMin / 60)).padStart(2, '0')
+  const mm = String(absMin % 60).padStart(2, '0')
+  const offsetStr = `${sign}${hh}:${mm}`
+
   const res = await rufeVidiqToolMitCacheUndGuard({
     toolName: 'vidiq_best_time_to_post',
     args: {
       platform: 'youtube',
-      timezoneOffset: timezoneOffsetMinutes,
+      timezoneOffset: offsetStr,
     },
     ttlSeconds: 7 * 24 * 3600,
     callerContext: 'studio',

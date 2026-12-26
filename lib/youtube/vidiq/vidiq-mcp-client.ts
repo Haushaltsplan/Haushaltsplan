@@ -313,7 +313,7 @@ const ALIAS_GROUPS: string[][] = [
   ['language', 'lang'],
   ['description', 'video_description'],
   ['tags', 'keywords_list'],
-  ['job_id', 'jobId', 'id'],
+  ['mcpJobId', 'job_id', 'jobId', 'id'],
   ['prompt', 'idea', 'brief', 'instructions'],
   ['period', 'timeframe', 'window', 'time_range', 'days'],
 ]
@@ -372,17 +372,25 @@ export function adaptiereArgumenteAnSchema(
 
 function erkennePendingJobId(raw: unknown): string | null {
   const data = extrahiereJsonAusMcpContent(raw)
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
-  const r = data as Record<string, unknown>
+  const rawRec = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+  const widget =
+    rawRec?._meta && typeof rawRec._meta === 'object'
+      ? ((rawRec._meta as Record<string, unknown>).widgetData as Record<string, unknown> | undefined)
+      : undefined
+  const r =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : widget ?? null
+  if (!r && !widget) return null
   const jobId =
-    typeof r.job_id === 'string'
-      ? r.job_id
-      : typeof r.jobId === 'string'
-        ? r.jobId
-        : null
+    (typeof r?.mcpJobId === 'string' && r.mcpJobId) ||
+    (typeof widget?.mcpJobId === 'string' && widget.mcpJobId) ||
+    (typeof r?.job_id === 'string' && r.job_id) ||
+    (typeof r?.jobId === 'string' && r.jobId) ||
+    null
   if (!jobId) return null
-  const status = String(r.status ?? r.state ?? '').toLowerCase()
-  if (/pending|queued|processing|running|in_progress/.test(status) || (!r.result && !r.data && status !== 'completed' && status !== 'done' && status !== 'failed')) {
+  const status = String(r?.status ?? widget?.status ?? r?.state ?? '').toLowerCase()
+  if (/pending|queued|processing|running|in_progress|inprogress/.test(status) || (!r?.result && !r?.data && status !== 'completed' && status !== 'done' && status !== 'failed')) {
     return jobId
   }
   return null
@@ -432,7 +440,7 @@ export async function callVidiqToolRaw(
         await sleep(Math.min(5000, attempt * 1500))
         try {
           const pollDescriptor = tools.find((t) => t.name === 'vidiq_job_poll')
-          const pollArgs = adaptiereArgumenteAnSchema({ job_id: jobId }, pollDescriptor?.inputSchema)
+          const pollArgs = adaptiereArgumenteAnSchema({ mcpJobId: jobId, job_id: jobId }, pollDescriptor?.inputSchema)
           const pollRes = await rpcMitRetry(
             'tools/call',
             { name: 'vidiq_job_poll', arguments: pollArgs },
@@ -441,7 +449,7 @@ export async function callVidiqToolRaw(
           current = pollRes
           const pollData = extrahiereJsonAusMcpContent(pollRes) as Record<string, unknown> | null
           const status = String(pollData?.status ?? pollData?.state ?? '').toLowerCase()
-          if (/complete|done|success|finish/.test(status) || (pollData && !/pending|queued|processing|running/.test(status))) {
+          if (/complete|done|success|finish/.test(status) || (pollData && !/pending|queued|processing|running|in_progress|inprogress/.test(status))) {
             return pollRes
           }
           if (/fail|error|cancel/.test(status)) {

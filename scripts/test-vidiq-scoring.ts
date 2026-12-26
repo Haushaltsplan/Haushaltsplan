@@ -7,8 +7,10 @@ import assert from 'node:assert/strict'
 import {
   baueDeterministischeTemplateBlueprints,
   baueKanalFitProfilAusAnalytics,
+  baueSmartPinnedComment,
   berechneChannelFitDelta,
   berechneCreditGuardEntscheidung,
+  berechneEarningsAttentionScore,
   berechneSocialBuzzByTicker,
   berechneViralOpportunityScore,
   extrahiereJsonAusMcpContent,
@@ -362,6 +364,106 @@ import {
   const sequelFit = berechneChannelFitDelta(profile, { template: 'aktienduell', ticker: 'MSFT' })
   assert.equal(sequelFit.sequelBonus, 6, 'Top-Performer MSFT (>=90 Tage) muss Sequel-Bonus +6 erhalten')
   assert.ok(sequelFit.totalDelta <= 10, 'Gesamt-Channel-Fit muss bei +10 gedeckelt sein')
+}
+
+// 9) Ausbaustufe 3: Echte Live-Payloads aus dem Boost-Konto
+{
+  const liveKws = parseVidiqKeywords({
+    _meta: {
+      widgetData: {
+        seedKeyword: {
+          keyword: 'asml stock analysis',
+          volume: 60.26,
+          competition: 21.9,
+          estimatedMonthlySearch: 10888,
+          searchDemandGrowthPct: null,
+        },
+        relatedKeywords: [
+          {
+            keyword: 'asml stock',
+            volume: 66.78,
+            competition: 29.6,
+            estimatedMonthlySearch: 29772,
+            searchDemandGrowthPct: -37.0,
+          },
+        ],
+      },
+    },
+  })
+  assert.equal(liveKws[0].searchVolume, 10888, 'Muss estimatedMonthlySearch statt volume-Score 60.26 nutzen')
+  assert.equal(liveKws[1].searchVolume, 29772)
+  assert.equal(liveKws[1].trendDirection, 'declining')
+
+  const liveOutliers = parseVidiqOutliers(
+    {
+      _meta: {
+        widgetData: {
+          videos: [
+            {
+              videoId: 'abc999',
+              videoTitle: 'If You Are a Netflix Shareholder $NFLX',
+              videoThumbnail: 'https://i.ytimg.com/vi/abc999/maxresdefault.jpg',
+              videoPublishedAt: 1795866171,
+              viewCount: 23099,
+              breakoutScore: 2.75,
+            },
+          ],
+        },
+      },
+    },
+    ['NFLX'],
+  )
+  assert.equal(liveOutliers[0].title, 'If You Are a Netflix Shareholder $NFLX')
+  assert.equal(liveOutliers[0].views, 23099)
+  assert.equal(liveOutliers[0].outlierMultiplier, 2.75)
+  assert.ok(liveOutliers[0].publishedAt?.startsWith('2026-'))
+
+  const liveBestTimes = parseVidiqBestTimes({
+    formats: [
+      {
+        format: 'long',
+        basis: 'Benchmark from channels in your language.',
+        topHours: [
+          { day: 'Sunday', time: '03:00' },
+          { day: 'Monday', time: '01:00' },
+        ],
+      },
+    ],
+  })
+  assert.equal(liveBestTimes.recommendedByDay.Sonntag, '03:00')
+  assert.equal(liveBestTimes.recommendedByDay.Montag, '01:00')
+  assert.ok(liveBestTimes.summary.includes('Benchmark'))
+
+  const liveForecast = parseVidiqViewForecast({
+    status: 'completed',
+    result: {
+      confidence: 'low',
+      summary:
+        '**7-day forecast:** about 120 views; typical range 38 to 380, which holds about half of outcomes.\n\n**Fix first:**\n1. **Give the description useful detail** (medium): Your description is empty.\n\n**Working:** Your title creates curiosity.',
+    },
+  })
+  assert.equal(liveForecast.medianViews, 120)
+  assert.equal(liveForecast.lowViews, 38)
+  assert.equal(liveForecast.highViews, 380)
+  assert.ok(liveForecast.recommendations.length >= 1)
+
+  const att = berechneEarningsAttentionScore({
+    earningsSearchVolume: 25000,
+    growthPct: 40,
+    competitionScore: 25,
+    matchingOutlierCount: 2,
+    maxOutlierBreakout: 3.5,
+    questionCount: 4,
+  })
+  assert.ok(att >= 70 && att <= 100, `Erwarte hohen Attention-Score >= 70, bekam ${att}`)
+
+  const comment = baueSmartPinnedComment({
+    ticker: 'ASML',
+    companyName: 'ASML Holding',
+    template: 'aktienanalyse',
+    topQuestion: 'Is ASML still undervalued after export curbs?',
+  })
+  assert.ok(comment.includes('$ASML') && comment.includes('export curbs'))
 }
 
 console.log('✅ Alle vidIQ-Scoring-, Guard-, Blueprint- und MCP-Parser-Tests erfolgreich bestanden.')

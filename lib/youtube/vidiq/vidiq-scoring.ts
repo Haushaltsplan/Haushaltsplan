@@ -693,10 +693,25 @@ function normalisiereTrend(raw: unknown): VidiqKeywordMetric['trendDirection'] {
   return 'unknown'
 }
 
+function unwrapWidgetOrData(raw: unknown): unknown {
+  const rawRec = asRecord(raw)
+  const widget = asRecord(asRecord(rawRec?._meta)?.widgetData)
+  if (widget && Object.keys(widget).length > 0) return widget
+  return extrahiereJsonAusMcpContent(raw)
+}
+
+function growthPctToTrend(growthPct: number | null): VidiqKeywordMetric['trendDirection'] {
+  if (growthPct === null || !Number.isFinite(growthPct)) return 'unknown'
+  if (growthPct >= 25) return 'breakout'
+  if (growthPct >= 5) return 'rising'
+  if (growthPct <= -15) return 'declining'
+  return 'stable'
+}
+
 export function parseVidiqKeywords(raw: unknown, fallbackSeed = ''): VidiqKeywordMetric[] {
-  const data = extrahiereJsonAusMcpContent(raw)
+  const data = unwrapWidgetOrData(raw)
   const rec = asRecord(data)
-  const items = findArray(data, ['keywords', 'related_keywords', 'relatedKeywords', 'results', 'items', 'data', 'suggestions'])
+  const items = findArray(data, ['keywords', 'related_keywords', 'relatedKeywords', 'questions', 'results', 'items', 'data', 'suggestions'])
   const out: VidiqKeywordMetric[] = []
   const seen = new Set<string>()
 
@@ -724,14 +739,23 @@ export function parseVidiqKeywords(raw: unknown, fallbackSeed = ''): VidiqKeywor
     const relatedKeywords = Array.isArray(relatedRaw)
       ? relatedRaw.map((x) => (typeof x === 'string' ? x : asString(asRecord(x)?.keyword) ?? '')).filter(Boolean).slice(0, 12)
       : []
+
+    // Wichtig: Im echten vidIQ-Schema ist `volume` ein 0..100 Score, NICHT das monatliche Suchvolumen!
+    const monthlySearch =
+      asNumber(r.estimatedMonthlySearch) ??
+      asNumber(r.baselineMonthlySearches30d) ??
+      asNumber(r.search_volume) ??
+      asNumber(r.searchVolume) ??
+      asNumber(r.monthly_volume) ??
+      asNumber(r.estimated_monthly_search)
+
+    const growthPct = asNumber(r.searchDemandGrowthPct) ?? asNumber(r.growthPct) ?? asNumber(r.growth_pct)
+    const explicitTrend = normalisiereTrend(r.trend ?? r.trend_direction ?? r.trendDirection)
+    const trendDirection = explicitTrend !== 'unknown' ? explicitTrend : growthPctToTrend(growthPct)
+
     out.push({
       keyword: kw,
-      searchVolume:
-        asNumber(r.search_volume) ??
-        asNumber(r.searchVolume) ??
-        asNumber(r.volume) ??
-        asNumber(r.monthly_volume) ??
-        asNumber(r.estimated_monthly_search),
+      searchVolume: monthlySearch !== null ? Math.max(0, Math.round(monthlySearch)) : null,
       competitionScore:
         asNumber(r.competition) ??
         asNumber(r.competition_score) ??
@@ -742,14 +766,22 @@ export function parseVidiqKeywords(raw: unknown, fallbackSeed = ''): VidiqKeywor
         asNumber(r.overall_score) ??
         asNumber(r.overallScore) ??
         asNumber(r.score),
-      trendDirection: normalisiereTrend(r.trend ?? r.trend_direction ?? r.trendDirection ?? r.growth),
+      trendDirection,
       relatedKeywords,
       estimatedCpmUsd: asNumber(r.cpm) ?? asNumber(r.estimated_cpm) ?? asNumber(r.rpm),
     })
   }
 
-  // Wenn Root selbst Keyword-Metriken enthält, zuerst aufnehmen
-  if (rec && (rec.search_volume !== undefined || rec.volume !== undefined || rec.competition !== undefined || rec.competition_score !== undefined)) {
+  // Live-Schema: `seedKeyword` zuerst aufnehmen
+  if (rec?.seedKeyword && typeof rec.seedKeyword === 'object') {
+    pushEntry(rec.seedKeyword)
+  } else if (
+    rec &&
+    (rec.estimatedMonthlySearch !== undefined ||
+      rec.search_volume !== undefined ||
+      rec.competition !== undefined ||
+      rec.competition_score !== undefined)
+  ) {
     pushEntry(rec)
   }
   for (const it of items) pushEntry(it)
@@ -760,7 +792,7 @@ export function parseVidiqOutliers(
   raw: unknown,
   knownTickers: string[] = [],
 ): VidiqOutlierVideo[] {
-  const data = extrahiereJsonAusMcpContent(raw)
+  const data = unwrapWidgetOrData(raw)
   const items = findArray(data, ['videos', 'outliers', 'results', 'items', 'data'])
   const now = new Date().toISOString()
   const out: VidiqOutlierVideo[] = []
@@ -774,13 +806,14 @@ export function parseVidiqOutliers(
       asString(r.videoId) ??
       asString(r.id) ??
       (asString(r.url)?.match(/[?&]v=([a-zA-Z0-9_-]{6,})/)?.[1] ?? null)
-    const title = asString(r.title) ?? ''
+    const title = asString(r.videoTitle) ?? asString(r.title) ?? ''
     if (!videoId || !title || seen.has(videoId)) continue
     seen.add(videoId)
 
-    const views = Math.max(0, Math.round(asNumber(r.views) ?? asNumber(r.view_count) ?? asNumber(r.viewCount) ?? 0))
+    const views = Math.max(0, Math.round(asNumber(r.viewCount) ?? asNumber(r.views) ?? asNumber(r.view_count) ?? 0))
     const avg = asNumber(r.channel_avg_views) ?? asNumber(r.channelAvgViews) ?? asNumber(r.avg_views) ?? asNumber(r.baseline_views)
     let mult =
+      asNumber(r.breakoutScore) ??
       asNumber(r.outlier_score) ??
       asNumber(r.outlier_multiplier) ??
       asNumber(r.outlierMultiplier) ??
@@ -789,6 +822,16 @@ export function parseVidiqOutliers(
     if ((mult === null || mult <= 0) && avg && avg > 0 && views > 0) {
       mult = round2(views / avg)
     }
+
+    const rawPub = r.videoPublishedAt ?? r.published_at ?? r.publishedAt
+    let publishedAt: string | null = null
+    if (typeof rawPub === 'number' && Number.isFinite(rawPub) && rawPub > 0) {
+      const ms = rawPub > 1e12 ? rawPub : rawPub * 1000
+      publishedAt = new Date(ms).toISOString()
+    } else {
+      publishedAt = asString(rawPub)
+    }
+
     const cls = klassifiziereOutlierFormat(title)
     out.push({
       videoId,
@@ -796,11 +839,12 @@ export function parseVidiqOutliers(
       channelTitle: asString(r.channel_title) ?? asString(r.channelTitle) ?? asString(r.channel_name) ?? '',
       title,
       thumbnailUrl:
+        asString(r.videoThumbnail) ??
         asString(r.thumbnail_url) ??
         asString(r.thumbnailUrl) ??
         asString(r.thumbnail) ??
         `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      publishedAt: asString(r.published_at) ?? asString(r.publishedAt) ?? null,
+      publishedAt,
       views,
       channelAvgViews: avg !== null && avg > 0 ? Math.round(avg) : null,
       outlierMultiplier: mult !== null && mult > 0 ? round2(mult) : null,
@@ -1022,9 +1066,18 @@ function padHour(h: number): string {
   return `${String(clamped).padStart(2, '0')}:00`
 }
 
+function parseCompactCount(val: string | undefined): number | null {
+  if (!val) return null
+  const clean = val.replace(/,/g, '').trim().toUpperCase()
+  const mult = clean.endsWith('M') ? 1_000_000 : clean.endsWith('K') ? 1_000 : 1
+  const num = Number(clean.replace(/[KM]$/, ''))
+  return Number.isFinite(num) ? Math.round(num * mult) : null
+}
+
 export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
-  const data = extrahiereJsonAusMcpContent(raw)
-  const rec = asRecord(data) ?? {}
+  const outer = asRecord(unwrapWidgetOrData(raw)) ?? {}
+  // Async `vidiq_job_poll` legt das Ergebnis unter `result` ab
+  const rec = asRecord(outer.result) ?? outer
   const nested =
     asRecord(rec.forecast) ??
     asRecord(rec.prediction) ??
@@ -1032,7 +1085,7 @@ export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
     asRecord(rec.estimate) ??
     rec
 
-  const medianViews =
+  let medianViews =
     asNumber(nested.median_views) ??
     asNumber(nested.medianViews) ??
     asNumber(nested.median) ??
@@ -1043,7 +1096,7 @@ export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
     asNumber(rec.medianViews) ??
     null
 
-  const lowViews =
+  let lowViews =
     asNumber(nested.low_views) ??
     asNumber(nested.lowViews) ??
     asNumber(nested.low) ??
@@ -1052,7 +1105,7 @@ export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
     asNumber(nested.p25) ??
     null
 
-  const highViews =
+  let highViews =
     asNumber(nested.high_views) ??
     asNumber(nested.highViews) ??
     asNumber(nested.high) ??
@@ -1060,6 +1113,22 @@ export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
     asNumber(nested.p90) ??
     asNumber(nested.p75) ??
     null
+
+  const summary =
+    asString(rec.summary) ?? asString(nested.summary) ?? asString(rec.explanation) ?? asString(rec.text) ?? ''
+
+  // Fallback-Extraktion aus echtem vidIQ-Markdown-Summary
+  if (medianViews === null && summary) {
+    const m = summary.match(/about\s+([\d,.]+[KkMm]?)\s+views/i)
+    medianViews = parseCompactCount(m?.[1])
+  }
+  if ((lowViews === null || highViews === null) && summary) {
+    const rm = summary.match(/range\s+([\d,.]+[KkMm]?)\s+to\s+([\d,.]+[KkMm]?)/i)
+    if (rm) {
+      if (lowViews === null) lowViews = parseCompactCount(rm[1])
+      if (highViews === null) highViews = parseCompactCount(rm[2])
+    }
+  }
 
   const recommendationsRaw =
     rec.recommendations ??
@@ -1090,63 +1159,98 @@ export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
     }
   }
 
+  if (recommendations.length === 0 && summary) {
+    const fixSection = summary.match(/fix first:\*\*\s*([\s\S]*?)(?:\n\n|\*\*working|$)/i)?.[1]
+    if (fixSection) {
+      for (const line of fixSection.split(/\r?\n/)) {
+        const cleaned = line.replace(/^\d+\.\s*/, '').replace(/\*\*/g, '').trim()
+        if (cleaned.length >= 10) recommendations.push(cleaned.slice(0, 240))
+        if (recommendations.length >= 4) break
+      }
+    }
+  }
+
   return {
     medianViews: medianViews !== null ? Math.max(0, Math.round(medianViews)) : null,
     lowViews: lowViews !== null ? Math.max(0, Math.round(lowViews)) : null,
     highViews: highViews !== null ? Math.max(0, Math.round(highViews)) : null,
     confidence: asString(rec.confidence) ?? asString(nested.confidence) ?? asString(rec.rating) ?? null,
-    summary: asString(rec.summary) ?? asString(nested.summary) ?? asString(rec.explanation) ?? asString(rec.text) ?? '',
+    summary,
     recommendations,
-    raw: data,
+    raw: rec,
   }
 }
 
 export function parseVidiqBestTimes(raw: unknown, timezoneOffsetMinutes = 60): VidiqBestTimesResult {
-  const data = extrahiereJsonAusMcpContent(raw)
+  const data = unwrapWidgetOrData(raw)
   const rec = asRecord(data) ?? {}
-  const slotsRaw = findArray(data, [
-    'recommended',
-    'best_times',
-    'bestTimes',
-    'top_slots',
-    'topSlots',
-    'slots',
-    'recommendations',
-    'days',
-  ])
-
   const topSlots: VidiqBestTimeSlot[] = []
   const recommendedByDay: Record<string, string> = {}
+  let summary = asString(rec.summary) ?? asString(rec.recommendation) ?? asString(rec.text) ?? ''
 
-  for (const item of slotsRaw) {
-    const r = asRecord(item)
-    if (!r) continue
-    const dayRaw = asString(r.day) ?? asString(r.day_of_week) ?? asString(r.dayOfWeek) ?? asString(r.weekday) ?? ''
-    if (!dayRaw) continue
-    const wochentagDe = dayToDe(dayRaw)
+  // Live-Schema: `formats: [{ format: 'long', basis, topHours: [{ day, time }], bestDays, heatmap }]`
+  const formatsArr = Array.isArray(rec.formats) ? rec.formats : []
+  const longFmt =
+    formatsArr.map(asRecord).find((f) => f && String(f.format ?? '').toLowerCase() === 'long') ??
+    asRecord(formatsArr[0])
 
-    let hourNum =
-      asNumber(r.hour) ??
-      asNumber(r.hour_of_day) ??
-      asNumber(r.hourOfDay) ??
-      asNumber(r.local_hour) ??
-      null
-    if (hourNum === null) {
-      const timeStr = asString(r.time) ?? asString(r.label) ?? ''
-      const m = timeStr.match(/(\d{1,2}):\d{2}/)
-      if (m?.[1]) hourNum = Number(m[1])
-    }
-    if (hourNum === null || !Number.isFinite(hourNum)) continue
-
-    const score = asNumber(r.score) ?? asNumber(r.multiplier) ?? asNumber(r.performance) ?? asNumber(r.avg_views) ?? null
-    const timeLabel = padHour(hourNum)
-    topSlots.push({ day: dayRaw, wochentagDe, hour: Math.floor(hourNum), timeLabel, score })
-    if (!recommendedByDay[wochentagDe]) {
-      recommendedByDay[wochentagDe] = timeLabel
+  if (longFmt) {
+    if (!summary && asString(longFmt.basis)) summary = asString(longFmt.basis) ?? ''
+    const topHours = Array.isArray(longFmt.topHours) ? longFmt.topHours : []
+    for (let i = 0; i < topHours.length; i++) {
+      const th = asRecord(topHours[i])
+      if (!th) continue
+      const dayRaw = asString(th.day) ?? ''
+      const timeStr = asString(th.time) ?? ''
+      const m = timeStr.match(/(\d{1,2}):(\d{2})/)
+      if (!dayRaw || !m) continue
+      const hourNum = Number(m[1])
+      const wochentagDe = dayToDe(dayRaw)
+      const timeLabel = `${String(hourNum).padStart(2, '0')}:${m[2]}`
+      topSlots.push({ day: dayRaw, wochentagDe, hour: hourNum, timeLabel, score: topHours.length - i })
+      if (!recommendedByDay[wochentagDe]) {
+        recommendedByDay[wochentagDe] = timeLabel
+      }
     }
   }
 
-  topSlots.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  // Fallback auf ältere/flachere Formate
+  if (topSlots.length === 0) {
+    const slotsRaw = findArray(data, [
+      'recommended',
+      'best_times',
+      'bestTimes',
+      'top_slots',
+      'topSlots',
+      'slots',
+      'recommendations',
+      'days',
+    ])
+    for (const item of slotsRaw) {
+      const r = asRecord(item)
+      if (!r) continue
+      const dayRaw = asString(r.day) ?? asString(r.day_of_week) ?? asString(r.dayOfWeek) ?? asString(r.weekday) ?? ''
+      if (!dayRaw) continue
+      const wochentagDe = dayToDe(dayRaw)
+      let hourNum =
+        asNumber(r.hour) ??
+        asNumber(r.hour_of_day) ??
+        asNumber(r.hourOfDay) ??
+        asNumber(r.local_hour) ??
+        null
+      if (hourNum === null) {
+        const timeStr = asString(r.time) ?? asString(r.label) ?? ''
+        const m = timeStr.match(/(\d{1,2}):\d{2}/)
+        if (m?.[1]) hourNum = Number(m[1])
+      }
+      if (hourNum === null || !Number.isFinite(hourNum)) continue
+      const score = asNumber(r.score) ?? asNumber(r.multiplier) ?? asNumber(r.performance) ?? asNumber(r.avg_views) ?? null
+      const timeLabel = padHour(hourNum)
+      topSlots.push({ day: dayRaw, wochentagDe, hour: Math.floor(hourNum), timeLabel, score })
+      if (!recommendedByDay[wochentagDe]) recommendedByDay[wochentagDe] = timeLabel
+    }
+    topSlots.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  }
 
   const byDayObj = asRecord(rec.best_by_day ?? rec.byDay ?? rec.recommendedByDay)
   if (byDayObj) {
@@ -1167,7 +1271,7 @@ export function parseVidiqBestTimes(raw: unknown, timezoneOffsetMinutes = 60): V
     timezoneOffsetMinutes,
     topSlots: topSlots.slice(0, 14),
     recommendedByDay,
-    summary: asString(rec.summary) ?? asString(rec.recommendation) ?? asString(rec.text) ?? '',
+    summary,
     raw: data,
   }
 }
@@ -1177,7 +1281,7 @@ export function parseVidiqSocialPosts(
   platform: 'reddit' | 'x',
   knownTickers: string[] = [],
 ): VidiqSocialTrendPost[] {
-  const data = extrahiereJsonAusMcpContent(raw)
+  const data = unwrapWidgetOrData(raw)
   const items = findArray(data, ['posts', 'tweets', 'results', 'items', 'data'])
   const out: VidiqSocialTrendPost[] = []
   const seen = new Set<string>()
@@ -1190,6 +1294,7 @@ export function parseVidiqSocialPosts(
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 260)
+    const bodySnippet = (asString(r.text) ?? asString(r.body) ?? '').slice(0, 400)
     if (!title || (id && seen.has(id))) continue
     if (id) seen.add(id)
 
@@ -1234,7 +1339,7 @@ export function parseVidiqSocialPosts(
       communityOrAuthor,
       scoreOrViews,
       commentsOrReplies,
-      detectedTickers: extrahiereTickerAusText(title, knownTickers),
+      detectedTickers: extrahiereTickerAusText(`${title} ${bodySnippet}`, knownTickers),
       publishedAt: asString(r.created_at) ?? asString(r.published_at) ?? asString(r.createdAt) ?? null,
     })
   }
@@ -1259,8 +1364,8 @@ export function berechneSocialBuzzByTicker(posts: VidiqSocialTrendPost[]): Vidiq
 }
 
 export function parseVidiqTitleThumbnailWins(raw: unknown): VidiqTitleThumbnailWin[] {
-  const data = extrahiereJsonAusMcpContent(raw)
-  const items = findArray(data, ['wins', 'videos', 'changes', 'results', 'items', 'data'])
+  const data = unwrapWidgetOrData(raw)
+  const items = findArray(data, ['changes', 'wins', 'videos', 'results', 'items', 'data'])
   const out: VidiqTitleThumbnailWin[] = []
   const seen = new Set<string>()
 
@@ -1268,7 +1373,7 @@ export function parseVidiqTitleThumbnailWins(raw: unknown): VidiqTitleThumbnailW
     const r = asRecord(it)
     if (!r) continue
     const videoId = asString(r.video_id) ?? asString(r.videoId) ?? asString(r.id) ?? ''
-    const title = asString(r.new_title) ?? asString(r.newTitle) ?? asString(r.title) ?? ''
+    const title = asString(r.new_title) ?? asString(r.newTitle) ?? asString(r.videoTitle) ?? asString(r.title) ?? ''
     if (!videoId || !title || seen.has(videoId)) continue
     seen.add(videoId)
 
@@ -1286,6 +1391,7 @@ export function parseVidiqTitleThumbnailWins(raw: unknown): VidiqTitleThumbnailW
       channelTitle: asString(r.channel_title) ?? asString(r.channelTitle) ?? asString(r.channel_name) ?? '',
       thumbnailUrl:
         asString(r.new_thumbnail_url) ??
+        asString(r.newThumbnailUrl) ??
         asString(r.thumbnail_url) ??
         asString(r.thumbnailUrl) ??
         `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
@@ -1293,9 +1399,66 @@ export function parseVidiqTitleThumbnailWins(raw: unknown): VidiqTitleThumbnailW
       vphBefore: vphBefore !== null ? round2(vphBefore) : null,
       vphAfter: vphAfter !== null ? round2(vphAfter) : null,
       changeType: asString(r.change_type) ?? asString(r.changeType) ?? null,
+      takeaway: asString(r.junkReason) ?? asString(r.takeaway) ?? null,
     })
   }
   return out
+}
+
+// ---------------------------------------------------------------------------
+// 8. Earnings-Attention-Score (15 Stamm-Aktien) & Smart Pinned Comment
+// ---------------------------------------------------------------------------
+
+export function berechneEarningsAttentionScore(input: {
+  earningsSearchVolume: number | null
+  growthPct: number | null
+  competitionScore: number | null
+  matchingOutlierCount: number
+  maxOutlierBreakout?: number | null
+  questionCount: number
+}): number {
+  let volScore = 0
+  if (typeof input.earningsSearchVolume === 'number' && input.earningsSearchVolume > 0) {
+    const v = clamp(input.earningsSearchVolume, 100, 150_000)
+    volScore = ((Math.log10(v) - 2) / (Math.log10(150_000) - 2)) * 35
+  }
+  let growthScore = 6
+  if (typeof input.growthPct === 'number' && Number.isFinite(input.growthPct)) {
+    growthScore = clamp(8 + input.growthPct * 0.25, 0, 20)
+  }
+  let compScore = 10
+  if (typeof input.competitionScore === 'number' && Number.isFinite(input.competitionScore)) {
+    compScore = ((100 - clamp(input.competitionScore, 0, 100)) / 100) * 20
+  }
+  let outlierScore = 0
+  if (input.matchingOutlierCount > 0) {
+    const mult = Math.max(1, input.maxOutlierBreakout ?? 2)
+    outlierScore = clamp(input.matchingOutlierCount * 4 + (mult - 1) * 2, 0, 15)
+  }
+  const questionScore = clamp(input.questionCount * 2, 0, 10)
+  return round2(clamp(volScore + growthScore + compScore + outlierScore + questionScore, 0, 100))
+}
+
+export function baueSmartPinnedComment(input: {
+  ticker: string
+  tickerB?: string | null
+  companyName?: string
+  template?: string
+  topQuestion?: string | null
+}): string {
+  const t = input.ticker.trim().toUpperCase()
+  const tb = input.tickerB?.trim().toUpperCase()
+  const name = input.companyName?.trim() || t
+  if (input.topQuestion && input.topQuestion.trim().length >= 12) {
+    return `Biggest viewer question on $${t}: "${input.topQuestion.trim().slice(0, 140)}" — Where do you stand? Drop your thesis or buy zone below!`
+  }
+  if (input.template === 'aktienduell' && tb) {
+    return `If you could only hold ONE of $${t} or $${tb} for the next 10 years, which one wins — and at what valuation would you add? Let me know below!`
+  }
+  if (input.template === 'quarterly_earnings') {
+    return `What was your biggest takeaway from ${name}'s ($${t}) earnings — justified reaction or overreaction? Comment your view below!`
+  }
+  return `Are you buying, holding, or waiting for a pullback on ${name} ($${t})? Drop your fair-value target below — I read every comment!`
 }
 
 // ---------------------------------------------------------------------------

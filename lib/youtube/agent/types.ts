@@ -173,6 +173,11 @@ export type AgentPackagingMeta = {
   vidiqKeywords?: string[]
   vidiqPackagingRunId?: string | null
   vidiqCommentInsights?: string[]
+  vidiqSeoLead?: string | null
+  thumbnailWinnerUrl?: string | null
+  thumbnailVariants?: { variant: string; url: string; score: number | null }[]
+  bingeNextVideo?: { videoId: string; title: string; url: string } | null
+  vidiqViewForecastMedian?: number | null
 }
 
 export type AgentAnalystBericht = {

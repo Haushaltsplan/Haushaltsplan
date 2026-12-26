@@ -97,9 +97,33 @@ export function Top5Studio() {
   const [uploading, setUploading] = useState(false)
   const [uploadedVideoId, setUploadedVideoId] = useState<string | null>(null)
 
-  // Letztes Projekt aus localStorage laden (nur Client, asynchron gegen cascading renders)
+  // Letztes Projekt aus localStorage laden + optional ?tickers=... Deep-Link aus vidIQ übernehmen
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      const sp = new URLSearchParams(window.location.search)
+      const urlTickersRaw = sp.get('tickers')
+      if (urlTickersRaw) {
+        const parsedTickers = urlTickersRaw
+          .split(',')
+          .map((t) => t.trim().toUpperCase())
+          .filter(Boolean)
+          .slice(0, 5)
+        if (parsedTickers.length > 0) {
+          setInputs([
+            { rank: 5, ticker: parsedTickers[0] ?? '', userNote: '' },
+            { rank: 4, ticker: parsedTickers[1] ?? '', userNote: '' },
+            { rank: 3, ticker: parsedTickers[2] ?? '', userNote: '' },
+            { rank: 2, ticker: parsedTickers[3] ?? '', userNote: '' },
+            { rank: 1, ticker: parsedTickers[4] ?? '', userNote: '' },
+          ])
+          setSchritt('auswahl')
+          toast.success(`${parsedTickers.length} Ticker aus vidIQ vorausgewählt.`)
+          const next = new URL(window.location.href)
+          next.searchParams.delete('tickers')
+          window.history.replaceState({}, '', next.pathname + next.search)
+          return
+        }
+      }
       try {
         const raw = window.localStorage.getItem(STORAGE_KEY)
         if (!raw) return

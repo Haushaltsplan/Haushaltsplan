@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { YoutubeKanalStatus } from '@/components/youtube/youtube-hub.client'
 import type { YoutubeAnalyticsExperiment } from '@/lib/youtube/analytics/analytics-types'
+import { VidiqEarningsDemandTab } from '@/components/youtube/vidiq/vidiq-earnings-demand-tab.client'
+import { VidiqRescueTab } from '@/components/youtube/vidiq/vidiq-rescue-tab.client'
 import type {
   VidiqBestTimesResult,
   VidiqBlueprintStatus,
@@ -18,7 +20,7 @@ import type {
   VidiqTitleThumbnailWin,
 } from '@/lib/youtube/vidiq/vidiq-types'
 
-type SubTab = 'pitch' | 'radar' | 'packaging' | 'outliers' | 'audit'
+type SubTab = 'pitch' | 'radar' | 'earnings' | 'rescue' | 'packaging' | 'outliers' | 'audit'
 const WOCHENTAGE = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'] as const
 
 const TEMPLATE_BADGE: Record<string, { label: string; cls: string }> = {
@@ -514,6 +516,8 @@ export function YoutubeVidiqStudio({
           [
             { id: 'pitch', label: 'Slot-Planer (Auto-Pitch)' },
             { id: 'radar', label: `Opportunity Radar (${visibleOpps.length})` },
+            { id: 'earnings', label: 'Earnings-Demand (15)' },
+            { id: 'rescue', label: '48h-Rescue & Thumbnails' },
             { id: 'packaging', label: 'Packaging & CTR Studio' },
             { id: 'outliers', label: `Outliers & Templates (${outliers.length} / ${blueprints.length})` },
             { id: 'audit', label: 'Kanal-Audit & MCP-Log' },
@@ -786,6 +790,14 @@ export function YoutubeVidiqStudio({
           </div>
         </div>
       ) : null}
+
+      {/* TAB: Earnings-Demand (15 Stamm-Aktien) */}
+      {subTab === 'earnings' ? (
+        <VidiqEarningsDemandTab onSwitchToQueue={() => onSwitchTab?.('wochenplan')} />
+      ) : null}
+
+      {/* TAB: 48h-Rescue & Brand-Thumbnails */}
+      {subTab === 'rescue' ? <VidiqRescueTab /> : null}
 
       {/* TAB 1: Opportunity Radar */}
       {subTab === 'radar' ? (
@@ -1131,6 +1143,40 @@ export function YoutubeVidiqStudio({
                     />
                   </div>
                 ) : null}
+
+                <div>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-300">
+                    Automatische Brand-Thumbnails (1280×720 · 0 Credits)
+                  </h4>
+                  <div className="grid gap-3 md:grid-cols-3">
+                    {(['A', 'B', 'C'] as const).map((variant) => {
+                      const sp = new URLSearchParams({
+                        format: pkgType,
+                        variant,
+                        ticker: pkgResult.ticker,
+                        title: pkgResult.selectedTitle,
+                      })
+                      if (pkgResult.tickerB) sp.set('tickerB', pkgResult.tickerB)
+                      const url = `/api/youtube/thumbnail/render?${sp.toString()}`
+                      return (
+                        <div key={variant} className="overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={url} alt={`Brand Thumbnail ${variant}`} className="aspect-video w-full object-cover" />
+                          <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px]">
+                            <span className="font-medium text-[var(--app-text)]">Variante {variant}</span>
+                            <a
+                              href={url}
+                              download={`${pkgResult.ticker}-thumb-${variant}.png`}
+                              className="text-indigo-300 underline hover:text-indigo-200"
+                            >
+                              PNG laden
+                            </a>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
             ) : null}
           </div>
