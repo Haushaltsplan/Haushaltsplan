@@ -4,6 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { AbsoluteFill, Easing, Sequence, interpolate, prefetch, useCurrentFrame } from 'remotion'
 import { Hintergrund, Korn, easeOut, type SzeneProps } from './long-bausteine'
 import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
+import { LONGFORM_KANAL_LOGO } from '../../lib/youtube/longform/longform-kanal'
 import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongFamilie, type LongTimeline } from './long-timeline'
 import type { AktienAnalyseProps } from './long-types'
 import { SilentSubscribeBanner } from './v2/SilentSubscribeBanner'
@@ -165,7 +166,7 @@ export function AktienAnalyse(p: AktienAnalyseProps) {
           <SilentSubscribeBanner
             durationInFrames={t.silentBanner.dauer}
             kanalName={bereinigt.kanalName || 'DailyMoat'}
-            kanalLogoUrl={null}
+            kanalLogoUrl={bereinigt.kanalLogoUrl ?? LONGFORM_KANAL_LOGO}
             accentColor={bereinigt.varianten.akzent}
             nextChapterLabel={t.silentBanner.nextChapterLabel}
             spokenBridge={t.silentBanner.spokenBridge}

@@ -5,6 +5,7 @@
  */
 import { AbsoluteFill, Easing, Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import { oeffentlichSrc } from '../long-bausteine'
+import { LONGFORM_KANAL_LOGO } from '../../../lib/youtube/longform/longform-kanal'
 import { LONG_MONO, LONG_SANS, LONG_TEXT, mitAlpha } from '../long-look'
 
 const SPARK_ANGLES = [0, 60, 120, 180, 240, 300] as const
@@ -222,7 +223,7 @@ export function SilentSubscribeBanner({
     },
   )
 
-  const logoSrc = kanalLogoUrl ? oeffentlichSrc(kanalLogoUrl) : null
+  const logoSrc = oeffentlichSrc(kanalLogoUrl || LONGFORM_KANAL_LOGO)
   const kickerText = nextChapterLabel || (spokenBridge ? 'NEXT CHAPTER' : 'EQUITY RESEARCH')
   const emerald = '#22C55E'
   const emeraldLight = '#4ADE80'

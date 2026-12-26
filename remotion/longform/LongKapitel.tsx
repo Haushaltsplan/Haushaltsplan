@@ -161,24 +161,65 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
         </div>
       </div>
 
-      {/* Split-Screen Bull- vs. Bear-Card (links grüne Checkmarks, rechts rote Warn-Icons) */}
-      <div style={{ display: 'grid', gridTemplateColumns: bullItems.length ? '1fr 1fr' : '1fr', gap: 28, alignItems: 'stretch' }}>
+      {/* Split-Screen Bull- vs. Bear-Card mit Wall-Street-Bullen, Bären & VS-Medallion */}
+      <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: bullItems.length ? '1fr 1fr' : '1fr', gap: 36, alignItems: 'stretch' }}>
         {bullItems.length ? (
           <div
             style={{
-              background: 'rgba(20, 22, 21, 0.94)',
-              border: '1.5px solid rgba(111, 211, 154, 0.35)',
+              position: 'relative',
+              overflow: 'hidden',
+              background: 'radial-gradient(circle at 12% 10%, rgba(111, 211, 154, 0.13), rgba(18, 22, 20, 0.96) 56%)',
+              border: '1.5px solid rgba(111, 211, 154, 0.38)',
               borderRadius: 26,
-              padding: '24px 28px',
+              padding: '26px 28px',
               display: 'flex',
               flexDirection: 'column',
               gap: 16,
               opacity: ein(frame, 0, 14),
             }}
           >
-            <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_GRUEN }}>BULL CASE · MOAT &amp; QUALITY</div>
+            {/* Dezentes Bullen-Wasserzeichen */}
+            <Img
+              src={oeffentlichSrc('/youtube-longform/bull-emblem.jpg')}
+              style={{
+                position: 'absolute',
+                right: -18,
+                bottom: -22,
+                width: 240,
+                height: 240,
+                objectFit: 'contain',
+                opacity: 0.16,
+                mixBlendMode: 'screen',
+                pointerEvents: 'none',
+              }}
+            />
+
+            {/* Header mit Bullen-Emblem */}
+            <div style={{ position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', gap: 16, paddingBottom: 14, borderBottom: '1px solid rgba(111, 211, 154, 0.18)' }}>
+              <Img
+                src={oeffentlichSrc('/youtube-longform/bull-emblem.jpg')}
+                style={{
+                  width: 68,
+                  height: 68,
+                  borderRadius: 34,
+                  objectFit: 'cover',
+                  border: '2px solid rgba(111, 211, 154, 0.72)',
+                  boxShadow: '0 0 24px rgba(111, 211, 154, 0.24)',
+                  flexShrink: 0,
+                }}
+              />
+              <div>
+                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, letterSpacing: 1.5, color: LONG_GRUEN, lineHeight: 1.05 }}>
+                  BULL CASE
+                </div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2.2, color: LONG_MUTED, marginTop: 4 }}>
+                  MOAT &amp; QUALITY
+                </div>
+              </div>
+            </div>
+
             {bullItems.map((b) => (
-              <div key={b.title} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', opacity: b.alpha }}>
+              <div key={b.title} style={{ position: 'relative', zIndex: 2, display: 'flex', gap: 14, alignItems: 'flex-start', opacity: b.alpha }}>
                 <div
                   style={{
                     width: 28,
@@ -208,21 +249,92 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
           </div>
         ) : null}
 
+        {bullItems.length ? (
+          <div
+            style={{
+              position: 'absolute',
+              left: '50%',
+              top: 32,
+              transform: 'translateX(-50%)',
+              width: 56,
+              height: 56,
+              borderRadius: 28,
+              background: '#0C0C0E',
+              border: `1.5px solid rgba(243, 241, 236, 0.24)`,
+              boxShadow: '0 8px 28px rgba(0, 0, 0, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontFamily: LONG_DISPLAY,
+              fontWeight: 900,
+              fontSize: 18,
+              letterSpacing: 1.5,
+              color: sp.p.varianten.akzent,
+              zIndex: 5,
+              opacity: ein(frame, 6, 12),
+            }}
+          >
+            VS
+          </div>
+        ) : null}
+
         <div
           style={{
-            background: 'rgba(24, 18, 20, 0.94)',
-            border: '1.5px solid rgba(239, 106, 90, 0.35)',
+            position: 'relative',
+            overflow: 'hidden',
+            background: 'radial-gradient(circle at 88% 10%, rgba(239, 106, 90, 0.13), rgba(24, 17, 19, 0.96) 56%)',
+            border: '1.5px solid rgba(239, 106, 90, 0.38)',
             borderRadius: 26,
-            padding: '24px 28px',
+            padding: '26px 28px',
             display: 'flex',
             flexDirection: 'column',
             gap: 16,
           }}
         >
-          <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.5, color: LONG_ROT }}>BEAR CASE · WHAT COULD BREAK IT</div>
+          {/* Dezentes Bären-Wasserzeichen */}
+          <Img
+            src={oeffentlichSrc('/youtube-longform/bear-emblem.jpg')}
+            style={{
+              position: 'absolute',
+              right: -18,
+              bottom: -22,
+              width: 240,
+              height: 240,
+              objectFit: 'contain',
+              opacity: 0.16,
+              mixBlendMode: 'screen',
+              pointerEvents: 'none',
+            }}
+          />
+
+          {/* Header mit Bären-Emblem */}
+          <div style={{ position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', gap: 16, paddingBottom: 14, borderBottom: '1px solid rgba(239, 106, 90, 0.18)' }}>
+            <Img
+              src={oeffentlichSrc('/youtube-longform/bear-emblem.jpg')}
+              style={{
+                width: 68,
+                height: 68,
+                borderRadius: 34,
+                objectFit: 'cover',
+                border: '2px solid rgba(239, 106, 90, 0.72)',
+                boxShadow: '0 0 24px rgba(239, 106, 90, 0.24)',
+                flexShrink: 0,
+              }}
+            />
+            <div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, letterSpacing: 1.5, color: LONG_ROT, lineHeight: 1.05 }}>
+                BEAR CASE
+              </div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 2.2, color: LONG_MUTED, marginTop: 4 }}>
+                WHAT COULD BREAK IT
+              </div>
+            </div>
+          </div>
           {riskInsight ? (
             <div
               style={{
+                position: 'relative',
+                zIndex: 2,
                 display: 'flex',
                 gap: 16,
                 alignItems: 'flex-start',
@@ -271,6 +383,8 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
               <div
                 key={k.id}
                 style={{
+                  position: 'relative',
+                  zIndex: 2,
                   display: 'flex',
                   gap: 16,
                   alignItems: 'flex-start',

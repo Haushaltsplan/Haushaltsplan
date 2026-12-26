@@ -1079,35 +1079,82 @@ export function SegmentSankeyAnsicht({
 /* -------------------------------------------------------------------------- */
 
 export type MapZoneId =
-  | 'north_america'
-  | 'south_america'
+  | 'us'
+  | 'canada'
+  | 'mexico_latam'
+  | 'uk'
   | 'europe'
   | 'africa_me'
-  | 'china_east_asia'
+  | 'china'
+  | 'taiwan'
+  | 'south_korea'
   | 'japan'
-  | 'south_asia_oceania'
+  | 'india'
+  | 'sea_oceania'
 
-type ZoneDef = { id: MapZoneId; d: string; ax: number; ay: number }
+export type FlagCode =
+  | 'us'
+  | 'cn'
+  | 'eu'
+  | 'jp'
+  | 'gb'
+  | 'de'
+  | 'fr'
+  | 'ch'
+  | 'ca'
+  | 'in'
+  | 'tw'
+  | 'kr'
+  | 'br'
+  | 'au'
+  | 'globe'
+
+type ZoneDef = {
+  id: MapZoneId
+  d: string
+  bbox: { x: number; y: number; w: number; h: number }
+  ax: number
+  ay: number
+}
 
 const WORLD_ZONES: readonly ZoneDef[] = [
   {
-    id: 'north_america',
-    // Detailed North America (Alaska, Canada, US, Florida, Mexico, Central America) + Greenland
-    d: 'M46,104 L68,86 L104,78 L124,62 L156,56 L192,60 L218,52 L242,66 L264,62 L278,78 L254,94 L274,104 L298,98 L314,112 L302,126 L284,132 L276,144 L268,154 L266,170 L254,182 L242,192 L246,208 L236,210 L226,194 L212,188 L194,192 L182,204 L178,218 L194,226 L186,238 L174,238 L158,224 L142,208 L128,196 L112,186 L98,170 L90,152 L82,134 L68,120 L54,116 Z M296,42 L338,34 L374,44 L388,66 L364,86 L334,92 L310,78 L294,60 Z',
-    ax: 186,
-    ay: 146,
+    id: 'canada',
+    // Canada (strictly north of US border y=132) + Greenland
+    d: 'M98,132 L98,92 L120,66 L154,56 L192,60 L218,52 L242,66 L264,62 L278,78 L254,94 L274,104 L298,98 L314,114 L296,126 L278,128 L248,142 L232,132 Z M304,42 L342,34 L378,44 L392,66 L368,86 L338,92 L314,78 L298,60 Z',
+    bbox: { x: 96, y: 54, w: 218, h: 86 },
+    ax: 196,
+    ay: 94,
   },
   {
-    id: 'south_america',
-    // Recognizable South America silhouette
-    d: 'M246,242 L268,236 L296,244 L322,256 L342,272 L366,288 L374,310 L360,336 L346,356 L330,378 L314,398 L298,424 L282,434 L270,420 L264,396 L260,368 L254,340 L242,318 L230,296 L224,274 L234,254 Z',
+    id: 'us',
+    // Contiguous 48 states (y=128..208) + Alaska (top-left x=42..98, y=74..122)
+    d: 'M110,132 L232,132 L248,142 L262,134 L278,128 L280,144 L268,154 L262,168 L254,180 L258,202 L246,204 L242,188 L220,188 L206,196 L196,210 L184,196 L160,188 L124,186 L108,162 Z M44,98 L66,80 L96,76 L98,122 L80,114 L60,118 L44,112 Z',
+    bbox: { x: 108, y: 128, w: 174, h: 82 },
+    ax: 186,
+    ay: 162,
+  },
+  {
+    id: 'mexico_latam',
+    // Mexico + Central America + South America
+    d: 'M124,186 L160,188 L184,196 L196,210 L182,218 L194,228 L186,238 L174,238 L158,224 L140,208 L124,196 Z M246,242 L268,236 L296,244 L322,256 L342,272 L366,288 L374,310 L360,336 L346,356 L330,378 L314,398 L298,424 L282,434 L270,420 L264,396 L260,368 L254,340 L242,318 L230,296 L224,274 L234,254 Z',
+    bbox: { x: 224, y: 236, w: 150, h: 198 },
     ax: 298,
     ay: 320,
   },
   {
+    id: 'uk',
+    // Great Britain + Ireland
+    d: 'M502,114 L516,108 L524,124 L518,138 L504,138 Z M488,124 L498,120 L500,134 L488,136 Z',
+    bbox: { x: 486, y: 106, w: 40, h: 34 },
+    ax: 508,
+    ay: 124,
+  },
+  {
     id: 'europe',
-    // Iberia, France, Italy boot, Central/Eastern Europe, Scandinavia, UK & Ireland
-    d: 'M514,148 L528,144 L536,128 L552,122 L566,108 L586,102 L614,104 L636,112 L646,128 L636,144 L622,150 L608,162 L592,154 L584,166 L576,162 L570,152 L556,154 L544,158 L534,166 L516,168 L508,158 Z M556,102 L562,76 L584,60 L612,56 L624,70 L610,82 L594,84 L582,98 L568,104 Z M502,116 L516,110 L524,124 L518,138 L504,138 Z M488,126 L498,122 L500,134 L488,136 Z',
+    // Continental Europe + Scandinavia
+    d: 'M516,148 L530,144 L538,128 L554,122 L568,108 L586,102 L614,104 L636,112 L646,128 L636,144 L622,150 L608,162 L592,154 L584,166 L576,162 L570,152 L556,154 L544,158 L534,166 L516,168 L510,158 Z M556,102 L562,76 L584,60 L612,56 L624,70 L610,82 L594,84 L582,98 L568,104 Z',
+    bbox: { x: 510, y: 56, w: 138, h: 112 },
     ax: 576,
     ay: 132,
   },
@@ -1115,26 +1162,51 @@ const WORLD_ZONES: readonly ZoneDef[] = [
     id: 'africa_me',
     // Africa + Horn + Madagascar + Arabian Peninsula
     d: 'M512,184 L542,176 L574,178 L604,186 L628,188 L646,204 L658,230 L674,242 L666,262 L648,278 L642,304 L632,334 L616,364 L596,386 L576,384 L562,356 L552,324 L542,296 L526,274 L506,258 L496,236 L498,210 Z M654,326 L664,320 L668,348 L658,360 L650,348 Z M636,174 L662,170 L688,190 L702,216 L686,230 L664,226 L646,206 Z',
+    bbox: { x: 496, y: 170, w: 206, h: 216 },
     ax: 582,
     ay: 268,
   },
   {
-    id: 'china_east_asia',
-    // China + Korea + Taiwan
-    d: 'M748,138 L788,126 L834,122 L878,128 L912,120 L934,136 L922,158 L908,176 L916,196 L898,218 L866,226 L834,222 L804,224 L778,212 L754,196 L740,174 L738,154 Z M930,162 L940,158 L944,178 L934,184 Z M916,214 L924,210 L926,224 L918,226 Z',
+    id: 'china',
+    // Mainland China + Hong Kong
+    d: 'M748,138 L788,126 L834,122 L878,128 L912,120 L930,136 L918,158 L906,176 L914,196 L896,218 L864,226 L834,222 L804,224 L778,212 L754,196 L740,174 L738,154 Z',
+    bbox: { x: 738, y: 120, w: 192, h: 106 },
     ax: 842,
     ay: 176,
   },
   {
+    id: 'south_korea',
+    d: 'M926,160 L938,156 L942,178 L932,184 Z',
+    bbox: { x: 924, y: 156, w: 20, h: 28 },
+    ax: 934,
+    ay: 170,
+  },
+  {
+    id: 'taiwan',
+    d: 'M918,210 L926,208 L928,224 L920,226 Z',
+    bbox: { x: 916, y: 206, w: 14, h: 22 },
+    ax: 923,
+    ay: 217,
+  },
+  {
     id: 'japan',
     d: 'M956,144 L972,138 L978,154 L966,174 L956,192 L944,198 L942,184 L954,166 Z',
+    bbox: { x: 942, y: 138, w: 36, h: 60 },
     ax: 960,
     ay: 168,
   },
   {
-    id: 'south_asia_oceania',
-    // India + SE Asia + Indonesia + Australia + NZ
-    d: 'M746,204 L778,208 L798,226 L788,256 L770,282 L756,262 L744,232 Z M814,224 L848,224 L868,242 L862,272 L846,282 L832,262 L818,248 Z M876,278 L918,284 L926,296 L882,298 Z M930,318 L966,306 L1006,308 L1038,326 L1054,354 L1044,386 L1018,406 L986,408 L956,392 L928,390 L912,372 L914,344 Z M1076,386 L1088,378 L1094,394 L1076,412 L1068,404 Z',
+    id: 'india',
+    d: 'M746,204 L778,208 L798,226 L788,256 L770,282 L756,262 L744,232 Z',
+    bbox: { x: 744, y: 204, w: 54, h: 78 },
+    ax: 770,
+    ay: 238,
+  },
+  {
+    id: 'sea_oceania',
+    // SE Asia + Indonesia + Australia + NZ
+    d: 'M814,224 L848,224 L868,242 L862,272 L846,282 L832,262 L818,248 Z M876,278 L918,284 L926,296 L882,298 Z M930,318 L966,306 L1006,308 L1038,326 L1054,354 L1044,386 L1018,406 L986,408 L956,392 L928,390 L912,372 L914,344 Z M1076,386 L1088,378 L1094,394 L1076,412 L1068,404 Z',
+    bbox: { x: 912, y: 306, w: 144, h: 104 },
     ax: 984,
     ay: 356,
   },
@@ -1148,19 +1220,286 @@ function shortRegionLabel(name: string): string {
   return s.length > 18 ? `${s.slice(0, 16).trim()}…` : s
 }
 
+export function resolveGeoFlagCode(name: string): FlagCode {
+  const s = name.toLowerCase().trim()
+  if (/\b(united states|u\.s\.|usa|us\b)\b/.test(s)) return 'us'
+  if (/\b(china|hong kong|greater china|prc)\b/.test(s)) return 'cn'
+  if (/\btaiwan\b/.test(s)) return 'tw'
+  if (/\bjapan\b/.test(s)) return 'jp'
+  if (/\b(south korea|korea)\b/.test(s)) return 'kr'
+  if (/\b(united kingdom|uk\b|britain|england)\b/.test(s)) return 'gb'
+  if (/\bgermany\b/.test(s)) return 'de'
+  if (/\bfrance\b/.test(s)) return 'fr'
+  if (/\bswitzerland\b/.test(s)) return 'ch'
+  if (/\bcanada\b/.test(s)) return 'ca'
+  if (/\bindia\b/.test(s)) return 'in'
+  if (/\bbrazil\b/.test(s)) return 'br'
+  if (/\baustralia\b/.test(s)) return 'au'
+  if (/\b(europe|emea)\b/.test(s)) return 'eu'
+  return 'globe'
+}
+
 export function mapRegionToMapZones(name: string): MapZoneId[] {
   const s = name.toLowerCase().trim()
-  if (/\b(united states|u\.s\.|usa|us\b|north america|canada|mexico)\b/.test(s)) return ['north_america']
-  if (/\b(americas|western hemisphere)\b/.test(s)) return ['north_america', 'south_america']
-  if (/\b(latin america|south america|brazil|latam)\b/.test(s)) return ['south_america']
-  if (/\b(china|hong kong|taiwan|greater china|prc|korea)\b/.test(s)) return ['china_east_asia']
-  if (/\b(japan)\b/.test(s)) return ['japan']
-  if (/\b(europe|emea|united kingdom|uk\b|germany|france|switzerland|netherlands|nordic|italy|spain)\b/.test(s)) {
-    return s.includes('emea') ? ['europe', 'africa_me'] : ['europe']
-  }
+  if (/\b(united states|u\.s\.|usa|us\b)\b/.test(s)) return ['us']
+  if (/\bnorth america\b/.test(s)) return ['us', 'canada']
+  if (/\bcanada\b/.test(s)) return ['canada']
+  if (/\b(americas|western hemisphere)\b/.test(s)) return ['us', 'canada', 'mexico_latam']
+  if (/\b(latin america|south america|brazil|latam|mexico)\b/.test(s)) return ['mexico_latam']
+  if (/\b(china|hong kong|greater china|prc)\b/.test(s)) return ['china']
+  if (/\btaiwan\b/.test(s)) return ['taiwan']
+  if (/\b(south korea|korea)\b/.test(s)) return ['south_korea']
+  if (/\bjapan\b/.test(s)) return ['japan']
+  if (/\b(united kingdom|uk\b|britain|england)\b/.test(s)) return ['uk']
+  if (/\bemea\b/.test(s)) return ['europe', 'uk', 'africa_me']
+  if (/\b(europe|germany|france|switzerland|netherlands|nordic|italy|spain)\b/.test(s)) return ['europe', 'uk']
   if (/\b(middle east|africa|israel|saudi|uae)\b/.test(s)) return ['africa_me']
-  if (/\b(india|asia|apac|pacific|singapore|australia|oceania|southeast)\b/.test(s)) return ['south_asia_oceania']
-  return ['europe', 'africa_me', 'south_asia_oceania', 'south_america']
+  if (/\bindia\b/.test(s)) return ['india']
+  if (/\b(asia|apac|pacific|singapore|australia|oceania|southeast)\b/.test(s)) return ['sea_oceania']
+  return ['europe', 'africa_me', 'india', 'sea_oceania', 'mexico_latam']
+}
+
+/** Authentische, Dark-UI-harmonische Vektorflaggen (für SVG <clipPath> in Ländern & runde Mini-Badges). */
+function FlagGraphic({ code, x, y, w, h, zoneId }: { code: FlagCode; x: number; y: number; w: number; h: number; zoneId?: MapZoneId }) {
+  if (code === 'us') {
+    const stripeH = h / 13
+    const cw = w * 0.42
+    const ch = stripeH * 7
+    const stars: { sx: number; sy: number }[] = []
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 6; c++) {
+        stars.push({ sx: x + cw * (0.12 + c * 0.155), sy: y + ch * (0.14 + r * 0.18) })
+      }
+    }
+    return (
+      <g>
+        {/* Contiguous US stripes + navy canton */}
+        {Array.from({ length: 13 }).map((_, idx) => (
+          <rect
+            key={idx}
+            x={x}
+            y={y + idx * stripeH}
+            width={w}
+            height={stripeH + 0.4}
+            fill={idx % 2 === 0 ? '#C8373E' : '#ECEEF2'}
+          />
+        ))}
+        <rect x={x} y={y} width={cw} height={ch} fill="#18366B" />
+        {stars.map((st, idx) => (
+          <circle key={idx} cx={st.sx} cy={st.sy} r={Math.max(1.1, Math.min(2.1, h * 0.022))} fill="#F4F6FA" />
+        ))}
+        {/* Alaska (upper-left polygon) filled cleanly with US navy + white stars when clipped on world map */}
+        {zoneId === 'us' ? (
+          <g>
+            <rect x={40} y={70} width={64} height={56} fill="#18366B" />
+            <circle cx={62} cy={98} r={2.2} fill="#F4F6FA" />
+            <circle cx={72} cy={90} r={1.8} fill="#F4F6FA" />
+            <circle cx={80} cy={96} r={1.8} fill="#F4F6FA" />
+            <circle cx={84} cy={104} r={1.8} fill="#F4F6FA" />
+            <circle cx={74} cy={108} r={1.8} fill="#F4F6FA" />
+          </g>
+        ) : null}
+      </g>
+    )
+  }
+
+  if (code === 'cn') {
+    const bigX = zoneId === 'china' ? x + w * 0.28 : x + w * 0.24
+    const bigY = zoneId === 'china' ? y + h * 0.42 : y + h * 0.34
+    const sr = Math.max(2.2, h * 0.1)
+    const smallStars = [
+      { cx: bigX + sr * 2.1, cy: bigY - sr * 1.15 },
+      { cx: bigX + sr * 2.65, cy: bigY - sr * 0.25 },
+      { cx: bigX + sr * 2.5, cy: bigY + sr * 0.78 },
+      { cx: bigX + sr * 1.85, cy: bigY + sr * 1.55 },
+    ]
+    const starPath = (cx: number, cy: number, r: number) => {
+      const pts: string[] = []
+      for (let i = 0; i < 10; i++) {
+        const ang = (-Math.PI / 2) + (i * Math.PI) / 5
+        const rad = i % 2 === 0 ? r : r * 0.4
+        pts.push(`${(cx + Math.cos(ang) * rad).toFixed(1)},${(cy + Math.sin(ang) * rad).toFixed(1)}`)
+      }
+      return `M${pts.join(' L')} Z`
+    }
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#C92A2A" />
+        <path d={starPath(bigX, bigY, sr)} fill="#F5C542" />
+        {smallStars.map((st, idx) => (
+          <path key={idx} d={starPath(st.cx, st.cy, sr * 0.38)} fill="#F5C542" />
+        ))}
+      </g>
+    )
+  }
+
+  if (code === 'eu') {
+    const cx = x + w / 2
+    const cy = y + h / 2
+    const r = Math.min(w, h) * 0.28
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#1B438A" />
+        {Array.from({ length: 12 }).map((_, i) => {
+          const ang = (i * Math.PI) / 6
+          return <circle key={i} cx={cx + Math.cos(ang) * r} cy={cy + Math.sin(ang) * r} r={Math.max(1.2, r * 0.14)} fill="#F5C542" />
+        })}
+      </g>
+    )
+  }
+
+  if (code === 'jp') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#F2F3F5" />
+        <circle cx={x + w / 2} cy={y + h / 2} r={Math.min(w, h) * 0.3} fill="#C92A2A" />
+      </g>
+    )
+  }
+
+  if (code === 'gb') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#18366B" />
+        <line x1={x} y1={y} x2={x + w} y2={y + h} stroke="#F2F3F5" strokeWidth={h * 0.18} />
+        <line x1={x + w} y1={y} x2={x} y2={y + h} stroke="#F2F3F5" strokeWidth={h * 0.18} />
+        <line x1={x} y1={y} x2={x + w} y2={y + h} stroke="#C8373E" strokeWidth={h * 0.08} />
+        <line x1={x + w} y1={y} x2={x} y2={y + h} stroke="#C8373E" strokeWidth={h * 0.08} />
+        <rect x={x} y={y + h * 0.36} width={w} height={h * 0.28} fill="#F2F3F5" />
+        <rect x={x + w * 0.38} y={y} width={w * 0.24} height={h} fill="#F2F3F5" />
+        <rect x={x} y={y + h * 0.42} width={w} height={h * 0.16} fill="#C8373E" />
+        <rect x={x + w * 0.43} y={y} width={w * 0.14} height={h} fill="#C8373E" />
+      </g>
+    )
+  }
+
+  if (code === 'de') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h / 3 + 0.5} fill="#1A1A1D" />
+        <rect x={x} y={y + h / 3} width={w} height={h / 3 + 0.5} fill="#C92A2A" />
+        <rect x={x} y={y + (2 * h) / 3} width={w} height={h / 3 + 0.5} fill="#F5C542" />
+      </g>
+    )
+  }
+
+  if (code === 'fr') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w / 3 + 0.5} height={h} fill="#1B438A" />
+        <rect x={x + w / 3} y={y} width={w / 3 + 0.5} height={h} fill="#F2F3F5" />
+        <rect x={x + (2 * w) / 3} y={y} width={w / 3 + 0.5} height={h} fill="#C92A2A" />
+      </g>
+    )
+  }
+
+  if (code === 'ch') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#C92A2A" />
+        <rect x={x + w * 0.42} y={y + h * 0.2} width={w * 0.16} height={h * 0.6} fill="#F2F3F5" />
+        <rect x={x + w * 0.24} y={y + h * 0.39} width={w * 0.52} height={h * 0.22} fill="#F2F3F5" />
+      </g>
+    )
+  }
+
+  if (code === 'ca') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#F2F3F5" />
+        <rect x={x} y={y} width={w * 0.26} height={h} fill="#C92A2A" />
+        <rect x={x + w * 0.74} y={y} width={w * 0.26} height={h} fill="#C92A2A" />
+        <polygon points={`${x + w * 0.5},${y + h * 0.24} ${x + w * 0.58},${y + h * 0.5} ${x + w * 0.52},${y + h * 0.76} ${x + w * 0.48},${y + h * 0.76} ${x + w * 0.42},${y + h * 0.5}`} fill="#C92A2A" />
+      </g>
+    )
+  }
+
+  if (code === 'in') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h / 3 + 0.5} fill="#E67E22" />
+        <rect x={x} y={y + h / 3} width={w} height={h / 3 + 0.5} fill="#F2F3F5" />
+        <rect x={x} y={y + (2 * h) / 3} width={w} height={h / 3 + 0.5} fill="#2E7D32" />
+        <circle cx={x + w / 2} cy={y + h / 2} r={Math.min(w, h) * 0.12} fill="none" stroke="#18366B" strokeWidth={1.6} />
+      </g>
+    )
+  }
+
+  if (code === 'tw') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#C92A2A" />
+        <rect x={x} y={y} width={w * 0.5} height={h * 0.5} fill="#18366B" />
+        <circle cx={x + w * 0.25} cy={y + h * 0.25} r={Math.min(w, h) * 0.12} fill="#F2F3F5" />
+      </g>
+    )
+  }
+
+  if (code === 'kr') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#F2F3F5" />
+        <circle cx={x + w / 2} cy={y + h / 2} r={Math.min(w, h) * 0.24} fill="#C92A2A" />
+        <path d={`M${x + w / 2 - Math.min(w, h) * 0.24},${y + h / 2} A${Math.min(w, h) * 0.24},${Math.min(w, h) * 0.24} 0 0 0 ${x + w / 2 + Math.min(w, h) * 0.24},${y + h / 2} Z`} fill="#18366B" />
+      </g>
+    )
+  }
+
+  if (code === 'br') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#1E7D4A" />
+        <polygon points={`${x + w / 2},${y + h * 0.16} ${x + w * 0.84},${y + h / 2} ${x + w / 2},${y + h * 0.84} ${x + w * 0.16},${y + h / 2}`} fill="#F5C542" />
+        <circle cx={x + w / 2} cy={y + h / 2} r={Math.min(w, h) * 0.18} fill="#18366B" />
+      </g>
+    )
+  }
+
+  if (code === 'au') {
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} fill="#18366B" />
+        <rect x={x} y={y} width={w * 0.45} height={h * 0.45} fill="#10254B" />
+        <line x1={x} y1={y + h * 0.22} x2={x + w * 0.45} y2={y + h * 0.22} stroke="#F2F3F5" strokeWidth={h * 0.1} />
+        <line x1={x + w * 0.22} y1={y} x2={x + w * 0.22} y2={y + h * 0.45} stroke="#F2F3F5" strokeWidth={h * 0.1} />
+        <circle cx={x + w * 0.72} cy={y + h * 0.65} r={Math.max(1.5, h * 0.08)} fill="#F2F3F5" />
+        <circle cx={x + w * 0.65} cy={y + h * 0.35} r={Math.max(1.2, h * 0.06)} fill="#F2F3F5" />
+      </g>
+    )
+  }
+
+  return (
+    <g>
+      <rect x={x} y={y} width={w} height={h} fill="#4E6580" />
+    </g>
+  )
+}
+
+function MiniFlagBadge({ code, size = 22, color }: { code: FlagCode; size?: number; color: string }) {
+  const clipId = `mini-flag-${code}-${size}`
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flexShrink: 0, display: 'block' }}>
+      <defs>
+        <clipPath id={clipId}>
+          <circle cx={size / 2} cy={size / 2} r={size / 2 - 1} />
+        </clipPath>
+      </defs>
+      {code === 'globe' ? (
+        <g>
+          <circle cx={size / 2} cy={size / 2} r={size / 2 - 1} fill={mitAlpha(color, 0.2)} stroke={color} strokeWidth={1.4} />
+          <ellipse cx={size / 2} cy={size / 2} rx={size * 0.2} ry={size / 2 - 2} fill="none" stroke={color} strokeWidth={1} />
+          <line x1={2} y1={size / 2} x2={size - 2} y2={size / 2} stroke={color} strokeWidth={1} />
+        </g>
+      ) : (
+        <g>
+          <g clipPath={`url(#${clipId})`}>
+            <FlagGraphic code={code} x={0} y={0} w={size} h={size} />
+          </g>
+          <circle cx={size / 2} cy={size / 2} r={size / 2 - 0.8} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth={1.2} />
+        </g>
+      )}
+    </svg>
+  )
 }
 
 export function GeografieWeltkarte({
@@ -1181,14 +1520,15 @@ export function GeografieWeltkarte({
   const grow = ein(local, 0, 18)
   const firma = bereinigeFirmenname(sp.p.firmenname)
 
-  // Mappe jede Zone auf die erst-stärkste zugeordnete Region
-  const zoneMatch = new Map<MapZoneId, { geoIdx: number; color: string; share: number; name: string }>()
+  // Mappe jede Zone auf die erst-stärkste zugeordnete Region + deren Flagge
+  const zoneMatch = new Map<MapZoneId, { geoIdx: number; color: string; share: number; name: string; flag: FlagCode }>()
   geos.forEach((g, idx) => {
     const zones = mapRegionToMapZones(g.name)
+    const flag = resolveGeoFlagCode(g.name)
     for (const zId of zones) {
       const prev = zoneMatch.get(zId)
       if (!prev || g.anteilPct > prev.share) {
-        zoneMatch.set(zId, { geoIdx: idx, color: SEG_PALETTE[idx % SEG_PALETTE.length]!, share: g.anteilPct, name: g.name })
+        zoneMatch.set(zId, { geoIdx: idx, color: SEG_PALETTE[idx % SEG_PALETTE.length]!, share: g.anteilPct, name: g.name, flag })
       }
     }
   })
@@ -1196,13 +1536,13 @@ export function GeografieWeltkarte({
   // Bestimme für jede Region einen klaren Pin-Anker (ohne Überlappung)
   const pinAnker = geos.slice(0, 5).map((g, idx) => {
     const zones = mapRegionToMapZones(g.name)
-    const primaryZone = WORLD_ZONES.find((z) => z.id === zones[0]) ?? WORLD_ZONES[3]!
+    const primaryZone = WORLD_ZONES.find((z) => z.id === zones[0]) ?? WORLD_ZONES[5]!
     const color = SEG_PALETTE[idx % SEG_PALETTE.length]!
+    const flag = resolveGeoFlagCode(g.name)
     const isOther = /\bother|rest of world|international\b/i.test(g.name)
-    // "Other countries" sauber über Europa/Mittlerer Osten ankern, wenn unbesetzt
-    const ax = isOther ? 596 : primaryZone.ax
-    const ay = isOther ? 210 : primaryZone.ay
-    return { g, idx, color, ax, ay, isOther }
+    const ax = isOther ? 582 : primaryZone.ax
+    const ay = isOther ? 228 : primaryZone.ay
+    return { g, idx, color, flag, ax, ay, isOther }
   })
 
   const pulseR = 14 + (frame % 42) * 0.55
@@ -1226,7 +1566,7 @@ export function GeografieWeltkarte({
         </div>
       </div>
 
-      {/* Stylized Dark-UI SVG World Map */}
+      {/* Stylized Dark-UI SVG World Map with Country-Clipped Vector Flags */}
       <div
         style={{
           width: '100%',
@@ -1242,6 +1582,14 @@ export function GeografieWeltkarte({
         }}
       >
         <svg width={1560} height={490} viewBox="0 0 1160 460">
+          <defs>
+            {WORLD_ZONES.map((z) => (
+              <clipPath key={`cp-${z.id}`} id={`zone-clip-${z.id}`}>
+                <path d={z.d} />
+              </clipPath>
+            ))}
+          </defs>
+
           {/* Subtle latitude / longitude grid */}
           {[90, 180, 270, 360].map((y) => (
             <line key={`lat-${y}`} x1={20} y1={y} x2={1140} y2={y} stroke="rgba(243,241,236,0.045)" strokeWidth={1} strokeDasharray="4 8" />
@@ -1259,70 +1607,83 @@ export function GeografieWeltkarte({
             strokeLinejoin="round"
           />
 
-          {/* Interactive Region Landmasses */}
+          {/* Interactive Region Landmasses + Country-Clipped Flags */}
           {WORLD_ZONES.map((z) => {
             const match = zoneMatch.get(z.id)
             const isAct = match != null && (aktivIdx == null || aktivIdx === match.geoIdx)
-            const fill = match ? match.color : 'rgba(243,241,236,0.095)'
-            const fillOp = match ? (isAct ? 0.84 * grow : 0.32) : 0.72
-            const stroke = match ? (isAct ? match.color : 'rgba(243,241,236,0.28)') : 'rgba(243,241,236,0.16)'
+            const hasFlag = match != null && match.flag !== 'globe'
+            const stroke = match ? (isAct ? match.color : mitAlpha(match.color, 0.45)) : 'rgba(243,241,236,0.14)'
             return (
-              <path
-                key={z.id}
-                d={z.d}
-                fill={fill}
-                fillOpacity={fillOp}
-                stroke={stroke}
-                strokeWidth={isAct ? 2.2 : 1.1}
-                strokeLinejoin="round"
-              />
+              <g key={z.id}>
+                {hasFlag ? (
+                  <>
+                    <g clipPath={`url(#zone-clip-${z.id})`} opacity={isAct ? 0.9 * grow : 0.44}>
+                      <FlagGraphic code={match.flag} x={z.bbox.x} y={z.bbox.y} w={z.bbox.w} h={z.bbox.h} zoneId={z.id} />
+                      <path d={z.d} fill="rgba(10,12,18,0.14)" />
+                    </g>
+                    <path d={z.d} fill="none" stroke={stroke} strokeWidth={isAct ? 2.4 : 1.3} strokeLinejoin="round" />
+                  </>
+                ) : (
+                  <path
+                    d={z.d}
+                    fill={match ? match.color : 'rgba(243,241,236,0.095)'}
+                    fillOpacity={match ? (isAct ? 0.62 * grow : 0.24) : 0.68}
+                    stroke={stroke}
+                    strokeWidth={isAct ? 2.2 : 1.0}
+                    strokeLinejoin="round"
+                  />
+                )}
+              </g>
             )
           })}
 
-          {/* Glowing Pins & Non-Overlapping Callout Badges */}
-          {pinAnker.map(({ g, idx, color, ax, ay, isOther }) => {
+          {/* Glowing Pins & Non-Overlapping Flag Callout Badges */}
+          {pinAnker.map(({ g, idx, color, flag, ax, ay, isOther }) => {
             const isAct = aktivIdx == null || aktivIdx === idx
-            const boxW = 192
+            const boxW = 214
             const boxX = isOther
-              ? 434
+              ? 414
               : ax > 720
-                ? Math.min(946, ax - 18)
+                ? Math.min(924, ax - 18)
                 : ax < 300
-                  ? Math.max(24, ax - 96)
+                  ? Math.max(24, ax - 84)
                   : ax - boxW / 2
             const boxY = isOther
-              ? 286
+              ? 294
               : ay > 280
                 ? ay - 96
                 : ay < 140
                   ? ay + 36
                   : ax > 720
-                    ? ay + 54
-                    : ay - 96
+                    ? ay + 66
+                    : ay + 54
             const badgeLabel = shortRegionLabel(g.name)
             return (
-              <g key={g.name} opacity={ein(local, 6 + idx * 4, 12) * (isAct ? 1 : 0.62)}>
+              <g key={g.name} opacity={ein(local, 6 + idx * 4, 12) * (isAct ? 1 : 0.66)}>
                 {/* Leader line */}
-                <line x1={ax} y1={ay} x2={boxX + boxW / 2} y2={boxY + 28} stroke={color} strokeWidth={1.6} strokeDasharray="3 3" opacity={0.85} />
+                <line x1={ax} y1={ay} x2={boxX + boxW / 2} y2={boxY + 29} stroke={color} strokeWidth={1.6} strokeDasharray="3 3" opacity={0.85} />
                 {/* Pulsing radar ring */}
                 {isAct ? <circle cx={ax} cy={ay} r={pulseR} fill="none" stroke={color} strokeWidth={2} opacity={pulseOp} /> : null}
-                <circle cx={ax} cy={ay} r={isAct ? 8 : 5.5} fill={color} stroke="#0C0C0E" strokeWidth={2.5} />
+                <circle cx={ax} cy={ay} r={isAct ? 7.5 : 5} fill={color} stroke="#0C0C0E" strokeWidth={2.2} />
 
-                {/* Floating Callout Badge */}
+                {/* Floating Callout Badge with Mini Flag */}
                 <rect
                   x={boxX}
                   y={boxY}
                   width={boxW}
-                  height={58}
-                  rx={12}
+                  height={60}
+                  rx={13}
                   fill="rgba(12,13,18,0.95)"
                   stroke={isAct ? color : mitAlpha(color, 0.45)}
                   strokeWidth={isAct ? 2 : 1.2}
                 />
-                <text x={boxX + 16} y={boxY + 22} fill={LONG_TEXT} fillOpacity={0.78} fontFamily={LONG_SANS} fontSize={14} fontWeight={600}>
+                <foreignObject x={boxX + 12} y={boxY + 17} width={26} height={26}>
+                  <MiniFlagBadge code={flag} size={24} color={color} />
+                </foreignObject>
+                <text x={boxX + 44} y={boxY + 24} fill={LONG_TEXT} fillOpacity={0.82} fontFamily={LONG_SANS} fontSize={14} fontWeight={600}>
                   {badgeLabel}
                 </text>
-                <text x={boxX + 16} y={boxY + 46} fill={color} fontFamily={LONG_DISPLAY} fontSize={23} fontWeight={900}>
+                <text x={boxX + 44} y={boxY + 48} fill={color} fontFamily={LONG_DISPLAY} fontSize={23} fontWeight={900}>
                   {pct(g.anteilPct)}
                 </text>
               </g>
@@ -1331,7 +1692,7 @@ export function GeografieWeltkarte({
         </svg>
       </div>
 
-      {/* Bottom Compact Ranked Breakdown Cards */}
+      {/* Bottom Compact Ranked Breakdown Cards with Circular Mini Flags */}
       <div
         style={{
           display: 'grid',
@@ -1341,6 +1702,7 @@ export function GeografieWeltkarte({
       >
         {geos.slice(0, 4).map((g, k) => {
           const col = SEG_PALETTE[k % SEG_PALETTE.length]!
+          const flag = resolveGeoFlagCode(g.name)
           const isAct = aktivIdx == null || aktivIdx === k
           const barW = Math.max(2, Math.min(100, g.anteilPct)) * grow
           return (
@@ -1351,13 +1713,13 @@ export function GeografieWeltkarte({
                 border: `2px solid ${aktivIdx === k ? col : 'rgba(243,241,236,0.10)'}`,
                 borderRadius: 20,
                 padding: '20px 24px',
-                opacity: isAct ? ein(local, 4 + k * 4, 12) : 0.34,
+                opacity: isAct ? ein(local, 4 + k * 4, 12) : 0.42,
                 transform: `scale(${aktivIdx === k ? 1.02 : 1})`,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <div style={{ width: 12, height: 12, borderRadius: 4, background: col, flexShrink: 0 }} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                  <MiniFlagBadge code={flag} size={26} color={col} />
                   <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {g.name}
                   </span>

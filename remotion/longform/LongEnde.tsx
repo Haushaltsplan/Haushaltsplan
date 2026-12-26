@@ -1,6 +1,7 @@
 /** Schluss: Like-Satz, großer Disclaimer, Cheers. Alles gesprochen, nichts über einem Foto. */
-import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion'
-import { Blende, ein, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
+import { AbsoluteFill, Img, Sequence, useCurrentFrame } from 'remotion'
+import { LONGFORM_KANAL_LOGO } from '../../lib/youtube/longform/longform-kanal'
+import { Blende, ein, oeffentlichSrc, satzLaeufe, type SatzLauf, type SzeneProps } from './long-bausteine'
 import { LongCompanyLogo } from './LongCompanyLogo'
 import { LONG_DISPLAY, LONG_MONO, LONG_MUTED, LONG_SERIF, LONG_TEXT } from './long-look'
 
@@ -26,6 +27,17 @@ function Karte({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
             {sp.p.firmenname.toUpperCase()}
           </span>
           <span style={{ width: 6, height: 6, borderRadius: 3, background: LONG_MUTED }} />
+          <Img
+            src={oeffentlichSrc(sp.p.kanalLogoUrl || LONGFORM_KANAL_LOGO)}
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              objectFit: 'cover',
+              border: '1.5px solid rgba(232,195,106,0.55)',
+              flexShrink: 0,
+            }}
+          />
           <span style={{ fontFamily: LONG_MONO, fontSize: 22, letterSpacing: 4, color: LONG_MUTED }}>
             {(sp.p.kanalName ?? 'DailyMoat').toUpperCase()}
           </span>

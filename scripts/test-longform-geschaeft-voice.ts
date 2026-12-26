@@ -10,6 +10,7 @@ import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-formatte
 import {
   erkenneGeschaeftsArchetyp,
   mapRegionToMapZones,
+  resolveGeoFlagCode,
 } from '@/remotion/longform/LongGeschaeftVisuals'
 
 // 1. Business-Model Archetype Classification (7 classes)
@@ -64,14 +65,29 @@ assert.equal(
   'compounder_platform',
 )
 
-// 2. Geographic World Map Zone Mapping
-assert.deepEqual(mapRegionToMapZones('United States'), ['north_america'])
-assert.deepEqual(mapRegionToMapZones('China Including Hong Kong'), ['china_east_asia'])
-assert.deepEqual(mapRegionToMapZones('Europe'), ['europe'])
-assert.deepEqual(mapRegionToMapZones('EMEA'), ['europe', 'africa_me'])
+// 2. Geographic World Map Zone & Flag Mapping
+assert.deepEqual(mapRegionToMapZones('United States'), ['us'])
+assert.deepEqual(mapRegionToMapZones('North America'), ['us', 'canada'])
+assert.deepEqual(mapRegionToMapZones('China Including Hong Kong'), ['china'])
+assert.deepEqual(mapRegionToMapZones('Europe'), ['europe', 'uk'])
+assert.deepEqual(mapRegionToMapZones('EMEA'), ['europe', 'uk', 'africa_me'])
 assert.deepEqual(mapRegionToMapZones('Japan'), ['japan'])
-assert.deepEqual(mapRegionToMapZones('Americas'), ['north_america', 'south_america'])
+assert.deepEqual(mapRegionToMapZones('Americas'), ['us', 'canada', 'mexico_latam'])
 assert.ok(mapRegionToMapZones('Other countries').length >= 2)
+
+assert.equal(resolveGeoFlagCode('United States'), 'us')
+assert.equal(resolveGeoFlagCode('China Including Hong Kong'), 'cn')
+assert.equal(resolveGeoFlagCode('Taiwan'), 'tw')
+assert.equal(resolveGeoFlagCode('Japan'), 'jp')
+assert.equal(resolveGeoFlagCode('South Korea'), 'kr')
+assert.equal(resolveGeoFlagCode('United Kingdom'), 'gb')
+assert.equal(resolveGeoFlagCode('Germany'), 'de')
+assert.equal(resolveGeoFlagCode('France'), 'fr')
+assert.equal(resolveGeoFlagCode('Switzerland'), 'ch')
+assert.equal(resolveGeoFlagCode('Canada'), 'ca')
+assert.equal(resolveGeoFlagCode('India'), 'in')
+assert.equal(resolveGeoFlagCode('Europe'), 'eu')
+assert.equal(resolveGeoFlagCode('Other countries'), 'globe')
 
 // 3. TTS Formatter preserves spaces before currencies & strips dramatic tags
 assert.deepEqual([...ELEVENLABS_V4_AUDIO_TAGS], ['calm, measured', 'pause'])
