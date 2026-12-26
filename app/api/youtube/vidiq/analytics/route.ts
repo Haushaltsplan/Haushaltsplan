@@ -1,13 +1,16 @@
 /**
- * vidIQ Kanal-Analytics, Audit & Experiment-Brücke API.
+ * vidIQ Kanal-Analytics, Audit, A/B-Tests, Extended CTR/Autocomplete & Experiment-Brücke API.
  */
 import { NextResponse } from 'next/server'
 import { jsonMitOwner } from '@/lib/request-owner'
 import type { ExperimentVideoScope } from '@/lib/youtube/analytics/analytics-types'
 import {
   erstelleVidiqPackagingExperiment,
+  holeVidiqAbTestsMitInsights,
   holeVidiqChannelInsights,
+  holeVidiqExtendedAnalytics,
 } from '@/lib/youtube/vidiq/vidiq-analytics-bridge-server'
+import { holeBesteUploadZeitenMitVidiq } from '@/lib/youtube/vidiq/vidiq-slot-pitcher-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,8 +21,11 @@ const ALLOWED_SCOPES: ExperimentVideoScope[] = ['all', 'deep_dive', 'duel', 'ear
 export async function GET(req: Request) {
   return jsonMitOwner(req, async () => {
     try {
-      const data = await holeVidiqChannelInsights({ forceRefresh: false, includeAudit: false })
-      return NextResponse.json({ ok: true, ...data })
+      const [data, bestTimes] = await Promise.all([
+        holeVidiqChannelInsights({ forceRefresh: false, includeAudit: false }),
+        holeBesteUploadZeitenMitVidiq(60).catch(() => null),
+      ])
+      return NextResponse.json({ ok: true, ...data, bestTimes })
     } catch (e) {
       return NextResponse.json(
         { ok: false, error: e instanceof Error ? e.message : 'Kanal-Insights laden fehlgeschlagen.' },
@@ -49,12 +55,46 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, experiment: exp })
       }
 
+      if (action === 'ab_tests' || action === 'ab_test_insights') {
+        const res = await holeVidiqAbTestsMitInsights({
+          generateInsights: action === 'ab_test_insights',
+          skipCache: Boolean(body.skipCache),
+        })
+        return NextResponse.json({ ok: true, ...res })
+      }
+
+      if (action === 'extended_ctr') {
+        const res = await holeVidiqExtendedAnalytics({
+          report: 'advanced_analytics',
+          analyticsReport: body.analyticsReport ? String(body.analyticsReport) : 'thumbnail_traffic_sources',
+          skipCache: Boolean(body.skipCache),
+        })
+        return NextResponse.json({ ok: true, ...res })
+      }
+
+      if (action === 'search_suggestions') {
+        const res = await holeVidiqExtendedAnalytics({
+          report: 'search_suggestions',
+          query: body.query ? String(body.query) : 'stock analysis',
+          skipCache: Boolean(body.skipCache),
+        })
+        return NextResponse.json({ ok: true, ...res })
+      }
+
+      if (action === 'best_times') {
+        const bestTimes = await holeBesteUploadZeitenMitVidiq(60)
+        return NextResponse.json({ ok: true, bestTimes })
+      }
+
       const includeAudit = action === 'run_channel_audit'
-      const data = await holeVidiqChannelInsights({
-        forceRefresh: true,
-        includeAudit,
-      })
-      return NextResponse.json({ ok: true, ...data })
+      const [data, bestTimes] = await Promise.all([
+        holeVidiqChannelInsights({
+          forceRefresh: true,
+          includeAudit,
+        }),
+        holeBesteUploadZeitenMitVidiq(60).catch(() => null),
+      ])
+      return NextResponse.json({ ok: true, ...data, bestTimes })
     } catch (e) {
       return NextResponse.json(
         { ok: false, error: e instanceof Error ? e.message : 'Kanal-Aktion fehlgeschlagen.' },

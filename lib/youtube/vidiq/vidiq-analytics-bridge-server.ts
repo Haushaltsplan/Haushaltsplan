@@ -14,6 +14,7 @@ import {
   listeVidiqPackagingRuns,
   rufeVidiqToolMitCacheUndGuard,
 } from '@/lib/youtube/vidiq/vidiq-store-server'
+import { holeUserChannelIdCached } from '@/lib/youtube/vidiq/vidiq-slot-pitcher-server'
 
 export interface VidiqChannelInsightsPayload {
   configured: boolean
@@ -151,4 +152,80 @@ export async function erstelleVidiqPackagingExperiment(input: {
     },
     config,
   )
+}
+
+export async function holeVidiqAbTestsMitInsights(opts?: {
+  generateInsights?: boolean
+  skipCache?: boolean
+}): Promise<{ tests: unknown | null; insights: unknown | null; warnings: string[] }> {
+  const warnings: string[] = []
+  if (!istVidiqKonfiguriert()) {
+    return { tests: null, insights: null, warnings: ['VIDIQ_API_KEY nicht konfiguriert.'] }
+  }
+
+  const listRes = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_youtube_ab_test_list',
+    args: { limit: 20 },
+    ttlSeconds: 12 * 3600,
+    callerContext: 'studio',
+    estimatedCredits: 5,
+    skipCache: opts?.skipCache,
+  })
+  const tests = listRes.ok && listRes.data ? extrahiereJsonAusMcpContent(listRes.data) : null
+  if (!listRes.ok && listRes.reason) warnings.push(`A/B-Tests: ${listRes.reason}`)
+
+  let insights: unknown | null = null
+  if (opts?.generateInsights) {
+    const insRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_youtube_ab_test_insights_generate',
+      args: { refresh: Boolean(opts.skipCache) },
+      ttlSeconds: 24 * 3600,
+      callerContext: 'manual',
+      estimatedCredits: 10,
+      skipCache: opts?.skipCache,
+    })
+    insights = insRes.ok && insRes.data ? extrahiereJsonAusMcpContent(insRes.data) : null
+    if (!insRes.ok && insRes.reason) warnings.push(`A/B-Insights: ${insRes.reason}`)
+  }
+
+  return { tests, insights, warnings }
+}
+
+export async function holeVidiqExtendedAnalytics(opts: {
+  report: 'ab_tests' | 'search_suggestions' | 'advanced_analytics'
+  analyticsReport?: string
+  query?: string
+  skipCache?: boolean
+}): Promise<{ data: unknown | null; warnings: string[] }> {
+  const warnings: string[] = []
+  if (!istVidiqKonfiguriert()) {
+    return { data: null, warnings: ['VIDIQ_API_KEY nicht konfiguriert.'] }
+  }
+
+  const args: Record<string, unknown> = { report: opts.report }
+  const channelId = await holeUserChannelIdCached().catch(() => null)
+  if (channelId && opts.report !== 'search_suggestions') args.channelId = channelId
+  if (opts.report === 'search_suggestions') {
+    args.query = opts.query?.trim() || 'stock analysis'
+    args.expand = 'questions'
+    args.language = 'en'
+    args.country = 'US'
+  } else if (opts.report === 'advanced_analytics') {
+    args.analyticsReport = opts.analyticsReport || 'thumbnail_traffic_sources'
+  }
+
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_channel_analytics_extended',
+    args,
+    ttlSeconds: 24 * 3600,
+    callerContext: 'studio',
+    estimatedCredits: 5,
+    skipCache: opts.skipCache,
+    pollAsync: true,
+    timeoutMs: 35_000,
+  })
+  if (!res.ok) {
+    return { data: null, warnings: res.reason ? [`Extended Analytics: ${res.reason}`] : [] }
+  }
+  return { data: extrahiereJsonAusMcpContent(res.data), warnings }
 }

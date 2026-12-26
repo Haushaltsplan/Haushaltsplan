@@ -27,6 +27,9 @@
     "app/api/youtube/vidiq/radar/route.ts": {
       "maxDuration": 300
     },
+    "app/api/youtube/vidiq/pitch/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/youtube/vidiq/packaging/route.ts": {
       "maxDuration": 180
     },

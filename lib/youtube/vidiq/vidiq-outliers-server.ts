@@ -142,7 +142,14 @@ export async function scanneKonkurrenzOutliersMitVidiq(opts?: {
   for (const q of nicheQueries) {
     const outRes = await rufeVidiqToolMitCacheUndGuard({
       toolName: 'vidiq_outliers',
-      args: { query: q, limit: 20, timeframe: '30d' },
+      args: {
+        keyword: q,
+        contentType: 'long',
+        publishedWithin: 'thisMonth',
+        language: 'en',
+        sort: 'breakoutScore',
+        limit: 20,
+      },
       ttlSeconds: 24 * 3600,
       callerContext: 'outliers',
       estimatedCredits: 5,

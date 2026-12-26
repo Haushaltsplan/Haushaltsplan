@@ -1,0 +1,616 @@
+/**
+ * vidIQ Slot-Auto-Pitcher & Power-Tools Engine:
+ * - `vidiq_best_time_to_post` (optimale Upload-Zeiten pro Wochentag)
+ * - `vidiq_reddit_trending_post_search` + `vidiq_x_trending_post_search` (Social Frühwarn-Radar)
+ * - `vidiq_title_thumbnail_wins` (2x+ VPH Gewinner aus der Nische)
+ * - `vidiq_view_forecast` (Pre-Publish View-Prognose vor Produktion)
+ * - `vidiq_youtube_video_idea` + Rising Keywords -> Top 3 fertige Slot-Pitches inkl. 1-Klick-Einplanung
+ */
+import 'server-only'
+
+import { ladeNachkaufScanAusCloud } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-db-server'
+import { NACHKAUF_RADAR_WHITELIST } from '@/lib/portfolio-analyse/nachkauf-radar/nachkauf-radar-whitelist'
+import { requireOwnerUserId } from '@/lib/request-owner'
+import { legeAgentAuftraegeAn } from '@/lib/youtube/agent/queue-server'
+import type { AgentLongformModell } from '@/lib/youtube/agent/types'
+import type { AgentWochentag } from '@/lib/youtube/agent/zeitplan'
+import { leseAnalyticsConfig } from '@/lib/youtube/analytics/analytics-config'
+import { ladeVideosMitLetztemSnapshot } from '@/lib/youtube/analytics/analytics-store-server'
+import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
+import { fuehreOpportunityRadarScanAus } from '@/lib/youtube/vidiq/vidiq-radar-server'
+import {
+  baueKanalFitProfilAusAnalytics,
+  berechneChannelFitDelta,
+  berechneSocialBuzzByTicker,
+  extrahiereJsonAusMcpContent,
+  parseVidiqBestTimes,
+  parseVidiqSocialPosts,
+  parseVidiqTitleCandidates,
+  parseVidiqTitleScore,
+  parseVidiqTitleThumbnailWins,
+  parseVidiqViewForecast,
+} from '@/lib/youtube/vidiq/vidiq-scoring'
+import {
+  listeVidiqOpportunities,
+  rufeVidiqToolMitCacheUndGuard,
+} from '@/lib/youtube/vidiq/vidiq-store-server'
+import type {
+  VidiqBestTimesResult,
+  VidiqChannelFitDecision,
+  VidiqOpportunity,
+  VidiqSlotPitch,
+  VidiqSocialBuzzSummary,
+  VidiqTitleCandidate,
+  VidiqTitleThumbnailWin,
+  VidiqViewForecast,
+} from '@/lib/youtube/vidiq/vidiq-types'
+import { tagsZusammen } from '@/lib/youtube/youtube-tags'
+import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
+
+function knownTickers(): string[] {
+  return NACHKAUF_RADAR_WHITELIST.map((w) => (w.symbolYahoo || w.symbolCandidates?.[0] || '').split('.')[0]).filter(Boolean)
+}
+
+function durationForTemplate(template: string): number {
+  if (template === 'quarterly_earnings') return 450
+  if (template === 'top5') return 720
+  return 840
+}
+
+export async function holeUserChannelIdCached(): Promise<string | null> {
+  if (!istVidiqKonfiguriert()) return null
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_user_channels',
+    args: {},
+    ttlSeconds: 24 * 3600,
+    callerContext: 'studio',
+    estimatedCredits: 0,
+  })
+  if (!res.ok || !res.data) return null
+  const data = extrahiereJsonAusMcpContent(res.data)
+  const list = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object'
+      ? ((data as Record<string, unknown>).channels ?? (data as Record<string, unknown>).items ?? (data as Record<string, unknown>).data ?? [])
+      : []
+  const first = Array.isArray(list) ? (list[0] as Record<string, unknown> | undefined) : undefined
+  const id =
+    (typeof first?.channel_id === 'string' && first.channel_id) ||
+    (typeof first?.channelId === 'string' && first.channelId) ||
+    (typeof first?.id === 'string' && first.id) ||
+    null
+  return id
+}
+
+export async function holeBesteUploadZeitenMitVidiq(timezoneOffsetMinutes = 60): Promise<VidiqBestTimesResult> {
+  const fallback: VidiqBestTimesResult = {
+    timezoneOffsetMinutes,
+    topSlots: [
+      { day: 'Sunday', wochentagDe: 'Sonntag', hour: 17, timeLabel: '17:00', score: null },
+      { day: 'Wednesday', wochentagDe: 'Mittwoch', hour: 18, timeLabel: '18:00', score: null },
+      { day: 'Friday', wochentagDe: 'Freitag', hour: 16, timeLabel: '16:00', score: null },
+    ],
+    recommendedByDay: {
+      Montag: '18:00',
+      Dienstag: '18:00',
+      Mittwoch: '18:00',
+      Donnerstag: '18:00',
+      Freitag: '16:30',
+      Samstag: '15:00',
+      Sonntag: '17:00',
+    },
+    summary: 'Standard-Empfehlung für deutsch-/englischsprachige Finanz-Longform-Videos.',
+  }
+  if (!istVidiqKonfiguriert()) return fallback
+
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_best_time_to_post',
+    args: {
+      platform: 'youtube',
+      timezoneOffset: timezoneOffsetMinutes,
+    },
+    ttlSeconds: 7 * 24 * 3600,
+    callerContext: 'studio',
+    estimatedCredits: 5,
+  })
+  if (!res.ok || !res.data) return fallback
+  const parsed = parseVidiqBestTimes(res.data, timezoneOffsetMinutes)
+  return {
+    ...parsed,
+    recommendedByDay: {
+      ...fallback.recommendedByDay,
+      ...parsed.recommendedByDay,
+    },
+  }
+}
+
+export async function scanneSocialTrendsMitVidiq(opts?: {
+  query?: string
+  knownTickers?: string[]
+  skipCache?: boolean
+}): Promise<{ buzz: VidiqSocialBuzzSummary; warnings: string[] }> {
+  const warnings: string[] = []
+  const tickers = opts?.knownTickers?.length ? opts.knownTickers : knownTickers()
+  if (!istVidiqKonfiguriert()) {
+    return { buzz: { posts: [], tickerCounts: {} }, warnings: ['VIDIQ_API_KEY nicht konfiguriert.'] }
+  }
+
+  const q = opts?.query?.trim() || 'stock valuation moat earnings'
+  const [redditRes, xRes] = await Promise.all([
+    rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_reddit_trending_post_search',
+      args: {
+        query: q,
+        subreddits: ['stocks', 'investing', 'ValueInvesting', 'SecurityAnalysis', 'wallstreetbets'],
+        sort: 'top',
+        limit: 15,
+      },
+      ttlSeconds: 12 * 3600,
+      callerContext: 'studio',
+      estimatedCredits: 5,
+      skipCache: opts?.skipCache,
+    }),
+    rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_x_trending_post_search',
+      args: {
+        query: q,
+        limit: 15,
+      },
+      ttlSeconds: 12 * 3600,
+      callerContext: 'studio',
+      estimatedCredits: 5,
+      skipCache: opts?.skipCache,
+    }),
+  ])
+
+  const posts = [
+    ...(redditRes.ok && redditRes.data ? parseVidiqSocialPosts(redditRes.data, 'reddit', tickers) : []),
+    ...(xRes.ok && xRes.data ? parseVidiqSocialPosts(xRes.data, 'x', tickers) : []),
+  ]
+  if (!redditRes.ok && redditRes.reason) warnings.push(`Reddit-Trends: ${redditRes.reason}`)
+  if (!xRes.ok && xRes.reason) warnings.push(`X-Trends: ${xRes.reason}`)
+
+  return { buzz: berechneSocialBuzzByTicker(posts), warnings }
+}
+
+export async function holeTitleThumbnailWinsMitVidiq(
+  summary = 'stock market investing fundamental analysis',
+  skipCache = false,
+): Promise<{ wins: VidiqTitleThumbnailWin[]; warnings: string[] }> {
+  if (!istVidiqKonfiguriert()) {
+    return { wins: [], warnings: ['VIDIQ_API_KEY nicht konfiguriert.'] }
+  }
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_title_thumbnail_wins',
+    args: {
+      summary,
+      sort: 'views_ratio',
+      language: 'en',
+      publishedWithin: '3_months',
+      changedWithin: '3_months',
+      limit: 12,
+    },
+    ttlSeconds: 24 * 3600,
+    callerContext: 'studio',
+    estimatedCredits: 5,
+    skipCache,
+  })
+  if (!res.ok || !res.data) {
+    return { wins: [], warnings: res.reason ? [`Title/Thumbnail Wins: ${res.reason}`] : [] }
+  }
+  return { wins: parseVidiqTitleThumbnailWins(res.data), warnings: [] }
+}
+
+export async function prognostiziereViewsMitVidiq(input: {
+  title: string
+  contextType: string
+  caption?: string
+  thumbnailUrl?: string | null
+}): Promise<VidiqViewForecast | null> {
+  if (!istVidiqKonfiguriert() || !input.title.trim()) return null
+  const args: Record<string, unknown> = {
+    platform: 'youtube',
+    videoFormat: 'long',
+    title: input.title.trim().slice(0, 100),
+    caption: input.caption?.trim().slice(0, 500) || undefined,
+    durationSeconds: durationForTemplate(input.contextType),
+  }
+  if (input.thumbnailUrl?.trim()) args.thumbnailUrl = input.thumbnailUrl.trim()
+
+  const res = await rufeVidiqToolMitCacheUndGuard({
+    toolName: 'vidiq_view_forecast',
+    args,
+    ttlSeconds: 24 * 3600,
+    callerContext: 'studio',
+    estimatedCredits: 5,
+  })
+  if (!res.ok || !res.data) return null
+  return parseVidiqViewForecast(res.data)
+}
+
+export async function generiereSlotPitchesMitVidiq(input: {
+  targetFormat: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5' | 'auto'
+  wochentag: AgentWochentag
+  uhrzeit?: string | null
+  wunschFokus?: string
+  includeSocialBuzz?: boolean
+  includeViewForecast?: boolean
+}): Promise<{
+  bestTimes: VidiqBestTimesResult
+  socialBuzz: VidiqSocialBuzzSummary
+  pitches: VidiqSlotPitch[]
+  channelFitSummary: { qualifiedVideos: number; totalVideos: number }
+  warnings: string[]
+}> {
+  const warnings: string[] = []
+  const wunsch = (input.wunschFokus ?? '').trim()
+  const wunschLower = wunsch.toLowerCase()
+  const includeSocial = input.includeSocialBuzz !== false
+  const includeForecast = input.includeViewForecast !== false
+
+  const [bestTimes, existingOpps, scanEntries, socialRes, channelId, analyticsItems] = await Promise.all([
+    holeBesteUploadZeitenMitVidiq(60),
+    listeVidiqOpportunities('open').catch(() => [] as VidiqOpportunity[]),
+    ladeNachkaufScanAusCloud().catch(() => []),
+    includeSocial
+      ? scanneSocialTrendsMitVidiq({ query: wunsch || 'stock valuation moat earnings' })
+      : Promise.resolve({ buzz: { posts: [], tickerCounts: {} } as VidiqSocialBuzzSummary, warnings: [] as string[] }),
+    holeUserChannelIdCached().catch(() => null),
+    ladeVideosMitLetztemSnapshot(requireOwnerUserId(), leseAnalyticsConfig())
+      .then((r) => r.items)
+      .catch(() => []),
+  ])
+  const channelFitProfile = baueKanalFitProfilAusAnalytics(analyticsItems, knownTickers())
+
+  warnings.push(...socialRes.warnings)
+  const socialBuzz = socialRes.buzz
+
+  let opportunities = existingOpps
+  if (opportunities.length === 0) {
+    const radar = await fuehreOpportunityRadarScanAus({ maxKeywordChecks: 6 })
+    opportunities = radar.opportunities.filter((o) => o.status === 'open')
+    warnings.push(...radar.warnings)
+  }
+
+  // Rising keywords & vidIQ Video-Idea als zusätzliches Signal (Fail-Open, 12h Cache)
+  const risingTerms: string[] = []
+  if (istVidiqKonfiguriert()) {
+    const risingRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_keyword_research',
+      args: {
+        mode: 'rising',
+        period: 'week',
+        sort: 'growth',
+        niche: wunsch || 'investing stocks',
+        language: 'en',
+        limit: 10,
+      },
+      ttlSeconds: 12 * 3600,
+      callerContext: 'studio',
+      estimatedCredits: 5,
+    })
+    if (risingRes.ok && risingRes.data) {
+      const txt = JSON.stringify(extrahiereJsonAusMcpContent(risingRes.data)).toLowerCase()
+      risingTerms.push(txt)
+    }
+
+    if (channelId) {
+      await rufeVidiqToolMitCacheUndGuard({
+        toolName: 'vidiq_youtube_video_idea',
+        args: {
+          channelId,
+          videoFormat: 'long',
+          topic: wunsch || 'quality stock analysis',
+        },
+        ttlSeconds: 12 * 3600,
+        callerContext: 'studio',
+        estimatedCredits: 5,
+      }).catch(() => undefined)
+    }
+  }
+
+  // Filter & Re-Rank auf gewünschtes Format + Fokus + Social Buzz
+  type Candidate = {
+    template: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5'
+    ticker: string
+    tickerB: string | null
+    tickersExtra: string[]
+    companyName: string
+    baseTitle: string
+    angleSummary: string
+    targetKeywords: string[]
+    viralScore: number
+    rankBoost: number
+    whyNow: string[]
+    socialMentions: number
+    socialExamples: string[]
+    estimatedRpmUsd: number | null
+    channelFit: VidiqChannelFitDecision
+  }
+
+  const candidates: Candidate[] = []
+  const seenKeys = new Set<string>()
+
+  for (const opp of opportunities) {
+    if (opp.recommendedTemplate === 'new_template') continue
+    if (input.targetFormat !== 'auto' && opp.recommendedTemplate !== input.targetFormat) continue
+
+    const baseTicker = opp.ticker.split('.')[0].toUpperCase()
+    const buzz = socialBuzz.tickerCounts[baseTicker]
+    const fit = berechneChannelFitDelta(channelFitProfile, {
+      template: opp.recommendedTemplate,
+      ticker: opp.ticker,
+      tickerB: opp.tickerB,
+    })
+    const matchesWunsch =
+      Boolean(wunschLower) &&
+      (opp.ticker.toLowerCase().includes(wunschLower) ||
+        opp.companyName.toLowerCase().includes(wunschLower) ||
+        opp.topicTitle.toLowerCase().includes(wunschLower) ||
+        opp.angleSummary.toLowerCase().includes(wunschLower) ||
+        opp.targetKeywords.some((k) => k.toLowerCase().includes(wunschLower)))
+    const matchesRising = risingTerms.some((t) => t.includes(baseTicker.toLowerCase()))
+
+    let boost = fit.totalDelta
+    const whyNow: string[] = []
+    if (matchesWunsch) {
+      boost += 30
+      whyNow.push(`Passt direkt zu deinem Fokus „${wunsch}“.`)
+    }
+    if (buzz && buzz.mentions > 0) {
+      boost += Math.min(25, buzz.mentions * 10)
+      whyNow.push(`${buzz.mentions}× Trending auf Reddit/X (${buzz.sampleTitle.slice(0, 75)}).`)
+    }
+    if (matchesRising) {
+      boost += 12
+      whyNow.push('In den wöchentlich steigenden vidIQ-Suchbegriffen erkannt.')
+    }
+    if (opp.fundamentalContext?.ampel === 'gruen') {
+      whyNow.push('Nachkauf-Radar steht auf GRÜN (Kaufzone).')
+    }
+    if (fit.reason) {
+      whyNow.push(fit.reason)
+    }
+    if (whyNow.length === 0) {
+      whyNow.push(opp.angleSummary || 'Hoher kombinierter vidIQ-Demand- & Fundamental-Score.')
+    }
+
+    const key = `${opp.recommendedTemplate}:${opp.ticker}:${opp.tickerB ?? ''}`
+    if (seenKeys.has(key)) continue
+    seenKeys.add(key)
+
+    candidates.push({
+      template: opp.recommendedTemplate,
+      ticker: opp.ticker,
+      tickerB: opp.tickerB,
+      tickersExtra: opp.tickersExtra,
+      companyName: opp.companyName,
+      baseTitle: opp.topicTitle,
+      angleSummary: opp.angleSummary,
+      targetKeywords: opp.targetKeywords,
+      viralScore: opp.viralScore,
+      rankBoost: boost,
+      whyNow,
+      socialMentions: buzz?.mentions ?? 0,
+      socialExamples: buzz ? [buzz.sampleTitle] : [],
+      estimatedRpmUsd: opp.estimatedRpmUsd,
+      channelFit: fit,
+    })
+  }
+
+  // Fallback ergänzen, wenn z. B. für 'quarterly_earnings' oder 'top5' weniger als 3 Opportunities vorhanden sind
+  if (candidates.length < 3) {
+    const desiredTemplate: Candidate['template'] = input.targetFormat === 'auto' ? 'aktienanalyse' : input.targetFormat
+    const sortedScan = [...scanEntries].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+
+    if (desiredTemplate === 'top5' && sortedScan.length >= 5) {
+      const top5 = sortedScan.slice(0, 5)
+      const tickers = top5.map((s) => s.ticker)
+      const top5Fit = berechneChannelFitDelta(channelFitProfile, { template: 'top5', ticker: tickers[0] })
+      candidates.push({
+        template: 'top5',
+        ticker: tickers[0],
+        tickerB: null,
+        tickersExtra: tickers.slice(1),
+        companyName: tickers.join(', '),
+        baseTitle: `5 Quality Compounders in the Buy Zone (${tickers.slice(0, 3).join(', ')} & More)`,
+        angleSummary: 'Zusammengestellt aus den Top-Scores deines Nachkauf-Radars.',
+        targetKeywords: ['5 stocks to buy now', 'wide moat stocks', ...tickers.map((t) => `${t} stock`)],
+        viralScore: 72,
+        rankBoost: 10 + top5Fit.totalDelta,
+        whyNow: ['Automatisch aus deinen stärksten Nachkauf-Radar-Titeln zusammengestellt.', top5Fit.reason],
+        socialMentions: 0,
+        socialExamples: [],
+        estimatedRpmUsd: 16,
+        channelFit: top5Fit,
+      })
+    } else {
+      for (const s of sortedScan.slice(0, 8)) {
+        const key = `${desiredTemplate}:${s.ticker}:`
+        if (seenKeys.has(key)) continue
+        seenKeys.add(key)
+        const baseTicker = s.ticker.split('.')[0].toUpperCase()
+        const buzz = socialBuzz.tickerCounts[baseTicker]
+        const fit = berechneChannelFitDelta(channelFitProfile, { template: desiredTemplate, ticker: s.ticker })
+        const baseTitle =
+          desiredTemplate === 'quarterly_earnings'
+            ? `${s.name} (${s.ticker}) Earnings Breakdown: Beat, Miss & What Comes Next`
+            : `${s.name} (${s.ticker}) Stock Analysis — Moat, Valuation & Buy Zone`
+        candidates.push({
+          template: desiredTemplate,
+          ticker: s.ticker,
+          tickerB: desiredTemplate === 'aktienduell' ? sortedScan.find((x) => x.ticker !== s.ticker)?.ticker ?? null : null,
+          tickersExtra: [],
+          companyName: s.name || s.ticker,
+          baseTitle,
+          angleSummary: `Nachkauf-Radar Score ${Math.round(s.score)}/100 (Ampel: ${s.ampel.toUpperCase()}).`,
+          targetKeywords: [`${s.ticker} stock`, `${s.name} stock analysis`, 'fundamental analysis'],
+          viralScore: Math.min(92, Math.max(45, Math.round(s.score))),
+          rankBoost: (buzz ? buzz.mentions * 8 : 0) + fit.totalDelta,
+          whyNow: [
+            `Starker Depot-Kandidat (Score ${Math.round(s.score)}/100, ${s.ampel.toUpperCase()}).`,
+            ...(buzz ? [`${buzz.mentions}× Trending auf Reddit/X.`] : []),
+            fit.reason,
+          ],
+          socialMentions: buzz?.mentions ?? 0,
+          socialExamples: buzz ? [buzz.sampleTitle] : [],
+          estimatedRpmUsd: 15,
+          channelFit: fit,
+        })
+        if (candidates.length >= 3) break
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.viralScore + b.rankBoost - (a.viralScore + a.rankBoost))
+  const top3 = candidates.slice(0, 3)
+  const recommendedTime = input.uhrzeit?.trim() || bestTimes.recommendedByDay[input.wochentag] || '18:00'
+
+  const pitches: VidiqSlotPitch[] = []
+  for (let i = 0; i < top3.length; i++) {
+    const c = top3[i]
+    let titleCandidates: VidiqTitleCandidate[] = [{ title: c.baseTitle.slice(0, 100), score: null, source: 'base' }]
+    let recommendedTitle = c.baseTitle.slice(0, 100)
+    let titleScore: number | null = null
+
+    if (istVidiqKonfiguriert()) {
+      const genRes = await rufeVidiqToolMitCacheUndGuard({
+        toolName: 'vidiq_generate_titles',
+        args: {
+          title: c.baseTitle,
+          description: c.angleSummary,
+          numTitles: 4,
+          type: 'long',
+          language: 'en',
+          regionCode: 'US',
+        },
+        ttlSeconds: 24 * 3600,
+        callerContext: 'studio',
+        estimatedCredits: 5,
+      })
+      if (genRes.ok && genRes.data) {
+        titleCandidates.push(...parseVidiqTitleCandidates(genRes.data))
+      }
+
+      // Base + Top-2 Varianten scoren (credit-schonend)
+      const toScore = titleCandidates.slice(0, 3)
+      const scored: VidiqTitleCandidate[] = []
+      for (const tc of toScore) {
+        if (tc.score !== null) {
+          scored.push(tc)
+          continue
+        }
+        const scRes = await rufeVidiqToolMitCacheUndGuard({
+          toolName: 'vidiq_score_title',
+          args: { title: tc.title, type: 'long' },
+          ttlSeconds: 48 * 3600,
+          callerContext: 'studio',
+          estimatedCredits: 5,
+        })
+        if (scRes.ok && scRes.data) {
+          const parsed = parseVidiqTitleScore(scRes.data)
+          scored.push({ ...tc, score: parsed.score, verdict: parsed.verdict, reasons: parsed.reasons })
+        } else {
+          scored.push(tc)
+        }
+      }
+      scored.sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
+      titleCandidates = scored
+      recommendedTitle = (scored[0]?.title ?? c.baseTitle).slice(0, 100)
+      titleScore = scored[0]?.score ?? null
+    }
+
+    const viewForecast = includeForecast
+      ? await prognostiziereViewsMitVidiq({
+          title: recommendedTitle,
+          contextType: c.template,
+          caption: c.angleSummary,
+        })
+      : null
+
+    const optimizedTags = tagsZusammen(
+      c.targetKeywords,
+      [c.ticker, c.tickerB ?? '', 'stock analysis', 'quality investing'].filter(Boolean),
+    )
+
+    pitches.push({
+      pitchId: `pitch-${c.template}-${c.ticker}-${i}`,
+      template: c.template,
+      ticker: c.ticker,
+      tickerB: c.tickerB,
+      tickersExtra: c.tickersExtra,
+      companyName: c.companyName,
+      recommendedTitle,
+      titleScore,
+      alternativeTitles: titleCandidates.slice(0, 4),
+      viralScore: c.viralScore,
+      targetKeywords: c.targetKeywords,
+      optimizedTags,
+      angleSummary: c.angleSummary,
+      whyNow: c.whyNow,
+      wochentag: input.wochentag,
+      recommendedTime,
+      viewForecast,
+      socialMentions: c.socialMentions,
+      socialExamples: c.socialExamples,
+      estimatedRpmUsd: c.estimatedRpmUsd,
+      channelFit: c.channelFit,
+    })
+  }
+
+  return {
+    bestTimes,
+    socialBuzz,
+    pitches,
+    channelFitSummary: {
+      qualifiedVideos: channelFitProfile.qualifiedVideos,
+      totalVideos: channelFitProfile.totalVideos,
+    },
+    warnings,
+  }
+}
+
+export async function planeSlotPitchEin(
+  pitch: VidiqSlotPitch,
+  opts?: { privacy?: YoutubePrivacy; sofortStart?: boolean },
+): Promise<{ ok: boolean; auftragId?: string | null; deepLink?: string | null; message: string }> {
+  if (pitch.template === 'top5') {
+    const allTickers = [pitch.ticker, ...pitch.tickersExtra].join(',')
+    return {
+      ok: true,
+      deepLink: `/youtube?modus=top5&tickers=${encodeURIComponent(allTickers)}`,
+      message: 'Top-5-Pitch geöffnet — Ticker sind vorausgewählt.',
+    }
+  }
+
+  const modell: AgentLongformModell = pitch.template
+  const lines = [
+    pitch.angleSummary,
+    pitch.targetKeywords.length ? `Ziel-Keywords (vidIQ): ${pitch.targetKeywords.slice(0, 8).join(', ')}` : '',
+    pitch.socialExamples.length ? `Social-Buzz (Reddit/X): ${pitch.socialExamples[0]}` : '',
+    pitch.viewForecast?.recommendations?.length
+      ? `View-Forecast Tipps: ${pitch.viewForecast.recommendations.slice(0, 2).join(' | ')}`
+      : '',
+  ].filter(Boolean)
+
+  const [auftrag] = await legeAgentAuftraegeAn([
+    {
+      typ: modell,
+      ticker: pitch.ticker,
+      firmenname: pitch.companyName || pitch.ticker,
+      tickerB: modell === 'aktienduell' ? pitch.tickerB : null,
+      thema: pitch.recommendedTitle,
+      hinweise: lines.join('\n'),
+      wochentag: opts?.sofortStart ? null : pitch.wochentag,
+      uhrzeit: opts?.sofortStart ? null : pitch.recommendedTime,
+      privacy: opts?.privacy ?? 'private',
+    },
+  ])
+
+  return {
+    ok: true,
+    auftragId: auftrag.id,
+    deepLink: '/youtube?modus=wochenplan',
+    message: `"${pitch.recommendedTitle}" wurde für ${pitch.wochentag} ${pitch.recommendedTime} eingeplant.`,
+  }
+}

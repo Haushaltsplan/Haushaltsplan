@@ -5,16 +5,21 @@ import toast from 'react-hot-toast'
 import type { YoutubeKanalStatus } from '@/components/youtube/youtube-hub.client'
 import type { YoutubeAnalyticsExperiment } from '@/lib/youtube/analytics/analytics-types'
 import type {
+  VidiqBestTimesResult,
   VidiqBlueprintStatus,
   VidiqCompetitorChannel,
   VidiqOpportunity,
   VidiqOutlierVideo,
   VidiqPackagingResult,
+  VidiqSlotPitch,
+  VidiqSocialBuzzSummary,
   VidiqStatusSummary,
   VidiqTemplateBlueprint,
+  VidiqTitleThumbnailWin,
 } from '@/lib/youtube/vidiq/vidiq-types'
 
-type SubTab = 'radar' | 'packaging' | 'outliers' | 'audit'
+type SubTab = 'pitch' | 'radar' | 'packaging' | 'outliers' | 'audit'
+const WOCHENTAGE = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'] as const
 
 const TEMPLATE_BADGE: Record<string, { label: string; cls: string }> = {
   aktienanalyse: { label: 'Deep Dive', cls: 'bg-red-500/15 text-red-200 border-red-500/30' },
@@ -45,9 +50,23 @@ export function YoutubeVidiqStudio({
   ytStatus?: YoutubeKanalStatus
   onSwitchTab?: (tab: 'wochenplan' | 'analyse' | 'duel' | 'earnings' | 'top5' | 'analytics' | 'vidiq') => void
 }) {
-  const [subTab, setSubTab] = useState<SubTab>('radar')
+  const [subTab, setSubTab] = useState<SubTab>('pitch')
   const [status, setStatus] = useState<VidiqStatusSummary | null>(null)
   const [testingConn, setTestingConn] = useState(false)
+
+  // Slot-Planer (Auto-Pitch) State
+  const [pitchDay, setPitchDay] = useState<string>('Sonntag')
+  const [pitchFormat, setPitchFormat] = useState<'auto' | 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5'>('aktienanalyse')
+  const [pitchFocus, setPitchFocus] = useState('')
+  const [pitchIncludeSocial, setPitchIncludeSocial] = useState(true)
+  const [pitchIncludeForecast, setPitchIncludeForecast] = useState(true)
+  const [pitchBusy, setPitchBusy] = useState(false)
+  const [pitches, setPitches] = useState<VidiqSlotPitch[]>([])
+  const [bestTimes, setBestTimes] = useState<VidiqBestTimesResult | null>(null)
+  const [socialBuzz, setSocialBuzz] = useState<VidiqSocialBuzzSummary>({ posts: [], tickerCounts: {} })
+  const [titleWins, setTitleWins] = useState<VidiqTitleThumbnailWin[]>([])
+  const [socialBusy, setSocialBusy] = useState(false)
+  const [winsBusy, setWinsBusy] = useState(false)
 
   // Radar State
   const [opportunities, setOpportunities] = useState<VidiqOpportunity[]>([])
@@ -83,9 +102,13 @@ export function YoutubeVidiqStudio({
     channelAudit: unknown | null
     packagingRuns: Record<string, unknown>[]
     experiments: YoutubeAnalyticsExperiment[]
+    bestTimes?: VidiqBestTimesResult | null
     warnings: string[]
   } | null>(null)
   const [auditBusy, setAuditBusy] = useState(false)
+  const [abTestsData, setAbTestsData] = useState<{ tests: unknown | null; insights: unknown | null } | null>(null)
+  const [extendedData, setExtendedData] = useState<unknown | null>(null)
+  const [suggestQuery, setSuggestQuery] = useState('stock analysis')
 
   const loadAll = useCallback(async () => {
     try {
@@ -111,7 +134,9 @@ export function YoutubeVidiqStudio({
         setBlueprints(j.blueprints ?? [])
       }
       if (aRes.ok) {
-        setChannelData(await aRes.json())
+        const aj = await aRes.json()
+        setChannelData(aj)
+        if (aj.bestTimes) setBestTimes(aj.bestTimes as VidiqBestTimesResult)
       }
     } catch {
       /* ignore initial fetch errors */
@@ -267,7 +292,105 @@ export function YoutubeVidiqStudio({
     }
   }
 
-  async function runChannelAction(action: 'sync_channel_insights' | 'run_channel_audit' | 'create_experiment', extra?: Record<string, unknown>) {
+  async function runGeneratePitches() {
+    setPitchBusy(true)
+    try {
+      const res = await fetch('/api/youtube/vidiq/pitch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'generate_pitches',
+          targetFormat: pitchFormat,
+          wochentag: pitchDay,
+          wunschFokus: pitchFocus.trim() || undefined,
+          includeSocialBuzz: pitchIncludeSocial,
+          includeViewForecast: pitchIncludeForecast,
+        }),
+      })
+      const j = (await res.json()) as {
+        ok?: boolean
+        pitches?: VidiqSlotPitch[]
+        bestTimes?: VidiqBestTimesResult
+        socialBuzz?: VidiqSocialBuzzSummary
+        warnings?: string[]
+        error?: string
+      }
+      if (!res.ok) throw new Error(j.error || 'Pitch-Erstellung fehlgeschlagen.')
+      setPitches(j.pitches ?? [])
+      if (j.bestTimes) setBestTimes(j.bestTimes)
+      if (j.socialBuzz) setSocialBuzz(j.socialBuzz)
+      toast.success(`${j.pitches?.length ?? 0} datengetriebene Video-Pitches erstellt.`)
+      if (j.warnings?.length) toast(j.warnings[0])
+      void loadAll()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Fehler.')
+    } finally {
+      setPitchBusy(false)
+    }
+  }
+
+  async function schedulePitch(pitch: VidiqSlotPitch) {
+    try {
+      const res = await fetch('/api/youtube/vidiq/pitch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'schedule_pitch', pitch, privacy: 'private' }),
+      })
+      const j = (await res.json()) as { ok?: boolean; deepLink?: string | null; message?: string; error?: string }
+      if (!res.ok) throw new Error(j.error || 'Einplanung fehlgeschlagen.')
+      toast.success(j.message || 'Eingeplant!')
+      if (pitch.template === 'top5' && j.deepLink) {
+        window.location.href = j.deepLink
+      } else if (onSwitchTab) {
+        onSwitchTab('wochenplan')
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Fehler.')
+    }
+  }
+
+  async function refreshSocialTrends() {
+    setSocialBusy(true)
+    try {
+      const res = await fetch('/api/youtube/vidiq/pitch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'social_trends', query: pitchFocus.trim() || undefined, skipCache: true }),
+      })
+      const j = (await res.json()) as { socialBuzz?: VidiqSocialBuzzSummary; warnings?: string[]; error?: string }
+      if (!res.ok) throw new Error(j.error || 'Social-Scan fehlgeschlagen.')
+      if (j.socialBuzz) setSocialBuzz(j.socialBuzz)
+      toast.success(`${j.socialBuzz?.posts.length ?? 0} Reddit/X Trends geladen.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Fehler.')
+    } finally {
+      setSocialBusy(false)
+    }
+  }
+
+  async function refreshTitleWins() {
+    setWinsBusy(true)
+    try {
+      const res = await fetch('/api/youtube/vidiq/pitch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'title_wins', skipCache: true }),
+      })
+      const j = (await res.json()) as { titleWins?: VidiqTitleThumbnailWin[]; error?: string }
+      if (!res.ok) throw new Error(j.error || 'Title/Thumbnail-Wins fehlgeschlagen.')
+      setTitleWins(j.titleWins ?? [])
+      toast.success(`${j.titleWins?.length ?? 0} 2×+ VPH Gewinner geladen.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Fehler.')
+    } finally {
+      setWinsBusy(false)
+    }
+  }
+
+  async function runChannelAction(
+    action: 'sync_channel_insights' | 'run_channel_audit' | 'create_experiment' | 'ab_tests' | 'ab_test_insights' | 'extended_ctr' | 'search_suggestions',
+    extra?: Record<string, unknown>,
+  ) {
     setAuditBusy(true)
     try {
       const res = await fetch('/api/youtube/vidiq/analytics', {
@@ -280,8 +403,15 @@ export function YoutubeVidiqStudio({
       if (action === 'create_experiment') {
         toast.success('A/B-Experiment in YouTube Analytics angelegt!')
         void loadAll()
+      } else if (action === 'ab_tests' || action === 'ab_test_insights') {
+        setAbTestsData({ tests: j.tests ?? null, insights: j.insights ?? null })
+        toast.success(action === 'ab_test_insights' ? 'A/B-KI-Auswertung fertig.' : 'A/B-Tests geladen.')
+      } else if (action === 'extended_ctr' || action === 'search_suggestions') {
+        setExtendedData(j.data ?? null)
+        toast.success(action === 'extended_ctr' ? 'Thumbnail-CTR geladen.' : 'YouTube-Autocomplete geladen.')
       } else {
         setChannelData(j)
+        if (j.bestTimes) setBestTimes(j.bestTimes as VidiqBestTimesResult)
         toast.success(action === 'run_channel_audit' ? 'Kanal-Audit abgeschlossen.' : 'Kanal-Insights synchronisiert.')
       }
     } catch (e) {
@@ -382,6 +512,7 @@ export function YoutubeVidiqStudio({
       <div className="flex flex-wrap gap-2">
         {(
           [
+            { id: 'pitch', label: 'Slot-Planer (Auto-Pitch)' },
             { id: 'radar', label: `Opportunity Radar (${visibleOpps.length})` },
             { id: 'packaging', label: 'Packaging & CTR Studio' },
             { id: 'outliers', label: `Outliers & Templates (${outliers.length} / ${blueprints.length})` },
@@ -402,6 +533,259 @@ export function YoutubeVidiqStudio({
           </button>
         ))}
       </div>
+
+      {/* TAB 0: Slot-Planer (Auto-Pitch) */}
+      {subTab === 'pitch' ? (
+        <div className="space-y-4">
+          <section className="app-section-shell">
+            <div className="app-surface-card-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">Slot-Planer: Sag mir Tag &amp; Format — vidIQ pitcht die Gewinner-Idee</h3>
+                <p className="text-[11px] text-[var(--app-text-muted)]">
+                  Kombiniert Nachkauf-Radar, Keyword-Trends, Reddit/X-Buzz, Title-Scoring, View-Forecast &amp; beste Upload-Zeit.
+                </p>
+              </div>
+              {bestTimes?.recommendedByDay?.[pitchDay] ? (
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
+                  Beste Zeit ({pitchDay}): <strong>{bestTimes.recommendedByDay[pitchDay]}</strong>
+                </span>
+              ) : null}
+            </div>
+            <div className="space-y-3 p-4 sm:p-5">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <select
+                  value={pitchDay}
+                  onChange={(e) => setPitchDay(e.target.value)}
+                  className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)]"
+                >
+                  {WOCHENTAGE.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+                <select
+                  value={pitchFormat}
+                  onChange={(e) => setPitchFormat(e.target.value as typeof pitchFormat)}
+                  className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)]"
+                >
+                  <option value="auto">Bestes Format (Auto)</option>
+                  <option value="aktienanalyse">Aktienanalyse (Deep Dive)</option>
+                  <option value="aktienduell">Aktienduell (Head-to-Head)</option>
+                  <option value="quarterly_earnings">Quarterly Earnings</option>
+                  <option value="top5">Top 5 Buy Zone</option>
+                </select>
+                <input
+                  value={pitchFocus}
+                  onChange={(e) => setPitchFocus(e.target.value)}
+                  placeholder="Optional: Fokus (z. B. KI, Depot-Kaufzone, ASML)"
+                  className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)] sm:col-span-2"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
+                  <input type="checkbox" checked={pitchIncludeSocial} onChange={(e) => setPitchIncludeSocial(e.target.checked)} />
+                  Reddit &amp; X Frühwarn-Radar einbeziehen
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--app-text-muted)]">
+                  <input type="checkbox" checked={pitchIncludeForecast} onChange={(e) => setPitchIncludeForecast(e.target.checked)} />
+                  Pre-Publish View Forecast berechnen
+                </label>
+                <button
+                  type="button"
+                  disabled={pitchBusy}
+                  onClick={() => void runGeneratePitches()}
+                  className="ml-auto rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
+                >
+                  {pitchBusy ? 'Analysiere & pitche…' : 'Top 3 Video-Pitches vorschlagen'}
+                </button>
+              </div>
+
+              {pitches.length > 0 ? (
+                <div className="grid gap-3 pt-2 lg:grid-cols-3">
+                  {pitches.map((p, idx) => {
+                    const badge = TEMPLATE_BADGE[p.template] ?? TEMPLATE_BADGE.aktienanalyse
+                    return (
+                      <div key={p.pitchId} className="flex flex-col justify-between rounded-xl border border-indigo-500/35 bg-[var(--app-surface)] p-3.5 text-xs">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-200">
+                                #{idx + 1}
+                              </span>
+                              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                              <span className="font-mono font-bold text-[var(--app-text)]">
+                                {p.ticker}{p.tickerB ? ` vs ${p.tickerB}` : ''}
+                              </span>
+                            </div>
+                            <span className="font-mono text-xs font-bold text-indigo-300">
+                              {Math.round(p.viralScore)}/100
+                            </span>
+                          </div>
+
+                          <p className="text-sm font-semibold leading-snug text-[var(--app-text)]">{p.recommendedTitle}</p>
+                          <div className="flex flex-wrap gap-2 text-[11px] text-[var(--app-text-muted)]">
+                            {p.titleScore !== null ? <span>Titel-Score: <strong className="text-emerald-300">{p.titleScore}/100</strong></span> : null}
+                            {p.socialMentions > 0 ? <span>Social-Buzz: <strong className="text-amber-200">{p.socialMentions}×</strong></span> : null}
+                            {p.estimatedRpmUsd ? <span>RPM: <strong className="text-emerald-300">${p.estimatedRpmUsd.toFixed(0)}</strong></span> : null}
+                            {p.channelFit ? (
+                              <span
+                                title={p.channelFit.reason}
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  p.channelFit.mode === 'explore'
+                                    ? 'border-zinc-500/40 bg-zinc-500/15 text-zinc-300'
+                                    : p.channelFit.totalDelta >= 0
+                                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                                      : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                                }`}
+                              >
+                                {p.channelFit.mode === 'explore'
+                                  ? `Explore-Modus (n=${p.channelFit.sampleSize}/3)`
+                                  : `Channel-Fit ${p.channelFit.totalDelta >= 0 ? '+' : ''}${p.channelFit.totalDelta}${p.channelFit.sequelBonus > 0 ? ' · Sequel!' : ''}`}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {p.viewForecast && (p.viewForecast.medianViews !== null || p.viewForecast.summary) ? (
+                            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2 text-[11px]">
+                              <div className="font-semibold text-sky-200">
+                                View-Forecast:{' '}
+                                {p.viewForecast.medianViews !== null ? `${fmtNum(p.viewForecast.medianViews)} Median` : '—'}
+                                {p.viewForecast.lowViews !== null && p.viewForecast.highViews !== null
+                                  ? ` (${fmtNum(p.viewForecast.lowViews)}–${fmtNum(p.viewForecast.highViews)})`
+                                  : ''}
+                              </div>
+                              {p.viewForecast.recommendations.length > 0 ? (
+                                <p className="mt-0.5 line-clamp-2 text-sky-100/80">{p.viewForecast.recommendations[0]}</p>
+                              ) : p.viewForecast.summary ? (
+                                <p className="mt-0.5 line-clamp-2 text-sky-100/80">{p.viewForecast.summary}</p>
+                              ) : null}
+                            </div>
+                          ) : null}
+
+                          <ul className="list-inside list-disc space-y-0.5 text-[11px] text-[var(--app-text-muted)]">
+                            {p.whyNow.slice(0, 3).map((w, i) => <li key={i}>{w}</li>)}
+                          </ul>
+
+                          {p.targetKeywords.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {p.targetKeywords.slice(0, 4).map((kw) => (
+                                <span key={kw} className="rounded bg-[var(--app-surface-muted)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-muted)]">
+                                  {kw}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void schedulePitch(p)}
+                          className="mt-3 w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-500"
+                        >
+                          {p.template === 'top5'
+                            ? 'Im Top-5-Studio öffnen'
+                            : `1-Klick für ${p.wochentag} ${p.recommendedTime} einplanen`}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--app-text-muted)]">
+                  Wähle deinen Wochentag und das gewünschte Format und klicke auf <strong>„Top 3 Video-Pitches vorschlagen“</strong>.
+                </p>
+              )}
+            </div>
+          </section>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="app-section-shell">
+              <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">Reddit &amp; X Frühwarn-Radar ({socialBuzz.posts.length})</h3>
+                <button
+                  type="button"
+                  disabled={socialBusy}
+                  onClick={() => void refreshSocialTrends()}
+                  className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs hover:bg-[var(--app-surface-muted)]"
+                >
+                  {socialBusy ? 'Lädt…' : 'Live scannen'}
+                </button>
+              </div>
+              <div className="max-h-72 space-y-2 overflow-y-auto p-4 text-xs sm:p-5">
+                {socialBuzz.posts.length === 0 ? (
+                  <p className="text-[var(--app-text-muted)]">Noch keine Social-Trends geladen.</p>
+                ) : (
+                  socialBuzz.posts.slice(0, 12).map((post) => (
+                    <div key={`${post.platform}-${post.id}`} className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--app-text-muted)]">
+                        <span className={`rounded px-1.5 py-0.5 font-semibold uppercase ${post.platform === 'reddit' ? 'bg-orange-500/20 text-orange-200' : 'bg-sky-500/20 text-sky-200'}`}>
+                          {post.platform}
+                        </span>
+                        <span>{post.communityOrAuthor}</span>
+                        <span>· {fmtNum(post.scoreOrViews)} {post.platform === 'reddit' ? 'Score' : 'Views'}</span>
+                        {post.detectedTickers.map((t) => (
+                          <span key={t} className="font-mono font-bold text-indigo-300">${t}</span>
+                        ))}
+                      </div>
+                      {post.url ? (
+                        <a href={post.url} target="_blank" rel="noreferrer" className="mt-1 line-clamp-2 block font-medium text-[var(--app-text)] hover:text-indigo-300">
+                          {post.title}
+                        </a>
+                      ) : (
+                        <p className="mt-1 line-clamp-2 font-medium text-[var(--app-text)]">{post.title}</p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+
+            <section className="app-section-shell">
+              <div className="app-surface-card-header flex items-center justify-between px-4 py-2.5 sm:px-5">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">Title &amp; Thumbnail Wins (2×+ VPH)</h3>
+                <button
+                  type="button"
+                  disabled={winsBusy}
+                  onClick={() => void refreshTitleWins()}
+                  className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs hover:bg-[var(--app-surface-muted)]"
+                >
+                  {winsBusy ? 'Lädt…' : 'Wins laden'}
+                </button>
+              </div>
+              <div className="max-h-72 space-y-2 overflow-y-auto p-4 text-xs sm:p-5">
+                {titleWins.length === 0 ? (
+                  <p className="text-[var(--app-text-muted)]">Klicke auf „Wins laden“, um Videos zu sehen, deren Views/Std. sich nach Titel-/Thumbnail-Änderung verdoppelt haben.</p>
+                ) : (
+                  titleWins.slice(0, 10).map((w) => (
+                    <div key={w.videoId} className="flex items-start gap-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2">
+                      {w.thumbnailUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={w.thumbnailUrl} alt={w.title} className="h-12 w-20 shrink-0 rounded object-cover" />
+                      ) : null}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          {w.viewsRatio ? (
+                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-bold text-emerald-300">
+                              {w.viewsRatio.toFixed(1)}× Lift
+                            </span>
+                          ) : null}
+                          {w.changeType ? <span className="text-[var(--app-text-muted)]">{w.changeType}</span> : null}
+                        </div>
+                        <a href={`https://www.youtube.com/watch?v=${w.videoId}`} target="_blank" rel="noreferrer" className="line-clamp-2 font-medium text-[var(--app-text)] hover:text-indigo-300">
+                          {w.title}
+                        </a>
+                        {w.oldTitle ? <p className="line-clamp-1 text-[10px] text-[var(--app-text-muted)] line-through">{w.oldTitle}</p> : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : null}
 
       {/* TAB 1: Opportunity Radar */}
       {subTab === 'radar' ? (
@@ -440,6 +824,7 @@ export function YoutubeVidiqStudio({
                 {visibleOpps.map((o) => {
                   const badge = TEMPLATE_BADGE[o.recommendedTemplate] ?? TEMPLATE_BADGE.aktienanalyse
                   const ampel = String(o.fundamentalContext?.ampel ?? '')
+                  const fit = o.fundamentalContext?.channelFit as { mode?: string; totalDelta?: number; sequelBonus?: number; sampleSize?: number; reason?: string } | undefined
                   return (
                     <div key={o.id} className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
                       <div className="flex items-start justify-between gap-2">
@@ -455,6 +840,22 @@ export function YoutubeVidiqStudio({
                             {ampel && AMPEL_CLS[ampel] ? (
                               <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${AMPEL_CLS[ampel]}`}>
                                 {ampel.toUpperCase()}
+                              </span>
+                            ) : null}
+                            {fit?.mode ? (
+                              <span
+                                title={fit.reason}
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  fit.mode === 'explore'
+                                    ? 'border-zinc-500/40 bg-zinc-500/15 text-zinc-300'
+                                    : (fit.totalDelta ?? 0) >= 0
+                                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                                      : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                                }`}
+                              >
+                                {fit.mode === 'explore'
+                                  ? `Explore (n=${fit.sampleSize ?? 0}/3)`
+                                  : `Fit ${(fit.totalDelta ?? 0) >= 0 ? '+' : ''}${fit.totalDelta ?? 0}${(fit.sequelBonus ?? 0) > 0 ? ' · Sequel' : ''}`}
                               </span>
                             ) : null}
                             {o.status === 'queued' ? (
@@ -692,6 +1093,28 @@ export function YoutubeVidiqStudio({
                         </div>
                       ))}
                     </div>
+                  </div>
+                ) : null}
+
+                {pkgResult.viewForecast && (pkgResult.viewForecast.medianViews !== null || pkgResult.viewForecast.summary) ? (
+                  <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs">
+                    <div className="font-semibold text-sky-200">
+                      Pre-Publish View Forecast:{' '}
+                      {pkgResult.viewForecast.medianViews !== null
+                        ? `${fmtNum(pkgResult.viewForecast.medianViews)} Median Views`
+                        : 'Schätzung'}
+                      {pkgResult.viewForecast.lowViews !== null && pkgResult.viewForecast.highViews !== null
+                        ? ` (Spanne ${fmtNum(pkgResult.viewForecast.lowViews)}–${fmtNum(pkgResult.viewForecast.highViews)})`
+                        : ''}
+                    </div>
+                    {pkgResult.viewForecast.summary ? (
+                      <p className="mt-1 text-sky-100/85">{pkgResult.viewForecast.summary}</p>
+                    ) : null}
+                    {pkgResult.viewForecast.recommendations.length > 0 ? (
+                      <ul className="mt-1.5 list-inside list-disc space-y-0.5 text-sky-100/80">
+                        {pkgResult.viewForecast.recommendations.map((rec, i) => <li key={i}>{rec}</li>)}
+                      </ul>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -982,6 +1405,72 @@ export function YoutubeVidiqStudio({
               {channelData?.channelAudit ? (
                 <pre className="max-h-64 overflow-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-[11px] text-[var(--app-text-muted)]">
                   {JSON.stringify(channelData.channelAudit, null, 2)}
+                </pre>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--app-border)] pt-3">
+                <button
+                  type="button"
+                  disabled={auditBusy}
+                  onClick={() => void runChannelAction('ab_tests')}
+                  className="rounded-lg border border-[var(--app-border)] px-3 py-1 text-xs hover:bg-[var(--app-surface-muted)]"
+                >
+                  YouTube A/B-Tests laden
+                </button>
+                <button
+                  type="button"
+                  disabled={auditBusy}
+                  onClick={() => void runChannelAction('ab_test_insights')}
+                  className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                >
+                  A/B-Test KI-Insights
+                </button>
+                <button
+                  type="button"
+                  disabled={auditBusy}
+                  onClick={() => void runChannelAction('extended_ctr')}
+                  className="rounded-lg border border-[var(--app-border)] px-3 py-1 text-xs hover:bg-[var(--app-surface-muted)]"
+                >
+                  Extended Thumbnail CTR
+                </button>
+                <input
+                  value={suggestQuery}
+                  onChange={(e) => setSuggestQuery(e.target.value)}
+                  placeholder="Autocomplete Query"
+                  className="w-40 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={auditBusy}
+                  onClick={() => void runChannelAction('search_suggestions', { query: suggestQuery })}
+                  className="rounded-lg border border-[var(--app-border)] px-3 py-1 text-xs hover:bg-[var(--app-surface-muted)]"
+                >
+                  YouTube Autocomplete
+                </button>
+              </div>
+
+              {bestTimes ? (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+                  <p className="mb-1.5 font-semibold text-emerald-200">Beste Upload-Zeiten (pro Wochentag)</p>
+                  <div className="flex flex-wrap gap-2">
+                    {WOCHENTAGE.map((d) => (
+                      <span key={d} className="rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[11px]">
+                        {d}: <strong className="text-emerald-300">{bestTimes.recommendedByDay[d] ?? '18:00'}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {abTestsData ? (
+                <pre className="max-h-56 overflow-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-[11px] text-[var(--app-text-muted)]">
+                  {JSON.stringify(abTestsData, null, 2)}
+                </pre>
+              ) : null}
+
+              {extendedData ? (
+                <pre className="max-h-56 overflow-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-[11px] text-[var(--app-text-muted)]">
+                  {JSON.stringify(extendedData, null, 2)}
                 </pre>
               ) : null}
             </div>

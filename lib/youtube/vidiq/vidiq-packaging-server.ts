@@ -14,6 +14,7 @@ import {
   parseVidiqThumbnailScore,
   parseVidiqTitleCandidates,
   parseVidiqTitleScore,
+  parseVidiqViewForecast,
 } from '@/lib/youtube/vidiq/vidiq-scoring'
 import {
   rufeVidiqToolMitCacheUndGuard,
@@ -26,6 +27,7 @@ import type {
   VidiqThumbnailBenchmark,
   VidiqThumbnailScore,
   VidiqTitleCandidate,
+  VidiqViewForecast,
 } from '@/lib/youtube/vidiq/vidiq-types'
 import { tagsZusammen } from '@/lib/youtube/youtube-tags'
 
@@ -156,10 +158,17 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
   let generatedThumbnailUrl: string | null = null
   let commentPainPoints: string[] = []
 
-  // 1) Keyword-Research (48h Cache)
+  // 1) Keyword-Research (48h Cache, exaktes Live-Schema)
   const kwRes = await rufeVidiqToolMitCacheUndGuard({
     toolName: 'vidiq_keyword_research',
-    args: { query: primaryQuery, limit: 15 },
+    args: {
+      mode: 'research',
+      keyword: primaryQuery,
+      includeRelated: true,
+      language: 'en',
+      country: 'US',
+      limit: 15,
+    },
     ttlSeconds: 48 * 3600,
     callerContext,
     estimatedCredits: 5,
@@ -172,14 +181,16 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     return fallbackResult(kwRes.reason ?? 'Credit-Guard hat Packaging pausiert.')
   }
 
-  // 2) Titel-Ideen generieren
+  // 2) Titel-Ideen generieren (exaktes Live-Schema)
   const genTitleRes = await rufeVidiqToolMitCacheUndGuard({
     toolName: 'vidiq_generate_titles',
     args: {
-      topic: input.topicHint || input.baseTitle,
-      query: primaryQuery,
       title: input.baseTitle,
-      count: 5,
+      description: input.baseDescription?.slice(0, 600) || input.topicHint || primaryQuery,
+      numTitles: 5,
+      type: 'long',
+      language: 'en',
+      regionCode: 'US',
     },
     ttlSeconds: 24 * 3600,
     callerContext,
@@ -191,7 +202,7 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     titleCandidates.push(...parseVidiqTitleCandidates(genTitleRes.data))
   }
 
-  // 3) Base-Title & Top-3 Varianten deterministisch gegenscoren
+  // 3) Base-Title & Top-4 Varianten deterministisch gegenscoren (required: title, type!)
   const uniqueToScore: VidiqTitleCandidate[] = [
     { title: input.baseTitle.slice(0, 100), score: null, source: 'base' },
     ...titleCandidates.filter((c) => c.title.toLowerCase() !== input.baseTitle.toLowerCase()).slice(0, 4),
@@ -206,7 +217,7 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     }
     const scRes = await rufeVidiqToolMitCacheUndGuard({
       toolName: 'vidiq_score_title',
-      args: { title: cand.title, query: primaryQuery },
+      args: { title: cand.title, type: 'long' },
       ttlSeconds: 48 * 3600,
       callerContext,
       estimatedCredits: 5,
@@ -313,6 +324,33 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     secondaryKeywords: secondaryKws,
   })
 
+  // 8) Pre-Publish View Forecast (außer im Agent-Hintergrundlauf zur Credit-Schonung)
+  let viewForecast: VidiqViewForecast | null = null
+  if (callerContext !== 'agent') {
+    const durationSeconds =
+      input.contextType === 'quarterly_earnings' ? 450 : input.contextType === 'top5' ? 720 : 840
+    const vfArgs: Record<string, unknown> = {
+      platform: 'youtube',
+      videoFormat: 'long',
+      title: selectedTitle,
+      caption: seoDescriptionLead,
+      durationSeconds,
+    }
+    if (input.draftThumbnailUrl?.trim()) vfArgs.thumbnailUrl = input.draftThumbnailUrl.trim()
+    const vfRes = await rufeVidiqToolMitCacheUndGuard({
+      toolName: 'vidiq_view_forecast',
+      args: vfArgs,
+      ttlSeconds: 24 * 3600,
+      callerContext,
+      estimatedCredits: 5,
+    })
+    if (vfRes.ok && vfRes.data) {
+      usedVidiq = true
+      creditsEstimated += vfRes.estimatedCredits
+      viewForecast = parseVidiqViewForecast(vfRes.data)
+    }
+  }
+
   const result: VidiqPackagingResult = {
     runId: null,
     usedVidiq,
@@ -333,6 +371,7 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     generatedThumbnailUrl,
     commentPainPoints,
     creditsEstimated,
+    viewForecast,
   }
 
   result.runId = await speichereVidiqPackagingRun(result, {

@@ -2,20 +2,31 @@
  * Deterministische Scoring-, Credit-Guard-, Template-Matcher- & Defensive-MCP-Parser-Logik.
  * Bewusst ohne `server-only`, damit Unit-Tests und UI sie direkt nutzen können.
  */
+import type { VideoWithLatestSnapshot } from '@/lib/youtube/analytics/analytics-types'
 import type {
   VidiqBalanceInfo,
+  VidiqBestTimeSlot,
+  VidiqBestTimesResult,
   VidiqCallerContext,
+  VidiqChannelFitDecision,
+  VidiqChannelFitProfile,
   VidiqCompetitorChannel,
   VidiqCreditGuardDecision,
+  VidiqFormatChannelStats,
   VidiqFormatCluster,
   VidiqKeywordMetric,
   VidiqOutlierVideo,
   VidiqScoreBreakdown,
+  VidiqSocialBuzzSummary,
+  VidiqSocialTrendPost,
   VidiqTemplateBlueprint,
   VidiqTemplateKey,
   VidiqThumbnailBenchmark,
   VidiqThumbnailScore,
+  VidiqTickerHistoryEntry,
   VidiqTitleCandidate,
+  VidiqTitleThumbnailWin,
+  VidiqViewForecast,
 } from '@/lib/youtube/vidiq/vidiq-types'
 
 // ---------------------------------------------------------------------------
@@ -128,6 +139,7 @@ export interface ViralScoreInput {
   hasUpcomingEarnings?: boolean
   estimatedRpmUsd?: number | null
   daysSinceLastProduced?: number | null
+  channelFitDelta?: number | null
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -200,6 +212,12 @@ export function berechneViralOpportunityScore(input: ViralScoreInput): VidiqScor
     else if (input.daysSinceLastProduced < 90) freshnessPenalty = -4
   }
 
+  // 8) Adaptives Channel-Fit-Signal (-5..+10, optional)
+  const channelFitDelta =
+    typeof input.channelFitDelta === 'number' && Number.isFinite(input.channelFitDelta)
+      ? round2(clamp(input.channelFitDelta, -5, 10))
+      : 0
+
   const rawTotal =
     searchVolumeScore +
     momentumScore +
@@ -207,7 +225,8 @@ export function berechneViralOpportunityScore(input: ViralScoreInput): VidiqScor
     outlierScore +
     fundamentalCatalystScore +
     rpmScore +
-    freshnessPenalty
+    freshnessPenalty +
+    channelFitDelta
   const total = round2(clamp(rawTotal, 0, 100))
 
   return {
@@ -218,6 +237,7 @@ export function berechneViralOpportunityScore(input: ViralScoreInput): VidiqScor
     fundamentalCatalystScore,
     rpmScore,
     freshnessPenalty,
+    channelFitDelta,
     total,
   }
 }
@@ -962,4 +982,523 @@ export function parseVidiqChannels(raw: unknown): VidiqCompetitorChannel[] {
     })
   }
   return out
+}
+
+// ---------------------------------------------------------------------------
+// 6. Parser für Power-Tools (View Forecast, Best Time, Social Buzz, Wins)
+// ---------------------------------------------------------------------------
+
+const DAY_EN_TO_DE: Record<string, string> = {
+  monday: 'Montag',
+  mon: 'Montag',
+  montag: 'Montag',
+  tuesday: 'Dienstag',
+  tue: 'Dienstag',
+  dienstag: 'Dienstag',
+  wednesday: 'Mittwoch',
+  wed: 'Mittwoch',
+  mittwoch: 'Mittwoch',
+  thursday: 'Donnerstag',
+  thu: 'Donnerstag',
+  donnerstag: 'Donnerstag',
+  friday: 'Freitag',
+  fri: 'Freitag',
+  freitag: 'Freitag',
+  saturday: 'Samstag',
+  sat: 'Samstag',
+  samstag: 'Samstag',
+  sunday: 'Sonntag',
+  sun: 'Sonntag',
+  sonntag: 'Sonntag',
+}
+
+function dayToDe(raw: string): string {
+  const k = raw.trim().toLowerCase()
+  return DAY_EN_TO_DE[k] ?? raw.trim()
+}
+
+function padHour(h: number): string {
+  const clamped = Math.max(0, Math.min(23, Math.floor(h)))
+  return `${String(clamped).padStart(2, '0')}:00`
+}
+
+export function parseVidiqViewForecast(raw: unknown): VidiqViewForecast {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data) ?? {}
+  const nested =
+    asRecord(rec.forecast) ??
+    asRecord(rec.prediction) ??
+    asRecord(rec.views) ??
+    asRecord(rec.estimate) ??
+    rec
+
+  const medianViews =
+    asNumber(nested.median_views) ??
+    asNumber(nested.medianViews) ??
+    asNumber(nested.median) ??
+    asNumber(nested.expected_views) ??
+    asNumber(nested.expectedViews) ??
+    asNumber(nested.predicted_views) ??
+    asNumber(nested.predictedViews) ??
+    asNumber(rec.medianViews) ??
+    null
+
+  const lowViews =
+    asNumber(nested.low_views) ??
+    asNumber(nested.lowViews) ??
+    asNumber(nested.low) ??
+    asNumber(nested.min) ??
+    asNumber(nested.p10) ??
+    asNumber(nested.p25) ??
+    null
+
+  const highViews =
+    asNumber(nested.high_views) ??
+    asNumber(nested.highViews) ??
+    asNumber(nested.high) ??
+    asNumber(nested.max) ??
+    asNumber(nested.p90) ??
+    asNumber(nested.p75) ??
+    null
+
+  const recommendationsRaw =
+    rec.recommendations ??
+    rec.suggestions ??
+    rec.improvements ??
+    rec.tips ??
+    rec.actions ??
+    nested.recommendations ??
+    []
+
+  const recommendations: string[] = []
+  if (Array.isArray(recommendationsRaw)) {
+    for (const item of recommendationsRaw) {
+      if (typeof item === 'string' && item.trim()) {
+        recommendations.push(item.trim().slice(0, 240))
+      } else {
+        const ir = asRecord(item)
+        const txt =
+          asString(ir?.suggestion) ??
+          asString(ir?.recommendation) ??
+          asString(ir?.action) ??
+          asString(ir?.message) ??
+          asString(ir?.title) ??
+          asString(ir?.text)
+        if (txt) recommendations.push(txt.slice(0, 240))
+      }
+      if (recommendations.length >= 6) break
+    }
+  }
+
+  return {
+    medianViews: medianViews !== null ? Math.max(0, Math.round(medianViews)) : null,
+    lowViews: lowViews !== null ? Math.max(0, Math.round(lowViews)) : null,
+    highViews: highViews !== null ? Math.max(0, Math.round(highViews)) : null,
+    confidence: asString(rec.confidence) ?? asString(nested.confidence) ?? asString(rec.rating) ?? null,
+    summary: asString(rec.summary) ?? asString(nested.summary) ?? asString(rec.explanation) ?? asString(rec.text) ?? '',
+    recommendations,
+    raw: data,
+  }
+}
+
+export function parseVidiqBestTimes(raw: unknown, timezoneOffsetMinutes = 60): VidiqBestTimesResult {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const rec = asRecord(data) ?? {}
+  const slotsRaw = findArray(data, [
+    'recommended',
+    'best_times',
+    'bestTimes',
+    'top_slots',
+    'topSlots',
+    'slots',
+    'recommendations',
+    'days',
+  ])
+
+  const topSlots: VidiqBestTimeSlot[] = []
+  const recommendedByDay: Record<string, string> = {}
+
+  for (const item of slotsRaw) {
+    const r = asRecord(item)
+    if (!r) continue
+    const dayRaw = asString(r.day) ?? asString(r.day_of_week) ?? asString(r.dayOfWeek) ?? asString(r.weekday) ?? ''
+    if (!dayRaw) continue
+    const wochentagDe = dayToDe(dayRaw)
+
+    let hourNum =
+      asNumber(r.hour) ??
+      asNumber(r.hour_of_day) ??
+      asNumber(r.hourOfDay) ??
+      asNumber(r.local_hour) ??
+      null
+    if (hourNum === null) {
+      const timeStr = asString(r.time) ?? asString(r.label) ?? ''
+      const m = timeStr.match(/(\d{1,2}):\d{2}/)
+      if (m?.[1]) hourNum = Number(m[1])
+    }
+    if (hourNum === null || !Number.isFinite(hourNum)) continue
+
+    const score = asNumber(r.score) ?? asNumber(r.multiplier) ?? asNumber(r.performance) ?? asNumber(r.avg_views) ?? null
+    const timeLabel = padHour(hourNum)
+    topSlots.push({ day: dayRaw, wochentagDe, hour: Math.floor(hourNum), timeLabel, score })
+    if (!recommendedByDay[wochentagDe]) {
+      recommendedByDay[wochentagDe] = timeLabel
+    }
+  }
+
+  topSlots.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+
+  const byDayObj = asRecord(rec.best_by_day ?? rec.byDay ?? rec.recommendedByDay)
+  if (byDayObj) {
+    for (const [dayKey, val] of Object.entries(byDayObj)) {
+      const de = dayToDe(dayKey)
+      if (typeof val === 'number') {
+        recommendedByDay[de] = padHour(val)
+      } else if (typeof val === 'string' && /\d{1,2}:\d{2}/.test(val)) {
+        recommendedByDay[de] = val.slice(0, 5)
+      } else if (asRecord(val)) {
+        const h = asNumber(asRecord(val)?.hour)
+        if (h !== null) recommendedByDay[de] = padHour(h)
+      }
+    }
+  }
+
+  return {
+    timezoneOffsetMinutes,
+    topSlots: topSlots.slice(0, 14),
+    recommendedByDay,
+    summary: asString(rec.summary) ?? asString(rec.recommendation) ?? asString(rec.text) ?? '',
+    raw: data,
+  }
+}
+
+export function parseVidiqSocialPosts(
+  raw: unknown,
+  platform: 'reddit' | 'x',
+  knownTickers: string[] = [],
+): VidiqSocialTrendPost[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const items = findArray(data, ['posts', 'tweets', 'results', 'items', 'data'])
+  const out: VidiqSocialTrendPost[] = []
+  const seen = new Set<string>()
+
+  for (const it of items) {
+    const r = asRecord(it)
+    if (!r) continue
+    const id = asString(r.id) ?? asString(r.post_id) ?? asString(r.tweet_id) ?? asString(r.url) ?? ''
+    const title = (asString(r.title) ?? asString(r.text) ?? asString(r.content) ?? asString(r.body) ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260)
+    if (!title || (id && seen.has(id))) continue
+    if (id) seen.add(id)
+
+    const communityOrAuthor =
+      platform === 'reddit'
+        ? asString(r.subreddit) ?? asString(r.author) ?? 'reddit'
+        : asString(r.handle) ?? asString(r.username) ?? asString(r.author) ?? 'x'
+
+    const scoreOrViews = Math.max(
+      0,
+      Math.round(
+        platform === 'reddit'
+          ? asNumber(r.score) ?? asNumber(r.upvotes) ?? asNumber(r.ups) ?? 0
+          : asNumber(r.views) ?? asNumber(r.view_count) ?? asNumber(r.likes) ?? 0,
+      ),
+    )
+
+    const commentsOrReplies = Math.max(
+      0,
+      Math.round(
+        asNumber(r.num_comments) ??
+          asNumber(r.comment_count) ??
+          asNumber(r.commentCount) ??
+          asNumber(r.reply_count) ??
+          asNumber(r.replyCount) ??
+          asNumber(r.comments) ??
+          0,
+      ),
+    )
+
+    const rawUrl = asString(r.url) ?? asString(r.permalink) ?? null
+    const url =
+      rawUrl && rawUrl.startsWith('/') && platform === 'reddit'
+        ? `https://www.reddit.com${rawUrl}`
+        : rawUrl
+
+    out.push({
+      platform,
+      id: id || `${platform}-${out.length}`,
+      title,
+      url,
+      communityOrAuthor,
+      scoreOrViews,
+      commentsOrReplies,
+      detectedTickers: extrahiereTickerAusText(title, knownTickers),
+      publishedAt: asString(r.created_at) ?? asString(r.published_at) ?? asString(r.createdAt) ?? null,
+    })
+  }
+  return out
+}
+
+export function berechneSocialBuzzByTicker(posts: VidiqSocialTrendPost[]): VidiqSocialBuzzSummary {
+  const tickerCounts: Record<string, { mentions: number; engagement: number; sampleTitle: string }> = {}
+  for (const p of posts) {
+    const engagement = p.scoreOrViews + p.commentsOrReplies * 5
+    for (const tk of p.detectedTickers) {
+      const existing = tickerCounts[tk]
+      if (!existing) {
+        tickerCounts[tk] = { mentions: 1, engagement, sampleTitle: p.title }
+      } else {
+        existing.mentions += 1
+        existing.engagement += engagement
+      }
+    }
+  }
+  return { posts, tickerCounts }
+}
+
+export function parseVidiqTitleThumbnailWins(raw: unknown): VidiqTitleThumbnailWin[] {
+  const data = extrahiereJsonAusMcpContent(raw)
+  const items = findArray(data, ['wins', 'videos', 'changes', 'results', 'items', 'data'])
+  const out: VidiqTitleThumbnailWin[] = []
+  const seen = new Set<string>()
+
+  for (const it of items) {
+    const r = asRecord(it)
+    if (!r) continue
+    const videoId = asString(r.video_id) ?? asString(r.videoId) ?? asString(r.id) ?? ''
+    const title = asString(r.new_title) ?? asString(r.newTitle) ?? asString(r.title) ?? ''
+    if (!videoId || !title || seen.has(videoId)) continue
+    seen.add(videoId)
+
+    const vphBefore = asNumber(r.vph_before) ?? asNumber(r.vphBefore) ?? null
+    const vphAfter = asNumber(r.vph_after) ?? asNumber(r.vphAfter) ?? asNumber(r.vph) ?? null
+    let viewsRatio = asNumber(r.views_ratio) ?? asNumber(r.viewsRatio) ?? asNumber(r.lift) ?? asNumber(r.ratio) ?? null
+    if (viewsRatio === null && vphBefore && vphBefore > 0 && vphAfter && vphAfter > 0) {
+      viewsRatio = round2(vphAfter / vphBefore)
+    }
+
+    out.push({
+      videoId,
+      title,
+      oldTitle: asString(r.old_title) ?? asString(r.oldTitle) ?? asString(r.previous_title) ?? null,
+      channelTitle: asString(r.channel_title) ?? asString(r.channelTitle) ?? asString(r.channel_name) ?? '',
+      thumbnailUrl:
+        asString(r.new_thumbnail_url) ??
+        asString(r.thumbnail_url) ??
+        asString(r.thumbnailUrl) ??
+        `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      viewsRatio: viewsRatio !== null ? round2(viewsRatio) : null,
+      vphBefore: vphBefore !== null ? round2(vphBefore) : null,
+      vphAfter: vphAfter !== null ? round2(vphAfter) : null,
+      changeType: asString(r.change_type) ?? asString(r.changeType) ?? null,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// 7. Adaptives Channel-Fit-Signal (eigene YouTube Analytics, 0 Extra-Credits)
+// ---------------------------------------------------------------------------
+
+function calcMedian(nums: number[]): number {
+  const valid = nums.filter((n) => Number.isFinite(n)).sort((a, b) => a - b)
+  if (!valid.length) return 0
+  const mid = Math.floor(valid.length / 2)
+  return valid.length % 2 === 0 ? (valid[mid - 1] + valid[mid]) / 2 : valid[mid]
+}
+
+function browseSuggestedSharePct(
+  trafficSources: Array<{ sourceType?: string; sharePct?: number }> | undefined,
+): number {
+  if (!Array.isArray(trafficSources) || trafficSources.length === 0) return 0
+  let sum = 0
+  for (const s of trafficSources) {
+    const t = String(s.sourceType ?? '').toUpperCase()
+    if (
+      t === 'SUBSCRIBER' ||
+      t === 'RELATED_VIDEO' ||
+      t === 'BROWSE_FEATURES' ||
+      t === 'SUGGESTED'
+    ) {
+      sum += typeof s.sharePct === 'number' && Number.isFinite(s.sharePct) ? s.sharePct : 0
+    }
+  }
+  return round2(clamp(sum, 0, 100))
+}
+
+function mapVideoToTemplateKey(item: VideoWithLatestSnapshot): VidiqTemplateKey | null {
+  const title = item.video.title.toLowerCase()
+  if (/\b(top\s*5|5\s+stocks|five stocks|buy zone)\b/i.test(title)) return 'top5'
+  if (item.video.videoType === 'deep_dive') return 'aktienanalyse'
+  if (item.video.videoType === 'duel') return 'aktienduell'
+  if (item.video.videoType === 'earnings') return 'quarterly_earnings'
+  return null
+}
+
+function relativeLiftRatio(value: number, baseline: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(baseline) || baseline <= 0) return 0
+  return clamp((value - baseline) / baseline, -0.6, 0.8)
+}
+
+export function baueKanalFitProfilAusAnalytics(
+  items: VideoWithLatestSnapshot[],
+  knownTickers: string[] = [],
+  nowMs = Date.now(),
+): VidiqChannelFitProfile {
+  const qualified = items.filter((it) => it.latestSnapshot?.analysisStatus === 'qualified')
+
+  const viewsList = qualified.map((it) => it.latestSnapshot!.views)
+  const watchList = qualified.map((it) => it.latestSnapshot!.averageViewPercentage)
+  const subList = qualified.map((it) => it.latestSnapshot!.subConversionRate)
+  const browseList = qualified.map((it) => browseSuggestedSharePct(it.latestSnapshot!.trafficSources))
+
+  const channelMedianViews = round2(calcMedian(viewsList))
+  const channelMedianAvgViewPct = round2(calcMedian(watchList))
+  const channelMedianSubConversionRate = round2(calcMedian(subList))
+  const channelMedianBrowseSuggestedPct = round2(calcMedian(browseList))
+
+  const buckets = new Map<VidiqTemplateKey, VideoWithLatestSnapshot[]>()
+  for (const it of qualified) {
+    const tpl = mapVideoToTemplateKey(it)
+    if (!tpl) continue
+    const arr = buckets.get(tpl) ?? []
+    arr.push(it)
+    buckets.set(tpl, arr)
+  }
+
+  const byFormat: Record<string, VidiqFormatChannelStats> = {}
+  const templates: VidiqTemplateKey[] = ['aktienanalyse', 'aktienduell', 'quarterly_earnings', 'top5']
+  for (const tpl of templates) {
+    const list = buckets.get(tpl) ?? []
+    const sampleSize = list.length
+    const medianViews = round2(calcMedian(list.map((x) => x.latestSnapshot!.views)))
+    const medianAvgViewPct = round2(calcMedian(list.map((x) => x.latestSnapshot!.averageViewPercentage)))
+    const medianSubConversionRate = round2(calcMedian(list.map((x) => x.latestSnapshot!.subConversionRate)))
+    const medianBrowseSuggestedPct = round2(
+      calcMedian(list.map((x) => browseSuggestedSharePct(x.latestSnapshot!.trafficSources))),
+    )
+    const watchtimeLiftPct =
+      channelMedianAvgViewPct > 0
+        ? round2(((medianAvgViewPct - channelMedianAvgViewPct) / channelMedianAvgViewPct) * 100)
+        : 0
+
+    // Hartes Mindest-Stichproben-Gate: unter 3 qualifizierten Videos -> Gewicht 0 (Explore-Modus!)
+    let formatDelta = 0
+    const isQualifiedSample = sampleSize >= 3
+    if (isQualifiedSample) {
+      const watchLift = relativeLiftRatio(medianAvgViewPct, channelMedianAvgViewPct)
+      const subLift = relativeLiftRatio(medianSubConversionRate, channelMedianSubConversionRate)
+      const browseLift = relativeLiftRatio(medianBrowseSuggestedPct, channelMedianBrowseSuggestedPct)
+      const combined = watchLift * 0.5 + subLift * 0.3 + browseLift * 0.2
+      formatDelta = round2(clamp(combined * 16, -5, 8))
+    }
+
+    byFormat[tpl] = {
+      template: tpl,
+      sampleSize,
+      qualified: isQualifiedSample,
+      medianViews,
+      medianAvgViewPct,
+      medianSubConversionRate,
+      medianBrowseSuggestedPct,
+      formatDelta,
+      watchtimeLiftPct,
+    }
+  }
+
+  const tickerHistory: Record<string, VidiqTickerHistoryEntry> = {}
+  for (const it of qualified) {
+    const snap = it.latestSnapshot!
+    const text = `${it.video.title} ${(it.video.tags ?? []).join(' ')}`
+    const tickers = extrahiereTickerAusText(text, knownTickers)
+    const pubMs = Date.parse(it.video.publishedAt)
+    const daysAgo = Number.isFinite(pubMs) ? Math.max(0, Math.round((nowMs - pubMs) / (24 * 3600 * 1000))) : 999
+    const isTopPerformer =
+      qualified.length >= 3 &&
+      channelMedianViews > 0 &&
+      snap.views >= channelMedianViews * 1.25 &&
+      snap.averageViewPercentage >= channelMedianAvgViewPct * 0.95
+
+    for (const tk of tickers) {
+      const prev = tickerHistory[tk]
+      if (!prev || daysAgo < prev.daysAgo) {
+        tickerHistory[tk] = {
+          ticker: tk,
+          lastVideoId: it.video.videoId,
+          lastTitle: it.video.title,
+          daysAgo,
+          views: snap.views,
+          avgViewPct: snap.averageViewPercentage,
+          isTopPerformer,
+        }
+      }
+    }
+  }
+
+  return {
+    totalVideos: items.length,
+    qualifiedVideos: qualified.length,
+    channelMedianViews,
+    channelMedianAvgViewPct,
+    channelMedianSubConversionRate,
+    channelMedianBrowseSuggestedPct,
+    byFormat,
+    tickerHistory,
+  }
+}
+
+export function berechneChannelFitDelta(
+  profile: VidiqChannelFitProfile | null | undefined,
+  input: { template: VidiqTemplateKey; ticker: string; tickerB?: string | null },
+): VidiqChannelFitDecision {
+  if (!profile || profile.qualifiedVideos === 0) {
+    return {
+      totalDelta: 0,
+      formatDelta: 0,
+      sequelBonus: 0,
+      mode: 'explore',
+      sampleSize: 0,
+      reason: 'Zu wenig Kanaldaten (<3 qualifizierte Videos) — rein marktgetrieben.',
+    }
+  }
+
+  const fmt = profile.byFormat[input.template]
+  const sampleSize = fmt?.sampleSize ?? 0
+  const formatDelta = fmt?.qualified ? fmt.formatDelta : 0
+
+  const baseA = input.ticker.trim().toUpperCase().split('.')[0]
+  const baseB = input.tickerB ? input.tickerB.trim().toUpperCase().split('.')[0] : null
+  const histA = profile.tickerHistory[baseA]
+  const histB = baseB ? profile.tickerHistory[baseB] : undefined
+  const sequelHit = [histA, histB].find((h) => h && h.isTopPerformer && h.daysAgo >= 90) ?? null
+  const sequelBonus = sequelHit ? 6 : 0
+
+  const totalDelta = round2(clamp(formatDelta + sequelBonus, -5, 10))
+  const parts: string[] = []
+  let mode: VidiqChannelFitDecision['mode'] = 'explore'
+
+  if (fmt?.qualified) {
+    mode = 'active'
+    const sign = formatDelta >= 0 ? '+' : ''
+    const liftSign = fmt.watchtimeLiftPct >= 0 ? '+' : ''
+    parts.push(`Format ${input.template} (${sampleSize} Videos, Watchtime ${liftSign}${fmt.watchtimeLiftPct}% vs. Schnitt → ${sign}${formatDelta} Pkt).`)
+  } else {
+    parts.push(`Explore-Modus für ${input.template} (${sampleSize}/3 qualifizierte Videos — kein Format-Bias).`)
+  }
+
+  if (sequelHit) {
+    mode = 'active'
+    parts.push(`Sequel-Bonus +6: ${sequelHit.ticker} war vor ${sequelHit.daysAgo} Tagen ein Top-Performer (${sequelHit.views} Views).`)
+  }
+
+  return {
+    totalDelta,
+    formatDelta,
+    sequelBonus,
+    mode,
+    sampleSize,
+    reason: parts.join(' '),
+  }
 }

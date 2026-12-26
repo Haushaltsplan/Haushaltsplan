@@ -6,20 +6,27 @@
 import assert from 'node:assert/strict'
 import {
   baueDeterministischeTemplateBlueprints,
+  baueKanalFitProfilAusAnalytics,
+  berechneChannelFitDelta,
   berechneCreditGuardEntscheidung,
+  berechneSocialBuzzByTicker,
   berechneViralOpportunityScore,
   extrahiereJsonAusMcpContent,
   extrahiereTickerAusText,
   klassifiziereOutlierFormat,
   parseVidiqBalance,
+  parseVidiqBestTimes,
   parseVidiqChannels,
   parseVidiqCommentInsights,
   parseVidiqKeywords,
   parseVidiqOutliers,
+  parseVidiqSocialPosts,
   parseVidiqThumbnails,
   parseVidiqThumbnailScore,
   parseVidiqTitleCandidates,
   parseVidiqTitleScore,
+  parseVidiqTitleThumbnailWins,
+  parseVidiqViewForecast,
   waehleEmpfohlenesTemplate,
 } from '../lib/youtube/vidiq/vidiq-scoring'
 
@@ -201,6 +208,160 @@ import {
 
   const channels = parseVidiqChannels({ channels: [{ channel_id: 'UC123', title: 'Quality Compounders', subscribers: 120000 }] })
   assert.equal(channels[0].channelId, 'UC123')
+}
+
+// 7) Ausbaustufe 2: Power-Tool-Parser (View Forecast, Best Time, Social Buzz, Wins)
+{
+  const vf = parseVidiqViewForecast({
+    forecast: { median_views: 4200, low_views: 1800, high_views: 11500, confidence: 'medium' },
+    recommendations: ['Shorten title below 60 chars', 'Highlight valuation number'],
+  })
+  assert.equal(vf.medianViews, 4200)
+  assert.equal(vf.lowViews, 1800)
+  assert.equal(vf.highViews, 11500)
+  assert.equal(vf.recommendations.length, 2)
+
+  const bt = parseVidiqBestTimes({
+    recommended: [
+      { day: 'Sunday', hour: 17, score: 94 },
+      { day: 'Wednesday', hour: 18, score: 88 },
+    ],
+  })
+  assert.equal(bt.recommendedByDay.Sonntag, '17:00')
+  assert.equal(bt.recommendedByDay.Mittwoch, '18:00')
+  assert.equal(bt.topSlots[0].wochentagDe, 'Sonntag')
+
+  const redditPosts = parseVidiqSocialPosts(
+    {
+      posts: [
+        { id: 'r1', title: 'Why $ASML and MSFT look undervalued right now', subreddit: 'ValueInvesting', score: 420, num_comments: 65, permalink: '/r/ValueInvesting/comments/r1' },
+      ],
+    },
+    'reddit',
+    ['ASML', 'MSFT'],
+  )
+  assert.equal(redditPosts.length, 1)
+  assert.equal(redditPosts[0].url, 'https://www.reddit.com/r/ValueInvesting/comments/r1')
+  assert.ok(redditPosts[0].detectedTickers.includes('ASML'))
+  assert.ok(redditPosts[0].detectedTickers.includes('MSFT'))
+
+  const buzz = berechneSocialBuzzByTicker(redditPosts)
+  assert.equal(buzz.tickerCounts.ASML.mentions, 1)
+  assert.equal(buzz.tickerCounts.ASML.engagement, 420 + 65 * 5)
+
+  const wins = parseVidiqTitleThumbnailWins({
+    wins: [
+      { video_id: 'w1', new_title: 'ASML Is Quietly Winning AI', old_title: 'ASML Stock Analysis', vph_before: 40, vph_after: 160, change_type: 'title' },
+    ],
+  })
+  assert.equal(wins.length, 1)
+  assert.equal(wins[0].viewsRatio, 4)
+  assert.equal(wins[0].oldTitle, 'ASML Stock Analysis')
+}
+
+// 8) Adaptives Channel-Fit-Signal
+{
+  const nowMs = Date.parse('2026-12-26T12:00:00Z')
+  const mkItem = (opts: {
+    id: string
+    title: string
+    videoType: 'deep_dive' | 'duel' | 'earnings'
+    daysAgo: number
+    views: number
+    avgViewPct: number
+    subConv: number
+    browsePct: number
+    status?: 'qualified' | 'insufficient_data'
+  }) =>
+    ({
+      video: {
+        videoId: opts.id,
+        channelId: 'UC1',
+        title: opts.title,
+        description: '',
+        publishedAt: new Date(nowMs - opts.daysAgo * 86_400_000).toISOString(),
+        durationSeconds: 780,
+        tags: [],
+        thumbnailUrl: null,
+        privacyStatus: 'public',
+        videoType: opts.videoType,
+        templateVersion: null,
+        promptVersion: null,
+        hasMidrollCta: null,
+        customNotes: null,
+        agentAuftragId: null,
+        firstSeenAt: new Date(nowMs).toISOString(),
+        updatedAt: new Date(nowMs).toISOString(),
+      },
+      latestSnapshot: {
+        id: `snap-${opts.id}`,
+        videoId: opts.id,
+        capturedAt: new Date(nowMs).toISOString(),
+        snapshotWindow: '28d' as const,
+        videoAgeHours: opts.daysAgo * 24,
+        views: opts.views,
+        engagedViews: opts.views,
+        estimatedMinutesWatched: 1000,
+        averageViewDuration: 300,
+        averageViewPercentage: opts.avgViewPct,
+        likes: 20,
+        dislikes: 0,
+        comments: 5,
+        shares: 3,
+        playlistAdds: 2,
+        cardClickRate: null,
+        subscribersGained: 10,
+        subscribersLost: 0,
+        impressions: 5000,
+        impressionsCtr: 5,
+        subConversionRate: opts.subConv,
+        trafficSources: [{ sourceType: 'SUBSCRIBER', label: 'Browse', views: opts.views, watchTimeMinutes: 100, sharePct: opts.browsePct }],
+        deviceTypes: [],
+        subscribedStatus: [],
+        playbackLocations: [],
+        countries: [],
+        searchTerms: [],
+        chaptersAnalysis: [],
+        dailyVelocity: [],
+        hookMetrics: null,
+        retentionCurve: [],
+        detectedDrops: [],
+        detectedSpikes: [],
+        analysisStatus: opts.status ?? 'qualified',
+        insufficientReason: null,
+      },
+      snapshotCount: 1,
+    })
+
+  const items = [
+    // 3 starke Duelle (qualified >= 3)
+    mkItem({ id: 'd1', title: 'MSFT vs GOOGL Stock Analysis', videoType: 'duel', daysAgo: 120, views: 2000, avgViewPct: 52, subConv: 0.025, browsePct: 60 }),
+    mkItem({ id: 'd2', title: 'V vs MA Better Buy', videoType: 'duel', daysAgo: 50, views: 1500, avgViewPct: 48, subConv: 0.022, browsePct: 55 }),
+    mkItem({ id: 'd3', title: 'ASML vs TSM Showdown', videoType: 'duel', daysAgo: 20, views: 1400, avgViewPct: 46, subConv: 0.02, browsePct: 50 }),
+    // Nur 2 Earnings -> Explore-Modus!
+    mkItem({ id: 'e1', title: 'ASML Q3 Earnings', videoType: 'earnings', daysAgo: 30, views: 400, avgViewPct: 28, subConv: 0.005, browsePct: 15 }),
+    mkItem({ id: 'e2', title: 'META Q3 Earnings', videoType: 'earnings', daysAgo: 25, views: 450, avgViewPct: 30, subConv: 0.006, browsePct: 18 }),
+    // 1 unqualifiziertes Deep Dive -> zählt nicht!
+    mkItem({ id: 'l1', title: 'NVDA Deep Dive', videoType: 'deep_dive', daysAgo: 1, views: 20, avgViewPct: 90, subConv: 0.1, browsePct: 90, status: 'insufficient_data' }),
+  ]
+
+  const profile = baueKanalFitProfilAusAnalytics(items, ['MSFT', 'GOOGL', 'ASML', 'TSM', 'V', 'MA', 'NVDA', 'META'], nowMs)
+  assert.equal(profile.qualifiedVideos, 5)
+
+  const earningsFit = berechneChannelFitDelta(profile, { template: 'quarterly_earnings', ticker: 'ASML' })
+  assert.equal(earningsFit.formatDelta, 0, 'Unter 3 Videos muss formatDelta 0 sein')
+  assert.equal(earningsFit.mode, 'explore')
+
+  const duelFit = berechneChannelFitDelta(profile, { template: 'aktienduell', ticker: 'NVDA' })
+  assert.equal(duelFit.mode, 'active')
+  assert.ok(duelFit.formatDelta > 0 && duelFit.formatDelta <= 8, `Erwarte positiven Format-Lift (0..8], bekam ${duelFit.formatDelta}`)
+
+  const recentFit = berechneChannelFitDelta(profile, { template: 'aktienduell', ticker: 'V' })
+  assert.equal(recentFit.sequelBonus, 0, 'Zu frischer Top-Performer V (<90 Tage) darf keinen Sequel-Bonus erhalten')
+
+  const sequelFit = berechneChannelFitDelta(profile, { template: 'aktienduell', ticker: 'MSFT' })
+  assert.equal(sequelFit.sequelBonus, 6, 'Top-Performer MSFT (>=90 Tage) muss Sequel-Bonus +6 erhalten')
+  assert.ok(sequelFit.totalDelta <= 10, 'Gesamt-Channel-Fit muss bei +10 gedeckelt sein')
 }
 
 console.log('✅ Alle vidIQ-Scoring-, Guard-, Blueprint- und MCP-Parser-Tests erfolgreich bestanden.')

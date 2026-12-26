@@ -80,7 +80,50 @@ export interface VidiqScoreBreakdown {
   fundamentalCatalystScore: number // 0..15
   rpmScore: number // 0..5
   freshnessPenalty: number // -20..0
+  channelFitDelta?: number // -5..+10 (adaptive eigene Analytics)
   total: number // 0..100
+}
+
+export interface VidiqFormatChannelStats {
+  template: VidiqTemplateKey
+  sampleSize: number
+  qualified: boolean
+  medianViews: number
+  medianAvgViewPct: number
+  medianSubConversionRate: number
+  medianBrowseSuggestedPct: number
+  formatDelta: number
+  watchtimeLiftPct: number
+}
+
+export interface VidiqTickerHistoryEntry {
+  ticker: string
+  lastVideoId: string
+  lastTitle: string
+  daysAgo: number
+  views: number
+  avgViewPct: number
+  isTopPerformer: boolean
+}
+
+export interface VidiqChannelFitProfile {
+  totalVideos: number
+  qualifiedVideos: number
+  channelMedianViews: number
+  channelMedianAvgViewPct: number
+  channelMedianSubConversionRate: number
+  channelMedianBrowseSuggestedPct: number
+  byFormat: Record<string, VidiqFormatChannelStats>
+  tickerHistory: Record<string, VidiqTickerHistoryEntry>
+}
+
+export interface VidiqChannelFitDecision {
+  totalDelta: number
+  formatDelta: number
+  sequelBonus: number
+  mode: 'active' | 'explore' | 'neutral'
+  sampleSize: number
+  reason: string
 }
 
 export interface VidiqOpportunity {
@@ -153,6 +196,86 @@ export interface VidiqPackagingResult {
   generatedThumbnailUrl: string | null
   commentPainPoints: string[]
   creditsEstimated: number
+  viewForecast?: VidiqViewForecast | null
+}
+
+export interface VidiqViewForecast {
+  medianViews: number | null
+  lowViews: number | null
+  highViews: number | null
+  confidence: string | null
+  summary: string
+  recommendations: string[]
+  raw?: unknown
+}
+
+export interface VidiqBestTimeSlot {
+  day: string
+  wochentagDe: string
+  hour: number
+  timeLabel: string
+  score: number | null
+}
+
+export interface VidiqBestTimesResult {
+  timezoneOffsetMinutes: number
+  topSlots: VidiqBestTimeSlot[]
+  recommendedByDay: Record<string, string>
+  summary: string
+  raw?: unknown
+}
+
+export interface VidiqSocialTrendPost {
+  platform: 'reddit' | 'x'
+  id: string
+  title: string
+  url: string | null
+  communityOrAuthor: string
+  scoreOrViews: number
+  commentsOrReplies: number
+  detectedTickers: string[]
+  publishedAt: string | null
+}
+
+export interface VidiqSocialBuzzSummary {
+  posts: VidiqSocialTrendPost[]
+  tickerCounts: Record<string, { mentions: number; engagement: number; sampleTitle: string }>
+}
+
+export interface VidiqTitleThumbnailWin {
+  videoId: string
+  title: string
+  oldTitle: string | null
+  channelTitle: string
+  thumbnailUrl: string | null
+  viewsRatio: number | null
+  vphBefore: number | null
+  vphAfter: number | null
+  changeType: string | null
+}
+
+export interface VidiqSlotPitch {
+  pitchId: string
+  template: 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings' | 'top5'
+  ticker: string
+  tickerB: string | null
+  tickersExtra: string[]
+  companyName: string
+  recommendedTitle: string
+  titleScore: number | null
+  alternativeTitles: VidiqTitleCandidate[]
+  viralScore: number
+  targetKeywords: string[]
+  optimizedTags: string[]
+  angleSummary: string
+  whyNow: string[]
+  wochentag: string
+  recommendedTime: string
+  viewForecast: VidiqViewForecast | null
+  socialMentions: number
+  socialExamples: string[]
+  estimatedRpmUsd: number | null
+  channelFit?: VidiqChannelFitDecision | null
 }
 
 export interface VidiqCompetitorChannel {

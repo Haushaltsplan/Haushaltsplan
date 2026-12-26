@@ -13,8 +13,12 @@ import { createSupabaseAdmin } from '@/lib/supabase-admin'
 import { legeAgentAuftraegeAn } from '@/lib/youtube/agent/queue-server'
 import type { AgentLongformModell } from '@/lib/youtube/agent/types'
 import type { AgentWochentag } from '@/lib/youtube/agent/zeitplan'
+import { leseAnalyticsConfig } from '@/lib/youtube/analytics/analytics-config'
+import { ladeVideosMitLetztemSnapshot } from '@/lib/youtube/analytics/analytics-store-server'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
+  baueKanalFitProfilAusAnalytics,
+  berechneChannelFitDelta,
   berechneViralOpportunityScore,
   extrahiereJsonAusMcpContent,
   extrahiereTickerAusText,
@@ -223,11 +227,15 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
   const seedTickers = (opts?.seedTickers ?? []).map(normalizeTicker).filter(Boolean)
   const maxKeywordChecks = Math.min(12, Math.max(3, opts?.maxKeywordChecks ?? 8))
 
-  const [universum, lastProduced] = await Promise.all([
+  const [universum, lastProduced, analyticsItems] = await Promise.all([
     ladeUniversum(seedTickers),
     ladeLetzteProduktionen(),
+    ladeVideosMitLetztemSnapshot(requireOwnerUserId(), leseAnalyticsConfig())
+      .then((r) => r.items)
+      .catch(() => []),
   ])
   const knownTickers = universum.map((u) => u.ticker)
+  const channelFitProfile = baueKanalFitProfilAusAnalytics(analyticsItems, knownTickers)
   const topKandidaten = waehleTopScanKandidaten(universum, maxKeywordChecks)
 
   let usedVidiq = false
@@ -268,7 +276,14 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
     const query = NICHE_OUTLIER_QUERIES[0]
     const outRes = await rufeVidiqToolMitCacheUndGuard({
       toolName: 'vidiq_outliers',
-      args: { query, limit: 20, timeframe: '30d' },
+      args: {
+        keyword: query,
+        contentType: 'long',
+        publishedWithin: 'thisMonth',
+        language: 'en',
+        sort: 'breakoutScore',
+        limit: 20,
+      },
       ttlSeconds: 24 * 3600,
       callerContext: 'radar',
       estimatedCredits: 5,
@@ -322,7 +337,14 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       const kwQuery = cleanName && cleanName !== cand.ticker ? `${cleanName} stock` : `${cand.ticker} stock`
       const kwRes = await rufeVidiqToolMitCacheUndGuard({
         toolName: 'vidiq_keyword_research',
-        args: { query: kwQuery, limit: 10 },
+        args: {
+          mode: 'research',
+          keyword: kwQuery,
+          includeRelated: true,
+          language: 'en',
+          country: 'US',
+          limit: 10,
+        },
         ttlSeconds: 48 * 3600,
         callerContext: 'radar',
         estimatedCredits: 5,
@@ -367,6 +389,16 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
     const isEarningsKw = relatedKws.some((k) => /\bearnings|q[1-4]\b/i.test(k))
     const daysSinceLast = lastProduced.get(baseTicker) ?? null
 
+    const template: VidiqTemplateKey = waehleEmpfohlenesTemplate({
+      hasUpcomingEarnings: false,
+      isEarningsKeyword: isEarningsKw && tickerOutliers.some((o) => o.formatCluster === 'quarterly_earnings'),
+    })
+
+    const channelFit = berechneChannelFitDelta(channelFitProfile, {
+      template,
+      ticker: cand.ticker,
+    })
+
     const breakdown = berechneViralOpportunityScore({
       searchVolume: primaryKw?.searchVolume ?? null,
       trendDirection: primaryKw?.trendDirection ?? 'unknown',
@@ -377,11 +409,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       hasUpcomingEarnings: isEarningsKw && tickerOutliers.some((o) => o.formatCluster === 'quarterly_earnings'),
       estimatedRpmUsd: primaryKw?.estimatedCpmUsd ?? nicheRpmUsd,
       daysSinceLastProduced: daysSinceLast,
-    })
-
-    const template: VidiqTemplateKey = waehleEmpfohlenesTemplate({
-      hasUpcomingEarnings: false,
-      isEarningsKeyword: isEarningsKw && tickerOutliers.some((o) => o.formatCluster === 'quarterly_earnings'),
+      channelFitDelta: channelFit.totalDelta,
     })
 
     const cleanName = cand.companyName || cand.ticker
@@ -401,6 +429,9 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
     }
     if (maxOutlierMult && maxOutlierMult >= 2) {
       angleParts.push(`Nischen-Outlier bis ${maxOutlierMult.toFixed(1)}× erkannt.`)
+    }
+    if (channelFit.mode === 'active') {
+      angleParts.push(channelFit.reason)
     }
     if (daysSinceLast !== null) {
       angleParts.push(`Letztes eigenes Video vor ${daysSinceLast} Tagen.`)
@@ -429,6 +460,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
         forwardPe: cand.forwardPe,
         premiumDiscountPct: cand.premiumDiscountPct,
         daysSinceLastProduced: daysSinceLast,
+        channelFit,
       },
       evidenceJson: {
         keywords: kws.slice(0, 6),
@@ -472,6 +504,11 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       null,
     )
     const bestAmpel = a?.ampel === 'gruen' || b?.ampel === 'gruen' ? 'gruen' : a?.ampel ?? b?.ampel ?? null
+    const duelFit = berechneChannelFitDelta(channelFitProfile, {
+      template: 'aktienduell',
+      ticker: a?.ticker ?? tA,
+      tickerB: b?.ticker ?? tB,
+    })
     const breakdown = berechneViralOpportunityScore({
       searchVolume: volA + volB > 0 ? Math.round((volA + volB) * 0.65) : null,
       trendDirection: bestTrend,
@@ -481,6 +518,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       drawdownPct: Math.max(a?.drawdown52wPct ?? 0, b?.drawdown52wPct ?? 0) || null,
       estimatedRpmUsd: nicheRpmUsd + 1.5,
       daysSinceLastProduced: null,
+      channelFitDelta: duelFit.totalDelta,
     })
 
     oppItems.push({
@@ -491,7 +529,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       tickersExtra: [],
       companyName: `${a?.companyName ?? tA} vs. ${b?.companyName ?? tB}`,
       topicTitle: `${tA} vs. ${tB}: Which Quality Stock Is the Better Buy Right Now?`,
-      angleSummary: `${themeLabel} — Head-to-Head Vergleich mit 10Y-Backtest, ROIC vs. WACC & Fair Value Scorecard.`,
+      angleSummary: `${themeLabel} — Head-to-Head Vergleich mit 10Y-Backtest, ROIC vs. WACC & Fair Value Scorecard.${duelFit.mode === 'active' ? ` ${duelFit.reason}` : ''}`,
       targetKeywords: [`${tA} vs ${tB}`, `${tA} vs ${tB} stock`, `${tA} stock`, `${tB} stock`, 'best stock to buy'],
       viralScore: breakdown.total,
       scoreBreakdown: breakdown,
@@ -504,6 +542,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
         ampelB: b?.ampel ?? null,
         drawdownA: a?.drawdown52wPct ?? null,
         drawdownB: b?.drawdown52wPct ?? null,
+        channelFit: duelFit,
       },
       evidenceJson: {
         outliers: duelOutliers.slice(0, 4).map((o) => ({ videoId: o.videoId, title: o.title, multiplier: o.outlierMultiplier })),
@@ -517,6 +556,10 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
     const tickers = basket.map((b) => b.ticker)
     const avgDd =
       basket.reduce((s, b) => s + (b.drawdown52wPct ?? 0), 0) / basket.length
+    const top5Fit = berechneChannelFitDelta(channelFitProfile, {
+      template: 'top5',
+      ticker: tickers[0],
+    })
     const breakdown = berechneViralOpportunityScore({
       searchVolume: 18000,
       trendDirection: 'rising',
@@ -526,6 +569,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       drawdownPct: avgDd > 0 ? avgDd : 12,
       estimatedRpmUsd: nicheRpmUsd + 2,
       daysSinceLastProduced: null,
+      channelFitDelta: top5Fit.totalDelta,
     })
 
     oppItems.push({
@@ -546,6 +590,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
       fundamentalContext: {
         tickers,
         avgDrawdownPct: Math.round(avgDd * 10) / 10,
+        channelFit: top5Fit,
       },
       evidenceJson: { source: 'nachkauf_radar_basket' },
     })
