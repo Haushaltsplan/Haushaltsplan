@@ -167,15 +167,20 @@ export function VidiqRescueTab() {
     reader.readAsDataURL(file)
   }
 
+  const willUpdateTitle = Boolean(pkg && selectedTitle.trim() && selectedTitle.trim() !== pkg.currentTitle.trim())
   const willUpdateThumbnail =
     (thumbMode === 'ai' && Boolean(aiThumb?.imageUrl)) ||
     (thumbMode === 'upload' && Boolean(uploadDataUrl))
+  const hasAnyChange = willUpdateTitle || willUpdateThumbnail
 
   async function applyRescue() {
-    if (!pkg) return
-    const confirmMsg = willUpdateThumbnail
-      ? 'Titel und das gewählte neue Thumbnail jetzt live auf YouTube aktualisieren?'
-      : 'Nur den Titel live auf YouTube aktualisieren? Dein aktuelles Thumbnail bleibt unverändert.'
+    if (!pkg || !hasAnyChange) return
+    const confirmMsg =
+      willUpdateTitle && willUpdateThumbnail
+        ? 'Titel und das gewählte neue Thumbnail jetzt live auf YouTube aktualisieren?'
+        : willUpdateThumbnail
+          ? 'Nur das neue Thumbnail live auf YouTube aktualisieren? Dein Titel bleibt unverändert.'
+          : 'Nur den Titel live auf YouTube aktualisieren? Dein aktuelles Thumbnail bleibt unverändert.'
     if (!window.confirm(confirmMsg)) return
 
     setApplying(true)
@@ -186,15 +191,15 @@ export function VidiqRescueTab() {
         body: JSON.stringify({
           action: 'apply_rescue',
           videoId: pkg.videoId,
-          newTitle: selectedTitle,
+          newTitle: willUpdateTitle ? selectedTitle.trim() : null,
           thumbnailImageUrl: thumbMode === 'ai' ? (aiThumb?.imageUrl ?? null) : null,
           thumbnailDataUrl: thumbMode === 'upload' ? (uploadDataUrl ?? null) : null,
         }),
       })
-      const j = (await res.json()) as { updatedTitle?: string; thumbnailUpdated?: boolean; warnings?: string[]; error?: string }
-      if (!res.ok) throw new Error(j.error || 'YouTube-Update fehlgeschlagen.')
+      const j = (await res.json()) as { ok?: boolean; updatedTitle?: string; thumbnailUpdated?: boolean; warnings?: string[]; error?: string }
+      if (!res.ok || j.ok === false) throw new Error(j.error || j.warnings?.[0] || 'YouTube-Update fehlgeschlagen.')
       toast.success(
-        `Live aktualisiert!${j.updatedTitle ? ' Titel ✓' : ''}${j.thumbnailUpdated ? ' Thumbnail ✓' : ' (Thumbnail behalten)'}`,
+        `Live aktualisiert!${j.updatedTitle ? ' Titel ✓' : ''}${j.thumbnailUpdated ? ' Thumbnail ✓' : ''}`,
       )
       if (j.warnings?.length) toast(j.warnings[0])
       void load()
@@ -307,15 +312,19 @@ export function VidiqRescueTab() {
             </div>
             <button
               type="button"
-              disabled={applying || aiThumbBusy}
+              disabled={applying || aiThumbBusy || !hasAnyChange}
               onClick={() => void applyRescue()}
               className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50"
             >
               {applying
                 ? 'Aktualisiert…'
-                : willUpdateThumbnail
-                  ? 'Titel & neues Thumbnail live auf YouTube setzen'
-                  : 'Nur Titel live auf YouTube setzen'}
+                : !hasAnyChange
+                  ? 'Keine Änderung gewählt'
+                  : willUpdateTitle && willUpdateThumbnail
+                    ? 'Titel & neues Thumbnail live auf YouTube setzen'
+                    : willUpdateThumbnail
+                      ? 'Nur neues Thumbnail live auf YouTube setzen'
+                      : 'Nur Titel live auf YouTube setzen'}
             </button>
           </div>
           <div className="space-y-5 p-4 text-xs sm:p-5">

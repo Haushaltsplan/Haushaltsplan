@@ -411,41 +411,91 @@ export async function wendeRescueAufYoutubeAn(input: {
   thumbnailDataUrl?: string | null
   pinnedCommentText?: string | null
   postPinnedComment?: boolean
-}): Promise<{ ok: boolean; updatedTitle?: string; thumbnailUpdated: boolean; commentPosted: boolean; warnings: string[] }> {
+}): Promise<{ ok: boolean; updatedTitle?: string; thumbnailUpdated: boolean; commentPosted: boolean; warnings: string[]; error?: string }> {
   const owner = requireOwnerUserId()
   const warnings: string[] = []
   let updatedTitle: string | undefined
   let thumbnailUpdated = false
   let commentPosted = false
+  let attemptedUpdate = false
 
   if (input.newTitle?.trim()) {
-    const res = await aktualisiereYoutubeVideoMetadaten({
-      ownerUserId: owner,
-      videoId: input.videoId,
-      title: input.newTitle.trim(),
-    })
-    updatedTitle = res.title
+    attemptedUpdate = true
+    try {
+      const res = await aktualisiereYoutubeVideoMetadaten({
+        ownerUserId: owner,
+        videoId: input.videoId,
+        title: input.newTitle.trim(),
+      })
+      updatedTitle = res.title
+    } catch (e) {
+      const rawMsg = e instanceof Error ? e.message : String(e)
+      if (/UPDATE_TITLE_NOT_ALLOWED_DURING_TEST_AND_COMPARE|TEST_AND_COMPARE/i.test(rawMsg)) {
+        warnings.push(
+          'Titel konnte nicht geändert werden: Auf diesem Video läuft in YouTube Studio gerade ein aktiver „Test & Compare“ (A/B-Test). Bitte beende den Test zuerst in YouTube Studio → Video-Details → Testen & Vergleichen.',
+        )
+      } else {
+        warnings.push(`Titel-Update fehlgeschlagen: ${rawMsg}`)
+      }
+    }
   }
 
   if (input.thumbnailDataUrl?.trim()) {
-    const { bytes, contentType } = decodeThumbnailDataUrl(input.thumbnailDataUrl.trim())
-    await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes: bytes, contentType })
-    thumbnailUpdated = true
-  } else if (input.thumbnailImageUrl?.trim()) {
-    const { bytes, contentType } = await fetchRemoteThumbnail(input.thumbnailImageUrl.trim())
-    await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes: bytes, contentType })
-    thumbnailUpdated = true
-  } else if (input.thumbnailStoragePath?.trim()) {
-    const pngBytes = await ladeThumbnailBytesAusStorage(input.thumbnailStoragePath.trim())
-    if (pngBytes) {
-      await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes, contentType: 'image/png' })
+    attemptedUpdate = true
+    try {
+      const { bytes, contentType } = decodeThumbnailDataUrl(input.thumbnailDataUrl.trim())
+      await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes: bytes, contentType })
       thumbnailUpdated = true
-    } else {
-      warnings.push('Thumbnail-Datei konnte nicht aus Storage geladen werden.')
+    } catch (e) {
+      const rawMsg = e instanceof Error ? e.message : String(e)
+      if (/TEST_AND_COMPARE/i.test(rawMsg)) {
+        warnings.push(
+          'Thumbnail konnte nicht geändert werden: Auf diesem Video läuft in YouTube Studio gerade ein aktiver „Test & Compare“ (A/B-Test). Bitte beende den Test zuerst.',
+        )
+      } else {
+        warnings.push(`Thumbnail-Update fehlgeschlagen: ${rawMsg}`)
+      }
+    }
+  } else if (input.thumbnailImageUrl?.trim()) {
+    attemptedUpdate = true
+    try {
+      const { bytes, contentType } = await fetchRemoteThumbnail(input.thumbnailImageUrl.trim())
+      await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes: bytes, contentType })
+      thumbnailUpdated = true
+    } catch (e) {
+      const rawMsg = e instanceof Error ? e.message : String(e)
+      if (/TEST_AND_COMPARE/i.test(rawMsg)) {
+        warnings.push(
+          'Thumbnail konnte nicht geändert werden: Auf diesem Video läuft in YouTube Studio gerade ein aktiver „Test & Compare“ (A/B-Test). Bitte beende den Test zuerst.',
+        )
+      } else {
+        warnings.push(`Thumbnail-Update fehlgeschlagen: ${rawMsg}`)
+      }
+    }
+  } else if (input.thumbnailStoragePath?.trim()) {
+    attemptedUpdate = true
+    try {
+      const pngBytes = await ladeThumbnailBytesAusStorage(input.thumbnailStoragePath.trim())
+      if (pngBytes) {
+        await setzeYoutubeThumbnail({ ownerUserId: owner, videoId: input.videoId, pngBytes, contentType: 'image/png' })
+        thumbnailUpdated = true
+      } else {
+        warnings.push('Thumbnail-Datei konnte nicht aus Storage geladen werden.')
+      }
+    } catch (e) {
+      const rawMsg = e instanceof Error ? e.message : String(e)
+      if (/TEST_AND_COMPARE/i.test(rawMsg)) {
+        warnings.push(
+          'Thumbnail konnte nicht geändert werden: Auf diesem Video läuft in YouTube Studio gerade ein aktiver „Test & Compare“ (A/B-Test). Bitte beende den Test zuerst.',
+        )
+      } else {
+        warnings.push(`Thumbnail-Update fehlgeschlagen: ${rawMsg}`)
+      }
     }
   }
 
   if (input.postPinnedComment && input.pinnedCommentText?.trim()) {
+    attemptedUpdate = true
     try {
       await posteYoutubeKommentar({
         ownerUserId: owner,
@@ -455,6 +505,18 @@ export async function wendeRescueAufYoutubeAn(input: {
       commentPosted = true
     } catch (e) {
       warnings.push(e instanceof Error ? e.message : 'Kommentar konnte nicht gepostet werden.')
+    }
+  }
+
+  const anySuccess = Boolean(updatedTitle) || thumbnailUpdated || commentPosted
+  if (attemptedUpdate && !anySuccess) {
+    return {
+      ok: false,
+      updatedTitle,
+      thumbnailUpdated,
+      commentPosted,
+      warnings,
+      error: warnings[0] ?? 'YouTube-Update konnte nicht durchgeführt werden.',
     }
   }
 
