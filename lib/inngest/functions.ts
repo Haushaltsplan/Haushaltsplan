@@ -58,6 +58,7 @@ export const youtubeAgentProduktionFn = inngest.createFunction(
     id: 'youtube-agent-produktion',
     concurrency: { limit: 1 },
     retries: 2,
+    cancelOn: [{ event: 'youtube-agent/auftrag.abbrechen', match: 'data.auftragId' }],
     triggers: [{ event: 'youtube-agent/auftrag.ausfuehren' }],
   },
   async ({ event, step }) => {
@@ -72,7 +73,7 @@ export const youtubeAgentProduktionFn = inngest.createFunction(
           : null
       }),
     )
-    if (!startInfo || startInfo.status === 'fertig' || startInfo.status === 'qa_warnung') {
+    if (!startInfo || (startInfo.status !== 'wartend' && startInfo.status !== 'laeuft')) {
       return { ok: true as const, uebersprungen: true, auftragId }
     }
 

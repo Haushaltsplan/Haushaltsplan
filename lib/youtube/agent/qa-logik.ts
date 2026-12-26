@@ -339,13 +339,24 @@ export function fasseQaBerichtZusammen(opts: {
   }
 }
 
+export const AGENT_MANUELL_GESTOPPT_TEXT = 'Manuell vom Nutzer gestoppt.'
+
+export function istManuellGestoppt(
+  auftrag: { status?: string | null; fehler?: string | null } | null | undefined,
+): boolean {
+  return (
+    auftrag?.status === 'fehler' &&
+    Boolean(auftrag.fehler && /manuell vom nutzer gestoppt/i.test(auftrag.fehler))
+  )
+}
+
 /**
  * Erkennt vorübergehende API-/Netzwerk-/Rate-Limit-Fehler, bei denen sich der Agent
  * nach kurzer Pause automatisch selbst neu einreihen darf (Self-Healing).
  */
 export function istTransienterAgentFehler(msg: string): boolean {
   const s = String(msg || '')
-  if (/QA gestoppt|QA vorab gestoppt|OAuth|Refresh-Token|nicht.*verbunden|Ungültiger.*Ticker|nicht.*konfiguriert|Daten-Audit blockiert/i.test(s)) {
+  if (/Manuell vom Nutzer gestoppt|QA gestoppt|QA vorab gestoppt|OAuth|Refresh-Token|nicht.*verbunden|Ungültiger.*Ticker|nicht.*konfiguriert|Daten-Audit blockiert/i.test(s)) {
     return false
   }
   return /(\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|Internal Server Error|Service Unavailable|Bad Gateway|overloaded|over capacity|ResourceExhausted|DEADLINE_EXCEEDED|TooManyRequests|RateExceeded|Throttling|rate limit|Quota|temporarily unavailable|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EPROTO|socket hang up|fetch failed|network|aborted|Unterminated string|Unexpected end|Unexpected token|\bJSON\b|SyntaxError|leere Antwort|wurde leer generiert|Script-Critic fehlgeschlagen|Vision-QA fehlgeschlagen|Remotion Lambda fehlgeschlagen)/i.test(

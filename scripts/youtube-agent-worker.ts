@@ -36,6 +36,7 @@ import { pruefeVideoAudio } from '@/lib/youtube/agent/audio-qa-server'
 import { sammleAutonomeEarningsDaten } from '@/lib/youtube/agent/earnings-autodata-server'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
 import {
+  AGENT_MANUELL_GESTOPPT_TEXT,
   fasseQaBerichtZusammen,
   parseDuelPair,
   waehleDuelQaZeitpunkte,
@@ -46,6 +47,7 @@ import {
   aktualisiereAgentAuftrag,
   aktualisiereWorkerHeartbeat,
   beansprucheAgentAuftrag,
+  istAgentAuftragNochAktiv,
   legeAgentAuftraegeAn,
   listeFaelligeAgentAuftraege,
   listeNaechsteGeplanteAuftraege,
@@ -252,6 +254,9 @@ async function mitRetry<T>(
 async function schrittUpdate(id: string | null, schritt: string, fortschritt: number, extra?: Record<string, unknown>) {
   log(`${schritt} (${fortschritt}%)`)
   if (!id) return
+  if (!(await istAgentAuftragNochAktiv(id))) {
+    throw new Error(AGENT_MANUELL_GESTOPPT_TEXT)
+  }
   await aktualisiereAgentAuftrag(id, { schritt, fortschritt, ...extra })
 }
 
@@ -1501,6 +1506,10 @@ async function bearbeiteAuftrag(auftrag: AgentAuftrag, opts: WorkerOpts) {
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
+    if (msg === AGENT_MANUELL_GESTOPPT_TEXT) {
+      log(`GESTOPPT: ${claimed.ticker} (${claimed.typ}) wurde manuell abgebrochen.`)
+      return
+    }
     log(`FEHLER bei ${claimed.ticker} (${claimed.typ}): ${msg}`)
     const istQaStopp = msg.includes('QA gestoppt') || msg.includes('QA vorab gestoppt')
     await planeAutomatischenRetryOderFehler({

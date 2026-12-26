@@ -6,7 +6,7 @@ import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfo
 import type { YoutubeKanalStatus } from '@/components/youtube/youtube-hub.client'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
 import { VidiqRadarStrip } from '@/components/youtube/vidiq/vidiq-radar-strip.client'
-import { parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
+import { istManuellGestoppt, parseWochenplanText } from '@/lib/youtube/agent/qa-logik'
 import type {
   AgentAuftrag,
   AgentAutomatikStatus,
@@ -102,6 +102,12 @@ function statusAnzeige(a: AgentAuftrag, jetztMs: number): { text: string; klasse
         klasse: 'border-red-500/60 bg-red-500/15 text-red-300',
       }
     case 'fehler':
+      if (istManuellGestoppt(a)) {
+        return {
+          text: 'Manuell gestoppt',
+          klasse: 'border-zinc-500/50 bg-zinc-500/15 text-zinc-200',
+        }
+      }
       return {
         text: 'Fehlgeschlagen',
         klasse: 'border-red-500/60 bg-red-500/15 text-red-300',
@@ -157,6 +163,7 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
   const [laedt, setLaedt] = useState(true)
   const [fehler, setFehler] = useState<string | null>(null)
   const [speichert, setSpeichert] = useState(false)
+  const [stoppendId, setStoppendId] = useState<string | null>(null)
 
   // Schritt 1: Longform-Modell
   const [modell, setModell] = useState<AgentLongformModell>('aktienanalyse')
@@ -387,6 +394,19 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
     }
   }
 
+  async function produktionStoppen(id: string) {
+    setStoppendId(id)
+    try {
+      await lfApi('/api/youtube/agent', { method: 'PATCH', json: { id, aktion: 'stop' } })
+      await ladeAuftraege(true)
+      toast.success('Produktion gestoppt.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Stoppen fehlgeschlagen.')
+    } finally {
+      setStoppendId(null)
+    }
+  }
+
   async function sofortStarten(id: string) {
     try {
       await lfApi('/api/youtube/agent', { method: 'PATCH', json: { id, aktion: 'start_now' } })
@@ -573,9 +593,19 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
               {laufender.firmenname ?? laufender.ticker}
               {laufender.tickerB ? ` vs. ${laufender.firmennameB ?? laufender.tickerB}` : ''}
             </div>
-            <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-200">
-              {laufender.fortschritt}%
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-200">
+                {laufender.fortschritt}%
+              </span>
+              <button
+                type="button"
+                disabled={stoppendId === laufender.id}
+                onClick={() => void produktionStoppen(laufender.id)}
+                className="rounded-lg border border-red-500/50 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50"
+              >
+                {stoppendId === laufender.id ? 'Stoppt…' : 'Produktion stoppen'}
+              </button>
+            </div>
           </div>
           <LiveRenderFortschritt
             auftrag={laufender}
@@ -1023,6 +1053,16 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
                     {kannWiederholen ? (
                       <button type="button" className={LF_KNOPF} onClick={() => void erneutStarten(a.id, true)}>
                         Neu produzieren
+                      </button>
+                    ) : null}
+                    {a.status === 'laeuft' ? (
+                      <button
+                        type="button"
+                        disabled={stoppendId === a.id}
+                        onClick={() => void produktionStoppen(a.id)}
+                        className="rounded-lg border border-red-500/50 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50"
+                      >
+                        {stoppendId === a.id ? 'Stoppt…' : 'Produktion stoppen'}
                       </button>
                     ) : null}
                     {a.status !== 'laeuft' ? (

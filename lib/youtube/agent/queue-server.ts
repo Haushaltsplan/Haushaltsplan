@@ -3,7 +3,11 @@ import 'server-only'
 
 import { requireOwnerUserId } from '@/lib/request-owner'
 import { createSupabaseAdmin } from '@/lib/supabase-admin'
-import { istTransienterAgentFehler } from '@/lib/youtube/agent/qa-logik'
+import {
+  AGENT_MANUELL_GESTOPPT_TEXT,
+  istManuellGestoppt,
+  istTransienterAgentFehler,
+} from '@/lib/youtube/agent/qa-logik'
 import type {
   AgentAnalystBericht,
   AgentAuftrag,
@@ -22,10 +26,21 @@ import {
 } from '@/lib/youtube/agent/zeitplan'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 
-export { istTransienterAgentFehler }
+export { AGENT_MANUELL_GESTOPPT_TEXT, istManuellGestoppt, istTransienterAgentFehler }
 
 const TABELLE = 'youtube_agent_auftrag'
 const HEARTBEAT_TABELLE = 'youtube_agent_heartbeat'
+const LONGFORM_BUCKET = 'youtube-longform'
+
+async function entferneAgentCheckpointBestEffort(owner: string, id: string): Promise<void> {
+  try {
+    await createSupabaseAdmin()
+      .storage.from(LONGFORM_BUCKET)
+      .remove([`${owner}/agent-jobs/${id}/checkpoint.json`])
+  } catch {
+    /* Cleanup ist best-effort */
+  }
+}
 
 type Zeile = {
   id: string
@@ -375,12 +390,61 @@ export async function aktualisiereAgentAuftrag(
   return zuAuftrag(data as Zeile)
 }
 
+export async function istAgentAuftragNochAktiv(id: string): Promise<boolean> {
+  const owner = requireOwnerUserId()
+  const { data, error } = await createSupabaseAdmin()
+    .from(TABELLE)
+    .select('status')
+    .eq('owner_user_id', owner)
+    .eq('id', id)
+    .maybeSingle()
+  if (error || !data) return false
+  return (data as { status?: string }).status === 'laeuft'
+}
+
+export async function stoppeAgentAuftrag(id: string): Promise<AgentAuftrag> {
+  const owner = requireOwnerUserId()
+  const nowIso = new Date().toISOString()
+  const supabase = createSupabaseAdmin()
+  const { data, error } = await supabase
+    .from(TABELLE)
+    .update({
+      status: 'fehler',
+      schritt: 'Produktion manuell gestoppt',
+      fehler: AGENT_MANUELL_GESTOPPT_TEXT,
+      beendet_am: nowIso,
+      aktualisiert_am: nowIso,
+    })
+    .eq('owner_user_id', owner)
+    .eq('id', id)
+    .select('*')
+    .single()
+  if (error) throw dbFehlerMeldung('Auftrag stoppen', error.message)
+
+  await entferneAgentCheckpointBestEffort(owner, id)
+  await supabase
+    .from(HEARTBEAT_TABELLE)
+    .update({ current_job_id: null, updated_at: nowIso })
+    .eq('owner_user_id', owner)
+    .eq('current_job_id', id)
+    .then(() => undefined, () => undefined)
+
+  return zuAuftrag(data as Zeile)
+}
+
 export async function planeAutomatischenRetryOderFehler(opts: {
   auftrag: AgentAuftrag
   fehler: string
   istQaStopp?: boolean
   maxAutoRetries?: number
 }): Promise<'retry_geplant' | 'qa_fehler' | 'fehler'> {
+  if (istManuellGestoppt({ status: 'fehler', fehler: opts.fehler })) {
+    return 'fehler'
+  }
+  const aktuell = await holeAgentAuftrag(opts.auftrag.id).catch(() => null)
+  if (istManuellGestoppt(aktuell)) {
+    return 'fehler'
+  }
   const maxRetries = opts.maxAutoRetries ?? 4
   const versuche = opts.auftrag.reparaturVersuche ?? 0
   if (!opts.istQaStopp && istTransienterAgentFehler(opts.fehler) && versuche < maxRetries) {
@@ -411,6 +475,7 @@ export async function loescheAgentAuftrag(id: string): Promise<void> {
   const owner = requireOwnerUserId()
   const { error } = await createSupabaseAdmin().from(TABELLE).delete().eq('owner_user_id', owner).eq('id', id)
   if (error) throw dbFehlerMeldung('Auftrag löschen', error.message)
+  await entferneAgentCheckpointBestEffort(owner, id)
 }
 
 /**
@@ -474,6 +539,7 @@ export async function stelleTransienteFehlerAuftraegeWiederHer(minAlterMinuten =
     if (row.typ === 'short') continue
     const versuche = row.reparatur_versuche ?? 0
     if (!row.fehler) continue
+    if (istManuellGestoppt(row)) continue
 
     if (row.status === 'qa_fehler') {
       if (!/QA gestoppt — (?:Duel |Earnings )?Script-Critic/i.test(row.fehler)) continue

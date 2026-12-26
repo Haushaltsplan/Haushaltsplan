@@ -9,7 +9,7 @@ import { after, NextResponse } from 'next/server'
 import { inngest, inngestConfigured } from '@/lib/inngest/client'
 import { jsonMitOwner, runWithPrimaeremOwner } from '@/lib/request-owner'
 import { fuehreCloudAgentZyklusAus } from '@/lib/youtube/agent/cloud-runner-server'
-import { istTransienterAgentFehler } from '@/lib/youtube/agent/qa-logik'
+import { istManuellGestoppt, istTransienterAgentFehler } from '@/lib/youtube/agent/qa-logik'
 import {
   aktualisiereAgentAuftrag,
   legeAgentAuftraegeAn,
@@ -17,6 +17,7 @@ import {
   listeAgentAuftraege,
   loescheAgentAuftrag,
   loeseZeitplanFuerEingabe,
+  stoppeAgentAuftrag,
   type NeuerAgentAuftragEingabe,
 } from '@/lib/youtube/agent/queue-server'
 import type { AgentAuftrag, AgentLongformModell } from '@/lib/youtube/agent/types'
@@ -112,6 +113,7 @@ function weckeAgentAutomatisch(
       return (a.reparaturVersuche ?? 0) < 2 && Boolean(a.fehler && /QA gestoppt — (?:Duel |Earnings )?Script-Critic/i.test(a.fehler))
     }
     if (a.status !== 'fehler' || (a.reparaturVersuche ?? 0) >= 4) return false
+    if (istManuellGestoppt(a)) return false
     return Boolean(a.fehler && istTransienterAgentFehler(a.fehler))
   })
 
@@ -297,6 +299,23 @@ export async function PATCH(req: Request) {
       }
 
       if (!id) return { ok: false as const, fehler: 'id fehlt.' }
+
+      if (body.aktion === 'stop') {
+        const auftrag = await stoppeAgentAuftrag(id)
+        if (inngestConfigured()) {
+          after(async () => {
+            try {
+              await inngest.send({
+                name: 'youtube-agent/auftrag.abbrechen',
+                data: { auftragId: id },
+              })
+            } catch (e) {
+              console.warn('[youtube/agent] Inngest-Cancel fehlgeschlagen:', e)
+            }
+          })
+        }
+        return { ok: true as const, auftrag }
+      }
 
       if (body.aktion === 'retry') {
         const sofort = body.sofort === true

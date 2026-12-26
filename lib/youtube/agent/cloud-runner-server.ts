@@ -23,6 +23,7 @@ import {
 import { sammleAutonomeEarningsDaten } from '@/lib/youtube/agent/earnings-autodata-server'
 import { holeFrischeUnternehmensdaten } from '@/lib/youtube/agent/frische-daten-server'
 import {
+  AGENT_MANUELL_GESTOPPT_TEXT,
   fasseQaBerichtZusammen,
   parseDuelPair,
   waehleDuelQaZeitpunkte,
@@ -34,6 +35,7 @@ import {
   aktualisiereWorkerHeartbeat,
   beansprucheAgentAuftrag,
   holeAgentAuftrag,
+  istAgentAuftragNochAktiv,
   listeFaelligeAgentAuftraege,
   listeLaufendeAgentAuftraege,
   planeAutomatischenRetryOderFehler,
@@ -239,7 +241,20 @@ async function mitRetry<T>(
   throw letzter instanceof Error ? letzter : new Error(String(letzter))
 }
 
+class AgentAbgebrochenError extends Error {
+  constructor() {
+    super(AGENT_MANUELL_GESTOPPT_TEXT)
+    this.name = 'AgentAbgebrochenError'
+  }
+}
+
+async function pruefeAbbruch(auftragId: string): Promise<void> {
+  const aktiv = await istAgentAuftragNochAktiv(auftragId)
+  if (!aktiv) throw new AgentAbgebrochenError()
+}
+
 async function schritt(auftragId: string, text: string, fortschritt: number, extra?: Parameters<typeof aktualisiereAgentAuftrag>[1]) {
+  await pruefeAbbruch(auftragId)
   await aktualisiereAgentAuftrag(auftragId, {
     schritt: text.slice(0, 240),
     fortschritt: Math.max(0, Math.min(100, Math.round(fortschritt))),
@@ -1921,7 +1936,7 @@ export async function fuehreCloudPhaseAus(
     hostname: 'vercel-cloud',
   })
 
-  if (auftrag.status === 'fertig' || auftrag.status === 'qa_warnung') {
+  if (auftrag.status !== 'wartend' && auftrag.status !== 'laeuft') {
     return { phase: 'fertig', fertig: true }
   }
 
@@ -1954,37 +1969,48 @@ export async function fuehreCloudPhaseAus(
   resetGeminiPipelineUsage()
 
   try {
+    await pruefeAbbruch(auftrag.id)
     if (cp.phase === 'daten_und_audit') {
       cp = await phaseDatenUndAudit(auftrag, cp)
+      await pruefeAbbruch(auftrag.id)
       await speichereCheckpoint(owner, cp)
       return { phase: cp.phase, fertig: false }
     }
     if (cp.phase === 'skript_und_critic') {
       const res = await phaseSkriptUndCritic(owner, auftrag, cp, deadlineMs)
+      await pruefeAbbruch(auftrag.id)
       await speichereCheckpoint(owner, res.cp)
       return { phase: res.cp.phase, fertig: false }
     }
     if (cp.phase === 'vertonung_und_musik') {
       const res = await phaseVertonungUndMusik(auftrag, cp, deadlineMs)
+      await pruefeAbbruch(auftrag.id)
       await speichereCheckpoint(owner, res.cp)
       return { phase: res.cp.phase, fertig: false }
     }
     if (cp.phase === 'vision_qa_und_render_start') {
       cp = await phaseVisionQaUndRenderStart(auftrag, cp)
+      await pruefeAbbruch(auftrag.id)
       await speichereCheckpoint(owner, cp)
       return { phase: cp.phase, fertig: false }
     }
     if (cp.phase === 'render_polling') {
       const res = await phaseRenderPolling(auftrag, cp, deadlineMs, true)
+      await pruefeAbbruch(auftrag.id)
       await speichereCheckpoint(owner, res.cp)
       return { phase: res.cp.phase, fertig: false }
     }
     if (cp.phase === 'upload_und_abschluss') {
+      await pruefeAbbruch(auftrag.id)
       cp = await phaseUploadUndAbschluss(owner, auftrag, cp)
       return { phase: cp.phase, fertig: true }
     }
     return { phase: 'fertig', fertig: true }
   } catch (err) {
+    if (err instanceof AgentAbgebrochenError) {
+      await loescheCheckpoint(owner, auftrag.id)
+      return { phase: 'fertig', fertig: true }
+    }
     const msg = err instanceof Error ? err.message : String(err)
     const istQaStopp = /QA gestoppt|QA vorab gestoppt|Daten-Audit blockiert/i.test(msg)
     await planeAutomatischenRetryOderFehler({ auftrag, fehler: msg, istQaStopp })
@@ -2176,10 +2202,12 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
 
   try {
     while (Date.now() < deadlineMs) {
+      await pruefeAbbruch(aktiverAuftrag.id)
       cp = { ...cp, leaseOwner: myLease, leaseUntilMs: Date.now() + LEASE_DAUER_MS }
 
       if (cp.phase === 'daten_und_audit') {
         cp = await phaseDatenUndAudit(aktiverAuftrag, cp)
+        await pruefeAbbruch(aktiverAuftrag.id)
         await speichereCheckpoint(owner, cp)
         if (Date.now() >= deadlineMs - 60_000) {
           return {
@@ -2196,6 +2224,7 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
       if (cp.phase === 'skript_und_critic') {
         const res = await phaseSkriptUndCritic(owner, aktiverAuftrag, cp, deadlineMs)
         cp = res.cp
+        await pruefeAbbruch(aktiverAuftrag.id)
         await speichereCheckpoint(owner, cp)
         if (!res.fertig) {
           return {
@@ -2212,6 +2241,7 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
       if (cp.phase === 'vertonung_und_musik') {
         const res = await phaseVertonungUndMusik(aktiverAuftrag, cp, deadlineMs - 10_000)
         cp = res.cp
+        await pruefeAbbruch(aktiverAuftrag.id)
         await speichereCheckpoint(owner, cp)
         if (!res.fertig) {
           return {
@@ -2237,12 +2267,14 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
           }
         }
         cp = await phaseVisionQaUndRenderStart(aktiverAuftrag, cp)
+        await pruefeAbbruch(aktiverAuftrag.id)
         await speichereCheckpoint(owner, cp)
         continue
       }
       if (cp.phase === 'render_polling') {
         const res = await phaseRenderPolling(aktiverAuftrag, cp, deadlineMs - 10_000, false)
         cp = res.cp
+        await pruefeAbbruch(aktiverAuftrag.id)
         await speichereCheckpoint(owner, cp)
         if (!res.fertig) {
           return {
@@ -2257,6 +2289,7 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
         continue
       }
       if (cp.phase === 'upload_und_abschluss') {
+        await pruefeAbbruch(aktiverAuftrag.id)
         cp = await phaseUploadUndAbschluss(owner, aktiverAuftrag, cp)
         return {
           ok: true,
@@ -2279,6 +2312,18 @@ export async function fuehreCloudAgentZyklusAus(opts?: {
       leaseOwner: myLease,
     }
   } catch (err) {
+    if (err instanceof AgentAbgebrochenError) {
+      await loescheCheckpoint(owner, aktiverAuftrag.id)
+      return {
+        ok: true,
+        aktion: 'idle',
+        auftragId: aktiverAuftrag.id,
+        phase: cp.phase,
+        weiterLaufen: false,
+        leaseOwner: null,
+        grund: AGENT_MANUELL_GESTOPPT_TEXT,
+      }
+    }
     const msg = err instanceof Error ? err.message : String(err)
     await speichereCheckpoint(owner, { ...cp, leaseUntilMs: 0 }).catch(() => undefined)
     const istQaStopp = /QA gestoppt|QA vorab gestoppt|Daten-Audit blockiert/i.test(msg)
