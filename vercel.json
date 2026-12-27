@@ -1,4 +1,5 @@
 {
+  "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
   "functions": {
     "app/api/portfolio-berater/route.ts": {
       "maxDuration": 180

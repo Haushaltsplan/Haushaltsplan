@@ -10,7 +10,8 @@ whoop-app
 *.apk
 Omnia-debug.apk
 Omnia-Whoop-debug.apk
-.git
+# .git wird in GitHub-Builds bewusst behalten, damit `ignoreCommand` (scripts/vercel-ignore-build.mjs)
+# `git diff` ausführen kann. Vercel CLI ignoriert .git standardmäßig; next.config.ts schließt `.git/**` aus Traces aus.
 coverage
 tsconfig.tsbuildinfo
 *.tsbuildinfo

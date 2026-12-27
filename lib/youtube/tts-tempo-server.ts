@@ -14,8 +14,9 @@ const execFileAsync = promisify(execFile)
 function sucheFfmpegBinary(customBin?: string): string {
   if (customBin?.trim()) return customBin.trim()
   if (process.env.FFMPEG_PATH?.trim()) return process.env.FFMPEG_PATH.trim()
+  if (process.env.VERCEL) return 'ffmpeg'
   try {
-    const scope = path.join(process.cwd(), 'node_modules', '@remotion')
+    const scope = path.join(/*turbopackIgnore: true*/ process.cwd(), 'node_modules', '@remotion')
     if (existsSync(scope)) {
       const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
       for (const entry of readdirSync(scope)) {

@@ -15,7 +15,7 @@ import { parseRemotionProgressChunk, type RenderFortschritt } from '@/lib/youtub
 import { normalisiereMp4StimmeAufLufs } from '@/lib/youtube/voice-loudness-server'
 import type { AktienAnalyseProps } from '@/remotion/longform/long-types'
 
-export const MOAT_SHORT_OUT_ORDNER = path.join(process.cwd(), 'out', 'youtube')
+export const MOAT_SHORT_OUT_ORDNER = path.join(/*turbopackIgnore: true*/ process.cwd(), 'out', 'youtube')
 
 function freierPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -76,7 +76,10 @@ function jobPfad(dateiname: string): string {
 
 export function findeFfmpegBinaries(): { ffmpeg: string; ffprobe: string } {
   const exe = process.platform === 'win32' ? '.exe' : ''
-  const remotionDir = path.join(process.cwd(), 'node_modules', '@remotion')
+  if (process.env.VERCEL) {
+    return { ffmpeg: `ffmpeg${exe}`, ffprobe: `ffprobe${exe}` }
+  }
+  const remotionDir = path.join(/*turbopackIgnore: true*/ process.cwd(), 'node_modules', '@remotion')
   try {
     if (existsSync(remotionDir)) {
       for (const eintrag of readdirSync(remotionDir)) {
@@ -96,7 +99,7 @@ export function findeFfmpegBinaries(): { ffmpeg: string; ffprobe: string } {
 }
 
 function remotionCli(): string {
-  return path.join(process.cwd(), 'node_modules', '@remotion', 'cli', 'remotion-cli.js')
+  return path.join(/*turbopackIgnore: true*/ process.cwd(), 'node_modules', '@remotion', 'cli', 'remotion-cli.js')
 }
 
 const liveJobs = new Map<string, JobDatei>()
@@ -529,7 +532,7 @@ async function starteRender(opts: {
     [
       remotionCli(),
       'render',
-      path.join(process.cwd(), 'remotion', 'index.ts'),
+      path.join(/*turbopackIgnore: true*/ process.cwd(), 'remotion', 'index.ts'),
       opts.composition,
       ziel,
       `--props=${propsDatei}`,
