@@ -1,4 +1,3 @@
-import { berechneHistorischeBewertung } from '@/lib/portfolio-analyse/fundamentaldaten-historische-bewertung'
 import { cagrProzent } from '@/lib/portfolio-analyse/fundamentaldaten-format'
 import {
   historischeJahresKeys,
@@ -162,13 +161,6 @@ function jahresSerie(
   return out
 }
 
-function median(werte: number[]): number | null {
-  if (werte.length === 0) return null
-  const s = [...werte].sort((a, b) => a - b)
-  const m = Math.floor(s.length / 2)
-  return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2
-}
-
 function durchschnitt(werte: number[]): number | null {
   if (werte.length === 0) return null
   return werte.reduce((a, b) => a + b, 0) / werte.length
@@ -295,7 +287,7 @@ export function baueInvestmenthuerdeFingerprint(paket: FundamentaldatenPaket, is
   const roic = kmZahl(paket, 'ltm_roic')
   const nd = kmZahl(paket, 'net_debt_ebitda')
   const r = (v: number | null) => (v != null && Number.isFinite(v) ? v.toFixed(1) : 'x')
-  return `${t}|${stand}|p${n}|pe${r(pe)}|pf${r(pfcf)}|rc${r(roic)}|nd${r(nd)}`
+  return `v3|${t}|${stand}|p${n}|pe${r(pe)}|pf${r(pfcf)}|rc${r(roic)}|nd${r(nd)}`
 }
 
 // ---------------------------------------------------------------------------
@@ -1190,6 +1182,76 @@ function berechneImplizierteRendite10J(
   return { irrPct: ((lo + hi) / 2) * 100, fairValueDiffPct }
 }
 
+type HistorischesMultipleStat = {
+  avg5: number | null
+  avg10: number | null
+  label5: string
+  label10: string
+  refNiedrig: number | null
+  refHoch: number | null
+  hatHistorie: boolean
+  vergleichText: string
+  bewerte: (wert: number | null) => 'guenstig' | 'fair' | 'teuer' | null
+  ton: (wert: number | null) => 'positiv' | 'warnung' | 'negativ' | 'neutral'
+}
+
+function analysiereHistorischesMultiple(
+  werteRoh: number[],
+  opts: { prefix: string; maxVal: number; minVal: number },
+): HistorischesMultipleStat {
+  const werte5 = bereinigeBewertungsSerie(werteRoh.slice(-5), opts.maxVal, opts.minVal)
+  const werte10 = bereinigeBewertungsSerie(werteRoh.slice(-10), opts.maxVal, opts.minVal)
+  const avg5 = werte5.length >= 2 ? durchschnitt(werte5) : null
+  const avg10 = werte10.length >= 6 ? durchschnitt(werte10) : null
+  const label5 = werte5.length === 5 ? `${opts.prefix} 5J-Ø` : `${opts.prefix} ${werte5.length}J-Ø`
+  const label10 = werte10.length === 10 ? `${opts.prefix} 10J-Ø` : `${opts.prefix} ${werte10.length}J-Ø`
+  const refs = [avg5, avg10].filter((v): v is number => v != null)
+  const refNiedrig = refs.length > 0 ? Math.min(...refs) : null
+  const refHoch = refs.length > 0 ? Math.max(...refs) : null
+  const hatHistorie = refs.length > 0
+  const vergleichText =
+    [
+      avg5 != null ? `${werte5.length}J-Ø ${fmtMult(avg5)}` : null,
+      avg10 != null ? `${werte10.length}J-Ø ${fmtMult(avg10)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || `keine ${opts.prefix}-Historie`
+
+  const bewerte = (wert: number | null): 'guenstig' | 'fair' | 'teuer' | null => {
+    if (wert == null) return null
+    if (refNiedrig != null && refHoch != null) {
+      if (wert <= refNiedrig * 1.05) return 'guenstig'
+      if (wert <= refHoch * 1.15) return 'fair'
+      return 'teuer'
+    }
+    // Fallback nur, wenn gar keine eigene Historie (< 2 J.) vorhanden ist
+    if (wert <= 22) return 'guenstig'
+    if (wert < 30) return 'fair'
+    return 'teuer'
+  }
+
+  const ton = (wert: number | null): 'positiv' | 'warnung' | 'negativ' | 'neutral' => {
+    const s = bewerte(wert)
+    if (s === 'guenstig') return 'positiv'
+    if (s === 'fair') return 'warnung'
+    if (s === 'teuer') return 'negativ'
+    return 'neutral'
+  }
+
+  return {
+    avg5,
+    avg10,
+    label5,
+    label10,
+    refNiedrig,
+    refHoch,
+    hatHistorie,
+    vergleichText,
+    bewerte,
+    ton,
+  }
+}
+
 function pruefeBewertung(
   paket: FundamentaldatenPaket,
   klasse: InvestmentHuerdeModellKlasse,
@@ -1199,11 +1261,10 @@ function pruefeBewertung(
     nummer: 5,
     titel: 'Bewertung & Renditehürde',
     frage: 'Ist die Aktie fair oder günstig bewertet?',
-    zielText: 'KGV < 30 · P/FCF < 30 (vs. Hist.-Ø) · Erw. Rendite ≥ 10–12 % p.a.',
+    zielText: 'KGV & P/FCF ≤ eigener 5J-/10J-Ø · Erw. Rendite ≥ 10–12 % p.a.',
     istQualitativ: false,
   }
 
-  const hist = berechneHistorischeBewertung(paket)
   const ltmPe = kmZahl(paket, 'ltm_pe') ?? letzterVerfuegbarerWert(zeile(paket, 'kgv'), paket.perioden)
   const ntmPe = kmZahl(paket, 'ntm_pe')
   const ltmPb = kmZahl(paket, 'ltm_pb') ?? letzterVerfuegbarerWert(zeile(paket, 'pb'), paket.perioden)
@@ -1216,13 +1277,15 @@ function pruefeBewertung(
       ? marketCapUsd / fcf0Usd
       : letzterVerfuegbarerWert(zeile(paket, 'pfcf'), paket.perioden))
 
-  // Längerer historischer P/FCF-Median (bis 20J)
-  const pfcfHistSerie = bereinigeBewertungsSerie(
-    jahresSerie(paket, 'pfcf').slice(-20).map((x) => x.wert),
-    80,
-    3,
+  // Eigene historische 5J-/10J-Durchschnitte für KGV und P/FCF (Ausreißer bereinigt)
+  const kgvStat = analysiereHistorischesMultiple(
+    jahresSerie(paket, 'kgv').map((x) => x.wert),
+    { prefix: 'KGV', maxVal: 100, minVal: 3 },
   )
-  const pfcfMedianHist = median(pfcfHistSerie)
+  const pfcfStat = analysiereHistorischesMultiple(
+    jahresSerie(paket, 'pfcf').map((x) => x.wert),
+    { prefix: 'P/FCF', maxVal: 80, minVal: 3 },
+  )
 
   if (klasse === 'bank' || klasse === 'float_finance') {
     const peEff = ltmPe ?? ntmPe
@@ -1235,40 +1298,34 @@ function pruefeBewertung(
         nichtRelevantGrund: null,
       }
     }
+    const peStufe = kgvStat.bewerte(peEff)
     const chips: InvestmentHuerdeKennzahlChip[] = [
       {
         label: 'KGV (LTM)',
         wert: fmtMult(ltmPe),
-        ton: ltmPe == null ? 'neutral' : ltmPe < 20 ? 'positiv' : ltmPe < 30 ? 'warnung' : 'negativ',
-      },
-      {
-        label: 'Hist.-Median KGV',
-        wert: fmtMult(hist.medianPe5y),
-        ton: 'neutral',
-      },
-      {
-        label: 'KBV (P/B)',
-        wert: fmtMult(ltmPb),
-        ton: 'neutral',
+        ton: kgvStat.ton(peEff),
       },
     ]
+    if (kgvStat.avg5 != null) chips.push({ label: kgvStat.label5, wert: fmtMult(kgvStat.avg5), ton: 'neutral' })
+    if (kgvStat.avg10 != null) chips.push({ label: kgvStat.label10, wert: fmtMult(kgvStat.avg10), ton: 'neutral' })
+    chips.push({ label: 'KBV (P/B)', wert: fmtMult(ltmPb), ton: 'neutral' })
+
     const klassenLabel = klasse === 'bank' ? 'Banken' : 'Versicherern'
-    const ok = peEff != null && peEff < 30 && (hist.medianPe5y == null || peEff <= hist.medianPe5y * 1.15)
-    if (ok) {
+    if (peStufe === 'guenstig') {
       return {
         ...base,
         status: 'erfuellt',
         kennzahlen: chips,
-        kommentar: `P/FCF ist bei ${klassenLabel} wegen Einlagen/Float nicht aussagekräftig — Bewertung über KGV (${fmtMult(peEff)}, Hist.-Median ${fmtMult(hist.medianPe5y)}) und KBV (${fmtMult(ltmPb)}) liegt im fairen Rahmen.`,
+        kommentar: `P/FCF ist bei ${klassenLabel} wegen Einlagen/Float nicht aussagekräftig — KGV (${fmtMult(peEff)}) liegt auf/unter dem eigenen Schnitt (${kgvStat.vergleichText}), KBV ${fmtMult(ltmPb)}.`,
         nichtRelevantGrund: null,
       }
     }
-    if (peEff != null && peEff < 30) {
+    if (peStufe === 'fair') {
       return {
         ...base,
         status: 'teilweise',
         kennzahlen: chips,
-        kommentar: `P/FCF bei ${klassenLabel} nicht anwendbar. KGV (${fmtMult(peEff)}) unter 30×, aber über dem historischen Schnitt (${fmtMult(hist.medianPe5y)}) — Geduld bewahren.`,
+        kommentar: `P/FCF bei ${klassenLabel} nicht anwendbar. KGV (${fmtMult(peEff)}) liegt leicht über dem eigenen Schnitt (${kgvStat.vergleichText}) — Geduld bewahren.`,
         nichtRelevantGrund: null,
       }
     }
@@ -1276,7 +1333,7 @@ function pruefeBewertung(
       ...base,
       status: 'nicht_erfuellt',
       kennzahlen: chips,
-      kommentar: `KGV (${fmtMult(peEff)}) liegt über der 30×-Obergrenze — zu teuer, besser auf der Watchlist parken.`,
+      kommentar: `KGV (${fmtMult(peEff)}) liegt deutlich über dem eigenen Durchschnitt (${kgvStat.vergleichText}) — zu teuer, besser auf der Watchlist parken.`,
       nichtRelevantGrund: null,
     }
   }
@@ -1305,27 +1362,37 @@ function pruefeBewertung(
       kmZahl(paket, 'fwd_eps_cagr_2y') ??
       kmZahl(paket, 'fwd_rev_cagr_2y')
     gKonservativPct = basisWachstum != null ? clamp(basisWachstum * 0.8, 3, 15) : 8
-    exitMultUsed = Math.round(clamp(pfcfMedianHist ?? 20, 12, 22))
+    exitMultUsed = Math.round(clamp(pfcfStat.refNiedrig ?? 20, 12, 25))
     const modell = berechneImplizierteRendite10J(fcf0Usd, marketCapUsd, gKonservativPct, exitMultUsed)
     irrPct = modell.irrPct
   }
+
+  const peStufe = kgvStat.bewerte(peEff)
+  const pfcfStufe = pfcfStat.bewerte(ltmPfcf)
 
   const chips: InvestmentHuerdeKennzahlChip[] = [
     {
       label: 'KGV LTM',
       wert: fmtMult(ltmPe),
-      ton: ltmPe == null ? 'neutral' : ltmPe < 25 ? 'positiv' : ltmPe < 30 ? 'warnung' : 'negativ',
-    },
-    {
-      label: 'P/FCF LTM',
-      wert: fmtMult(ltmPfcf),
-      ton: ltmPfcf == null ? 'neutral' : ltmPfcf < 25 ? 'positiv' : ltmPfcf < 30 ? 'warnung' : 'negativ',
+      ton: kgvStat.ton(peEff),
     },
   ]
-  if (pfcfMedianHist != null) {
-    chips.push({ label: 'Hist. P/FCF-Ø', wert: fmtMult(pfcfMedianHist), ton: 'neutral' })
-  } else if (hist.medianPe5y != null) {
-    chips.push({ label: 'Hist. KGV-Ø', wert: fmtMult(hist.medianPe5y), ton: 'neutral' })
+  if (kgvStat.avg5 != null) {
+    chips.push({ label: kgvStat.label5, wert: fmtMult(kgvStat.avg5), ton: 'neutral' })
+  }
+  if (kgvStat.avg10 != null) {
+    chips.push({ label: kgvStat.label10, wert: fmtMult(kgvStat.avg10), ton: 'neutral' })
+  }
+  chips.push({
+    label: 'P/FCF LTM',
+    wert: fmtMult(ltmPfcf),
+    ton: pfcfStat.ton(ltmPfcf),
+  })
+  if (pfcfStat.avg5 != null) {
+    chips.push({ label: pfcfStat.label5, wert: fmtMult(pfcfStat.avg5), ton: 'neutral' })
+  }
+  if (pfcfStat.avg10 != null) {
+    chips.push({ label: pfcfStat.label10, wert: fmtMult(pfcfStat.avg10), ton: 'neutral' })
   }
   if (irrPct != null) {
     chips.push({
@@ -1340,55 +1407,83 @@ function pruefeBewertung(
       ? ` Modell (g=${fmtPct(gKonservativPct, 0)}, Exit ${exitMultUsed}×): ~${fmtPct(irrPct)} p.a.`
       : ''
 
-  const peZuTeuer = peEff != null && peEff >= 30
-  const pfcfZuTeuer = ltmPfcf != null && ltmPfcf >= 30
+  const peZuTeuer = peStufe === 'teuer'
+  const pfcfZuTeuer = pfcfStufe === 'teuer'
 
-  if (klasse === 'software' && peZuTeuer && ntmPe != null && ntmPe < 30 && (ltmPfcf == null || ltmPfcf < 30)) {
+  if (
+    klasse === 'software' &&
+    peZuTeuer &&
+    ntmPe != null &&
+    kgvStat.refHoch != null &&
+    ntmPe <= kgvStat.refHoch * 1.05 &&
+    !pfcfZuTeuer
+  ) {
     return {
       ...base,
       status: 'teilweise',
       kennzahlen: chips,
-      kommentar: `LTM-KGV (${fmtMult(ltmPe)}) über 30×, Forward-KGV (${fmtMult(ntmPe)}) und P/FCF (${fmtMult(ltmPfcf)}) liegen darunter — Grenzfall.${modellHinweis}`,
+      kommentar: `LTM-KGV (${fmtMult(ltmPe)}) deutlich über eigenem Schnitt (${kgvStat.vergleichText}), Forward-KGV (${fmtMult(ntmPe)}) liegt jedoch im Rahmen — Grenzfall.${modellHinweis}`,
       nichtRelevantGrund: null,
     }
   }
 
   if (peZuTeuer || pfcfZuTeuer || (irrPct != null && irrPct < 7)) {
     const ursachen: string[] = []
-    if (peZuTeuer) ursachen.push(`KGV ${fmtMult(peEff)} ≥ 30×`)
-    if (pfcfZuTeuer) ursachen.push(`P/FCF ${fmtMult(ltmPfcf)} ≥ 30×`)
+    if (peZuTeuer) {
+      ursachen.push(
+        kgvStat.hatHistorie
+          ? `KGV ${fmtMult(peEff)} deutlich über eigenem Schnitt (${kgvStat.vergleichText})`
+          : `KGV ${fmtMult(peEff)} ≥ 30× (keine Historie)`,
+      )
+    }
+    if (pfcfZuTeuer) {
+      ursachen.push(
+        pfcfStat.hatHistorie
+          ? `P/FCF ${fmtMult(ltmPfcf)} deutlich über eigenem Schnitt (${pfcfStat.vergleichText})`
+          : `P/FCF ${fmtMult(ltmPfcf)} ≥ 30× (keine Historie)`,
+      )
+    }
     if (irrPct != null && irrPct < 7) ursachen.push(`erw. Rendite nur ${fmtPct(irrPct)}`)
     return {
       ...base,
       status: 'nicht_erfuellt',
       kennzahlen: chips,
-      kommentar: `Zu teuer für die 10–12-%-Renditehürde (${ursachen.join(', ')}) — laut Video-Regel nicht überbezahlen, sondern auf der Watchlist parken.${modellHinweis}`,
+      kommentar: `Zu teuer gegenüber der eigenen Historie / Renditehürde (${ursachen.join(', ')}) — auf der Watchlist parken.${modellHinweis}`,
       nichtRelevantGrund: null,
     }
   }
 
-  const unterHistOderNah =
-    (pfcfMedianHist == null || ltmPfcf == null || ltmPfcf <= pfcfMedianHist * 1.15) &&
-    (hist.medianPe5y == null || peEff == null || peEff <= hist.medianPe5y * 1.15)
-
   if (
-    (irrPct != null && irrPct >= 10) ||
-    (irrPct == null && (peEff == null || peEff <= 25) && (ltmPfcf == null || ltmPfcf <= 25) && unterHistOderNah)
+    (peStufe === 'guenstig' || peEff == null) &&
+    (pfcfStufe === 'guenstig' || ltmPfcf == null) &&
+    (irrPct == null || irrPct >= 10)
   ) {
+    const schnitte: string[] = []
+    if (kgvStat.hatHistorie && peEff != null) schnitte.push(`KGV ${fmtMult(peEff)} vs. ${kgvStat.vergleichText}`)
+    if (pfcfStat.hatHistorie && ltmPfcf != null) schnitte.push(`P/FCF ${fmtMult(ltmPfcf)} vs. ${pfcfStat.vergleichText}`)
     return {
       ...base,
       status: 'erfuellt',
       kennzahlen: chips,
-      kommentar: `Attraktiv bewertet: Multiples unter der 30×-Kappungsgrenze.${modellHinweis}`,
+      kommentar:
+        schnitte.length > 0
+          ? `Attraktiv bewertet: auf oder unter eigenem Durchschnitt (${schnitte.join(' · ')}).${modellHinweis}`
+          : `Attraktiv bewertet (noch keine ausreichende KGV-/P/FCF-Historie für 5J/10J-Ø).${modellHinweis}`,
       nichtRelevantGrund: null,
     }
   }
 
+  const schnitte: string[] = []
+  if (kgvStat.hatHistorie && peEff != null) schnitte.push(`KGV ${kgvStat.vergleichText}`)
+  if (pfcfStat.hatHistorie && ltmPfcf != null) schnitte.push(`P/FCF ${pfcfStat.vergleichText}`)
   return {
     ...base,
     status: 'teilweise',
     kennzahlen: chips,
-    kommentar: `Fair bis leicht ambitioniert bewertet — Multiples unter 30×, aber ohne klaren Sicherheitsabschlag für 10–12 % Rendite.${modellHinweis}`,
+    kommentar:
+      schnitte.length > 0
+        ? `Fair bis leicht ambitioniert im Umfeld des eigenen Schnitts (${schnitte.join(' · ')}), aber ohne klaren Sicherheitsabschlag für 10–12 % Rendite.${modellHinweis}`
+        : `Fair bis leicht ambitioniert bewertet — ohne klaren Sicherheitsabschlag für 10–12 % Rendite.${modellHinweis}`,
     nichtRelevantGrund: null,
   }
 }

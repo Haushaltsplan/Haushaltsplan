@@ -345,4 +345,105 @@ function punkt(m: ReturnType<typeof bewerteInvestmenthuerde>, id: string) {
   assert.equal(punkt(merged, 'wachstum').kommentar, 'Wächst angeblich toll.')
 }
 
-console.log('✓ investmenthuerde.test.ts: Alle 6 Tests bestanden.')
+// 7. Quality Compounder mit historisch höherem KGV (> 30×), aktuell unter eigenem 5J-/10J-Ø → erfüllt
+{
+  const perioden = jahresPerioden(10)
+  const p = basisPaket({
+    perioden,
+    zeilen: [
+      ...basisPaket().zeilen.filter((z) => z.id !== 'kgv' && z.id !== 'pfcf' && z.id !== 'fcf'),
+      zeileAusArray('fcf', perioden, [30, 35, 41, 47, 55, 63, 72, 83, 95, 110], 120),
+      zeileAusArray('kgv', perioden, [33, 34, 35, 34, 34, 35, 36, 37, 36, 36], 32),
+      zeileAusArray('pfcf', perioden, [32, 33, 34, 33, 34, 34, 35, 35, 34, 34], 31),
+    ],
+    keyMetrics: [
+      km('rev_cagr_5y', 14.0),
+      km('eps_cagr_5y', 15.0),
+      km('fcf_je_aktie_cagr_5y', 16.0),
+      km('net_debt_ebitda', -0.8),
+      km('net_debt_fcf', 0),
+      km('ltm_roic', 28),
+      km('roic_5y_avg', 27),
+      km('ltm_brutto', 78),
+      km('ltm_pe', 32),
+      km('ntm_pe', 28),
+      km('ltm_pfcf', 31),
+    ],
+    mantraMeta: {
+      beta: 1.0,
+      marketCapUsd: 3_720_000_000,
+      totalDebtUsd: 50_000_000,
+      totalCashUsd: 120_000_000,
+      yahooFinanz: null,
+    },
+  })
+  const m = bewerteInvestmenthuerde(p)
+  const bew = punkt(m, 'bewertung')
+  assert.equal(bew.status, 'erfuellt')
+  assert.ok(bew.kennzahlen.some((c) => c.label === 'KGV 5J-Ø'))
+  assert.ok(bew.kennzahlen.some((c) => c.label === 'KGV 10J-Ø'))
+  assert.ok(bew.kennzahlen.some((c) => c.label === 'P/FCF 5J-Ø'))
+  assert.ok(bew.kennzahlen.some((c) => c.label === 'P/FCF 10J-Ø'))
+  assert.ok(m.datenFingerprint.startsWith('v3|'))
+}
+
+// 8. Niedrig-KGV-Titel (< 30×), aber deutlich über eigenem 5J-/10J-Ø → nicht_erfuellt / Watchlist
+{
+  const perioden = jahresPerioden(10)
+  const p = basisPaket({
+    perioden,
+    zeilen: [
+      ...basisPaket().zeilen.filter((z) => z.id !== 'kgv' && z.id !== 'pfcf'),
+      zeileAusArray('kgv', perioden, [12, 12, 13, 12, 13, 14, 14, 15, 14, 13], 24),
+      zeileAusArray('pfcf', perioden, [14, 15, 16, 15, 16, 17, 16, 17, 16, 16], 17),
+    ],
+    keyMetrics: [
+      km('rev_cagr_5y', 12.0),
+      km('eps_cagr_5y', 12.5),
+      km('fcf_je_aktie_cagr_5y', 12.8),
+      km('net_debt_ebitda', -0.5),
+      km('ltm_roic', 25),
+      km('roic_5y_avg', 24),
+      km('ltm_brutto', 75),
+      km('ltm_pe', 24),
+      km('ntm_pe', 22),
+      km('ltm_pfcf', 17),
+    ],
+  })
+  const m = bewerteInvestmenthuerde(p)
+  const bew = punkt(m, 'bewertung')
+  assert.equal(bew.status, 'nicht_erfuellt')
+  assert.equal(m.gesamtUrteil, 'watchlist')
+}
+
+// 9. KGV im Rahmen, aber P/FCF (< 30×) deutlich über eigenem 5J-/10J-Ø → nicht_erfuellt / Watchlist
+{
+  const perioden = jahresPerioden(10)
+  const p = basisPaket({
+    perioden,
+    zeilen: [
+      ...basisPaket().zeilen.filter((z) => z.id !== 'kgv' && z.id !== 'pfcf'),
+      zeileAusArray('kgv', perioden, [20, 21, 20, 21, 20, 20, 21, 20, 21, 20], 19),
+      zeileAusArray('pfcf', perioden, [14, 15, 15, 16, 15, 16, 16, 17, 16, 15], 24),
+    ],
+    keyMetrics: [
+      km('rev_cagr_5y', 12.0),
+      km('eps_cagr_5y', 12.5),
+      km('fcf_je_aktie_cagr_5y', 12.8),
+      km('net_debt_ebitda', -0.5),
+      km('ltm_roic', 25),
+      km('roic_5y_avg', 24),
+      km('ltm_brutto', 75),
+      km('ltm_pe', 19),
+      km('ntm_pe', 18),
+      km('ltm_pfcf', 24),
+    ],
+  })
+  const m = bewerteInvestmenthuerde(p)
+  const bew = punkt(m, 'bewertung')
+  assert.equal(bew.status, 'nicht_erfuellt')
+  assert.ok(bew.kommentar.includes('P/FCF'))
+  assert.equal(m.gesamtUrteil, 'watchlist')
+}
+
+console.log('✓ investmenthuerde.test.ts: Alle 9 Tests bestanden.')
