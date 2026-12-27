@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 export function PortfolioAnalyseShell({
   children,
   title,
-  /** Seiten wie DCF/Screener funktionieren ohne Parqet-Import — kein „Keine Daten“-Banner. */
+  /** Seiten wie Screener funktionieren ohne Parqet-Import — kein „Keine Daten“-Banner. */
   ohneDepotErlaubt = false,
 }: {
   children: ReactNode

@@ -10,6 +10,7 @@ import type {
   FundamentalMetrikZeile,
 } from '@/lib/portfolio-analyse/fundamentaldaten-types'
 import { baueScorecard } from '@/lib/portfolio-analyse/fundamentaldaten-scorecard'
+import { bewerteInvestmenthuerde } from '@/lib/portfolio-analyse/investmenthuerde'
 import {
   ladeEarningsCallAusLocalCache,
   ladeEarningsCallClient,
@@ -90,6 +91,7 @@ export type FundamentaldatenExportPayload = {
       quartalsKiDiffs: unknown[]
     }
     analyse: {
+      investmenthuerde: unknown | null
       scorecard: unknown | null
       moatKi: unknown | null
       aktienanalyse: unknown | null
@@ -410,6 +412,7 @@ export async function baueFundamentaldatenExportVollstaendig(
         quartalsKiDiffs,
       },
       analyse: {
+        investmenthuerde: bewerteInvestmenthuerde(paket, isin),
         scorecard,
         moatKi: anreicher?.moatKi ?? null,
         aktienanalyse: anreicher?.aktienanalyse ?? null,

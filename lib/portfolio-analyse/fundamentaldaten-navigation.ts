@@ -1,5 +1,4 @@
 export const FUNDAMENTALDATEN_PFAD = '/portfolioanalyse/fundamentaldaten'
-export const DCF_PFAD = '/portfolioanalyse/dcf'
 export const WATCHLIST_PFAD = '/portfolioanalyse/watchlist'
 export const VERGLEICH_PFAD = '/portfolioanalyse/vergleich'
 
@@ -33,14 +32,6 @@ export function fundamentaldatenHref(opts: {
   name?: string | null
 }): string {
   return portfolioAnalyseQueryHref(FUNDAMENTALDATEN_PFAD, opts)
-}
-
-export function dcfHref(opts: {
-  isin?: string | null
-  symbol?: string | null
-  name?: string | null
-}): string {
-  return portfolioAnalyseQueryHref(DCF_PFAD, opts)
 }
 
 export function watchlistHref(opts: { isin?: string | null; symbol?: string | null } = {}): string {

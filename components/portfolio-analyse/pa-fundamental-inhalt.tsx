@@ -13,6 +13,7 @@ import { PaFundamentalKpis } from '@/components/portfolio-analyse/pa-fundamental
 import { PaFundamentalUnternehmenHeader } from '@/components/portfolio-analyse/pa-fundamental-unternehmen-header'
 import { PaFundamentalMetrikTabelle } from '@/components/portfolio-analyse/pa-fundamental-metrik-tabelle'
 import { PaFundamentalMetrikChart } from '@/components/portfolio-analyse/pa-fundamental-metrik-chart'
+import { PaFundamentalInvestmenthuerde } from '@/components/portfolio-analyse/pa-fundamental-investmenthuerde'
 import { PaFundamentalScorecard } from '@/components/portfolio-analyse/pa-fundamental-scorecard'
 import { PaFundamentalGewinnfluss } from '@/components/portfolio-analyse/pa-fundamental-gewinnfluss'
 import {
@@ -70,6 +71,7 @@ import {
 
 const UNTER_TABS = [
   { id: 'uebersicht' as const, label: 'Übersicht', shortLabel: 'Übers.' },
+  { id: 'investmenthuerde' as const, label: "Andi's Investmenthürde", shortLabel: 'Hürde' },
   { id: 'scorecard' as const, label: 'Scorecard', shortLabel: 'Score' },
   { id: 'kennzahlen' as const, label: 'Kennzahlen', shortLabel: 'Kennz.' },
   { id: 'gewinnfluss' as const, label: 'Gewinnfluss', shortLabel: 'Fluss' },
@@ -721,7 +723,12 @@ export function PaFundamentalInhalt({
             tabs={UNTER_TABS}
             activeTab={unterTab}
             onTabChange={setUnterTab}
-            kompakt={unterTab === 'uebersicht' || unterTab === 'scorecard' || unterTab === 'gewinnfluss'}
+            kompakt={
+              unterTab === 'uebersicht' ||
+              unterTab === 'investmenthuerde' ||
+              unterTab === 'scorecard' ||
+              unterTab === 'gewinnfluss'
+            }
             aktionen={
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -832,6 +839,14 @@ export function PaFundamentalInhalt({
                 selectionKey={selectionKey}
               />
             </>
+          ) : null}
+
+          {unterTab === 'investmenthuerde' ? (
+            <PaFundamentalInvestmenthuerde
+              key={selectionKey ?? daten.ticker}
+              paket={daten}
+              isin={anfrage.isin}
+            />
           ) : null}
 
           {unterTab === 'scorecard' ? <PaFundamentalScorecard paket={daten} isin={anfrage.isin} /> : null}
