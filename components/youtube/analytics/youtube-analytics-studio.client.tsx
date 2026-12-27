@@ -27,6 +27,18 @@ import {
 } from '@/lib/youtube/analytics/analytics-config'
 import { EXPERIMENT_METRIC_META } from '@/lib/youtube/analytics/analytics-experiments'
 import {
+  baueAnalyticsDatenJson,
+  baueAnalyticsDatenMarkdown,
+  baueEinzelvideoExportJson,
+  baueEinzelvideoExportMarkdown,
+  baueKomplettExportJson,
+  baueKomplettExportMarkdown,
+  baueVideosCsv,
+  baueVorschlaegeJson,
+  baueVorschlaegeMarkdown,
+  formatExportDateSlug,
+} from '@/lib/youtube/analytics/analytics-export'
+import {
   baueAntigravityPrompt,
   formatiereTemplateVersionTag,
   mapFormatLabelToScope,
@@ -94,6 +106,31 @@ function fmtDateShort(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso.slice(5)
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })
+}
+
+function downloadTextFile(
+  content: string,
+  filename: string,
+  mimeType: string,
+  successMessage?: string,
+): void {
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+  if (successMessage) toast.success(successMessage)
+}
+
+async function copyTextToClipboard(content: string, successMessage: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(content)
+    toast.success(successMessage)
+  } catch {
+    toast.error('Kopieren fehlgeschlagen — bitte stattdessen als Datei herunterladen.')
+  }
 }
 
 function VideoInspector({
@@ -645,6 +682,32 @@ function VideoInspector({
             <button type="button" disabled={speichert} onClick={() => void speichern()} className={LF_KNOPF_PRIMAER}>
               {speichert ? 'Speichert…' : 'Speichern'}
             </button>
+            <button
+              type="button"
+              onClick={() =>
+                void copyTextToClipboard(
+                  baueEinzelvideoExportMarkdown(item, history),
+                  'Video-Daten (Markdown) kopiert.',
+                )
+              }
+              className={LF_KNOPF}
+            >
+              Video kopieren (MD)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadTextFile(
+                  baueEinzelvideoExportJson(item, history),
+                  `youtube-video-${video.videoId}-${formatExportDateSlug()}.json`,
+                  'application/json;charset=utf-8',
+                  'Video-JSON heruntergeladen.',
+                )
+              }
+              className={LF_KNOPF}
+            >
+              Video .json
+            </button>
             <a
               href={`https://studio.youtube.com/video/${video.videoId}/analytics/tab-overview/period-default`}
               target="_blank"
@@ -708,6 +771,8 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
   const [csvText, setCsvText] = useState('')
   const [importiert, setImportiert] = useState(false)
   const [showSetup, setShowSetup] = useState(false)
+  const [showExport, setShowExport] = useState(false)
+  const [includeBriefingHeader, setIncludeBriefingHeader] = useState(true)
 
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null)
   const [reportView, setReportView] = useState<'structured' | 'markdown'>('structured')
@@ -980,6 +1045,18 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
             >
               {analysiert ? 'KI analysiert…' : 'KI-Analyse starten'}
             </button>
+            <button
+              type="button"
+              disabled={!data || Boolean(data?.schemaFehlt)}
+              onClick={() => setShowExport((s) => !s)}
+              className={`rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50 ${
+                showExport
+                  ? 'border-sky-400/70 bg-sky-500/25 text-sky-100'
+                  : 'border-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+              }`}
+            >
+              Exportieren (KI-Zweitmeinung)
+            </button>
             <button type="button" onClick={() => setShowCtrImport((s) => !s)} className={LF_KNOPF}>
               Studio-CTR CSV importieren
             </button>
@@ -1042,6 +1119,225 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                   <li key={i}>{w}</li>
                 ))}
               </ul>
+            </div>
+          ) : null}
+
+          {showExport && data && !data.schemaFehlt ? (
+            <div className="space-y-3 rounded-xl border border-sky-500/35 bg-[var(--app-surface)] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[var(--app-text-muted)]">
+                  Exportiere deine harten Analytics-Daten und/oder KI-Vorschläge direkt für eine Zweitmeinung in{' '}
+                  <strong className="text-[var(--app-text)]">ChatGPT, Claude oder Gemini</strong>.
+                </p>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--app-text)]">
+                  <input
+                    type="checkbox"
+                    checked={includeBriefingHeader}
+                    onChange={(e) => setIncludeBriefingHeader(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-[var(--app-border)] accent-sky-500"
+                  />
+                  KI-Briefing-Prompt im Markdown einbinden
+                </label>
+              </div>
+              <div className="grid gap-3 md:grid-cols-3">
+                <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-sky-500/35 bg-sky-500/5 p-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-xs font-semibold text-[var(--app-text)]">
+                        Komplett-Paket (Daten + Vorschläge)
+                      </h4>
+                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        Empfohlen
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--app-text-muted)]">
+                      {data.stats.totalVideos} Videos ·{' '}
+                      {aktiverReport
+                        ? `${aktiverReport.summaryJson.aenderungsvorschlaege.length} Vorschläge (${aktiverReport.reportDate})`
+                        : 'noch kein Report'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          baueKomplettExportMarkdown(data, aktiverReport, { includeBriefingHeader }),
+                          'Komplett-Paket (Markdown) kopiert.',
+                        )
+                      }
+                      className="rounded-lg border border-sky-500/50 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
+                    >
+                      Kopieren (MD)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadTextFile(
+                          baueKomplettExportMarkdown(data, aktiverReport, { includeBriefingHeader }),
+                          `youtube-analytics-komplett-${formatExportDateSlug()}.md`,
+                          'text/markdown;charset=utf-8',
+                          'Komplett-Markdown heruntergeladen.',
+                        )
+                      }
+                      className={LF_KNOPF}
+                    >
+                      .md laden
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadTextFile(
+                          baueKomplettExportJson(data, aktiverReport),
+                          `youtube-analytics-komplett-${formatExportDateSlug()}.json`,
+                          'application/json;charset=utf-8',
+                          'Komplett-JSON heruntergeladen.',
+                        )
+                      }
+                      className={LF_KNOPF}
+                    >
+                      .json laden
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--app-border)] bg-black/15 p-3">
+                  <div>
+                    <h4 className="text-xs font-semibold text-[var(--app-text)]">Nur Analytics-Daten</h4>
+                    <p className="mt-0.5 text-[11px] text-[var(--app-text-muted)]">
+                      Für unvoreingenommene Zweitmeinung
+                    </p>
+                    <p className="mt-1 text-[11px] text-[var(--app-text-muted)]">
+                      Kanal 28T · Formate · Heatmap · {data.stats.totalVideos} Videos · {data.experiments.length} Exp.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          baueAnalyticsDatenMarkdown(data, { includeBriefingHeader }),
+                          'Analytics-Daten (Markdown) kopiert.',
+                        )
+                      }
+                      className="rounded-lg border border-sky-500/50 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
+                    >
+                      Kopieren (MD)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadTextFile(
+                          baueAnalyticsDatenMarkdown(data, { includeBriefingHeader }),
+                          `youtube-analytics-daten-${formatExportDateSlug()}.md`,
+                          'text/markdown;charset=utf-8',
+                          'Daten-Markdown heruntergeladen.',
+                        )
+                      }
+                      className={LF_KNOPF}
+                    >
+                      .md laden
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadTextFile(
+                          baueAnalyticsDatenJson(data),
+                          `youtube-analytics-daten-${formatExportDateSlug()}.json`,
+                          'application/json;charset=utf-8',
+                          'Daten-JSON heruntergeladen.',
+                        )
+                      }
+                      className={LF_KNOPF}
+                    >
+                      .json laden
+                    </button>
+                    <button
+                      type="button"
+                      disabled={data.videos.length === 0}
+                      onClick={() =>
+                        downloadTextFile(
+                          baueVideosCsv(data.videos),
+                          `youtube-analytics-videos-${formatExportDateSlug()}.csv`,
+                          'text/csv;charset=utf-8',
+                          'Video-CSV heruntergeladen.',
+                        )
+                      }
+                      className={LF_KNOPF}
+                    >
+                      Videos .csv
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--app-border)] bg-black/15 p-3">
+                  <div>
+                    <h4 className="text-xs font-semibold text-[var(--app-text)]">Nur KI-Vorschläge</h4>
+                    <p className="mt-1 text-[11px] text-[var(--app-text-muted)]">
+                      {aktiverReport
+                        ? `Report ${aktiverReport.reportDate} · Modell: ${aktiverReport.modelUsed ?? 'n/a'} · ${aktiverReport.summaryJson.aenderungsvorschlaege.length} Vorschläge`
+                        : 'Noch kein KI-Analyse-Report vorhanden — erst „KI-Analyse starten“.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!aktiverReport}
+                      onClick={() =>
+                        aktiverReport
+                          ? void copyTextToClipboard(
+                              baueVorschlaegeMarkdown(aktiverReport, {
+                                includeBriefingHeader,
+                                experiments: data.experiments,
+                              }),
+                              'KI-Vorschläge (Markdown) kopiert.',
+                            )
+                          : undefined
+                      }
+                      className="rounded-lg border border-sky-500/50 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/25 disabled:opacity-50"
+                    >
+                      Kopieren (MD)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!aktiverReport}
+                      onClick={() =>
+                        aktiverReport
+                          ? downloadTextFile(
+                              baueVorschlaegeMarkdown(aktiverReport, {
+                                includeBriefingHeader,
+                                experiments: data.experiments,
+                              }),
+                              `youtube-analytics-vorschlaege-${aktiverReport.reportDate}.md`,
+                              'text/markdown;charset=utf-8',
+                              'Vorschläge-Markdown heruntergeladen.',
+                            )
+                          : undefined
+                      }
+                      className={LF_KNOPF}
+                    >
+                      .md laden
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!aktiverReport}
+                      onClick={() =>
+                        aktiverReport
+                          ? downloadTextFile(
+                              baueVorschlaegeJson(aktiverReport, data.experiments),
+                              `youtube-analytics-vorschlaege-${aktiverReport.reportDate}.json`,
+                              'application/json;charset=utf-8',
+                              'Vorschläge-JSON heruntergeladen.',
+                            )
+                          : undefined
+                      }
+                      className={LF_KNOPF}
+                    >
+                      .json laden
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           ) : null}
 
@@ -1522,6 +1818,35 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
               >
                 {reportView === 'structured' ? 'Markdown' : 'Karten'}
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void copyTextToClipboard(
+                    baueVorschlaegeMarkdown(aktiverReport, {
+                      includeBriefingHeader,
+                      experiments: data?.experiments,
+                    }),
+                    'KI-Vorschläge (Markdown) kopiert.',
+                  )
+                }
+                className="rounded-lg border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-sm font-medium text-sky-100 hover:bg-sky-500/25"
+              >
+                Vorschläge kopieren
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    baueVorschlaegeJson(aktiverReport, data?.experiments),
+                    `youtube-analytics-vorschlaege-${aktiverReport.reportDate}.json`,
+                    'application/json;charset=utf-8',
+                    'Vorschläge-JSON heruntergeladen.',
+                  )
+                }
+                className={LF_KNOPF}
+              >
+                Vorschläge .json
+              </button>
               <button type="button" onClick={() => markdownDownload(aktiverReport)} className={LF_KNOPF}>
                 .md laden
               </button>
@@ -1745,6 +2070,21 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
               <option value="qualified">Nur Qualifiziert</option>
               <option value="insufficient_data">Nur Zu wenig Daten</option>
             </select>
+            <button
+              type="button"
+              disabled={gefilterteVideos.length === 0}
+              onClick={() =>
+                downloadTextFile(
+                  baueVideosCsv(gefilterteVideos),
+                  `youtube-analytics-videos-${formatExportDateSlug()}.csv`,
+                  'text/csv;charset=utf-8',
+                  `${gefilterteVideos.length} Videos als CSV exportiert.`,
+                )
+              }
+              className="rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-xs text-[var(--app-text-muted)] hover:bg-[var(--app-surface-muted)] disabled:opacity-50"
+            >
+              CSV ({gefilterteVideos.length})
+            </button>
           </div>
         </div>
         <div className="divide-y divide-[var(--app-border)] px-4 sm:px-5">

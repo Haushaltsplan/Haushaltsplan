@@ -30,10 +30,24 @@ import {
   bereinigeZielDateien,
   formatiereTemplateVersionTag,
 } from '@/lib/youtube/analytics/codebase-targets'
+import {
+  baueAnalyticsDatenJson,
+  baueAnalyticsDatenMarkdown,
+  baueEinzelvideoExportJson,
+  baueEinzelvideoExportMarkdown,
+  baueKomplettExportJson,
+  baueKomplettExportMarkdown,
+  baueVideosCsv,
+  baueVorschlaegeJson,
+  baueVorschlaegeMarkdown,
+} from '@/lib/youtube/analytics/analytics-export'
 import type {
+  EvaluatedExperiment,
   RetentionPoint,
   VideoWithLatestSnapshot,
+  YoutubeAnalyticsDashboardData,
   YoutubeAnalyticsExperiment,
+  YoutubeAnalyticsReport,
 } from '@/lib/youtube/analytics/analytics-types'
 
 function run(name: string, fn: () => void): void {
@@ -552,6 +566,428 @@ run('berechneMetrikSnapshotFuerVideos & bewerteExperiment handle waiting, won, r
     config,
   )
   assert.equal(incRes.verdict, 'inconclusive')
+})
+
+function parseCsvRowsForTest(csv: string): string[][] {
+  const src = csv.replace(/^\uFEFF/, '')
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let inQuotes = false
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!
+    if (inQuotes) {
+      if (ch === '"' && src[i + 1] === '"') {
+        cell += '"'
+        i++
+      } else if (ch === '"') {
+        inQuotes = false
+      } else {
+        cell += ch
+      }
+    } else if (ch === '"') {
+      inQuotes = true
+    } else if (ch === ',') {
+      row.push(cell)
+      cell = ''
+    } else if (ch === '\n') {
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+    } else if (ch !== '\r') {
+      cell += ch
+    }
+  }
+  row.push(cell)
+  rows.push(row)
+  return rows
+}
+
+function makeExportFixtures(): {
+  dashboard: YoutubeAnalyticsDashboardData
+  report: YoutubeAnalyticsReport
+  evaluatedExp: EvaluatedExperiment
+} {
+  const videos: VideoWithLatestSnapshot[] = [
+    {
+      video: {
+        videoId: 'vid-exp-1',
+        channelId: 'ch1',
+        title: 'ASML | Deep Dive, "Moat" & Valuation',
+        description: '00:00 Hook\n01:00 Moat\n04:00 Valuation',
+        publishedAt: '2026-12-10T10:00:00Z',
+        durationSeconds: 600,
+        tags: ['asml'],
+        thumbnailUrl: null,
+        privacyStatus: 'public',
+        videoType: 'deep_dive',
+        templateVersion: 'dd-hook-v2',
+        promptVersion: 'p3.1',
+        hasMidrollCta: true,
+        customNotes: 'Line 1\nLine 2, "quoted"',
+        agentAuftragId: null,
+        firstSeenAt: '2026-12-10T10:00:00Z',
+        updatedAt: '2026-12-12T10:00:00Z',
+      },
+      snapshotCount: 2,
+      latestSnapshot: {
+        id: 'snap-exp-1',
+        videoId: 'vid-exp-1',
+        capturedAt: '2026-12-20T10:00:00Z',
+        snapshotWindow: '7d',
+        videoAgeHours: 240,
+        views: 1200,
+        engagedViews: 480,
+        estimatedMinutesWatched: 5400,
+        averageViewDuration: 270,
+        averageViewPercentage: 45,
+        likes: 65,
+        dislikes: 2,
+        comments: 12,
+        shares: 18,
+        playlistAdds: 9,
+        cardClickRate: null,
+        subscribersGained: 24,
+        subscribersLost: 2,
+        impressions: 20000,
+        impressionsCtr: 5.4,
+        subConversionRate: 0.02,
+        trafficSources: [
+          { sourceType: 'SUBSCRIBER', label: 'Startseite & Browse (Home/Abos)', views: 720, watchTimeMinutes: 3000, sharePct: 60 },
+          { sourceType: 'RELATED_VIDEO', label: 'Vorgeschlagen (Suggested)', views: 300, watchTimeMinutes: 1500, sharePct: 25 },
+        ],
+        deviceTypes: [
+          { deviceType: 'DESKTOP', label: 'Desktop', views: 600, watchTimeMinutes: 2700, avgViewDuration: 270, avgViewPercentage: 45, sharePct: 50 },
+          { deviceType: 'MOBILE', label: 'Mobile', views: 600, watchTimeMinutes: 2700, avgViewDuration: 270, avgViewPercentage: 45, sharePct: 50 },
+        ],
+        subscribedStatus: [
+          { status: 'SUBSCRIBED', label: 'Abonnenten', views: 400, watchTimeMinutes: 2000, avgViewDuration: 300, avgViewPercentage: 50, sharePct: 33.3 },
+          { status: 'UNSUBSCRIBED', label: 'Nicht-Abonnenten', views: 800, watchTimeMinutes: 3400, avgViewDuration: 255, avgViewPercentage: 42.5, sharePct: 66.7 },
+        ],
+        playbackLocations: [
+          { locationType: 'WATCH', label: 'Wiedergabeseite', views: 900, watchTimeMinutes: 4500, sharePct: 75 },
+        ],
+        countries: [
+          { countryCode: 'US', label: 'USA', views: 600, watchTimeMinutes: 2800, avgViewDuration: 280, avgViewPercentage: 46.7, sharePct: 50 },
+        ],
+        searchTerms: [{ term: 'asml stock analysis', views: 85, watchTimeMinutes: 400, sharePct: 7.1 }],
+        chaptersAnalysis: [
+          {
+            index: 1,
+            title: 'Hook | Intro',
+            startSec: 0,
+            endSec: 60,
+            durationSec: 60,
+            startWatchPct: 96,
+            endWatchPct: 64,
+            retentionDeltaPctPoints: -32,
+            avgRelativePct: 61,
+            rewatchSpikeCount: 0,
+          },
+          {
+            index: 2,
+            title: 'Moat',
+            startSec: 60,
+            endSec: 240,
+            durationSec: 180,
+            startWatchPct: 64,
+            endWatchPct: 52,
+            retentionDeltaPctPoints: -12,
+            avgRelativePct: 58,
+            rewatchSpikeCount: 1,
+          },
+        ],
+        dailyVelocity: [
+          { date: '2026-12-10', views: 400, engagedViews: 160, watchTimeMinutes: 1800, subscribersGained: 8, subscribersLost: 0, netSubscribers: 8 },
+          { date: '2026-12-11', views: 300, engagedViews: 120, watchTimeMinutes: 1350, subscribersGained: 6, subscribersLost: 1, netSubscribers: 5 },
+        ],
+        hookMetrics: {
+          retention15sPct: 86,
+          retention30sPct: 74,
+          retention60sPct: 64,
+          retentionMidpointPct: 48,
+          retentionEndPct: 31,
+          avgRelativeRetentionPct: 59,
+          engagedRatePct: 40,
+          velocityType: 'stable',
+          first72hSharePct: 58,
+        },
+        retentionCurve: [
+          { elapsedRatio: 0.05, elapsedSeconds: 30, audienceWatchRatio: 0.74, relativeRetentionPerformance: 0.62 },
+          { elapsedRatio: 0.1, elapsedSeconds: 60, audienceWatchRatio: 0.64, relativeRetentionPerformance: 0.59 },
+          { elapsedRatio: 0.5, elapsedSeconds: 300, audienceWatchRatio: 0.48, relativeRetentionPerformance: 0.55 },
+          { elapsedRatio: 0.96, elapsedSeconds: 576, audienceWatchRatio: 0.31, relativeRetentionPerformance: 0.52 },
+        ],
+        detectedDrops: [
+          {
+            startRatio: 0.0,
+            endRatio: 0.1,
+            startSec: 0,
+            endSec: 60,
+            dropPctPoints: 32,
+            watchRatioBefore: 0.96,
+            watchRatioAfter: 0.64,
+          },
+        ],
+        detectedSpikes: [
+          { ratio: 0.25, timestampSec: 150, deltaPctPoints: 3.5, watchRatio: 0.58 },
+        ],
+        analysisStatus: 'qualified',
+        insufficientReason: null,
+      },
+    },
+  ]
+
+  const baseMetrics = berechneMetrikSnapshotFuerVideos(videos)
+  const experiment: YoutubeAnalyticsExperiment = {
+    id: 'exp-export-1',
+    reportId: 'rep-1',
+    title: 'Hook auf 15s straffen',
+    videoType: 'deep_dive',
+    ziel: 'remotion_visual',
+    templateVersionTag: 'dd-hook-15s',
+    hypothesis: 'Schneller Einstieg senkt den Drop in Kapitel 1.',
+    antigravityPrompt: 'Prompt text',
+    targetFiles: ['remotion/longform/v2/scenes/Ch01RealityCheck.tsx'],
+    primaryMetric: 'intro_retention_60s',
+    targetDelta: 5,
+    minTreatmentVideos: 3,
+    status: 'running',
+    startedAt: '2026-12-15T00:00:00Z',
+    completedAt: null,
+    baselineVideoIds: ['vid-exp-1'],
+    baselineMetrics: baseMetrics,
+    notes: null,
+    createdAt: '2026-12-15T00:00:00Z',
+    updatedAt: '2026-12-15T00:00:00Z',
+  }
+  const evaluatedExp = bewerteExperiment(experiment, videos, config)
+
+  const report: YoutubeAnalyticsReport = {
+    id: 'rep-1',
+    createdAt: '2026-12-26T09:00:00Z',
+    reportDate: '2026-12-26',
+    videoTypeFilter: 'all',
+    configMinViews: 150,
+    configMinAgeHours: 72,
+    qualifiedVideoCount: 1,
+    excludedVideoCount: 0,
+    modelUsed: 'gemini-3-pro',
+    summaryJson: {
+      datenbasis: 'Basis: 1 qualifiziertes Deep-Dive-Video.',
+      kapitelUndHookDiagnose: 'Kapitel 1 verliert 32 Pp. in 60s.',
+      geraeteUndTrafficKontext: '60% Browse (SUBSCRIBER), 25% Suggested (RELATED_VIDEO).',
+      seoUndZielgruppenInsights: 'US-Anteil bei 50%.',
+      topMuster: [
+        {
+          titel: 'Steiler Intro-Verlust',
+          format: 'Deep Dive',
+          zeitfenster: '00:00–01:00',
+          kennzahl: '-32.0 Pp. in Kapitel 1',
+          betroffeneVideos: ['vid-exp-1'],
+          ursacheHypothese: 'Langes 10k-Intro ohne Zahl in den ersten 5 Sekunden.',
+        },
+      ],
+      aenderungsvorschlaege: [
+        {
+          ziel: 'remotion_visual',
+          format: 'Deep Dive',
+          titel: 'EXCLUSIVER_VORSCHLAGS_TITEL_XYZ',
+          problem: 'Hoher Drop in Kapitel 1',
+          istZustand: '90s Backtest-Intro',
+          sollZustand: '15s Visual-Hook mit Kernzahl',
+          konkreterVorschlag: 'Kürze den Einstieg auf 15 Sekunden.',
+          erwarteterEffekt: '+5 Pp. 60s-Retention',
+          messMetrik: 'intro_retention_60s',
+          prioritaet: 'hoch',
+          zielDateien: ['remotion/longform/v2/scenes/Ch01RealityCheck.tsx'],
+          vorgeschlageneTemplateVersion: 'dd-hook-15s',
+          primaerMetrik: 'intro_retention_60s',
+          zielDelta: 5,
+          ausfuehrungshinweis: 'Orchestrator (Neon)',
+        },
+      ],
+    },
+    markdownContent: '# Weekly Report',
+    reportFilePath: 'reports/weekly-analytics-2026-12-26.md',
+  }
+
+  const dashboard: YoutubeAnalyticsDashboardData = {
+    ok: true,
+    schemaFehlt: false,
+    erweiterteSpaltenFehlen: false,
+    experimenteSchemaFehlt: false,
+    config,
+    channelSnapshot: {
+      id: 'ch-snap-1',
+      channelId: 'ch1',
+      channelTitle: 'Daily Moat',
+      capturedAt: '2026-12-26T08:00:00Z',
+      windowDays: 28,
+      views: 15000,
+      engagedViews: 6000,
+      estimatedMinutesWatched: 60000,
+      averageViewDuration: 240,
+      averageViewPercentage: 42.5,
+      likes: 750,
+      dislikes: 15,
+      comments: 95,
+      shares: 120,
+      playlistAdds: 80,
+      subscribersGained: 210,
+      subscribersLost: 20,
+      totalSubscribers: 1450,
+      totalVideos: 18,
+      trafficSources: videos[0]!.latestSnapshot!.trafficSources,
+      deviceTypes: videos[0]!.latestSnapshot!.deviceTypes,
+      dailyTrend: videos[0]!.latestSnapshot!.dailyVelocity,
+      countries: videos[0]!.latestSnapshot!.countries,
+      subscribedStatus: videos[0]!.latestSnapshot!.subscribedStatus,
+      playbackLocations: videos[0]!.latestSnapshot!.playbackLocations,
+      operatingSystems: [{ os: 'WINDOWS', label: 'Windows', views: 5000, watchTimeMinutes: 20000, sharePct: 33.3 }],
+      demographics: [{ ageGroup: 'age25-34', gender: 'male', viewerPercentage: 42.5 }],
+      topSearchTerms: videos[0]!.latestSnapshot!.searchTerms,
+      topSuggestedSources: [{ sourceVideoId: 'src-1', title: 'Other Stock Video', channelTitle: 'Peer Channel', views: 450, watchTimeMinutes: 1800, sharePct: 3.0 }],
+      topExternalSources: [{ source: 'reddit.com', views: 120, watchTimeMinutes: 480, sharePct: 0.8 }],
+    },
+    channelAggregation: aggregiereKanalMuster(videos, config, 'all'),
+    videos,
+    reports: [report],
+    experiments: [evaluatedExp],
+    stats: {
+      totalVideos: 1,
+      qualifiedVideos: 1,
+      insufficientVideos: 0,
+      byType: { deep_dive: 1, duel: 0, earnings: 0, short: 0, other: 0, unknown: 0 },
+    },
+  }
+
+  return { dashboard, report, evaluatedExp }
+}
+
+run('baueAnalyticsDatenMarkdown includes data sections, respects briefing toggle and excludes proposals', () => {
+  const { dashboard } = makeExportFixtures()
+  const withBriefing = baueAnalyticsDatenMarkdown(dashboard, { includeBriefingHeader: true })
+  assert.ok(withBriefing.includes('Briefing für externe KI-Analyse'))
+  assert.ok(withBriefing.includes('Daily Moat'))
+  assert.ok(withBriefing.includes('## 3. Kanalübergreifende Format-Aggregate'))
+  assert.ok(withBriefing.includes('Kapitel-Heatmap'))
+  assert.ok(withBriefing.includes('ASML / Deep Dive'))
+  assert.ok(withBriefing.includes('Hook auf 15s straffen'))
+  assert.ok(!withBriefing.includes('EXCLUSIVER_VORSCHLAGS_TITEL_XYZ'))
+
+  const withoutBriefing = baueAnalyticsDatenMarkdown(dashboard, { includeBriefingHeader: false })
+  assert.ok(!withoutBriefing.includes('Briefing für externe KI-Analyse'))
+  assert.ok(withoutBriefing.includes('## 1. Leitplanken & Daten-Überblick'))
+})
+
+run('baueVorschlaegeMarkdown includes report metadata, patterns, proposals and briefing toggle', () => {
+  const { report, evaluatedExp } = makeExportFixtures()
+  const md = baueVorschlaegeMarkdown(report, { includeBriefingHeader: true, experiments: [evaluatedExp] })
+  assert.ok(md.includes('Briefing für externe KI-Beratung'))
+  assert.ok(md.includes('gemini-3-pro'))
+  assert.ok(md.includes('Steiler Intro-Verlust'))
+  assert.ok(md.includes('EXCLUSIVER_VORSCHLAGS_TITEL_XYZ'))
+  assert.ok(md.includes('90s Backtest-Intro'))
+  assert.ok(md.includes('15s Visual-Hook mit Kernzahl'))
+  assert.ok(md.includes('remotion/longform/v2/scenes/Ch01RealityCheck.tsx'))
+  assert.ok(md.includes('npx tsc --noEmit'))
+  assert.ok(md.includes('## Aktive & bisherige Experimente'))
+
+  const noHeader = baueVorschlaegeMarkdown(report, { includeBriefingHeader: false })
+  assert.ok(!noHeader.includes('Briefing für externe KI-Beratung'))
+})
+
+run('baueKomplettExportMarkdown combines data + report and handles null report', () => {
+  const { dashboard, report } = makeExportFixtures()
+  const full = baueKomplettExportMarkdown(dashboard, report, { includeBriefingHeader: true })
+  assert.ok(full.includes('TEIL A — Rohe Analytics-Daten'))
+  assert.ok(full.includes('TEIL B — Aktuelle KI-Analyse & Änderungsvorschläge'))
+  assert.ok(full.includes('EXCLUSIVER_VORSCHLAGS_TITEL_XYZ'))
+  assert.ok(full.includes('Daily Moat'))
+
+  const withoutReport = baueKomplettExportMarkdown(dashboard, null, { includeBriefingHeader: false })
+  assert.ok(withoutReport.includes('Noch kein KI-Analyse-Report vorhanden'))
+  assert.ok(!withoutReport.includes('EXCLUSIVER_VORSCHLAGS_TITEL_XYZ'))
+})
+
+run('JSON exporters produce valid structured payloads with expected fields', () => {
+  const { dashboard, report, evaluatedExp } = makeExportFixtures()
+
+  const dataJson = JSON.parse(baueAnalyticsDatenJson(dashboard)) as Record<string, unknown>
+  assert.equal(dataJson.schemaVersion, 'youtube-analytics-data-v1')
+  assert.equal(dataJson.exportType, 'data_only')
+  assert.equal('reports' in dataJson, false)
+  assert.equal((dataJson.videos as VideoWithLatestSnapshot[])[0]!.latestSnapshot!.retentionCurve.length, 4)
+
+  const strippedJson = JSON.parse(baueAnalyticsDatenJson(dashboard, { includeRetentionCurves: false })) as {
+    videos: Array<{ latestSnapshot: Record<string, unknown> }>
+  }
+  assert.equal('retentionCurve' in strippedJson.videos[0]!.latestSnapshot, false)
+
+  const propJson = JSON.parse(baueVorschlaegeJson(report, [evaluatedExp])) as {
+    schemaVersion: string
+    exportType: string
+    summary: { aenderungsvorschlaege: Array<{ antigravityPrompt?: string }> }
+    experiments: unknown[]
+  }
+  assert.equal(propJson.schemaVersion, 'youtube-analytics-proposals-v1')
+  assert.equal(propJson.exportType, 'proposals_only')
+  assert.ok((propJson.summary.aenderungsvorschlaege[0]!.antigravityPrompt ?? '').includes('npx tsc --noEmit'))
+  assert.equal(propJson.experiments.length, 1)
+
+  const fullJson = JSON.parse(baueKomplettExportJson(dashboard, report)) as {
+    schemaVersion: string
+    exportType: string
+    channelAggregation: unknown
+    videos: unknown[]
+    activeReport: { reportMeta: { id: string } }
+    allReportsOverview: Array<{ proposalCount: number }>
+  }
+  assert.equal(fullJson.schemaVersion, 'youtube-analytics-complete-v1')
+  assert.equal(fullJson.exportType, 'complete')
+  assert.ok(fullJson.channelAggregation)
+  assert.equal(fullJson.videos.length, 1)
+  assert.equal(fullJson.activeReport.reportMeta.id, 'rep-1')
+  assert.equal(fullJson.allReportsOverview[0]!.proposalCount, 1)
+})
+
+run('baueVideosCsv emits UTF-8 BOM, RFC-4180 escaping and matching column counts', () => {
+  const { dashboard } = makeExportFixtures()
+  const csv = baueVideosCsv(dashboard.videos)
+  assert.ok(csv.startsWith('\uFEFF'))
+  const rows = parseCsvRowsForTest(csv)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0]!.length, 36)
+  assert.equal(rows[1]!.length, 36)
+  assert.equal(rows[1]![1], 'ASML | Deep Dive, "Moat" & Valuation')
+  assert.equal(rows[1]![35], 'Line 1\nLine 2, "quoted"')
+})
+
+run('baueEinzelvideoExportMarkdown and Json include metadata, hook, chapters, drops and history', () => {
+  const { dashboard } = makeExportFixtures()
+  const item = dashboard.videos[0]!
+  const history = [item.latestSnapshot!]
+
+  const md = baueEinzelvideoExportMarkdown(item, history)
+  assert.ok(md.includes('vid-exp-1'))
+  assert.ok(md.includes('KPIs & Hook-Trichter'))
+  assert.ok(md.includes('Kapitel-Retention-Audit'))
+  assert.ok(md.includes('Erkannte Drops & Rewatch-Spikes'))
+  assert.ok(md.includes('Retention-Kurve (gesampelt)'))
+  assert.ok(md.includes('Snapshot-Historie'))
+
+  const parsed = JSON.parse(baueEinzelvideoExportJson(item, history)) as {
+    schemaVersion: string
+    video: { videoId: string }
+    latestSnapshot: { id: string }
+    snapshotHistory: unknown[]
+  }
+  assert.equal(parsed.schemaVersion, 'youtube-analytics-video-v1')
+  assert.equal(parsed.video.videoId, 'vid-exp-1')
+  assert.equal(parsed.latestSnapshot.id, 'snap-exp-1')
+  assert.equal(parsed.snapshotHistory.length, 1)
 })
 
 console.log('\nAll YouTube Analytics v3 unit tests passed!')
