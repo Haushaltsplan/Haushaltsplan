@@ -8,7 +8,9 @@ import {
   bewerteDatenQualitaet,
   countryLabel,
   deviceTypeLabel,
+  formatiereUtcUndEst,
   formatTimestampSekunden,
+  normalisiereStudioTrafficSource,
   parseVideoChapters,
   playbackLocationLabel,
   subscribedStatusLabel,
@@ -17,6 +19,7 @@ import {
 import type {
   AnalyticsGuardrailConfig,
   AnalyticsReportSummaryJson,
+  ChannelLongformSplit,
   ChapterHeatmapRow,
   ChapterRetentionEntry,
   CountryBreakdownEntry,
@@ -36,12 +39,16 @@ import type {
   RetentionSpike,
   SearchTermEntry,
   StudioCtrImportRow,
+  StudioCtrTrafficSourceRow,
   SubscribedStatusEntry,
   TemplateVersionSummary,
   TrafficSourceEntry,
   VelocityType,
   VideoCorrelationPoint,
+  VideoPackagingInfo,
   VideoWithLatestSnapshot,
+  YoutubeAnalyticsChannelSnapshot,
+  YoutubeAnalyticsSnapshot,
   YoutubeVideoType,
   YoutubeVideoTypeFilter,
 } from '@/lib/youtube/analytics/analytics-types'
@@ -61,6 +68,30 @@ function round3(n: number): number {
 function mean(values: number[]): number {
   if (values.length === 0) return 0
   return values.reduce((acc, v) => acc + v, 0) / values.length
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0
+  const sorted = values.slice().sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+}
+
+/**
+ * Liefert die konsistente Analytics-API-v2-Aufrufzahl (ohne Data-API-v3-Echtzeit-Lag-Verzerrung).
+ * Reihenfolge: explizites `analyticsViews` → Summe `playbackLocations.views` → Summe `trafficSources.views` → `views`.
+ */
+export function resolveAnalyticsViews(
+  snapshot: Pick<YoutubeAnalyticsSnapshot, 'views' | 'analyticsViews' | 'playbackLocations' | 'trafficSources'>,
+): number {
+  if (snapshot.analyticsViews != null && Number.isFinite(snapshot.analyticsViews) && snapshot.analyticsViews > 0) {
+    return Math.round(snapshot.analyticsViews)
+  }
+  const playbackSum = (snapshot.playbackLocations ?? []).reduce((acc, p) => acc + (Number(p.views) || 0), 0)
+  if (playbackSum > 0) return Math.round(playbackSum)
+  const trafficSum = (snapshot.trafficSources ?? []).reduce((acc, t) => acc + (Number(t.views) || 0), 0)
+  if (trafficSum > 0) return Math.round(trafficSum)
+  return Math.max(0, Math.round(snapshot.views || 0))
 }
 
 /**
@@ -264,9 +295,79 @@ function parseLocalizedNumber(raw: string | undefined, opts?: { integer?: boolea
   return Number.isFinite(n) ? n : null
 }
 
+function detectFlatTrafficSourceFromHeader(headerLower: string): {
+  sourceType: string
+  metric: 'impressions' | 'ctr'
+} | null {
+  const isImp = headerLower.includes('impression')
+  const isCtr = headerLower.includes('ctr') || headerLower.includes('click-through') || headerLower.includes('klickrate')
+  if (!isImp && !isCtr) return null
+  if (/browse|startseite|subscriber|abo[- ]?feed/.test(headerLower)) {
+    return { sourceType: 'SUBSCRIBER', metric: isCtr ? 'ctr' : 'impressions' }
+  }
+  if (/search|suche/.test(headerLower)) {
+    return { sourceType: 'YT_SEARCH', metric: isCtr ? 'ctr' : 'impressions' }
+  }
+  if (/suggested|vorgeschlagen|related/.test(headerLower)) {
+    return { sourceType: 'RELATED_VIDEO', metric: isCtr ? 'ctr' : 'impressions' }
+  }
+  if (/channel|kanal/.test(headerLower)) {
+    return { sourceType: 'YT_CHANNEL', metric: isCtr ? 'ctr' : 'impressions' }
+  }
+  return null
+}
+
+/**
+ * Parst eine YouTube-Studio-Dauer (`H:MM:SS`, `MM:SS` oder reine Sekunden) in Sekunden.
+ */
+export function parseStudioDurationSeconds(raw: string | undefined): number | null {
+  if (!raw) return null
+  const clean = raw.replace(/\u00a0/g, ' ').trim()
+  if (!clean || clean === '-' || clean === '—' || /^n\/a$/i.test(clean)) return null
+  if (clean.includes(':')) {
+    const parts = clean.split(':').map((p) => Number(p.trim()))
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null
+    if (parts.length === 3) {
+      return Math.round(parts[0]! * 3600 + parts[1]! * 60 + parts[2]!)
+    }
+    if (parts.length === 2) {
+      return Math.round(parts[0]! * 60 + parts[1]!)
+    }
+    return null
+  }
+  const n = parseLocalizedNumber(clean, { integer: false })
+  return n != null && n >= 0 ? Math.round(n) : null
+}
+
+/**
+ * Ermittelt den letzten finalisierten Analytics-API-v2-Tag (`YYYY-MM-DD`) über Kanal-Trend und Video-Velocity.
+ */
+export function ermittleLetztenAnalyticsTag(
+  channelSnapshot: YoutubeAnalyticsChannelSnapshot | null | undefined,
+  videos: VideoWithLatestSnapshot[],
+): string | null {
+  let latest: string | null = null
+  const consider = (d: string | null | undefined) => {
+    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return
+    if (!latest || d > latest) latest = d
+  }
+  for (const pt of channelSnapshot?.dailyTrend ?? []) {
+    consider(pt.date)
+  }
+  for (const it of videos) {
+    for (const pt of it.latestSnapshot?.dailyVelocity ?? []) {
+      consider(pt.date)
+    }
+    consider(it.latestSnapshot?.lastAnalyticsDate)
+  }
+  return latest
+}
+
 /**
  * Parst einen YouTube-Studio-Tabellenexport (CSV) auf Englisch oder Deutsch,
- * um `impressions` und `impressionsCtr` (%) zuzuordnen.
+ * um `impressions`, `impressionsCtr` (%), optional per-Traffic-Source-Werte UND
+ * frische Leistungsmetriken der letzten 2–3 Tage (`views`, `engagedViews`, `watchTimeMinutes`,
+ * `averageViewDuration`, `averageViewPercentage`, `subscribersGained`) zuzuordnen.
  */
 export function parseStudioCtrCsv(csvText: string): StudioCtrImportRow[] {
   const clean = csvText.replace(/^\uFEFF/, '').trim()
@@ -285,62 +386,353 @@ export function parseStudioCtrCsv(csvText: string): StudioCtrImportRow[] {
       h.includes('video id') ||
       h.includes('video-id'),
   )
-  const impIdx = headers.findIndex(
-    (h) => h === 'impressions' || h === 'impressionen' || h.includes('impression'),
-  )
-  const ctrIdx = headers.findIndex(
-    (h) => h.includes('click-through rate') || h.includes('klickrate') || h.includes('ctr'),
+  const srcIdx = headers.findIndex(
+    (h) =>
+      h.includes('traffic source') ||
+      h.includes('zugriffsquelle') ||
+      h === 'source' ||
+      h === 'quelle' ||
+      h === 'source_type',
   )
 
-  if (idIdx < 0 || (impIdx < 0 && ctrIdx < 0)) {
+  const flatCols: Array<{ idx: number; sourceType: string; metric: 'impressions' | 'ctr' }> = []
+  headers.forEach((h, idx) => {
+    const flat = detectFlatTrafficSourceFromHeader(h)
+    if (flat) flatCols.push({ idx, ...flat })
+  })
+  const flatIdxSet = new Set(flatCols.map((c) => c.idx))
+
+  const impIdx = headers.findIndex(
+    (h, idx) => !flatIdxSet.has(idx) && (h === 'impressions' || h === 'impressionen' || h.includes('impression')),
+  )
+  const ctrIdx = headers.findIndex(
+    (h, idx) =>
+      !flatIdxSet.has(idx) && (h.includes('click-through rate') || h.includes('klickrate') || h.includes('ctr')),
+  )
+  const engagedIdx = headers.findIndex(
+    (h) =>
+      h.includes('engaged views') ||
+      h.includes('aufrufe mit interaktion') ||
+      h.includes('interaktionsaufrufe') ||
+      h === 'engaged_views',
+  )
+  const viewsIdx = headers.findIndex(
+    (h, idx) =>
+      idx !== engagedIdx &&
+      (h === 'views' || h === 'aufrufe') &&
+      !/unique|eindeutig|returning|wiederkehrend|new|neu|engaged|interaktion/.test(h),
+  )
+  const watchHoursIdx = headers.findIndex(
+    (h) => h.includes('watch time (hours)') || h.includes('wiedergabezeit (stunden)'),
+  )
+  const watchMinIdx = headers.findIndex(
+    (h) => h.includes('watch time (minutes)') || h.includes('wiedergabezeit (minuten)'),
+  )
+  const avdIdx = headers.findIndex(
+    (h) => h.includes('average view duration') || h.includes('durchschnittliche wiedergabedauer'),
+  )
+  const avpIdx = headers.findIndex(
+    (h) =>
+      h.includes('average percentage viewed') ||
+      h.includes('durchschnittlich angesehen') ||
+      h.includes('wiedergabe in prozent'),
+  )
+  const subsIdx = headers.findIndex(
+    (h) =>
+      (h === 'subscribers' || h === 'abonnenten' || h === 'subscribers gained' || h === 'gewonnene abonnenten') &&
+      !/lost|verloren|change|veränderung/.test(h),
+  )
+
+  const hasAnyMetricCol =
+    impIdx >= 0 ||
+    ctrIdx >= 0 ||
+    flatCols.length > 0 ||
+    viewsIdx >= 0 ||
+    engagedIdx >= 0 ||
+    watchHoursIdx >= 0 ||
+    watchMinIdx >= 0 ||
+    avdIdx >= 0 ||
+    avpIdx >= 0 ||
+    subsIdx >= 0
+
+  if (idIdx < 0 || !hasAnyMetricCol) {
     return []
   }
 
-  const rows: StudioCtrImportRow[] = []
-  const seen = new Set<string>()
+  interface AggVideo {
+    videoId: string
+    directImpressions: number | null
+    directCtr: number | null
+    directViews: number | null
+    directEngagedViews: number | null
+    directWatchMinutes: number | null
+    directAvd: number | null
+    directAvp: number | null
+    directSubs: number | null
+    sumSourceViews: number
+    hasSourceViews: boolean
+    sumSourceEngaged: number
+    hasSourceEngaged: boolean
+    sumSourceWatchMin: number
+    hasSourceWatchMin: boolean
+    bySource: Map<string, { impressions: number | null; ctr: number | null }>
+  }
+  const byVideo = new Map<string, AggVideo>()
+
   for (let i = 1; i < lines.length; i++) {
     const cols = splitCsvLine(lines[i]!, delimiter)
     const rawId = (cols[idIdx] ?? '').trim()
     if (!rawId || /^(total|gesamt)$/i.test(rawId)) continue
     const idMatch = rawId.match(/(?:v=|youtu\.be\/|\/videos\/)?([A-Za-z0-9_-]{11})(?:$|[^A-Za-z0-9_-])/)
     const videoId = idMatch?.[1] ?? rawId
-    if (videoId.length < 6 || seen.has(videoId)) continue
+    if (videoId.length < 6) continue
 
     const impRaw = impIdx >= 0 ? parseLocalizedNumber(cols[impIdx], { integer: true }) : null
     const ctrRaw = ctrIdx >= 0 ? parseLocalizedNumber(cols[ctrIdx], { integer: false }) : null
-    if (impRaw == null && ctrRaw == null) continue
+    const impVal = impRaw != null ? Math.max(0, Math.round(impRaw)) : null
+    const ctrVal = ctrRaw != null ? round3(Math.min(100, Math.max(0, ctrRaw))) : null
 
-    seen.add(videoId)
+    const viewsRaw = viewsIdx >= 0 ? parseLocalizedNumber(cols[viewsIdx], { integer: true }) : null
+    const viewsVal = viewsRaw != null ? Math.max(0, Math.round(viewsRaw)) : null
+    const engagedRaw = engagedIdx >= 0 ? parseLocalizedNumber(cols[engagedIdx], { integer: true }) : null
+    const engagedVal = engagedRaw != null ? Math.max(0, Math.round(engagedRaw)) : null
+    const watchHoursRaw = watchHoursIdx >= 0 ? parseLocalizedNumber(cols[watchHoursIdx], { integer: false }) : null
+    const watchMinRaw = watchMinIdx >= 0 ? parseLocalizedNumber(cols[watchMinIdx], { integer: false }) : null
+    const watchMinVal =
+      watchMinRaw != null
+        ? Math.max(0, round2(watchMinRaw))
+        : watchHoursRaw != null
+          ? Math.max(0, round2(watchHoursRaw * 60))
+          : null
+    const avdVal = avdIdx >= 0 ? parseStudioDurationSeconds(cols[avdIdx]) : null
+    const avpRaw = avpIdx >= 0 ? parseLocalizedNumber(cols[avpIdx], { integer: false }) : null
+    const avpVal = avpRaw != null ? round2(Math.min(1000, Math.max(0, avpRaw))) : null
+    const subsRaw = subsIdx >= 0 ? parseLocalizedNumber(cols[subsIdx], { integer: true }) : null
+    const subsVal = subsRaw != null ? Math.max(0, Math.round(subsRaw)) : null
+
+    const srcRaw = srcIdx >= 0 ? (cols[srcIdx] ?? '').trim() : ''
+    const isTotalSourceRow = /^(total|gesamt|all|alle)$/i.test(srcRaw)
+    const mappedSource = srcIdx >= 0 && !isTotalSourceRow ? normalisiereStudioTrafficSource(srcRaw) : null
+
+    let hasFlatData = false
+    for (const fc of flatCols) {
+      const val = parseLocalizedNumber(cols[fc.idx], { integer: fc.metric === 'impressions' })
+      if (val != null) hasFlatData = true
+    }
+
+    const hasRowMetric =
+      impVal != null ||
+      ctrVal != null ||
+      viewsVal != null ||
+      engagedVal != null ||
+      watchMinVal != null ||
+      avdVal != null ||
+      avpVal != null ||
+      subsVal != null ||
+      hasFlatData
+    if (!hasRowMetric) continue
+
+    let agg = byVideo.get(videoId)
+    if (!agg) {
+      agg = {
+        videoId,
+        directImpressions: null,
+        directCtr: null,
+        directViews: null,
+        directEngagedViews: null,
+        directWatchMinutes: null,
+        directAvd: null,
+        directAvp: null,
+        directSubs: null,
+        sumSourceViews: 0,
+        hasSourceViews: false,
+        sumSourceEngaged: 0,
+        hasSourceEngaged: false,
+        sumSourceWatchMin: 0,
+        hasSourceWatchMin: false,
+        bySource: new Map(),
+      }
+      byVideo.set(videoId, agg)
+    }
+
+    if (mappedSource) {
+      const prev = agg.bySource.get(mappedSource) ?? { impressions: null, ctr: null }
+      agg.bySource.set(mappedSource, {
+        impressions: impVal ?? prev.impressions,
+        ctr: ctrVal ?? prev.ctr,
+      })
+      if (viewsVal != null) {
+        agg.sumSourceViews += viewsVal
+        agg.hasSourceViews = true
+      }
+      if (engagedVal != null) {
+        agg.sumSourceEngaged += engagedVal
+        agg.hasSourceEngaged = true
+      }
+      if (watchMinVal != null) {
+        agg.sumSourceWatchMin += watchMinVal
+        agg.hasSourceWatchMin = true
+      }
+    } else {
+      if (agg.directImpressions == null && impVal != null) agg.directImpressions = impVal
+      if (agg.directCtr == null && ctrVal != null) agg.directCtr = ctrVal
+      if (agg.directViews == null && viewsVal != null) agg.directViews = viewsVal
+      if (agg.directEngagedViews == null && engagedVal != null) agg.directEngagedViews = engagedVal
+      if (agg.directWatchMinutes == null && watchMinVal != null) agg.directWatchMinutes = watchMinVal
+      if (agg.directAvd == null && avdVal != null) agg.directAvd = avdVal
+      if (agg.directAvp == null && avpVal != null) agg.directAvp = avpVal
+      if (agg.directSubs == null && subsVal != null) agg.directSubs = subsVal
+    }
+
+    for (const fc of flatCols) {
+      const rawVal = parseLocalizedNumber(cols[fc.idx], { integer: fc.metric === 'impressions' })
+      if (rawVal == null) continue
+      const prev = agg.bySource.get(fc.sourceType) ?? { impressions: null, ctr: null }
+      if (fc.metric === 'impressions') {
+        prev.impressions = Math.max(0, Math.round(rawVal))
+      } else {
+        prev.ctr = round3(Math.min(100, Math.max(0, rawVal)))
+      }
+      agg.bySource.set(fc.sourceType, prev)
+    }
+  }
+
+  const rows: StudioCtrImportRow[] = []
+  for (const agg of byVideo.values()) {
+    const byTrafficSource: StudioCtrTrafficSourceRow[] = [...agg.bySource.entries()]
+      .filter(([, v]) => v.impressions != null || v.ctr != null)
+      .map(([sourceType, v]) => ({
+        sourceType,
+        impressions: v.impressions,
+        impressionsCtr: v.ctr,
+      }))
+
+    let impressions = agg.directImpressions
+    let impressionsCtr = agg.directCtr
+
+    // Falls nur Traffic-Source-Zeilen vorhanden waren (ohne Gesamtzeile), sauber gewichtet hochrechnen
+    if (impressions == null && byTrafficSource.some((s) => s.impressions != null)) {
+      impressions = byTrafficSource.reduce((acc, s) => acc + (s.impressions ?? 0), 0)
+    }
+    if (impressionsCtr == null && byTrafficSource.length > 0) {
+      let weightedClicks = 0
+      let weightedImp = 0
+      for (const s of byTrafficSource) {
+        if (s.impressions != null && s.impressions > 0 && s.impressionsCtr != null) {
+          weightedClicks += s.impressions * s.impressionsCtr
+          weightedImp += s.impressions
+        }
+      }
+      if (weightedImp > 0) {
+        impressionsCtr = round3(weightedClicks / weightedImp)
+      }
+    }
+
+    const views = agg.directViews ?? (agg.hasSourceViews ? agg.sumSourceViews : null)
+    const engagedViews = agg.directEngagedViews ?? (agg.hasSourceEngaged ? agg.sumSourceEngaged : null)
+    const watchTimeMinutes =
+      agg.directWatchMinutes ?? (agg.hasSourceWatchMin ? round2(agg.sumSourceWatchMin) : null)
+
+    if (
+      impressions == null &&
+      impressionsCtr == null &&
+      views == null &&
+      engagedViews == null &&
+      watchTimeMinutes == null &&
+      agg.directAvd == null &&
+      agg.directAvp == null &&
+      agg.directSubs == null &&
+      byTrafficSource.length === 0
+    ) {
+      continue
+    }
+
     rows.push({
-      videoId,
-      impressions: impRaw != null ? Math.max(0, Math.round(impRaw)) : null,
-      impressionsCtr: ctrRaw != null ? round3(Math.min(100, Math.max(0, ctrRaw))) : null,
+      videoId: agg.videoId,
+      impressions,
+      impressionsCtr,
+      ...(views != null ? { views } : {}),
+      ...(engagedViews != null ? { engagedViews } : {}),
+      ...(watchTimeMinutes != null ? { watchTimeMinutes } : {}),
+      ...(agg.directAvd != null ? { averageViewDuration: agg.directAvd } : {}),
+      ...(agg.directAvp != null ? { averageViewPercentage: agg.directAvp } : {}),
+      ...(agg.directSubs != null ? { subscribersGained: agg.directSubs } : {}),
+      ...(byTrafficSource.length > 0 ? { byTrafficSource } : {}),
     })
   }
 
   return rows
 }
 
-function interpoliereRetentionBeiRatio(
+/**
+ * Stückweise lineare Interpolation der Retention-Kurve (inkl. 0s → 100%).
+ * Behebt den früheren Nearest-Neighbor-Fehler (z. B. bei 15s auf langen Videos oder K1-Start bei 0s).
+ */
+export function interpoliereRetentionBeiRatio(
   curve: RetentionPoint[],
   targetRatio: number,
 ): { watchPct: number; relPct: number | null } | null {
   if (!curve.length) return null
-  const sorted = curve.slice().sort((a, b) => a.elapsedRatio - b.elapsedRatio)
-  let best = sorted[0]!
-  let bestDist = Math.abs(best.elapsedRatio - targetRatio)
-  for (const pt of sorted) {
-    const dist = Math.abs(pt.elapsedRatio - targetRatio)
-    if (dist < bestDist) {
-      best = pt
-      bestDist = dist
+  const sorted = curve
+    .slice()
+    .filter((p) => Number.isFinite(p.elapsedRatio) && Number.isFinite(p.audienceWatchRatio))
+    .sort((a, b) => a.elapsedRatio - b.elapsedRatio)
+  if (!sorted.length) return null
+
+  const first = sorted[0]!
+  const last = sorted[sorted.length - 1]!
+
+  if (targetRatio <= 0) {
+    return {
+      watchPct: first.audienceWatchRatio > 1.0 ? first.audienceWatchRatio * 100 : 100,
+      relPct: first.relativeRetentionPerformance != null ? first.relativeRetentionPerformance * 100 : null,
     }
   }
-  if (bestDist > 0.08) return null
-  return {
-    watchPct: best.audienceWatchRatio * 100,
-    relPct: best.relativeRetentionPerformance != null ? best.relativeRetentionPerformance * 100 : null,
+
+  // Zwischen 0 und erstem Messpunkt linear ab 100% interpolieren (außer bei sofortigem Rewatch > 100%)
+  if (targetRatio <= first.elapsedRatio) {
+    if (first.elapsedRatio <= 0 || first.audienceWatchRatio > 1.0) {
+      return {
+        watchPct: first.audienceWatchRatio * 100,
+        relPct: first.relativeRetentionPerformance != null ? first.relativeRetentionPerformance * 100 : null,
+      }
+    }
+    const t = targetRatio / first.elapsedRatio
+    return {
+      watchPct: (1.0 + t * (first.audienceWatchRatio - 1.0)) * 100,
+      relPct: first.relativeRetentionPerformance != null ? first.relativeRetentionPerformance * 100 : null,
+    }
   }
+
+  if (targetRatio >= last.elapsedRatio) {
+    if (targetRatio - last.elapsedRatio > 0.08) return null
+    return {
+      watchPct: last.audienceWatchRatio * 100,
+      relPct: last.relativeRetentionPerformance != null ? last.relativeRetentionPerformance * 100 : null,
+    }
+  }
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const p1 = sorted[i]!
+    const p2 = sorted[i + 1]!
+    if (targetRatio >= p1.elapsedRatio && targetRatio <= p2.elapsedRatio) {
+      const span = p2.elapsedRatio - p1.elapsedRatio
+      const t = span > 0 ? (targetRatio - p1.elapsedRatio) / span : 0
+      const watch = p1.audienceWatchRatio + t * (p2.audienceWatchRatio - p1.audienceWatchRatio)
+      let rel: number | null = null
+      if (p1.relativeRetentionPerformance != null && p2.relativeRetentionPerformance != null) {
+        rel = p1.relativeRetentionPerformance + t * (p2.relativeRetentionPerformance - p1.relativeRetentionPerformance)
+      } else {
+        rel = p1.relativeRetentionPerformance ?? p2.relativeRetentionPerformance
+      }
+      return {
+        watchPct: watch * 100,
+        relPct: rel != null ? rel * 100 : null,
+      }
+    }
+  }
+
+  return null
 }
 
 /** Berechnet Retention-Verlust, relative Benchmark-Retention & Rewatch-Spikes pro Kapitel. */
@@ -385,21 +777,26 @@ export function berechneKapitelRetention(
   })
 }
 
-/** Berechnet Hook-Trichter (`15s → 30s → 60s → 50% → Ende`), Engaged-Rate & Velocity-Klassifikation. */
+/** Berechnet Hook-Trichter (`0s → 15s → 30s → 60s → 25% → 50% → 75% → 100%`), Engaged-Rate & Velocity-Klassifikation. */
 export function berechneHookUndVelocityMetriken(opts: {
   curve: RetentionPoint[]
   durationSeconds: number
   views: number
+  analyticsViews?: number | null
   engagedViews: number | null
   dailyVelocity: DailyTrendPoint[]
 }): HookMetrics {
-  const { curve, durationSeconds, views, engagedViews, dailyVelocity } = opts
+  const { curve, durationSeconds, views, analyticsViews, engagedViews, dailyVelocity } = opts
   const hasCurve = curve.length >= 3 && durationSeconds > 0
 
+  const r0 = hasCurve ? interpoliereRetentionBeiRatio(curve, 0) : null
   const r15 = hasCurve && durationSeconds >= 25 ? interpoliereRetentionBeiRatio(curve, Math.min(0.95, 15 / durationSeconds)) : null
   const r30 = hasCurve && durationSeconds >= 45 ? interpoliereRetentionBeiRatio(curve, Math.min(0.95, 30 / durationSeconds)) : null
   const r60 = hasCurve && durationSeconds >= 90 ? interpoliereRetentionBeiRatio(curve, Math.min(0.95, 60 / durationSeconds)) : null
+  const r25 = hasCurve ? interpoliereRetentionBeiRatio(curve, 0.25) : null
   const rMid = hasCurve ? interpoliereRetentionBeiRatio(curve, 0.5) : null
+  const r75 = hasCurve ? interpoliereRetentionBeiRatio(curve, 0.75) : null
+  const r100 = hasCurve ? interpoliereRetentionBeiRatio(curve, 1.0) : null
   const rEnd = hasCurve ? interpoliereRetentionBeiRatio(curve, 0.96) : null
 
   const relValues = curve
@@ -407,8 +804,9 @@ export function berechneHookUndVelocityMetriken(opts: {
     .filter((v): v is number => v != null && Number.isFinite(v))
     .map((v) => v * 100)
 
+  const denomViews = analyticsViews != null && analyticsViews > 0 ? analyticsViews : views
   const engagedRatePct =
-    engagedViews != null && views > 0 ? round1((engagedViews / views) * 100) : null
+    engagedViews != null && denomViews > 0 ? round1((engagedViews / denomViews) * 100) : null
 
   let velocityType: VelocityType = 'unknown'
   let first72hSharePct: number | null = null
@@ -425,10 +823,14 @@ export function berechneHookUndVelocityMetriken(opts: {
   }
 
   return {
+    retention0sPct: r0 ? round1(r0.watchPct) : null,
     retention15sPct: r15 ? round1(r15.watchPct) : null,
     retention30sPct: r30 ? round1(r30.watchPct) : null,
     retention60sPct: r60 ? round1(r60.watchPct) : null,
+    retention25Pct: r25 ? round1(r25.watchPct) : null,
     retentionMidpointPct: rMid ? round1(rMid.watchPct) : null,
+    retention75Pct: r75 ? round1(r75.watchPct) : null,
+    retention100Pct: r100 ? round1(r100.watchPct) : null,
     retentionEndPct: rEnd ? round1(rEnd.watchPct) : null,
     avgRelativeRetentionPct: relValues.length > 0 ? round1(mean(relValues)) : null,
     engagedRatePct,
@@ -437,27 +839,30 @@ export function berechneHookUndVelocityMetriken(opts: {
   }
 }
 
-function resolveSnapshotChapters(item: VideoWithLatestSnapshot): ChapterRetentionEntry[] {
+export function resolveSnapshotChapters(item: VideoWithLatestSnapshot): ChapterRetentionEntry[] {
   const s = item.latestSnapshot
   if (!s) return []
-  if (s.chaptersAnalysis.length > 0) return s.chaptersAnalysis
   const parsed = parseVideoChapters(item.video.description, item.video.durationSeconds)
-  if (!parsed.length) return []
-  return berechneKapitelRetention(parsed, s.retentionCurve, s.detectedSpikes, item.video.durationSeconds)
+  if (parsed.length > 0 && s.retentionCurve.length >= 3) {
+    return berechneKapitelRetention(parsed, s.retentionCurve, s.detectedSpikes, item.video.durationSeconds)
+  }
+  return s.chaptersAnalysis
 }
 
-function resolveSnapshotHook(item: VideoWithLatestSnapshot): HookMetrics | null {
+export function resolveSnapshotHook(item: VideoWithLatestSnapshot): HookMetrics | null {
   const s = item.latestSnapshot
   if (!s) return null
-  if (s.hookMetrics) return s.hookMetrics
-  if (s.retentionCurve.length < 3 && s.engagedViews == null) return null
-  return berechneHookUndVelocityMetriken({
-    curve: s.retentionCurve,
-    durationSeconds: item.video.durationSeconds,
-    views: s.views,
-    engagedViews: s.engagedViews,
-    dailyVelocity: s.dailyVelocity,
-  })
+  if (s.retentionCurve.length >= 3 || s.engagedViews != null) {
+    return berechneHookUndVelocityMetriken({
+      curve: s.retentionCurve,
+      durationSeconds: item.video.durationSeconds,
+      views: s.views,
+      analyticsViews: resolveAnalyticsViews(s),
+      engagedViews: s.engagedViews,
+      dailyVelocity: s.dailyVelocity,
+    })
+  }
+  return s.hookMetrics
 }
 
 function berechneFormatAggregation(
@@ -465,19 +870,35 @@ function berechneFormatAggregation(
   items: VideoWithLatestSnapshot[],
 ): FormatAggregation {
   const snaps = items.map((i) => i.latestSnapshot!).filter(Boolean)
+  const aViewsList = snaps.map((s) => resolveAnalyticsViews(s))
+  const totalAnalyticsViews = aViewsList.reduce((acc, v) => acc + v, 0)
+  const totalSubscribersGained = snaps.reduce((acc, s) => acc + (s.subscribersGained || 0), 0)
+
   const avgViews = round1(mean(snaps.map((s) => s.views)))
+  const medianViews = round1(median(snaps.map((s) => s.views)))
   const avgDurationSec = Math.round(mean(items.map((i) => i.video.durationSeconds)))
   const avgViewDurationSec = round1(mean(snaps.map((s) => s.averageViewDuration)))
   const avgViewPercentage = round1(mean(snaps.map((s) => s.averageViewPercentage)))
+  const weightedAvgViewPercentage =
+    totalAnalyticsViews > 0
+      ? round1(snaps.reduce((acc, s, i) => acc + s.averageViewPercentage * aViewsList[i]!, 0) / totalAnalyticsViews)
+      : avgViewPercentage
+
   const avgSubConversionPct = round3(
-    mean(snaps.map((s) => (s.views > 0 ? (s.subscribersGained / s.views) * 100 : 0))),
+    mean(snaps.map((s, i) => (aViewsList[i]! > 0 ? (s.subscribersGained / aViewsList[i]!) * 100 : 0))),
   )
-  const avgLikeRatePct = round2(mean(snaps.map((s) => (s.views > 0 ? (s.likes / s.views) * 100 : 0))))
-  const avgShareRatePct = round2(mean(snaps.map((s) => (s.views > 0 ? (s.shares / s.views) * 100 : 0))))
+  const weightedSubConversionPct =
+    totalAnalyticsViews > 0 ? round3((totalSubscribersGained / totalAnalyticsViews) * 100) : 0
+  const avgLikeRatePct = round2(
+    mean(snaps.map((s, i) => (aViewsList[i]! > 0 ? (s.likes / aViewsList[i]!) * 100 : 0))),
+  )
+  const avgShareRatePct = round2(
+    mean(snaps.map((s, i) => (aViewsList[i]! > 0 ? (s.shares / aViewsList[i]!) * 100 : 0))),
+  )
 
   const engagedRates = snaps
-    .filter((s) => s.engagedViews != null && s.views > 0)
-    .map((s) => (s.engagedViews! / s.views) * 100)
+    .map((s, i) => (s.engagedViews != null && aViewsList[i]! > 0 ? (s.engagedViews / aViewsList[i]!) * 100 : null))
+    .filter((v): v is number => v != null && Number.isFinite(v))
   const avgEngagedRatePct = engagedRates.length > 0 ? round1(mean(engagedRates)) : null
 
   const ctrValues = snaps.map((s) => s.impressionsCtr).filter((v): v is number => v != null && Number.isFinite(v))
@@ -800,6 +1221,7 @@ function berechneFormatAggregation(
   // `SUBSCRIBER` + `BROWSE` = Browse Features / Startseite; `RELATED_VIDEO` + `SUGGESTED` = Vorgeschlagen
   const videoCorrelations: VideoCorrelationPoint[] = items.map((item) => {
     const s = item.latestSnapshot!
+    const aViews = resolveAnalyticsViews(s)
     const browse = round1(
       s.trafficSources
         .filter((t) => {
@@ -826,8 +1248,8 @@ function berechneFormatAggregation(
       searchSharePct: search,
       suggestedSharePct: suggested,
       ctrPct: s.impressionsCtr,
-      engagedRatePct: s.engagedViews != null && s.views > 0 ? round1((s.engagedViews / s.views) * 100) : null,
-      subConversionPct: s.views > 0 ? round3((s.subscribersGained / s.views) * 100) : 0,
+      engagedRatePct: s.engagedViews != null && aViews > 0 ? round1((s.engagedViews / aViews) * 100) : null,
+      subConversionPct: aViews > 0 ? round3((s.subscribersGained / aViews) * 100) : 0,
       avgViewPercentage: s.averageViewPercentage,
       views: s.views,
       templateVersion: item.video.templateVersion,
@@ -840,13 +1262,18 @@ function berechneFormatAggregation(
     label: VIDEO_TYPE_LABELS[videoType] ?? videoType,
     videoCount: items.length,
     avgViews,
+    medianViews,
+    totalAnalyticsViews,
+    totalSubscribersGained,
     avgEngagedRatePct,
     avgLikeRatePct,
     avgShareRatePct,
     avgDurationSec,
     avgViewDurationSec,
     avgViewPercentage,
+    weightedAvgViewPercentage,
     avgSubConversionPct,
+    weightedSubConversionPct,
     avgCtrPct,
     ctrCoverageCount: ctrValues.length,
     introRetention15sPct,
@@ -900,10 +1327,11 @@ export function aggregiereKanalMuster(
       continue
     }
 
+    const aViews = resolveAnalyticsViews(snap)
     const q = bewerteDatenQualitaet(
       {
         videoAgeHours: snap.videoAgeHours,
-        views: snap.views,
+        views: aViews > 0 ? aViews : snap.views,
         engagedViews: snap.engagedViews,
       },
       config,
@@ -946,6 +1374,318 @@ export function aggregiereKanalMuster(
     excludedVideos,
     formats,
   }
+}
+
+export interface PackagingExtraContext {
+  activeAgentVideoIds?: Map<string, string> // agentAuftragId -> aktive youtube_video_id
+  vidiqByVideoId?: Map<string, { selectedTitle: string | null; titleCandidates: string[]; thumbnailUrl: string | null; thumbnailScore: number | null }>
+  vidiqByAuftragId?: Map<string, { selectedTitle: string | null; titleCandidates: string[]; thumbnailUrl: string | null; thumbnailScore: number | null }>
+}
+
+/**
+ * Aggregiert kanalweite Longform-KPIs (ohne Shorts und ohne private Entwürfe)
+ * und stellt sie dem Shorts-Anteil aus dem 28T-Kanal-Snapshot gegenüber.
+ */
+export function berechneKanalLongformSplit(
+  channelSnapshot: YoutubeAnalyticsChannelSnapshot | null,
+  videos: VideoWithLatestSnapshot[],
+): ChannelLongformSplit {
+  const lfItems = videos.filter(
+    (it) =>
+      it.latestSnapshot != null &&
+      it.video.videoType !== 'short' &&
+      (it.video.privacyStatus ?? '').toLowerCase() !== 'private',
+  )
+
+  let views = 0
+  let liveViews = 0
+  let engagedViews = 0
+  let hasEngaged = false
+  let watchTimeMinutes = 0
+  let weightedAvdSum = 0
+  let weightedPctSum = 0
+  let likes = 0
+  let comments = 0
+  let shares = 0
+  let subscribersGained = 0
+  let subscribersLost = 0
+
+  const srcMap = new Map<string, { views: number; watchTime: number; impressions: number; hasImp: boolean; weightedClicks: number; weightedImp: number }>()
+  const locMap = new Map<string, { views: number; watchTime: number }>()
+  const devMap = new Map<string, { views: number; watchTime: number; weightedDur: number; weightedPct: number }>()
+  const cMap = new Map<string, { views: number; watchTime: number; weightedDur: number; weightedPct: number }>()
+
+  for (const it of lfItems) {
+    const s = it.latestSnapshot!
+    const av = resolveAnalyticsViews(s)
+    views += av
+    liveViews += Math.max(0, Math.round(s.views || 0))
+    if (s.engagedViews != null) {
+      engagedViews += s.engagedViews
+      hasEngaged = true
+    }
+    watchTimeMinutes += s.estimatedMinutesWatched || 0
+    weightedAvdSum += (s.averageViewDuration || 0) * av
+    weightedPctSum += (s.averageViewPercentage || 0) * av
+    likes += s.likes || 0
+    comments += s.comments || 0
+    shares += s.shares || 0
+    subscribersGained += s.subscribersGained || 0
+    subscribersLost += s.subscribersLost || 0
+
+    for (const t of s.trafficSources) {
+      const key = t.sourceType.toUpperCase()
+      if (key === 'SHORTS') continue
+      const cur = srcMap.get(key) ?? { views: 0, watchTime: 0, impressions: 0, hasImp: false, weightedClicks: 0, weightedImp: 0 }
+      cur.views += t.views
+      cur.watchTime += t.watchTimeMinutes
+      if (t.impressions != null) {
+        cur.impressions += t.impressions
+        cur.hasImp = true
+        if (t.impressionsCtr != null) {
+          cur.weightedClicks += t.impressions * t.impressionsCtr
+          cur.weightedImp += t.impressions
+        }
+      }
+      srcMap.set(key, cur)
+    }
+    for (const loc of s.playbackLocations) {
+      const key = loc.locationType.toUpperCase()
+      if (key === 'SHORTS_FEED') continue
+      const cur = locMap.get(key) ?? { views: 0, watchTime: 0 }
+      cur.views += loc.views
+      cur.watchTime += loc.watchTimeMinutes
+      locMap.set(key, cur)
+    }
+    for (const d of s.deviceTypes) {
+      const key = d.deviceType.toUpperCase()
+      const cur = devMap.get(key) ?? { views: 0, watchTime: 0, weightedDur: 0, weightedPct: 0 }
+      cur.views += d.views
+      cur.watchTime += d.watchTimeMinutes
+      cur.weightedDur += d.avgViewDuration * d.views
+      cur.weightedPct += d.avgViewPercentage * d.views
+      devMap.set(key, cur)
+    }
+    for (const c of s.countries) {
+      const key = c.countryCode.toUpperCase()
+      const cur = cMap.get(key) ?? { views: 0, watchTime: 0, weightedDur: 0, weightedPct: 0 }
+      cur.views += c.views
+      cur.watchTime += c.watchTimeMinutes
+      cur.weightedDur += c.avgViewDuration * c.views
+      cur.weightedPct += c.avgViewPercentage * c.views
+      cMap.set(key, cur)
+    }
+  }
+
+  const totalSrcViews = [...srcMap.values()].reduce((acc, v) => acc + v.views, 0)
+  const trafficSources: TrafficSourceEntry[] = [...srcMap.entries()]
+    .map(([sourceType, v]) => ({
+      sourceType,
+      label: trafficSourceLabel(sourceType),
+      views: v.views,
+      watchTimeMinutes: round1(v.watchTime),
+      sharePct: totalSrcViews > 0 ? round1((v.views / totalSrcViews) * 100) : 0,
+      ...(v.hasImp ? { impressions: v.impressions } : {}),
+      ...(v.weightedImp > 0 ? { impressionsCtr: round2(v.weightedClicks / v.weightedImp) } : {}),
+    }))
+    .sort((a, b) => b.views - a.views)
+
+  const totalLocViews = [...locMap.values()].reduce((acc, v) => acc + v.views, 0)
+  const playbackLocations: PlaybackLocationEntry[] = [...locMap.entries()]
+    .map(([locationType, v]) => ({
+      locationType,
+      label: playbackLocationLabel(locationType),
+      views: v.views,
+      watchTimeMinutes: round1(v.watchTime),
+      sharePct: totalLocViews > 0 ? round1((v.views / totalLocViews) * 100) : 0,
+    }))
+    .sort((a, b) => b.views - a.views)
+
+  const totalDevViews = [...devMap.values()].reduce((acc, v) => acc + v.views, 0)
+  const deviceTypes: DeviceTypeEntry[] = [...devMap.entries()]
+    .map(([deviceType, v]) => ({
+      deviceType,
+      label: deviceTypeLabel(deviceType),
+      views: v.views,
+      watchTimeMinutes: round1(v.watchTime),
+      avgViewDuration: v.views > 0 ? round1(v.weightedDur / v.views) : 0,
+      avgViewPercentage: v.views > 0 ? round1(v.weightedPct / v.views) : 0,
+      sharePct: totalDevViews > 0 ? round1((v.views / totalDevViews) * 100) : 0,
+    }))
+    .sort((a, b) => b.views - a.views)
+
+  const totalCViews = [...cMap.values()].reduce((acc, v) => acc + v.views, 0)
+  const countries: CountryBreakdownEntry[] = [...cMap.entries()]
+    .map(([countryCode, v]) => ({
+      countryCode,
+      label: countryLabel(countryCode),
+      views: v.views,
+      watchTimeMinutes: round1(v.watchTime),
+      avgViewDuration: v.views > 0 ? round1(v.weightedDur / v.views) : 0,
+      avgViewPercentage: v.views > 0 ? round1(v.weightedPct / v.views) : 0,
+      sharePct: totalCViews > 0 ? round1((v.views / totalCViews) * 100) : 0,
+    }))
+    .sort((a, b) => b.views - a.views)
+
+  const sfLoc = channelSnapshot?.playbackLocations.find((p) => p.locationType.toUpperCase() === 'SHORTS_FEED')
+  const shSrc = channelSnapshot?.trafficSources.find((t) => t.sourceType.toUpperCase() === 'SHORTS')
+  const sfViews = sfLoc?.views ?? 0
+  const sfMinutes = sfLoc?.watchTimeMinutes ?? 0
+  const shViews = shSrc?.views ?? 0
+  const shMinutes = shSrc?.watchTimeMinutes ?? 0
+  const nonShortsLocations = (channelSnapshot?.playbackLocations ?? []).filter(
+    (p) => p.locationType.toUpperCase() !== 'SHORTS_FEED',
+  )
+
+  return {
+    longform: {
+      videoCount: lfItems.length,
+      views,
+      liveViews,
+      engagedViews,
+      engagedRatePct: hasEngaged && views > 0 ? round1((engagedViews / views) * 100) : null,
+      watchTimeMinutes: round1(watchTimeMinutes),
+      weightedAvgViewDurationSec: views > 0 ? round1(weightedAvdSum / views) : 0,
+      effectiveSecPerView: views > 0 ? round1((watchTimeMinutes * 60) / views) : 0,
+      weightedAvgViewPercentage: views > 0 ? round1(weightedPctSum / views) : 0,
+      likes,
+      comments,
+      shares,
+      subscribersGained,
+      subscribersLost,
+      netSubscribers: subscribersGained - subscribersLost,
+      trafficSources,
+      playbackLocations,
+      deviceTypes,
+      countries,
+    },
+    shortsInfo: {
+      shortsFeedViews: sfViews,
+      shortsFeedMinutes: round1(sfMinutes),
+      shortsFeedSecPerView: sfViews > 0 ? round1((sfMinutes * 60) / sfViews) : 0,
+      shortsTrafficViews: shViews,
+      shortsTrafficMinutes: round1(shMinutes),
+      shortsTrafficSecPerView: shViews > 0 ? round1((shMinutes * 60) / shViews) : 0,
+      nonShortsPlaybackViews: nonShortsLocations.reduce((acc, p) => acc + p.views, 0),
+      nonShortsPlaybackMinutes: round1(nonShortsLocations.reduce((acc, p) => acc + p.watchTimeMinutes, 0)),
+    },
+  }
+}
+
+/**
+ * Erzeugt deterministische Packaging-Audit-Metadaten pro Video:
+ * - UTC & EST Veröffentlichungszeit
+ * - Eindeutige Doppeltitel-/Re-Upload-/Entwurf-/Unlisted-Klassifikation
+ * - A/B-Test-Erkennung aus Notizen und vidIQ-Kandidaten
+ */
+export function klassifiziereVideosFuerPackaging(
+  videos: VideoWithLatestSnapshot[],
+  extra?: PackagingExtraContext,
+): Map<string, VideoPackagingInfo> {
+  const result = new Map<string, VideoPackagingInfo>()
+
+  // Gruppieren nach agentAuftragId oder (Format + Datum-48h + Kern-Ticker/Firma) für Doppeltitel-/Re-Upload-Erkennung
+  const byAuftrag = new Map<string, VideoWithLatestSnapshot[]>()
+  for (const it of videos) {
+    const aid = it.video.agentAuftragId?.trim()
+    if (!aid) continue
+    const arr = byAuftrag.get(aid) ?? []
+    arr.push(it)
+    byAuftrag.set(aid, arr)
+  }
+
+  for (const it of videos) {
+    const v = it.video
+    const privacy = (v.privacyStatus ?? 'unknown').toLowerCase()
+    const isPrivateOrDraft = privacy === 'private' || privacy === 'unlisted'
+    const { utc, est } = formatiereUtcUndEst(v.publishedAt)
+
+    const aid = v.agentAuftragId?.trim() || null
+    const siblings = aid ? (byAuftrag.get(aid) ?? []) : []
+    const activeVidForAuftrag = aid ? extra?.activeAgentVideoIds?.get(aid) ?? null : null
+
+    // Auch Titel-/Dauer-Duplikate ohne identische agent_auftrag_id erkennen
+    const sameDurationSiblings = videos.filter((other) => {
+      if (other.video.videoId === v.videoId) return false
+      const dtHours = Math.abs(Date.parse(other.video.publishedAt) - Date.parse(v.publishedAt)) / 3_600_000
+      if (!Number.isFinite(dtHours) || dtHours > 72) return false
+      const firstWordA = v.title.trim().split(/[\s(:]+/)[0]?.toLowerCase() ?? ''
+      const firstWordB = other.video.title.trim().split(/[\s(:]+/)[0]?.toLowerCase() ?? ''
+      const sameDur = v.durationSeconds > 0 && other.video.durationSeconds === v.durationSeconds
+      const sameBrand = firstWordA.length >= 3 && firstWordA === firstWordB
+      return sameDur && sameBrand
+    })
+    const allSiblings = [...new Map([...siblings, ...sameDurationSiblings].map((x) => [x.video.videoId, x])).values()]
+    const hasDuplicates = allSiblings.length > 1 || sameDurationSiblings.length > 0
+
+    let publicationClassification = 'Öffentlich (public)'
+    if (privacy === 'unlisted') {
+      publicationClassification = 'Unlisted / Test-Video'
+    } else if (privacy === 'private') {
+      if (hasDuplicates) {
+        const sorted = allSiblings
+          .slice()
+          .sort((a, b) => Date.parse(b.video.publishedAt) - Date.parse(a.video.publishedAt))
+        const newestId = activeVidForAuftrag && allSiblings.some((s) => s.video.videoId === activeVidForAuftrag)
+          ? activeVidForAuftrag
+          : sorted[0]?.video.videoId
+        if (v.videoId === newestId) {
+          publicationClassification = 'Re-Upload / Aktiver Entwurf (private)'
+        } else {
+          publicationClassification = 'Veralteter Entwurf / Duplikat vor Re-Upload (private)'
+        }
+      } else {
+        publicationClassification = 'Entwurf (private)'
+      }
+    } else if (privacy === 'public' && hasDuplicates) {
+      publicationClassification = 'Öffentlich (Re-Upload / Duplikat-Gruppe)'
+    } else if (privacy !== 'public') {
+      publicationClassification = `Status: ${privacy}`
+    }
+
+    const vidiq =
+      extra?.vidiqByVideoId?.get(v.videoId) ??
+      (aid ? extra?.vidiqByAuftragId?.get(aid) : undefined)
+    const note = v.customNotes ?? ''
+    const noteMentionsAb = /\ba\/b\b|\btest\b|\bvariante\b|\bsplit\b/i.test(note)
+    const titleCandidates = vidiq?.titleCandidates ?? []
+    const siblingTitles = allSiblings
+      .filter((s) => s.video.videoId !== v.videoId && s.video.title !== v.title)
+      .map((s) => s.video.title)
+
+    let abTestDetected = false
+    let abTestInfo = 'Kein A/B-Test dokumentiert (YouTube Analytics API liefert kein A/B-Flag).'
+    if (noteMentionsAb) {
+      abTestDetected = true
+      abTestInfo = `Hinweis in Notiz: „${note.replace(/\r?\n/g, ' ').trim()}“`
+    } else if (titleCandidates.length >= 2) {
+      abTestInfo = `Kein Live-A/B-Flag in API; ${titleCandidates.length} vidIQ-Titelkandidaten im Repo/DB vorhanden.`
+    } else if (siblingTitles.length > 0) {
+      abTestInfo = `Titel-Variante im Duplikat-Upload vorhanden: „${siblingTitles[0]}“`
+    }
+
+    const thumbnailUrl = v.thumbnailUrl ?? vidiq?.thumbnailUrl ?? null
+    const visualParts: string[] = []
+    if (vidiq?.thumbnailScore != null) {
+      visualParts.push(`vidIQ-Score: ${vidiq.thumbnailScore}/100`)
+    }
+    visualParts.push('Visuelle Beschreibung lokal nicht hinterlegt (nur YouTube-URL; für Packaging-Audit Screenshot/Datei bereitstellen).')
+
+    result.set(v.videoId, {
+      abTestInfo,
+      abTestDetected,
+      titleCandidates,
+      thumbnailUrl,
+      thumbnailLocalPath: null,
+      thumbnailVisualSummary: visualParts.join(' · '),
+      publishedAtUtc: utc,
+      publishedAtEst: est,
+      publicationClassification,
+      isPrivateOrDraft,
+    })
+  }
+
+  return result
 }
 
 /** Deterministischer Fallback-Report, wenn noch kein Video die statistischen Mindest-Schwellen erreicht. */
@@ -1009,13 +1749,13 @@ export function rendereAnalyticsReportMarkdown(opts: {
 
   if (aggregation.formats.length > 0) {
     lines.push('### Format-Übersicht (qualifizierte Videos)', '')
-    lines.push('| Format | Videos | Ø Aufrufe | Engaged-Rate | Ø Retention | Ø Dauer | Ø Abo-Konv. | Ø CTR (Abdeckung) |')
+    lines.push('| Format | Videos | Ø Aufrufe (Median) | Engaged-Rate | Ø Retention (gew.) | Ø Dauer | Abo-Konv. Ø (Ges.) | Ø CTR (Abdeckung) |')
     lines.push('|---|---:|---:|---:|---:|---:|---:|---:|')
     for (const f of aggregation.formats) {
       const engTxt = f.avgEngagedRatePct != null ? `${f.avgEngagedRatePct.toFixed(1)}%` : '—'
       const ctrTxt = f.avgCtrPct != null ? `${f.avgCtrPct.toFixed(2)}% (${f.ctrCoverageCount}/${f.videoCount})` : `— (0/${f.videoCount})`
       lines.push(
-        `| ${f.label} | ${f.videoCount} | ${Math.round(f.avgViews)} | ${engTxt} | ${f.avgViewPercentage.toFixed(1)}% | ${formatTimestampSekunden(f.avgViewDurationSec)} | ${f.avgSubConversionPct.toFixed(2)}% | ${ctrTxt} |`,
+        `| ${f.label} | ${f.videoCount} | ${Math.round(f.avgViews)} (${Math.round(f.medianViews)}) | ${engTxt} | ${f.avgViewPercentage.toFixed(1)}% (${f.weightedAvgViewPercentage.toFixed(1)}%) | ${formatTimestampSekunden(f.avgViewDurationSec)} | ${f.avgSubConversionPct.toFixed(2)}% (${f.weightedSubConversionPct.toFixed(2)}%) | ${ctrTxt} |`,
       )
     }
     lines.push('')
@@ -1062,6 +1802,14 @@ export function rendereAnalyticsReportMarkdown(opts: {
     lines.push('')
   }
 
+  if (summary.brutaleDiagnose) {
+    lines.push('### Brutale Diagnose (Status Quo: Outlier vs. Baseline)', '', summary.brutaleDiagnose, '')
+  }
+
+  if (summary.packagingAudit) {
+    lines.push('### Packaging-Audit (Impressions, CTR & Fit)', '', summary.packagingAudit, '')
+  }
+
   lines.push('## 2. Die 1–3 stärksten kanalübergreifenden Muster', '')
   if (summary.topMuster.length === 0) {
     lines.push('_Noch keine statistisch belastbaren Muster verfügbar (`insufficient_data`)._', '')
@@ -1089,6 +1837,14 @@ export function rendereAnalyticsReportMarkdown(opts: {
 
   if (summary.seoUndZielgruppenInsights) {
     lines.push('### SEO-, Länder- & Zielgruppen-Insights', '', summary.seoUndZielgruppenInsights, '')
+  }
+
+  if (summary.fehlendeDaten && summary.fehlendeDaten.length > 0) {
+    lines.push('### Fehlende Daten (vor weiterer Spekulation anzufordern)', '')
+    for (const item of summary.fehlendeDaten) {
+      lines.push(`- ${item}`)
+    }
+    lines.push('')
   }
 
   lines.push('## 3. Konkrete Änderungsvorschläge (Skript-Prompts & Remotion-Templates)', '')

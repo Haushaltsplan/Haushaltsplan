@@ -20,7 +20,7 @@ export async function POST(req: Request) {
           {
             ok: false,
             error:
-              'Keine gültigen Spalten erkannt. Erwartet werden z. B. "Content"/"Inhalt", "Impressions"/"Impressionen" und "Impressions click-through rate (%)"/"Klickrate der Impressionen (%)".',
+              'Keine gültigen Spalten erkannt. Erwartet werden z. B. "Content"/"Inhalt" sowie "Impressions"/"Impressionen", "Click-through rate"/"Klickrate der Impressionen (%)", "Views"/"Aufrufe", "Engaged views"/"Aufrufe mit Interaktion" oder "Watch time (hours)"/"Wiedergabezeit (Stunden)".',
           },
           { status: 400 },
         )
@@ -30,6 +30,7 @@ export async function POST(req: Request) {
         ok: true,
         parsed: rows.length,
         updated: res.updated,
+        refreshedMetrics: res.refreshedMetrics,
         unmatched: res.unmatched,
       })
     } catch (e) {

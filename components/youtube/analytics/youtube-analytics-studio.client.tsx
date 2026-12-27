@@ -22,6 +22,11 @@ import {
 } from '@/components/youtube/analytics/youtube-experiments.client'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
 import {
+  ermittleLetztenAnalyticsTag,
+  resolveAnalyticsViews,
+  resolveSnapshotHook,
+} from '@/lib/youtube/analytics/analytics-aggregator'
+import {
   VIDEO_TYPE_LABELS,
   formatTimestampSekunden,
 } from '@/lib/youtube/analytics/analytics-config'
@@ -214,7 +219,7 @@ function VideoInspector({
       })
   }, [latestSnapshot?.chaptersAnalysis, retentionData])
 
-  const hook = latestSnapshot?.hookMetrics ?? null
+  const hook = resolveSnapshotHook(item)
   const velMeta = hook ? VELOCITY_META[hook.velocityType] : VELOCITY_META.unknown
 
   async function speichern() {
@@ -547,8 +552,10 @@ function VideoInspector({
       {/* Video-spezifische Länder, Wiedergabeorte & Suchbegriffe */}
       {(latestSnapshot?.countries?.length ?? 0) > 0 ||
       (latestSnapshot?.playbackLocations?.length ?? 0) > 0 ||
-      (latestSnapshot?.searchTerms?.length ?? 0) > 0 ? (
-        <div className="grid gap-3 md:grid-cols-3">
+      (latestSnapshot?.searchTerms?.length ?? 0) > 0 ||
+      (latestSnapshot?.suggestedSources?.length ?? 0) > 0 ||
+      item.packaging ? (
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
             <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
               Top Länder
@@ -587,6 +594,24 @@ function VideoInspector({
             ) : (
               <p className="text-[var(--app-text-muted)]">Keine Suchbegriffe über Schwelle.</p>
             )}
+          </div>
+          <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs">
+            <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              Suggested &amp; Packaging
+            </h4>
+            {(latestSnapshot?.suggestedSources ?? []).slice(0, 5).map((sg) => (
+              <div key={sg.sourceVideoId} className="flex items-center justify-between gap-2 py-0.5">
+                <span className="truncate text-[var(--app-text)]">{sg.title ?? sg.sourceVideoId}</span>
+                <span className="shrink-0 font-mono text-[var(--app-text-muted)]">{sg.views}</span>
+              </div>
+            ))}
+            {item.packaging ? (
+              <div className="mt-2 space-y-0.5 border-t border-[var(--app-border)]/70 pt-2 text-[11px] text-[var(--app-text-muted)]">
+                <p className="text-[var(--app-text)]">{item.packaging.publicationClassification}</p>
+                <p>{item.packaging.publishedAtUtc} / {item.packaging.publishedAtEst}</p>
+                <p className="line-clamp-2">{item.packaging.abTestInfo}</p>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -885,11 +910,18 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
     }
     setImportiert(true)
     try {
-      const res = await lfApi<{ ok: true; parsed: number; updated: number; unmatched: string[] }>(
-        '/api/youtube/analytics/import-ctr',
-        { method: 'POST', json: { csvText } },
-      )
-      toast.success(`${res.updated} von ${res.parsed} Videos mit Studio-CTR aktualisiert.`)
+      const res = await lfApi<{
+        ok: true
+        parsed: number
+        updated: number
+        refreshedMetrics?: number
+        unmatched: string[]
+      }>('/api/youtube/analytics/import-ctr', { method: 'POST', json: { csvText } })
+      const refreshNote =
+        res.refreshedMetrics && res.refreshedMetrics > 0
+          ? ` (${res.refreshedMetrics} mit frischen Studio-Views/Engaged-Views aktualisiert)`
+          : ''
+      toast.success(`${res.updated} von ${res.parsed} Videos importiert${refreshNote}.`)
       setCsvText('')
       setShowCtrImport(false)
       await ladeDashboard(minAgeHours, minViews)
@@ -971,6 +1003,10 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
   }, [data?.reports, selectedReportId])
 
   const ch = data?.channelSnapshot ?? null
+  const lastApiDate = useMemo(
+    () => ermittleLetztenAnalyticsTag(ch, data?.videos ?? []),
+    [ch, data?.videos],
+  )
   const primaryFormatAgg = data?.channelAggregation?.formats?.[0] ?? null
   const engagedRate28d =
     ch && ch.engagedViews != null && ch.views > 0 ? (ch.engagedViews / ch.views) * 100 : null
@@ -1023,7 +1059,8 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
           </h2>
           {ch ? (
             <span className="text-xs text-[var(--app-text-muted)]">
-              Letzter Kanal-Snapshot: {fmtDate(ch.capturedAt)}
+              Letzter Sync: {fmtDate(ch.capturedAt)}
+              {lastApiDate ? ` · Analytics-API-Stand: bis ${lastApiDate}` : ''}
             </span>
           ) : null}
         </div>
@@ -1058,7 +1095,7 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
               Exportieren (KI-Zweitmeinung)
             </button>
             <button type="button" onClick={() => setShowCtrImport((s) => !s)} className={LF_KNOPF}>
-              Studio-CTR CSV importieren
+              Studio-CSV importieren (CTR + letzte 3 T.)
             </button>
             <button type="button" onClick={() => setShowSetup((s) => !s)} className={LF_KNOPF}>
               Setup-Guide
@@ -1364,8 +1401,9 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
           {showCtrImport ? (
             <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
               <p className="text-xs text-[var(--app-text-muted)]">
-                Die YouTube Analytics API liefert für reguläre Kanäle keine Impressionen/CTR. Exportiere in YouTube Studio unter{' '}
-                <em>Analytics → Tabelle</em> die CSV-Datei und lade sie hier hoch:
+                Die YouTube Analytics API v2 hinkt 48–72 Std. hinterher und liefert keine Impressionen/CTR. Exportiere in YouTube Studio unter{' '}
+                <em>Analytics → Erweiterter Modus</em> die CSV-Datei (Impressionen, CTR, Aufrufe, Aufrufe mit Interaktion / Engaged Views,
+                Wiedergabezeit, Ø Dauer &amp; optional <em>Zugriffsquelle</em>) — frische Werte der letzten 2–3 Tage werden automatisch übernommen:
               </p>
               <input
                 type="file"
@@ -1906,6 +1944,20 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                 )}
               </div>
 
+              {aktiverReport.summaryJson.brutaleDiagnose ? (
+                <div className="rounded-xl border border-red-500/35 bg-red-500/10 p-3 text-xs text-red-100">
+                  <span className="font-semibold text-red-200">Brutale Diagnose (Outlier vs. Baseline): </span>
+                  {aktiverReport.summaryJson.brutaleDiagnose}
+                </div>
+              ) : null}
+
+              {aktiverReport.summaryJson.packagingAudit ? (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-100">
+                  <span className="font-semibold text-amber-200">Packaging-Audit (Impressions &amp; CTR): </span>
+                  {aktiverReport.summaryJson.packagingAudit}
+                </div>
+              ) : null}
+
               {aktiverReport.summaryJson.kapitelUndHookDiagnose ? (
                 <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs text-[var(--app-text-muted)]">
                   <span className="font-semibold text-[var(--app-text)]">Kapitel- &amp; Hook-Diagnose: </span>
@@ -1924,6 +1976,17 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                 <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-xs text-[var(--app-text-muted)]">
                   <span className="font-semibold text-[var(--app-text)]">SEO-, Länder- &amp; Zielgruppen-Insights: </span>
                   {aktiverReport.summaryJson.seoUndZielgruppenInsights}
+                </div>
+              ) : null}
+
+              {aktiverReport.summaryJson.fehlendeDaten && aktiverReport.summaryJson.fehlendeDaten.length > 0 ? (
+                <div className="rounded-xl border border-amber-500/30 bg-black/20 p-3 text-xs text-amber-100">
+                  <p className="font-semibold text-amber-200">Fehlende Daten (nicht spekuliert):</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-amber-200/90">
+                    {aktiverReport.summaryJson.fehlendeDaten.map((fd, idx) => (
+                      <li key={idx}>{fd}</li>
+                    ))}
+                  </ul>
                 </div>
               ) : null}
 
@@ -2099,13 +2162,14 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
               const { video, latestSnapshot } = item
               const offen = expandedVideoId === video.videoId
               const qualifiziert = latestSnapshot?.analysisStatus === 'qualified'
+              const aViews = latestSnapshot ? resolveAnalyticsViews(latestSnapshot) : 0
               const subConvPct =
-                latestSnapshot && latestSnapshot.views > 0
-                  ? (latestSnapshot.subscribersGained / latestSnapshot.views) * 100
+                latestSnapshot && aViews > 0
+                  ? (latestSnapshot.subscribersGained / aViews) * 100
                   : 0
               const engRate =
-                latestSnapshot?.engagedViews != null && latestSnapshot.views > 0
-                  ? (latestSnapshot.engagedViews / latestSnapshot.views) * 100
+                latestSnapshot?.engagedViews != null && aViews > 0
+                  ? (latestSnapshot.engagedViews / aViews) * 100
                   : null
               return (
                 <div key={video.videoId} className="py-3">
@@ -2146,6 +2210,14 @@ export function YoutubeAnalyticsStudio({ ytStatus }: { ytStatus: YoutubeKanalSta
                         {(latestSnapshot?.chaptersAnalysis?.length ?? 0) > 0 ? (
                           <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200">
                             {latestSnapshot!.chaptersAnalysis.length} Kap.
+                          </span>
+                        ) : null}
+                        {latestSnapshot?.studioOverrideAt ? (
+                          <span
+                            title={`Studio-CSV-Override aktiv (${fmtDate(latestSnapshot.studioOverrideAt)})`}
+                            className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200"
+                          >
+                            Studio-CSV
                           </span>
                         ) : null}
                       </div>

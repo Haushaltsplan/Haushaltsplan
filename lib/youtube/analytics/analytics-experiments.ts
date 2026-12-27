@@ -3,6 +3,7 @@
  * Berechnet alle 11 Mess-Metriken hart aus echten Snapshots — keine LLM-Mathematik.
  * Bewusst ohne `server-only`, damit UI und Unit-Tests identische Auswertungslogik nutzen.
  */
+import { resolveAnalyticsViews } from '@/lib/youtube/analytics/analytics-aggregator'
 import { bewerteDatenQualitaet } from '@/lib/youtube/analytics/analytics-config'
 import type {
   AnalyticsGuardrailConfig,
@@ -147,7 +148,8 @@ export function berechneMetrikSnapshotFuerVideos(
     engaged_rate_pct: avgOrNull(
       valid.map((i) => {
         const s = i.latestSnapshot!
-        return s.engagedViews != null && s.views > 0 ? (s.engagedViews / s.views) * 100 : null
+        const av = resolveAnalyticsViews(s)
+        return s.engagedViews != null && av > 0 ? (s.engagedViews / av) * 100 : null
       }),
     ),
     watch_page_share_pct: avgOrNull(
@@ -173,7 +175,8 @@ export function berechneMetrikSnapshotFuerVideos(
     sub_conversion_pct: avgOrNull(
       valid.map((i) => {
         const s = i.latestSnapshot!
-        return s.views > 0 ? (s.subscribersGained / s.views) * 100 : null
+        const av = resolveAnalyticsViews(s)
+        return av > 0 ? (s.subscribersGained / av) * 100 : null
       }),
     ),
     impressions_ctr_pct: avgOrNull(valid.map((i) => i.latestSnapshot!.impressionsCtr)),

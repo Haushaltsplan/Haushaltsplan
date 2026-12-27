@@ -7,16 +7,24 @@ import {
   aggregiereKanalMuster,
   baueInsufficientDataReport,
   berechneHookUndVelocityMetriken,
+  berechneKanalLongformSplit,
   berechneKapitelRetention,
   erkenneRetentionDropsUndSpikes,
+  ermittleLetztenAnalyticsTag,
+  interpoliereRetentionBeiRatio,
+  klassifiziereVideosFuerPackaging,
   parseStudioCtrCsv,
+  parseStudioDurationSeconds,
+  resolveAnalyticsViews,
 } from '@/lib/youtube/analytics/analytics-aggregator'
 import {
   bewerteDatenQualitaet,
   erkenneVideoFormat,
+  formatiereUtcUndEst,
   formatTimestampSekunden,
   klassifiziereSnapshotWindow,
   leseAnalyticsConfig,
+  normalisiereStudioTrafficSource,
   parseIso8601Duration,
   parseVideoChapters,
   trafficSourceLabel,
@@ -178,7 +186,8 @@ run('berechneKapitelRetention & berechneHookUndVelocityMetriken compute exact va
   )
   assert.equal(chRet.length, 3)
   assert.equal(chRet[2]!.rewatchSpikeCount, 1)
-  assert.equal(chRet[0]!.startWatchPct, 80)
+  assert.equal(chRet[0]!.startWatchPct, 100)
+  assert.equal(chRet[0]!.endWatchPct, 55)
 
   const evergreen = berechneHookUndVelocityMetriken({
     curve,
@@ -869,23 +878,30 @@ function makeExportFixtures(): {
 run('baueAnalyticsDatenMarkdown includes data sections, respects briefing toggle and excludes proposals', () => {
   const { dashboard } = makeExportFixtures()
   const withBriefing = baueAnalyticsDatenMarkdown(dashboard, { includeBriefingHeader: true })
-  assert.ok(withBriefing.includes('Briefing für externe KI-Analyse'))
+  assert.ok(withBriefing.includes('YouTube-Strategist, Algorithmus-Analyst & Growth-Director'))
+  assert.ok(withBriefing.includes('Brutale Diagnose (Status Quo)'))
+  assert.ok(withBriefing.includes('Packaging-Audit (Impressions & CTR)'))
+  assert.ok(withBriefing.includes('Top-3-Hebel'))
   assert.ok(withBriefing.includes('Daily Moat'))
+  assert.ok(withBriefing.includes('Longform only (ohne Shorts)'))
   assert.ok(withBriefing.includes('## 3. Kanalübergreifende Format-Aggregate'))
   assert.ok(withBriefing.includes('Kapitel-Heatmap'))
+  assert.ok(withBriefing.includes('Einzel-Retention-Kurven & Watch-Page-Split'))
+  assert.ok(withBriefing.includes('Packaging-Audit-Blöcke'))
+  assert.ok(withBriefing.includes('Suggested-Traffic auf Video-Ebene'))
   assert.ok(withBriefing.includes('ASML / Deep Dive'))
   assert.ok(withBriefing.includes('Hook auf 15s straffen'))
   assert.ok(!withBriefing.includes('EXCLUSIVER_VORSCHLAGS_TITEL_XYZ'))
 
   const withoutBriefing = baueAnalyticsDatenMarkdown(dashboard, { includeBriefingHeader: false })
-  assert.ok(!withoutBriefing.includes('Briefing für externe KI-Analyse'))
+  assert.ok(!withoutBriefing.includes('YouTube-Strategist, Algorithmus-Analyst & Growth-Director'))
   assert.ok(withoutBriefing.includes('## 1. Leitplanken & Daten-Überblick'))
 })
 
 run('baueVorschlaegeMarkdown includes report metadata, patterns, proposals and briefing toggle', () => {
   const { report, evaluatedExp } = makeExportFixtures()
   const md = baueVorschlaegeMarkdown(report, { includeBriefingHeader: true, experiments: [evaluatedExp] })
-  assert.ok(md.includes('Briefing für externe KI-Beratung'))
+  assert.ok(md.includes('Brutales Review der bestehenden KI-Vorschläge'))
   assert.ok(md.includes('gemini-3-pro'))
   assert.ok(md.includes('Steiler Intro-Verlust'))
   assert.ok(md.includes('EXCLUSIVER_VORSCHLAGS_TITEL_XYZ'))
@@ -896,7 +912,7 @@ run('baueVorschlaegeMarkdown includes report metadata, patterns, proposals and b
   assert.ok(md.includes('## Aktive & bisherige Experimente'))
 
   const noHeader = baueVorschlaegeMarkdown(report, { includeBriefingHeader: false })
-  assert.ok(!noHeader.includes('Briefing für externe KI-Beratung'))
+  assert.ok(!noHeader.includes('Brutales Review der bestehenden KI-Vorschläge'))
 })
 
 run('baueKomplettExportMarkdown combines data + report and handles null report', () => {
@@ -959,10 +975,192 @@ run('baueVideosCsv emits UTF-8 BOM, RFC-4180 escaping and matching column counts
   assert.ok(csv.startsWith('\uFEFF'))
   const rows = parseCsvRowsForTest(csv)
   assert.equal(rows.length, 2)
-  assert.equal(rows[0]!.length, 36)
-  assert.equal(rows[1]!.length, 36)
+  assert.equal(rows[0]!.length, 47)
+  assert.equal(rows[1]!.length, 47)
   assert.equal(rows[1]![1], 'ASML | Deep Dive, "Moat" & Valuation')
-  assert.equal(rows[1]![35], 'Line 1\nLine 2, "quoted"')
+  assert.equal(rows[1]![46], 'Line 1\nLine 2, "quoted"')
+})
+
+run('interpoliereRetentionBeiRatio performs linear interpolation (fixes wqqeU9zh1BM & 0s)', () => {
+  const curve: RetentionPoint[] = [
+    { elapsedRatio: 0.01, elapsedSeconds: 10, audienceWatchRatio: 1.0, relativeRetentionPerformance: 0.38 },
+    { elapsedRatio: 0.02, elapsedSeconds: 20, audienceWatchRatio: 0.5833, relativeRetentionPerformance: 0.45 },
+    { elapsedRatio: 0.5, elapsedSeconds: 503, audienceWatchRatio: 0.1667, relativeRetentionPerformance: 0.46 },
+    { elapsedRatio: 1.0, elapsedSeconds: 1005, audienceWatchRatio: 0.1667, relativeRetentionPerformance: 0.22 },
+  ]
+  const at0 = interpoliereRetentionBeiRatio(curve, 0)
+  assert.equal(at0?.watchPct, 100)
+  const at15s = interpoliereRetentionBeiRatio(curve, 15 / 1005)!
+  assert.ok(at15s.watchPct > 78 && at15s.watchPct < 81, `Expected ~79.5%, got ${at15s.watchPct}`)
+})
+
+run('resolveAnalyticsViews fixes Data-API lag distortion (60OEgARP-6U 6.8% -> 60.0%)', () => {
+  const aViews = resolveAnalyticsViews({
+    views: 265,
+    analyticsViews: null,
+    playbackLocations: [
+      { locationType: 'WATCH', label: 'Wiedergabeseite', views: 18, watchTimeMinutes: 48, sharePct: 60 },
+      { locationType: 'BROWSE', label: 'Inline-Autoplay (Browse)', views: 12, watchTimeMinutes: 1, sharePct: 40 },
+    ],
+    trafficSources: [],
+  })
+  assert.equal(aViews, 30)
+  const hook = berechneHookUndVelocityMetriken({
+    curve: [],
+    durationSeconds: 704,
+    views: 265,
+    analyticsViews: aViews,
+    engagedViews: 18,
+    dailyVelocity: [],
+  })
+  assert.equal(hook.engagedRatePct, 60)
+})
+
+run('parseStudioCtrCsv supports multi-row traffic-source breakdowns and normalizes German/English labels', () => {
+  assert.equal(normalisiereStudioTrafficSource('Browse-Funktionen'), 'SUBSCRIBER')
+  assert.equal(normalisiereStudioTrafficSource('YouTube search'), 'YT_SEARCH')
+  assert.equal(normalisiereStudioTrafficSource('Vorgeschlagene Videos'), 'RELATED_VIDEO')
+
+  const studioCsv = [
+    'Inhalt;Zugriffsquelle;Impressionen;Klickrate der Impressionen (%)',
+    'fuxqrqDuVD4;Browse-Funktionen;50.000;4,2%',
+    'fuxqrqDuVD4;YouTube-Suche;10.000;6,0%',
+    'fuxqrqDuVD4;Vorgeschlagene Videos;5.000;3,0%',
+  ].join('\n')
+  const parsed = parseStudioCtrCsv(studioCsv)
+  assert.equal(parsed.length, 1)
+  assert.equal(parsed[0]!.videoId, 'fuxqrqDuVD4')
+  assert.equal(parsed[0]!.impressions, 65000)
+  assert.ok(parsed[0]!.impressionsCtr != null && Math.abs(parsed[0]!.impressionsCtr - 4.385) < 0.01)
+  assert.equal(parsed[0]!.byTrafficSource?.length, 3)
+})
+
+run('Studio-CSV full importer parses DE/EN Views, Engaged views, Watchtime, AVD, Subs & CTR (last 3 days)', () => {
+  assert.equal(parseStudioDurationSeconds('0:02:41'), 161)
+  assert.equal(parseStudioDurationSeconds('4:37'), 277)
+  assert.equal(parseStudioDurationSeconds('161'), 161)
+
+  const deFullCsv = [
+    'Inhalt;Videotitel;Aufrufe;Aufrufe mit Interaktion;Wiedergabezeit (Stunden);Durchschnittliche Wiedergabedauer;Abonnenten;Impressionen;Klickrate der Impressionen (%)',
+    'Gesamt;;269;88;2,45;0:02:41;1;4500;4,2%',
+    '60OEgARP-6U;Alphabet vs Microsoft;269;88;2,45;0:02:41;1;4.500;4,2%',
+  ].join('\n')
+  const deRows = parseStudioCtrCsv(deFullCsv)
+  assert.equal(deRows.length, 1)
+  assert.equal(deRows[0]!.videoId, '60OEgARP-6U')
+  assert.equal(deRows[0]!.views, 269)
+  assert.equal(deRows[0]!.engagedViews, 88)
+  assert.equal(deRows[0]!.watchTimeMinutes, 147)
+  assert.equal(deRows[0]!.averageViewDuration, 161)
+  assert.equal(deRows[0]!.subscribersGained, 1)
+  assert.equal(deRows[0]!.impressions, 4500)
+  assert.equal(deRows[0]!.impressionsCtr, 4.2)
+
+  const enFullCsv = [
+    'Content,Video title,Views,Engaged views,Watch time (hours),Average view duration,Subscribers,Impressions,Impressions click-through rate (%)',
+    '60OEgARP-6U,Alphabet vs Microsoft,269,88,2.5,0:02:41,2,4500,4.2%',
+  ].join('\n')
+  const enRows = parseStudioCtrCsv(enFullCsv)
+  assert.equal(enRows.length, 1)
+  assert.equal(enRows[0]!.views, 269)
+  assert.equal(enRows[0]!.engagedViews, 88)
+  assert.equal(enRows[0]!.watchTimeMinutes, 150)
+  assert.equal(enRows[0]!.averageViewDuration, 161)
+  assert.equal(enRows[0]!.subscribersGained, 2)
+})
+
+run('ermittleLetztenAnalyticsTag & markdown export show API lag date and [Studio] badge', () => {
+  const { dashboard } = makeExportFixtures()
+  const lastTag = ermittleLetztenAnalyticsTag(dashboard.channelSnapshot, dashboard.videos)
+  assert.equal(lastTag, '2026-12-11')
+
+  const withOverride: YoutubeAnalyticsDashboardData = {
+    ...dashboard,
+    videos: [
+      {
+        ...dashboard.videos[0]!,
+        latestSnapshot: {
+          ...dashboard.videos[0]!.latestSnapshot!,
+          studioOverrideAt: '2026-12-27T13:15:00Z',
+        },
+      },
+    ],
+  }
+  const md = baueAnalyticsDatenMarkdown(withOverride, { includeBriefingHeader: false })
+  assert.ok(md.includes('Analytics-API-Datenstand:** bis **2026-12-11**'))
+  assert.ok(md.includes('Aktive Studio-CSV-Overrides:** 1/1 Videos'))
+  assert.ok(md.includes('[Studio]'))
+})
+
+run('berechneKanalLongformSplit separates Longform from Shorts accurately', () => {
+  const { dashboard } = makeExportFixtures()
+  const chWithShorts = {
+    ...dashboard.channelSnapshot!,
+    views: 2000,
+    estimatedMinutesWatched: 1000,
+    playbackLocations: [
+      { locationType: 'WATCH', label: 'Wiedergabeseite', views: 900, watchTimeMinutes: 900, sharePct: 45 },
+      { locationType: 'SHORTS_FEED', label: 'Shorts-Feed', views: 800, watchTimeMinutes: 58, sharePct: 40 },
+    ],
+    trafficSources: [
+      { sourceType: 'SHORTS', label: 'Shorts-Feed', views: 800, watchTimeMinutes: 58, sharePct: 40 },
+    ],
+  }
+  const split = berechneKanalLongformSplit(chWithShorts, dashboard.videos)
+  assert.equal(split.longform.videoCount, 1)
+  assert.equal(split.longform.views, 900) // from playbackLocations (no lag fallback)
+  assert.equal(split.shortsInfo.shortsFeedViews, 800)
+  assert.ok(split.shortsInfo.shortsFeedSecPerView > 4 && split.shortsInfo.shortsFeedSecPerView < 5)
+})
+
+run('klassifiziereVideosFuerPackaging classifies NVIDIA drafts vs active re-upload and formats UTC/EST', () => {
+  const dt = formatiereUtcUndEst('2026-12-26T15:07:49Z')
+  assert.equal(dt.utc, '2026-12-26 15:07 UTC')
+  assert.equal(dt.est, '2026-12-26 10:07 EST')
+
+  const base = makeExportFixtures().dashboard.videos[0]!
+  const nvOld: VideoWithLatestSnapshot = {
+    ...base,
+    video: {
+      ...base.video,
+      videoId: '7Y40NgWDqW4',
+      title: 'NVIDIA (NVDA) Stock: Is It Finally Time to Buy?',
+      publishedAt: '2026-12-26T14:24:44Z',
+      durationSeconds: 799,
+      privacyStatus: 'private',
+      agentAuftragId: 'auftrag-nvda',
+    },
+  }
+  const nvNew: VideoWithLatestSnapshot = {
+    ...base,
+    video: {
+      ...base.video,
+      videoId: '2zQ4wZtlR9Q',
+      title: "NVIDIA Stock: Is This the Safe Entry Point We've Been Waiting For?",
+      publishedAt: '2026-12-26T15:07:49Z',
+      durationSeconds: 799,
+      privacyStatus: 'private',
+      agentAuftragId: 'auftrag-nvda',
+    },
+  }
+  const unlistedTest: VideoWithLatestSnapshot = {
+    ...base,
+    video: {
+      ...base.video,
+      videoId: 'testUnlist1',
+      title: 'Test Video',
+      publishedAt: '2026-12-20T12:00:00Z',
+      durationSeconds: 300,
+      privacyStatus: 'unlisted',
+      agentAuftragId: null,
+    },
+  }
+  const pkgMap = klassifiziereVideosFuerPackaging([nvOld, nvNew, unlistedTest], {
+    activeAgentVideoIds: new Map([['auftrag-nvda', '2zQ4wZtlR9Q']]),
+  })
+  assert.match(pkgMap.get('7Y40NgWDqW4')!.publicationClassification, /Veralteter Entwurf/i)
+  assert.match(pkgMap.get('2zQ4wZtlR9Q')!.publicationClassification, /Re-Upload/i)
+  assert.match(pkgMap.get('testUnlist1')!.publicationClassification, /Unlisted/i)
 })
 
 run('baueEinzelvideoExportMarkdown and Json include metadata, hook, chapters, drops and history', () => {

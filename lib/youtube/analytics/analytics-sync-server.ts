@@ -60,11 +60,12 @@ export async function synchronisiereYoutubeAnalytics(opts: {
   const { accessToken } = await holeYoutubeAnalyticsAccessToken(opts.ownerUserId)
   const channel = await ladeKanalMeta(accessToken)
 
-  const [{ videos: existingVideos, latestCtr }, agentMap, expRes] = await Promise.all([
-    ladeExistierendeVideoZustaende(opts.ownerUserId),
-    ladeAgentAuftragZuordnung(opts.ownerUserId),
-    ladeExperimente(opts.ownerUserId).catch(() => ({ experiments: [], schemaFehlt: true })),
-  ])
+  const [{ videos: existingVideos, latestCtr, latestTrafficCtr, latestStudioOverride }, agentMap, expRes] =
+    await Promise.all([
+      ladeExistierendeVideoZustaende(opts.ownerUserId),
+      ladeAgentAuftragZuordnung(opts.ownerUserId),
+      ladeExperimente(opts.ownerUserId).catch(() => ({ experiments: [], schemaFehlt: true })),
+    ])
   const runningExperiments = expRes.experiments.filter((e) => e.status === 'running')
 
   log(`Lade 28-Tage-Kanal-Analytics (Max-Data) für "${channel.channelTitle}"...`)
@@ -188,17 +189,50 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               playbackLocations: [],
               countries: [],
               searchTerms: [],
+              suggestedSources: [],
               dailyVelocity: [],
               retentionCurve: [],
               warnings: [],
             }
           }
 
-          const views = Math.max(payload.metrics.views, meta.statsViews)
+          const prevOverride = latestStudioOverride.get(meta.videoId)
+          const apiViews = payload.metrics.views > 0 ? payload.metrics.views : 0
+          const apiEngaged = payload.metrics.engagedViews ?? -1
+          const keepStudioOverride =
+            prevOverride != null &&
+            ((prevOverride.views != null && apiViews < prevOverride.views) ||
+              (prevOverride.engagedViews != null && apiEngaged < prevOverride.engagedViews))
+
+          const analyticsViews = keepStudioOverride
+            ? Math.max(apiViews, prevOverride.views ?? 0) || null
+            : apiViews > 0
+              ? apiViews
+              : null
+          const views = Math.max(apiViews, meta.statsViews, keepStudioOverride ? (prevOverride.views ?? 0) : 0)
+          const engagedViews = keepStudioOverride
+            ? Math.max(apiEngaged < 0 ? 0 : apiEngaged, prevOverride.engagedViews ?? 0)
+            : payload.metrics.engagedViews
+          const estimatedMinutesWatched = keepStudioOverride
+            ? Math.max(payload.metrics.estimatedMinutesWatched, prevOverride.estimatedMinutesWatched ?? 0)
+            : payload.metrics.estimatedMinutesWatched
+          const averageViewDuration =
+            keepStudioOverride && prevOverride.averageViewDuration != null
+              ? prevOverride.averageViewDuration
+              : payload.metrics.averageViewDuration
+          const averageViewPercentage =
+            keepStudioOverride && prevOverride.averageViewPercentage != null
+              ? prevOverride.averageViewPercentage
+              : payload.metrics.averageViewPercentage
+          const subscribersGained = keepStudioOverride
+            ? Math.max(payload.metrics.subscribersGained, prevOverride.subscribersGained ?? 0)
+            : payload.metrics.subscribersGained
+
+          const denomViews = analyticsViews ?? views
           const likes = Math.max(payload.metrics.likes, meta.statsLikes)
           const comments = Math.max(payload.metrics.comments, meta.statsComments)
           const subConversionRate =
-            views > 0 ? Math.round((payload.metrics.subscribersGained / views) * 100000) / 100000 : 0
+            denomViews > 0 ? Math.round((subscribersGained / denomViews) * 100000) / 100000 : 0
 
           const { drops, spikes } = erkenneRetentionDropsUndSpikes(
             payload.retentionCurve,
@@ -216,20 +250,31 @@ export async function synchronisiereYoutubeAnalytics(opts: {
             curve: payload.retentionCurve,
             durationSeconds: meta.durationSeconds,
             views,
-            engagedViews: payload.metrics.engagedViews,
+            analyticsViews,
+            engagedViews,
             dailyVelocity: payload.dailyVelocity,
           })
 
           const quality = bewerteDatenQualitaet(
             {
               videoAgeHours,
-              views,
-              engagedViews: payload.metrics.engagedViews,
+              views: denomViews,
+              engagedViews,
             },
             config,
           )
 
           const prevCtr = latestCtr.get(meta.videoId)
+          const prevTrafficCtr = latestTrafficCtr.get(meta.videoId)
+          const mergedTrafficSources = payload.trafficSources.map((t) => {
+            const hit = prevTrafficCtr?.get(t.sourceType.toUpperCase())
+            if (!hit) return t
+            return {
+              ...t,
+              ...(hit.impressions != null ? { impressions: hit.impressions } : {}),
+              ...(hit.impressionsCtr != null ? { impressionsCtr: hit.impressionsCtr } : {}),
+            }
+          })
 
           // Auto-Tagging: Wenn Video noch kein template_version hat und nach Start eines eindeutigen laufenden Experiments erschien
           let autoTemplateVersion: string | null = null
@@ -265,27 +310,31 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               snapshotWindow,
               videoAgeHours,
               views,
-              engagedViews: payload.metrics.engagedViews,
-              estimatedMinutesWatched: payload.metrics.estimatedMinutesWatched,
-              averageViewDuration: payload.metrics.averageViewDuration,
-              averageViewPercentage: payload.metrics.averageViewPercentage,
+              analyticsViews,
+              studioOverrideAt: keepStudioOverride ? prevOverride.overrideAt : null,
+              studioOverrideSnapshot: keepStudioOverride ? prevOverride : null,
+              engagedViews,
+              estimatedMinutesWatched,
+              averageViewDuration,
+              averageViewPercentage,
               likes,
               dislikes: payload.metrics.dislikes,
               comments,
               shares: payload.metrics.shares,
               playlistAdds: payload.metrics.playlistAdds,
               cardClickRate: payload.metrics.cardClickRate,
-              subscribersGained: payload.metrics.subscribersGained,
+              subscribersGained,
               subscribersLost: payload.metrics.subscribersLost,
               impressions: prevCtr?.impressions ?? null,
               impressionsCtr: prevCtr?.impressionsCtr ?? null,
               subConversionRate,
-              trafficSources: payload.trafficSources,
+              trafficSources: mergedTrafficSources,
               deviceTypes: payload.deviceTypes,
               subscribedStatus: payload.subscribedStatus,
               playbackLocations: payload.playbackLocations,
               countries: payload.countries,
               searchTerms: payload.searchTerms,
+              suggestedSources: payload.suggestedSources,
               chaptersAnalysis,
               dailyVelocity: payload.dailyVelocity,
               hookMetrics,

@@ -108,6 +108,8 @@ export interface TrafficSourceEntry {
   views: number
   watchTimeMinutes: number
   sharePct: number
+  impressions?: number | null
+  impressionsCtr?: number | null
 }
 
 export interface DeviceTypeEntry {
@@ -217,10 +219,14 @@ export interface ChapterRetentionEntry {
 }
 
 export interface HookMetrics {
+  retention0sPct?: number | null
   retention15sPct: number | null
   retention30sPct: number | null
   retention60sPct: number | null
+  retention25Pct?: number | null
   retentionMidpointPct: number | null
+  retention75Pct?: number | null
+  retention100Pct?: number | null
   retentionEndPct: number | null
   avgRelativeRetentionPct: number | null
   engagedRatePct: number | null
@@ -284,6 +290,9 @@ export interface YoutubeAnalyticsSnapshot {
   snapshotWindow: SnapshotWindow
   videoAgeHours: number
   views: number
+  analyticsViews?: number | null
+  studioOverrideAt?: string | null
+  lastAnalyticsDate?: string | null
   engagedViews: number | null
   estimatedMinutesWatched: number
   averageViewDuration: number
@@ -305,6 +314,7 @@ export interface YoutubeAnalyticsSnapshot {
   playbackLocations: PlaybackLocationEntry[]
   countries: CountryBreakdownEntry[]
   searchTerms: SearchTermEntry[]
+  suggestedSources?: SuggestedSourceEntry[]
   chaptersAnalysis: ChapterRetentionEntry[]
   dailyVelocity: DailyTrendPoint[]
   hookMetrics: HookMetrics | null
@@ -348,10 +358,24 @@ export interface YoutubeAnalyticsChannelSnapshot {
   topExternalSources: ExternalSourceEntry[]
 }
 
+export interface VideoPackagingInfo {
+  abTestInfo: string
+  abTestDetected: boolean
+  titleCandidates: string[]
+  thumbnailUrl: string | null
+  thumbnailLocalPath: string | null
+  thumbnailVisualSummary: string | null
+  publishedAtUtc: string
+  publishedAtEst: string
+  publicationClassification: string
+  isPrivateOrDraft: boolean
+}
+
 export interface VideoWithLatestSnapshot {
   video: YoutubeAnalyticsVideo
   latestSnapshot: YoutubeAnalyticsSnapshot | null
   snapshotCount: number
+  packaging?: VideoPackagingInfo
 }
 
 export interface AnalyticsGuardrailConfig {
@@ -428,13 +452,18 @@ export interface FormatAggregation {
   label: string
   videoCount: number
   avgViews: number
+  medianViews: number
+  totalAnalyticsViews: number
+  totalSubscribersGained: number
   avgEngagedRatePct: number | null
   avgLikeRatePct: number
   avgShareRatePct: number
   avgDurationSec: number
   avgViewDurationSec: number
   avgViewPercentage: number
+  weightedAvgViewPercentage: number
   avgSubConversionPct: number
+  weightedSubConversionPct: number
   avgCtrPct: number | null
   ctrCoverageCount: number
   introRetention15sPct: number | null
@@ -509,11 +538,14 @@ export interface AnalyticsProposal {
 
 export interface AnalyticsReportSummaryJson {
   datenbasis: string
+  brutaleDiagnose?: string
+  packagingAudit?: string
   topMuster: AnalyticsTopPattern[]
   aenderungsvorschlaege: AnalyticsProposal[]
   geraeteUndTrafficKontext: string
   kapitelUndHookDiagnose?: string
   seoUndZielgruppenInsights?: string
+  fehlendeDaten?: string[]
 }
 
 export interface YoutubeAnalyticsReport {
@@ -560,8 +592,55 @@ export interface YoutubeAnalyticsVideoPatch {
   impressionsCtr?: number | null
 }
 
+export interface StudioCtrTrafficSourceRow {
+  sourceType: string
+  impressions: number | null
+  impressionsCtr: number | null
+}
+
 export interface StudioCtrImportRow {
   videoId: string
   impressions: number | null
   impressionsCtr: number | null
+  views?: number | null
+  engagedViews?: number | null
+  watchTimeMinutes?: number | null
+  averageViewDuration?: number | null
+  averageViewPercentage?: number | null
+  subscribersGained?: number | null
+  byTrafficSource?: StudioCtrTrafficSourceRow[]
+}
+
+export interface ChannelLongformSplit {
+  longform: {
+    videoCount: number
+    views: number
+    liveViews: number
+    engagedViews: number
+    engagedRatePct: number | null
+    watchTimeMinutes: number
+    weightedAvgViewDurationSec: number
+    effectiveSecPerView: number
+    weightedAvgViewPercentage: number
+    likes: number
+    comments: number
+    shares: number
+    subscribersGained: number
+    subscribersLost: number
+    netSubscribers: number
+    trafficSources: TrafficSourceEntry[]
+    playbackLocations: PlaybackLocationEntry[]
+    deviceTypes: DeviceTypeEntry[]
+    countries: CountryBreakdownEntry[]
+  }
+  shortsInfo: {
+    shortsFeedViews: number
+    shortsFeedMinutes: number
+    shortsFeedSecPerView: number
+    shortsTrafficViews: number
+    shortsTrafficMinutes: number
+    shortsTrafficSecPerView: number
+    nonShortsPlaybackViews: number
+    nonShortsPlaybackMinutes: number
+  }
 }

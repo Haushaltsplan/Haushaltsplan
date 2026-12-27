@@ -59,6 +59,7 @@ export const DEVICE_TYPE_LABELS: Record<string, string> = {
 export const PLAYBACK_LOCATION_LABELS: Record<string, string> = {
   WATCH: 'Wiedergabeseite',
   BROWSE: 'Inline-Autoplay (Browse)',
+  SHORTS_FEED: 'Shorts-Feed',
   CHANNEL: 'Kanalseite',
   EMBEDDED: 'Eingebettet',
   SEARCH: 'Suchvorschau',
@@ -335,4 +336,67 @@ export function countryLabel(countryCode: string): string {
 export function osLabel(os: string): string {
   const key = os.trim().toUpperCase()
   return OS_LABELS[key] ?? os
+}
+
+/**
+ * Mappt deutsche und englische YouTube-Studio-Traffic-Quellen auf kanonische Analytics-API-v2-Keys.
+ */
+export function normalisiereStudioTrafficSource(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const clean = raw.trim()
+  if (!clean) return null
+  const upper = clean.toUpperCase()
+  if (upper in TRAFFIC_SOURCE_LABELS) return upper
+
+  const low = clean.toLowerCase()
+  if (
+    /browse|startseite|home\s*feed|subscriptions?|abo[- ]?feed|abos\b|browse-funktionen|browse features/.test(low)
+  ) {
+    return 'SUBSCRIBER'
+  }
+  if (/youtube[- ]?search|youtube[- ]?suche|\bsearch\b|\bsuche\b/.test(low)) return 'YT_SEARCH'
+  if (/suggested|vorgeschlagen|related[-_ ]?video|empfohlen/.test(low)) return 'RELATED_VIDEO'
+  if (/channel[- ]?pages?|kanalseiten?|\bchannel\b/.test(low)) return 'YT_CHANNEL'
+  if (/shorts[- ]?feed|\bshorts\b/.test(low)) return 'SHORTS'
+  if (/external|extern/.test(low)) return 'EXT_URL'
+  if (/playlist/.test(low)) return 'PLAYLIST'
+  if (/end[- ]?screen|abspann/.test(low)) return 'END_SCREEN'
+  if (/notification|benachrichtigung/.test(low)) return 'NOTIFICATION'
+  if (/direct|direkt|unknown|unbekannt|no[-_ ]?link/.test(low)) return 'NO_LINK_OTHER'
+  if (/other youtube|sonstige youtube/.test(low)) return 'YT_OTHER_PAGE'
+  if (/advertising|werbung/.test(low)) return 'ADVERTISING'
+  return null
+}
+
+/**
+ * Formatiert einen ISO-Zeitstempel deterministisch in UTC und US-Ostküste (EST/EDT).
+ */
+export function formatiereUtcUndEst(iso: string): { utc: string; est: string } {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) {
+    return { utc: iso || '—', est: '—' }
+  }
+
+  const fmt = (timeZone: string) => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZoneName: 'short',
+    }).formatToParts(d)
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+    const hourRaw = get('hour')
+    const hour = hourRaw === '24' ? '00' : hourRaw
+    const tzName = get('timeZoneName') || (timeZone === 'UTC' ? 'UTC' : 'EST')
+    return `${get('year')}-${get('month')}-${get('day')} ${hour}:${get('minute')} ${tzName}`
+  }
+
+  return {
+    utc: fmt('UTC').replace(/\bGMT\b/i, 'UTC'),
+    est: fmt('America/New_York'),
+  }
 }

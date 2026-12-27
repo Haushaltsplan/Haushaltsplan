@@ -92,6 +92,7 @@ export interface YoutubeVideoAnalyticsPayload {
   playbackLocations: PlaybackLocationEntry[]
   countries: CountryBreakdownEntry[]
   searchTerms: SearchTermEntry[]
+  suggestedSources: SuggestedSourceEntry[]
   dailyVelocity: DailyTrendPoint[]
   retentionCurve: RetentionPoint[]
   warnings: string[]
@@ -614,6 +615,7 @@ async function ladeLaenderSplit(
   durationSeconds: number,
   maxResults: number,
   kontext: string,
+  totalDenominatorViews?: number | null,
 ): Promise<CountryBreakdownEntry[]> {
   const params: Record<string, string> = {
     startDate,
@@ -641,7 +643,9 @@ async function ladeLaenderSplit(
   }
   if (!res.ok) return []
 
-  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  const sumViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  const denom =
+    totalDenominatorViews != null && totalDenominatorViews > 0 ? totalDenominatorViews : sumViews
   return res.rows
     .map((r) => {
       const countryCode = String(r.country ?? 'ZZ').toUpperCase()
@@ -659,7 +663,7 @@ async function ladeLaenderSplit(
         watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
         avgViewDuration,
         avgViewPercentage,
-        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+        sharePct: denom > 0 ? round1((views / denom) * 100) : 0,
       }
     })
     .filter((c) => c.views > 0)
@@ -760,6 +764,7 @@ async function ladeBetriebssysteme(
   startDate: string,
   endDate: string,
   kontext: string,
+  totalDenominatorViews?: number | null,
 ): Promise<OperatingSystemEntry[]> {
   const res = await queryAnalyticsReport(
     accessToken,
@@ -774,7 +779,9 @@ async function ladeBetriebssysteme(
     kontext,
   )
   if (!res.ok) return []
-  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  const sumViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  const denom =
+    totalDenominatorViews != null && totalDenominatorViews > 0 ? totalDenominatorViews : sumViews
   return res.rows
     .map((r) => {
       const os = String(r.operatingSystem ?? 'UNKNOWN_OS').toUpperCase()
@@ -784,7 +791,7 @@ async function ladeBetriebssysteme(
         label: osLabel(os),
         views,
         watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
-        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+        sharePct: denom > 0 ? round1((views / denom) * 100) : 0,
       }
     })
     .filter((o) => o.views > 0)
@@ -825,6 +832,7 @@ async function ladeTrafficSourceDetail(
   videoId: string | null,
   maxResults: number,
   kontext: string,
+  totalDenominatorViews?: number | null,
 ): Promise<Array<{ detail: string; views: number; watchTimeMinutes: number; sharePct: number }>> {
   const filter = videoId
     ? `video==${videoId};insightTrafficSourceType==${sourceType}`
@@ -843,7 +851,9 @@ async function ladeTrafficSourceDetail(
     kontext,
   )
   if (!res.ok) return []
-  const totalViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  const sumViews = res.rows.reduce((acc, r) => acc + toNum(r.views), 0)
+  const denom =
+    totalDenominatorViews != null && totalDenominatorViews > 0 ? totalDenominatorViews : sumViews
   return res.rows
     .map((r) => {
       const detail = String(r.insightTrafficSourceDetail ?? '').trim()
@@ -852,7 +862,7 @@ async function ladeTrafficSourceDetail(
         detail,
         views,
         watchTimeMinutes: round1(toNum(r.estimatedMinutesWatched)),
-        sharePct: totalViews > 0 ? round1((views / totalViews) * 100) : 0,
+        sharePct: denom > 0 ? round1((views / denom) * 100) : 0,
       }
     })
     .filter((d) => d.detail.length > 0 && d.views > 0)
@@ -936,27 +946,38 @@ export async function ladeKanalAnalytics(
     trafficSources,
     deviceTypes,
     dailyTrend,
-    countries,
+    rawCountries,
     subscribedStatus,
     playbackLocations,
-    operatingSystems,
+    rawOperatingSystems,
     demographics,
-    rawSearchTerms,
-    rawSuggested,
-    rawExternal,
   ] = await Promise.all([
     ladeTrafficSources(accessToken, start, endDate, null, 'Kanal-Traffic'),
     ladeDeviceTypes(accessToken, start, endDate, null, 0, 'Kanal-Geräte'),
     ladeTagesVerlauf(accessToken, start, endDate, null, 'Kanal-Tagesverlauf'),
-    ladeLaenderSplit(accessToken, start, endDate, null, 0, 15, 'Kanal-Länder'),
+    ladeLaenderSplit(accessToken, start, endDate, null, 0, 15, 'Kanal-Länder', metrics.views),
     ladeAbonnentenStatus(accessToken, start, endDate, null, 0, 'Kanal-Abo-Status'),
     ladeWiedergabeOrte(accessToken, start, endDate, null, 'Kanal-Wiedergabeorte'),
-    ladeBetriebssysteme(accessToken, start, endDate, 'Kanal-Betriebssysteme'),
+    ladeBetriebssysteme(accessToken, start, endDate, 'Kanal-Betriebssysteme', metrics.views),
     ladeDemografie(accessToken, start, endDate, 'Kanal-Demografie'),
-    ladeTrafficSourceDetail(accessToken, start, endDate, 'YT_SEARCH', null, 25, 'Kanal-Suchbegriffe'),
-    ladeTrafficSourceDetail(accessToken, start, endDate, 'RELATED_VIDEO', null, 20, 'Kanal-Suggested'),
-    ladeTrafficSourceDetail(accessToken, start, endDate, 'EXT_URL', null, 15, 'Kanal-Extern'),
   ])
+
+  const srcViews = (type: string): number | null => {
+    const hit = trafficSources.find((t) => t.sourceType.toUpperCase() === type)
+    return hit && hit.views > 0 ? hit.views : null
+  }
+  const searchTotalViews = srcViews('YT_SEARCH')
+  const suggestedTotalViews = srcViews('RELATED_VIDEO')
+  const externalTotalViews = srcViews('EXT_URL')
+
+  const [rawSearchTerms, rawSuggested, rawExternal] = await Promise.all([
+    ladeTrafficSourceDetail(accessToken, start, endDate, 'YT_SEARCH', null, 25, 'Kanal-Suchbegriffe', searchTotalViews),
+    ladeTrafficSourceDetail(accessToken, start, endDate, 'RELATED_VIDEO', null, 20, 'Kanal-Suggested', suggestedTotalViews),
+    ladeTrafficSourceDetail(accessToken, start, endDate, 'EXT_URL', null, 15, 'Kanal-Extern', externalTotalViews),
+  ])
+
+  const countries = rawCountries
+  const operatingSystems = rawOperatingSystems
 
   const suggestedIds = rawSuggested.map((s) => s.detail)
   const titleMap = await loeseVideoTitelBatch(accessToken, suggestedIds)
@@ -1029,7 +1050,6 @@ export async function ladeVideoAnalyticsKomplett(
     subscribedStatus,
     playbackLocations,
     countries,
-    rawSearchTerms,
     dailyVelocity,
     retentionCurve,
   ] = await Promise.all([
@@ -1037,11 +1057,46 @@ export async function ladeVideoAnalyticsKomplett(
     ladeDeviceTypes(accessToken, startDate, endDate, filter, durationSeconds, `Geräte (${videoId})`),
     ladeAbonnentenStatus(accessToken, startDate, endDate, filter, durationSeconds, `Abo-Status (${videoId})`),
     ladeWiedergabeOrte(accessToken, startDate, endDate, filter, `Wiedergabeorte (${videoId})`),
-    ladeLaenderSplit(accessToken, startDate, endDate, filter, durationSeconds, 10, `Länder (${videoId})`),
-    ladeTrafficSourceDetail(accessToken, startDate, endDate, 'YT_SEARCH', videoId, 15, `Suchbegriffe (${videoId})`),
+    ladeLaenderSplit(accessToken, startDate, endDate, filter, durationSeconds, 10, `Länder (${videoId})`, metrics.views),
     ladeTagesVerlauf(accessToken, startDate, endDate, filter, `Velocity (${videoId})`),
     ladeRetentionKurve(accessToken, videoId, startDate, endDate, durationSeconds),
   ])
+
+  const searchTotalViews = trafficSources.find((t) => t.sourceType.toUpperCase() === 'YT_SEARCH')?.views ?? null
+  const suggestedTotalViews = trafficSources.find((t) => t.sourceType.toUpperCase() === 'RELATED_VIDEO')?.views ?? null
+
+  const [rawSearchTerms, rawSuggested] = await Promise.all([
+    ladeTrafficSourceDetail(
+      accessToken,
+      startDate,
+      endDate,
+      'YT_SEARCH',
+      videoId,
+      15,
+      `Suchbegriffe (${videoId})`,
+      searchTotalViews,
+    ),
+    durationSeconds > 0
+      ? ladeTrafficSourceDetail(
+          accessToken,
+          startDate,
+          endDate,
+          'RELATED_VIDEO',
+          videoId,
+          10,
+          `Suggested (${videoId})`,
+          suggestedTotalViews,
+        )
+      : Promise.resolve([]),
+  ])
+
+  const suggestedTitleMap =
+    rawSuggested.length > 0
+      ? await loeseVideoTitelBatch(
+          accessToken,
+          rawSuggested.map((s) => s.detail),
+        )
+      : new Map<string, { title: string; channelTitle: string | null }>()
 
   const searchTerms: SearchTermEntry[] = rawSearchTerms.map((t) => ({
     term: t.detail,
@@ -1049,6 +1104,17 @@ export async function ladeVideoAnalyticsKomplett(
     watchTimeMinutes: t.watchTimeMinutes,
     sharePct: t.sharePct,
   }))
+  const suggestedSources: SuggestedSourceEntry[] = rawSuggested.map((s) => {
+    const meta = suggestedTitleMap.get(s.detail)
+    return {
+      sourceVideoId: s.detail,
+      title: meta?.title ?? null,
+      channelTitle: meta?.channelTitle ?? null,
+      views: s.views,
+      watchTimeMinutes: s.watchTimeMinutes,
+      sharePct: s.sharePct,
+    }
+  })
 
   return {
     metrics,
@@ -1058,6 +1124,7 @@ export async function ladeVideoAnalyticsKomplett(
     playbackLocations,
     countries,
     searchTerms,
+    suggestedSources,
     dailyVelocity,
     retentionCurve,
     warnings,

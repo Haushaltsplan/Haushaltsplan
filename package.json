@@ -38,6 +38,7 @@
     "db:youtube-vidiq": "node scripts/apply-youtube-vidiq.cjs",
     "youtube:analytics:auth": "tsx scripts/youtube-analytics-auth.ts",
     "youtube:analytics:sync": "node scripts/run-with-server-only-stub.cjs scripts/youtube-analytics-sync.ts",
+    "youtube:analytics:export": "node scripts/run-with-server-only-stub.cjs scripts/youtube-analytics-export.ts",
     "youtube:analytics:analyze": "node scripts/run-with-server-only-stub.cjs scripts/youtube-analytics-analyze.ts",
     "test:youtube-analytics": "tsx scripts/test-youtube-analytics.ts",
     "test:vidiq": "tsx scripts/test-vidiq-scoring.ts",

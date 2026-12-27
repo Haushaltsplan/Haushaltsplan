@@ -9,6 +9,9 @@ import {
   aggregiereKanalMuster,
   berechneHookUndVelocityMetriken,
   berechneKapitelRetention,
+  klassifiziereVideosFuerPackaging,
+  resolveAnalyticsViews,
+  type PackagingExtraContext,
 } from '@/lib/youtube/analytics/analytics-aggregator'
 import {
   berechneMetrikSnapshotFuerVideos,
@@ -149,30 +152,82 @@ function mapSnapshotRow(row: Record<string, unknown>, videoMeta?: YoutubeAnalyti
   const detectedDrops = Array.isArray(row.detected_drops) ? (row.detected_drops as RetentionDrop[]) : []
   const detectedSpikes = Array.isArray(row.detected_spikes) ? (row.detected_spikes as RetentionSpike[]) : []
   const dailyVelocity = Array.isArray(row.daily_velocity) ? (row.daily_velocity as DailyTrendPoint[]) : []
+  const trafficSources = normalizeTrafficSources(row.traffic_sources)
+  const playbackLocations = normalizePlayback(row.playback_locations)
   const views = Number(row.views ?? 0)
   const engagedViews = row.engaged_views != null ? Number(row.engaged_views) : null
+
+  const rawHookObj =
+    row.hook_metrics && typeof row.hook_metrics === 'object'
+      ? (row.hook_metrics as Record<string, unknown>)
+      : null
+  const storedAnalyticsViews =
+    rawHookObj && typeof rawHookObj._analyticsViews === 'number' && Number.isFinite(rawHookObj._analyticsViews)
+      ? Math.round(rawHookObj._analyticsViews)
+      : null
+  const suggestedSources: SuggestedSourceEntry[] =
+    rawHookObj && Array.isArray(rawHookObj._suggestedSources)
+      ? (rawHookObj._suggestedSources as SuggestedSourceEntry[])
+      : []
+  const studioOverrideAt =
+    rawHookObj && typeof rawHookObj._studioOverrideAt === 'string' && rawHookObj._studioOverrideAt
+      ? rawHookObj._studioOverrideAt
+      : null
+  const lastAnalyticsDate =
+    dailyVelocity.length > 0
+      ? dailyVelocity
+          .map((d) => d.date)
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort()
+          .pop() ?? null
+      : null
+
+  const analyticsViews = resolveAnalyticsViews({
+    views,
+    analyticsViews: storedAnalyticsViews,
+    playbackLocations,
+    trafficSources,
+  })
 
   let chaptersAnalysis = Array.isArray(row.chapters_analysis)
     ? (row.chapters_analysis as ChapterRetentionEntry[])
     : []
-  if (chaptersAnalysis.length === 0 && videoMeta && retentionCurve.length >= 3) {
+  if (videoMeta && retentionCurve.length >= 3) {
     const parsed = parseVideoChapters(videoMeta.description, videoMeta.durationSeconds)
     if (parsed.length > 0) {
       chaptersAnalysis = berechneKapitelRetention(parsed, retentionCurve, detectedSpikes, videoMeta.durationSeconds)
     }
   }
 
-  let hookMetrics: HookMetrics | null =
-    row.hook_metrics && typeof row.hook_metrics === 'object' ? (row.hook_metrics as HookMetrics) : null
-  if (!hookMetrics && videoMeta && (retentionCurve.length >= 3 || engagedViews != null)) {
+  let hookMetrics: HookMetrics | null = null
+  if (videoMeta && (retentionCurve.length >= 3 || engagedViews != null)) {
     hookMetrics = berechneHookUndVelocityMetriken({
       curve: retentionCurve,
       durationSeconds: videoMeta.durationSeconds,
       views,
+      analyticsViews,
       engagedViews,
       dailyVelocity,
     })
+  } else if (rawHookObj) {
+    const {
+      _analyticsViews: _a,
+      _suggestedSources: _s,
+      _studioOverrideAt: _o,
+      _studioSnapshot: _ss,
+      ...cleanHook
+    } = rawHookObj
+    void _a
+    void _s
+    void _o
+    void _ss
+    hookMetrics = cleanHook as unknown as HookMetrics
   }
+
+  const subConversionRate =
+    analyticsViews > 0
+      ? Math.round((Number(row.subscribers_gained ?? 0) / analyticsViews) * 100000) / 100000
+      : Number(row.sub_conversion_rate ?? 0)
 
   return {
     id: String(row.id ?? ''),
@@ -181,6 +236,9 @@ function mapSnapshotRow(row: Record<string, unknown>, videoMeta?: YoutubeAnalyti
     snapshotWindow: String(row.snapshot_window ?? 'manual') as SnapshotWindow,
     videoAgeHours: Number(row.video_age_hours ?? 0),
     views,
+    analyticsViews: storedAnalyticsViews ?? (playbackLocations.length > 0 || trafficSources.length > 0 ? analyticsViews : null),
+    studioOverrideAt,
+    lastAnalyticsDate,
     engagedViews,
     estimatedMinutesWatched: Number(row.estimated_minutes_watched ?? 0),
     averageViewDuration: Number(row.average_view_duration ?? 0),
@@ -195,13 +253,14 @@ function mapSnapshotRow(row: Record<string, unknown>, videoMeta?: YoutubeAnalyti
     subscribersLost: Number(row.subscribers_lost ?? 0),
     impressions: row.impressions != null ? Number(row.impressions) : null,
     impressionsCtr: row.impressions_ctr != null ? Number(row.impressions_ctr) : null,
-    subConversionRate: Number(row.sub_conversion_rate ?? 0),
-    trafficSources: normalizeTrafficSources(row.traffic_sources),
+    subConversionRate,
+    trafficSources,
     deviceTypes: normalizeDevices(row.device_types),
     subscribedStatus: normalizeSubscribed(row.subscribed_status),
-    playbackLocations: normalizePlayback(row.playback_locations),
+    playbackLocations,
     countries: normalizeCountries(row.countries),
     searchTerms: Array.isArray(row.search_terms) ? (row.search_terms as SearchTermEntry[]) : [],
+    suggestedSources,
     chaptersAnalysis,
     dailyVelocity,
     hookMetrics,
@@ -303,13 +362,102 @@ export async function ladeAgentAuftragZuordnung(
   return map
 }
 
+async function ladePackagingKontext(ownerUserId: string): Promise<PackagingExtraContext> {
+  const activeAgentVideoIds = new Map<string, string>()
+  const vidiqByVideoId = new Map<
+    string,
+    { selectedTitle: string | null; titleCandidates: string[]; thumbnailUrl: string | null; thumbnailScore: number | null }
+  >()
+  const vidiqByAuftragId = new Map<
+    string,
+    { selectedTitle: string | null; titleCandidates: string[]; thumbnailUrl: string | null; thumbnailScore: number | null }
+  >()
+
+  try {
+    const sb = createSupabaseAdmin()
+    const [agentRes, vidiqRes] = await Promise.all([
+      sb
+        .from('youtube_agent_auftrag')
+        .select('id, youtube_video_id')
+        .eq('owner_user_id', ownerUserId)
+        .not('youtube_video_id', 'is', null)
+        .limit(500),
+      sb
+        .from('youtube_vidiq_packaging_runs')
+        .select('youtube_video_id, agent_auftrag_id, selected_title, title_candidates, generated_thumbnail_url, thumbnail_score, created_at')
+        .eq('owner_user_id', ownerUserId)
+        .order('created_at', { ascending: false })
+        .limit(200),
+    ])
+
+    for (const r of (agentRes.data ?? []) as Array<{ id?: string; youtube_video_id?: string | null }>) {
+      if (r.id && r.youtube_video_id) {
+        activeAgentVideoIds.set(String(r.id), String(r.youtube_video_id).trim())
+      }
+    }
+
+    for (const r of (vidiqRes.data ?? []) as Array<Record<string, unknown>>) {
+      const candidatesRaw = Array.isArray(r.title_candidates) ? r.title_candidates : []
+      const titleCandidates = candidatesRaw
+        .map((c) => {
+          if (typeof c === 'string') return c.trim()
+          if (c && typeof c === 'object' && typeof (c as { title?: unknown }).title === 'string') {
+            return String((c as { title: string }).title).trim()
+          }
+          return ''
+        })
+        .filter(Boolean)
+        .slice(0, 8)
+      const scoreRaw = r.thumbnail_score
+      let thumbnailScore: number | null = null
+      if (typeof scoreRaw === 'number' && Number.isFinite(scoreRaw)) {
+        thumbnailScore = scoreRaw
+      } else if (scoreRaw && typeof scoreRaw === 'object' && typeof (scoreRaw as { score?: unknown }).score === 'number') {
+        thumbnailScore = Number((scoreRaw as { score: number }).score)
+      }
+      const entry = {
+        selectedTitle: r.selected_title ? String(r.selected_title) : null,
+        titleCandidates,
+        thumbnailUrl: r.generated_thumbnail_url ? String(r.generated_thumbnail_url) : null,
+        thumbnailScore,
+      }
+      const vid = r.youtube_video_id ? String(r.youtube_video_id).trim() : ''
+      if (vid && !vidiqByVideoId.has(vid)) {
+        vidiqByVideoId.set(vid, entry)
+      }
+      const aid = r.agent_auftrag_id ? String(r.agent_auftrag_id).trim() : ''
+      if (aid && !vidiqByAuftragId.has(aid)) {
+        vidiqByAuftragId.set(aid, entry)
+      }
+    }
+  } catch {
+    /* optionales Packaging-Enrichment (fail-open) */
+  }
+
+  return { activeAgentVideoIds, vidiqByVideoId, vidiqByAuftragId }
+}
+
+export interface StoredStudioOverride {
+  overrideAt: string
+  views: number | null
+  engagedViews: number | null
+  estimatedMinutesWatched: number | null
+  averageViewDuration: number | null
+  averageViewPercentage: number | null
+  subscribersGained: number | null
+}
+
 export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promise<{
   videos: Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null }>
   latestCtr: Map<string, { impressions: number | null; impressionsCtr: number | null }>
+  latestTrafficCtr: Map<string, Map<string, { impressions: number | null; impressionsCtr: number | null }>>
+  latestStudioOverride: Map<string, StoredStudioOverride>
 }> {
   const sb = createSupabaseAdmin()
   const videos = new Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null }>()
   const latestCtr = new Map<string, { impressions: number | null; impressionsCtr: number | null }>()
+  const latestTrafficCtr = new Map<string, Map<string, { impressions: number | null; impressionsCtr: number | null }>>()
+  const latestStudioOverride = new Map<string, StoredStudioOverride>()
 
   const { data: vidRows, error: vidErr } = await sb
     .from('youtube_analytics_videos')
@@ -334,23 +482,53 @@ export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promi
 
   const { data: snapRows } = await sb
     .from('youtube_analytics_snapshots')
-    .select('video_id, impressions, impressions_ctr, captured_at')
+    .select('video_id, impressions, impressions_ctr, traffic_sources, hook_metrics, captured_at')
     .eq('owner_user_id', ownerUserId)
     .order('captured_at', { ascending: false })
     .limit(2000)
 
   for (const r of (snapRows ?? []) as Array<Record<string, unknown>>) {
     const vid = String(r.video_id ?? '')
-    if (!vid || latestCtr.has(vid)) continue
-    if (r.impressions != null || r.impressions_ctr != null) {
+    if (!vid) continue
+    if (!latestCtr.has(vid) && (r.impressions != null || r.impressions_ctr != null)) {
       latestCtr.set(vid, {
         impressions: r.impressions != null ? Number(r.impressions) : null,
         impressionsCtr: r.impressions_ctr != null ? Number(r.impressions_ctr) : null,
       })
     }
+    if (!latestTrafficCtr.has(vid) && Array.isArray(r.traffic_sources)) {
+      const srcMap = new Map<string, { impressions: number | null; impressionsCtr: number | null }>()
+      for (const rawSrc of r.traffic_sources as Array<Record<string, unknown>>) {
+        const st = String(rawSrc.sourceType ?? '').toUpperCase()
+        const imp = rawSrc.impressions != null ? Number(rawSrc.impressions) : null
+        const ctr = rawSrc.impressionsCtr != null ? Number(rawSrc.impressionsCtr) : null
+        if (st && (imp != null || ctr != null)) {
+          srcMap.set(st, { impressions: imp, impressionsCtr: ctr })
+        }
+      }
+      if (srcMap.size > 0) {
+        latestTrafficCtr.set(vid, srcMap)
+      }
+    }
+    if (!latestStudioOverride.has(vid) && r.hook_metrics && typeof r.hook_metrics === 'object') {
+      const hm = r.hook_metrics as Record<string, unknown>
+      if (typeof hm._studioOverrideAt === 'string' && hm._studioSnapshot && typeof hm._studioSnapshot === 'object') {
+        const ss = hm._studioSnapshot as Record<string, unknown>
+        latestStudioOverride.set(vid, {
+          overrideAt: hm._studioOverrideAt,
+          views: typeof ss.views === 'number' ? ss.views : null,
+          engagedViews: typeof ss.engagedViews === 'number' ? ss.engagedViews : null,
+          estimatedMinutesWatched:
+            typeof ss.estimatedMinutesWatched === 'number' ? ss.estimatedMinutesWatched : null,
+          averageViewDuration: typeof ss.averageViewDuration === 'number' ? ss.averageViewDuration : null,
+          averageViewPercentage: typeof ss.averageViewPercentage === 'number' ? ss.averageViewPercentage : null,
+          subscribersGained: typeof ss.subscribersGained === 'number' ? ss.subscribersGained : null,
+        })
+      }
+    }
   }
 
-  return { videos, latestCtr }
+  return { videos, latestCtr, latestTrafficCtr, latestStudioOverride }
 }
 
 export async function speichereKanalSnapshot(
@@ -421,7 +599,9 @@ export async function upsertVideoUndSnapshot(
     agentAuftragId: string | null
     autoTemplateVersion?: string | null
   },
-  snapshot: Omit<YoutubeAnalyticsSnapshot, 'id' | 'videoId' | 'capturedAt'>,
+  snapshot: Omit<YoutubeAnalyticsSnapshot, 'id' | 'videoId' | 'capturedAt'> & {
+    studioOverrideSnapshot?: StoredStudioOverride | null
+  },
 ): Promise<{ erweiterteSpaltenFehlen: boolean }> {
   const sb = createSupabaseAdmin()
 
@@ -477,6 +657,17 @@ export async function upsertVideoUndSnapshot(
     analysis_status: snapshot.analysisStatus,
     insufficient_reason: snapshot.insufficientReason,
   }
+  // Ohne DB-Migration: `analyticsViews`, `suggestedSources` und optionale `studioOverride*` werden sicher in `hook_metrics` (jsonb) abgelegt
+  const storedHookMetrics: Record<string, unknown> = {
+    ...(snapshot.hookMetrics ?? {}),
+    ...(snapshot.analyticsViews != null ? { _analyticsViews: snapshot.analyticsViews } : {}),
+    ...(snapshot.suggestedSources && snapshot.suggestedSources.length > 0
+      ? { _suggestedSources: snapshot.suggestedSources }
+      : {}),
+    ...(snapshot.studioOverrideAt ? { _studioOverrideAt: snapshot.studioOverrideAt } : {}),
+    ...(snapshot.studioOverrideSnapshot ? { _studioSnapshot: snapshot.studioOverrideSnapshot } : {}),
+  }
+
   const v2Snap = {
     ...baseSnap,
     shares: snapshot.shares,
@@ -489,7 +680,7 @@ export async function upsertVideoUndSnapshot(
     search_terms: snapshot.searchTerms,
     chapters_analysis: snapshot.chaptersAnalysis,
     daily_velocity: snapshot.dailyVelocity,
-    hook_metrics: snapshot.hookMetrics,
+    hook_metrics: storedHookMetrics,
   }
 
   let snapErr = (await sb.from('youtube_analytics_snapshots').insert(v2Snap)).error
@@ -524,12 +715,15 @@ export async function ladeVideosMitLetztemSnapshot(
     throw new Error(`Videos laden fehlgeschlagen: ${vidErr.message}`)
   }
 
-  const { data: snapRows, error: snapErr } = await sb
-    .from('youtube_analytics_snapshots')
-    .select('*')
-    .eq('owner_user_id', ownerUserId)
-    .order('captured_at', { ascending: false })
-    .limit(3000)
+  const [{ data: snapRows, error: snapErr }, packagingExtra] = await Promise.all([
+    sb
+      .from('youtube_analytics_snapshots')
+      .select('*')
+      .eq('owner_user_id', ownerUserId)
+      .order('captured_at', { ascending: false })
+      .limit(3000),
+    ladePackagingKontext(ownerUserId),
+  ])
 
   if (snapErr && istTabelleFehltFehler(snapErr)) {
     return { items: [], schemaFehlt: true, erweiterteSpaltenFehlen: false }
@@ -553,8 +747,9 @@ export async function ladeVideosMitLetztemSnapshot(
     countByVideo.set(vid, (countByVideo.get(vid) ?? 0) + 1)
     if (!latestByVideo.has(vid)) {
       const snap = mapSnapshotRow(raw, videoMap.get(vid))
+      const aViews = resolveAnalyticsViews(snap)
       const q = bewerteDatenQualitaet(
-        { videoAgeHours: snap.videoAgeHours, views: snap.views, engagedViews: snap.engagedViews },
+        { videoAgeHours: snap.videoAgeHours, views: aViews > 0 ? aViews : snap.views, engagedViews: snap.engagedViews },
         config,
       )
       latestByVideo.set(vid, {
@@ -565,10 +760,16 @@ export async function ladeVideosMitLetztemSnapshot(
     }
   }
 
-  const items: VideoWithLatestSnapshot[] = [...videoMap.values()].map((video) => ({
+  const rawItems: VideoWithLatestSnapshot[] = [...videoMap.values()].map((video) => ({
     video,
     latestSnapshot: latestByVideo.get(video.videoId) ?? null,
     snapshotCount: countByVideo.get(video.videoId) ?? 0,
+  }))
+
+  const packagingMap = klassifiziereVideosFuerPackaging(rawItems, packagingExtra)
+  const items: VideoWithLatestSnapshot[] = rawItems.map((it) => ({
+    ...it,
+    packaging: packagingMap.get(it.video.videoId),
   }))
 
   return { items, schemaFehlt: false, erweiterteSpaltenFehlen }
@@ -946,15 +1147,29 @@ export async function aktualisiereVideoMetadaten(
 export async function importiereStudioCtrWerte(
   ownerUserId: string,
   rows: StudioCtrImportRow[],
-): Promise<{ updated: number; unmatched: string[] }> {
+): Promise<{ updated: number; refreshedMetrics: number; unmatched: string[] }> {
   const sb = createSupabaseAdmin()
   let updated = 0
+  let refreshedMetrics = 0
   const unmatched: string[] = []
+  const nowIso = new Date().toISOString()
+
+  const { data: videoDurations } = await sb
+    .from('youtube_analytics_videos')
+    .select('video_id, duration_seconds')
+    .eq('owner_user_id', ownerUserId)
+    .limit(1000)
+  const durationByVideo = new Map<string, number>()
+  for (const v of (videoDurations ?? []) as Array<{ video_id?: string; duration_seconds?: number }>) {
+    if (v.video_id) durationByVideo.set(String(v.video_id), Number(v.duration_seconds ?? 0))
+  }
 
   for (const row of rows) {
     const { data: snap } = await sb
       .from('youtube_analytics_snapshots')
-      .select('id')
+      .select(
+        'id, views, engaged_views, estimated_minutes_watched, average_view_duration, average_view_percentage, subscribers_gained, playback_locations, traffic_sources, hook_metrics',
+      )
       .eq('owner_user_id', ownerUserId)
       .eq('video_id', row.videoId)
       .order('captured_at', { ascending: false })
@@ -969,6 +1184,104 @@ export async function importiereStudioCtrWerte(
     const patch: Record<string, unknown> = {}
     if (row.impressions != null) patch.impressions = row.impressions
     if (row.impressionsCtr != null) patch.impressions_ctr = row.impressionsCtr
+
+    const existingSources = Array.isArray(snap.traffic_sources)
+      ? (snap.traffic_sources as TrafficSourceEntry[]).map((t) => ({ ...t }))
+      : []
+
+    if (row.byTrafficSource && row.byTrafficSource.length > 0) {
+      for (const srcRow of row.byTrafficSource) {
+        const key = srcRow.sourceType.toUpperCase()
+        const hit = existingSources.find((t) => t.sourceType.toUpperCase() === key)
+        if (hit) {
+          if (srcRow.impressions != null) hit.impressions = srcRow.impressions
+          if (srcRow.impressionsCtr != null) hit.impressionsCtr = srcRow.impressionsCtr
+        } else {
+          existingSources.push({
+            sourceType: key,
+            label: trafficSourceLabel(key),
+            views: 0,
+            watchTimeMinutes: 0,
+            sharePct: 0,
+            ...(srcRow.impressions != null ? { impressions: srcRow.impressions } : {}),
+            ...(srcRow.impressionsCtr != null ? { impressionsCtr: srcRow.impressionsCtr } : {}),
+          })
+        }
+      }
+      patch.traffic_sources = existingSources
+    }
+
+    // Frische Metriken der letzten 2–3 Tage (Studio-Override), sofern aktueller als finalisierte API-v2-Daten
+    const existingHook =
+      snap.hook_metrics && typeof snap.hook_metrics === 'object'
+        ? { ...(snap.hook_metrics as Record<string, unknown>) }
+        : {}
+    const curViews = Number(snap.views ?? 0)
+    const curEngaged = snap.engaged_views != null ? Number(snap.engaged_views) : -1
+    const curWatchMin = Number(snap.estimated_minutes_watched ?? 0)
+    const curSubs = Number(snap.subscribers_gained ?? 0)
+    const curAvd = Number(snap.average_view_duration ?? 0)
+    const curAvp = Number(snap.average_view_percentage ?? 0)
+    const playbackLocs = Array.isArray(snap.playback_locations)
+      ? (snap.playback_locations as PlaybackLocationEntry[])
+      : []
+    const curAnalyticsViews = resolveAnalyticsViews({
+      views: curViews,
+      analyticsViews:
+        typeof existingHook._analyticsViews === 'number' ? existingHook._analyticsViews : null,
+      playbackLocations: playbackLocs,
+      trafficSources: existingSources,
+    })
+
+    const hasFresherViews = row.views != null && row.views > curAnalyticsViews
+    const hasFresherEngaged = row.engagedViews != null && row.engagedViews > curEngaged
+    const hasFresherWatch = row.watchTimeMinutes != null && row.watchTimeMinutes > curWatchMin + 0.5
+    const hasFresherSubs = row.subscribersGained != null && row.subscribersGained > curSubs
+
+    if (hasFresherViews || hasFresherEngaged || hasFresherWatch || hasFresherSubs) {
+      const nextViews = Math.max(curViews, row.views ?? 0)
+      const nextAnalyticsViews = Math.max(curAnalyticsViews, row.views ?? 0)
+      const nextEngaged = row.engagedViews != null ? Math.max(curEngaged < 0 ? 0 : curEngaged, row.engagedViews) : (curEngaged >= 0 ? curEngaged : null)
+      const nextWatchMin = row.watchTimeMinutes != null ? Math.max(curWatchMin, row.watchTimeMinutes) : curWatchMin
+      const nextSubs = row.subscribersGained != null ? Math.max(curSubs, row.subscribersGained) : curSubs
+      const nextAvd = row.averageViewDuration != null ? row.averageViewDuration : curAvd
+      const durSec = durationByVideo.get(row.videoId) ?? 0
+      const nextAvp =
+        row.averageViewPercentage != null
+          ? row.averageViewPercentage
+          : row.averageViewDuration != null && durSec > 0
+            ? Math.round((row.averageViewDuration / durSec) * 10000) / 100
+            : curAvp
+
+      patch.views = nextViews
+      if (nextEngaged != null) patch.engaged_views = nextEngaged
+      patch.estimated_minutes_watched = nextWatchMin
+      patch.average_view_duration = nextAvd
+      patch.average_view_percentage = nextAvp
+      patch.subscribers_gained = nextSubs
+      if (nextAnalyticsViews > 0) {
+        patch.sub_conversion_rate = Math.round((nextSubs / nextAnalyticsViews) * 100000) / 100000
+      }
+
+      const nextOverride: StoredStudioOverride = {
+        overrideAt: nowIso,
+        views: nextAnalyticsViews,
+        engagedViews: nextEngaged,
+        estimatedMinutesWatched: nextWatchMin,
+        averageViewDuration: nextAvd,
+        averageViewPercentage: nextAvp,
+        subscribersGained: nextSubs,
+      }
+      existingHook._analyticsViews = nextAnalyticsViews
+      existingHook._studioOverrideAt = nowIso
+      existingHook._studioSnapshot = nextOverride
+      if (nextEngaged != null && nextAnalyticsViews > 0) {
+        existingHook.engagedRatePct = Math.round((nextEngaged / nextAnalyticsViews) * 1000) / 10
+      }
+      patch.hook_metrics = existingHook
+      refreshedMetrics += 1
+    }
+
     if (Object.keys(patch).length === 0) continue
 
     const { error } = await sb
@@ -980,7 +1293,7 @@ export async function importiereStudioCtrWerte(
     if (!error) updated += 1
   }
 
-  return { updated, unmatched }
+  return { updated, refreshedMetrics, unmatched }
 }
 
 export async function speichereAnalyticsReport(
