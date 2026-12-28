@@ -22,6 +22,15 @@ import {
 } from '@/lib/youtube/agent/zeitplan'
 import { formatDauerKurz } from '@/lib/youtube/render-progress'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
+import {
+  DEFAULT_YOUTUBE_PUBLISH_SETTINGS,
+  YOUTUBE_LANGUAGES,
+  kombiniereDatumZeitZuIso,
+  validierePublishAt,
+  zerlegeIsoInLokalDatumZeit,
+  type YoutubePlaylistSummary,
+  type YoutubePublishSettings,
+} from '@/lib/youtube/youtube-publish-types'
 
 const PRIVACY_LABEL: Record<YoutubePrivacy, string> = {
   private: 'Privat',
@@ -182,6 +191,12 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
   const [wochentag, setWochentag] = useState<AgentWochentag>('Montag')
   const [uhrzeit, setUhrzeit] = useState('18:00')
   const [privacy, setPrivacy] = useState<YoutubePrivacy>('private')
+  const [publishOptionenOffen, setPublishOptionenOffen] = useState(false)
+  const [publishConfig, setPublishConfig] = useState<YoutubePublishSettings>(DEFAULT_YOUTUBE_PUBLISH_SETTINGS)
+  const [publishGeplant, setPublishGeplant] = useState(false)
+  const [publishDatum, setPublishDatum] = useState(() => zerlegeIsoInLokalDatumZeit(null).date)
+  const [publishZeit, setPublishZeit] = useState(() => zerlegeIsoInLokalDatumZeit(null).time)
+  const [ytPlaylists, setYtPlaylists] = useState<YoutubePlaylistSummary[]>([])
 
   // Batch & UI-States
   const [planText, setPlanText] = useState('')
@@ -229,6 +244,21 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
 
   useEffect(() => {
     void ladeAuftraege()
+    void fetch('/api/youtube/publish-defaults', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { defaults?: Partial<YoutubePublishSettings> } | null) => {
+        if (j?.defaults) {
+          setPublishConfig((prev) => ({ ...prev, ...j.defaults }))
+          if (j.defaults.privacy) setPrivacy(j.defaults.privacy)
+        }
+      })
+      .catch(() => undefined)
+    void fetch('/api/youtube/playlists', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { playlists?: YoutubePlaylistSummary[] } | null) => {
+        if (Array.isArray(j?.playlists)) setYtPlaylists(j.playlists)
+      })
+      .catch(() => undefined)
   }, [ladeAuftraege])
 
   const wartende = useMemo(() => auftraege.filter((a) => a.status === 'wartend'), [auftraege])
@@ -339,6 +369,18 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
               zeitzone: AGENT_STANDARD_ZEITZONE,
             }
 
+      let targetPublishAt: string | null = null
+      if (publishGeplant) {
+        const iso = kombiniereDatumZeitZuIso(publishDatum, publishZeit)
+        const check = validierePublishAt(iso, 15)
+        if (!check.ok) {
+          toast.error(check.fehler)
+          setSpeichert(false)
+          return
+        }
+        targetPublishAt = check.iso
+      }
+
       await lfApi('/api/youtube/agent', {
         json: {
           ...zeitPayload,
@@ -352,7 +394,12 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
           thema: thema.trim(),
           hinweise: hinweise.trim(),
           quartal: modell === 'quarterly_earnings' ? quartal.trim() || null : null,
-          privacy,
+          privacy: publishGeplant ? 'private' : privacy,
+          publishConfig: {
+            ...publishConfig,
+            privacy: publishGeplant ? 'private' : privacy,
+            publishAt: targetPublishAt,
+          },
         },
       })
 
@@ -884,6 +931,118 @@ export function YoutubeWochenplan({ ytStatus }: { ytStatus?: YoutubeKanalStatus 
                 </label>
               </div>
             )}
+          </div>
+
+          {/* 4. Erweiterte YouTube-Veröffentlichungs-Einstellungen */}
+          <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+            <button
+              type="button"
+              onClick={() => setPublishOptionenOffen((o) => !o)}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold text-[var(--app-text)]"
+            >
+              <span>
+                YouTube-Veröffentlichung (Termin, Playlists, Compliance)
+                {publishGeplant ? ` · Geplant: ${publishDatum} ${publishZeit}` : ''}
+                {publishConfig.playlistIds.length > 0 ? ` · ${publishConfig.playlistIds.length} Playlist(s)` : ''}
+              </span>
+              <span className="text-[var(--app-text-muted)]">{publishOptionenOffen ? '▲ Weniger' : '▼ Konfigurieren'}</span>
+            </button>
+            {publishOptionenOffen ? (
+              <div className="space-y-3 border-t border-[var(--app-border)] p-3.5 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex cursor-pointer items-center gap-2 font-medium text-[var(--app-text)]">
+                    <input
+                      type="checkbox"
+                      checked={publishGeplant}
+                      onChange={(e) => setPublishGeplant(e.target.checked)}
+                    />
+                    Exakten Veröffentlichungszeitpunkt planen (YouTube publishAt)
+                  </label>
+                  {publishGeplant ? (
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="date"
+                        value={publishDatum}
+                        onChange={(e) => setPublishDatum(e.target.value)}
+                        className={`${LF_FELD} max-w-[155px] font-mono text-xs`}
+                      />
+                      <input
+                        type="time"
+                        value={publishZeit}
+                        onChange={(e) => setPublishZeit(e.target.value)}
+                        className={`${LF_FELD} max-w-[115px] font-mono text-xs`}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-4">
+                  <label className="flex items-center gap-2 rounded-lg border border-[var(--app-border)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={publishConfig.selfDeclaredMadeForKids}
+                      onChange={(e) => setPublishConfig((c) => ({ ...c, selfDeclaredMadeForKids: e.target.checked }))}
+                    />
+                    Für Kinder (COPPA)
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border border-[var(--app-border)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={publishConfig.containsSyntheticMedia}
+                      onChange={(e) => setPublishConfig((c) => ({ ...c, containsSyntheticMedia: e.target.checked }))}
+                    />
+                    KI-Inhalt (Standard: Ja)
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border border-[var(--app-border)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={publishConfig.autoPostComment}
+                      onChange={(e) => setPublishConfig((c) => ({ ...c, autoPostComment: e.target.checked }))}
+                    />
+                    Erster Kommentar auto
+                  </label>
+                  <select
+                    value={publishConfig.defaultAudioLanguage}
+                    onChange={(e) =>
+                      setPublishConfig((c) => ({ ...c, defaultAudioLanguage: e.target.value, defaultLanguage: e.target.value }))
+                    }
+                    className={`${LF_FELD} text-xs`}
+                  >
+                    {YOUTUBE_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>{l.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {ytPlaylists.length > 0 ? (
+                  <div className="space-y-1">
+                    <div className="text-[var(--app-text-muted)]">Automatisch diesen Playlists zuordnen:</div>
+                    <div className="grid gap-1.5 sm:grid-cols-3">
+                      {ytPlaylists.map((pl) => {
+                        const checked = publishConfig.playlistIds.includes(pl.id)
+                        return (
+                          <label key={pl.id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] px-2.5 py-1.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setPublishConfig((c) => ({
+                                  ...c,
+                                  playlistIds: c.playlistIds.includes(pl.id)
+                                    ? c.playlistIds.filter((x) => x !== pl.id)
+                                    : [...c.playlistIds, pl.id],
+                                }))
+                              }
+                            />
+                            <span className="truncate">{pl.title}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">

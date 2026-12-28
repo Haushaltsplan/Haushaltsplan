@@ -35,6 +35,7 @@ import {
   normalisiereWochentag,
 } from '@/lib/youtube/agent/zeitplan'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
+import { normalisierePublishSettings } from '@/lib/youtube/youtube-publish-types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -249,6 +250,10 @@ export async function POST(req: Request) {
         uhrzeit: typeof r.uhrzeit === 'string' ? normalisiereUhrzeit(r.uhrzeit) : null,
         zeitzone: typeof r.zeitzone === 'string' ? r.zeitzone.trim() || AGENT_STANDARD_ZEITZONE : AGENT_STANDARD_ZEITZONE,
         privacy: parsePrivacy(r.privacy),
+        publishConfig:
+          r.publishConfig && typeof r.publishConfig === 'object'
+            ? normalisierePublishSettings(r.publishConfig)
+            : null,
       })
     }
 
@@ -365,6 +370,12 @@ export async function PATCH(req: Request) {
         felder.quartal = typeof body.quartal === 'string' ? body.quartal.trim().slice(0, 40) || null : null
       }
       if (body.privacy !== undefined) felder.privacy = parsePrivacy(body.privacy)
+      if (body.publishConfig !== undefined) {
+        felder.publish_config =
+          body.publishConfig && typeof body.publishConfig === 'object'
+            ? normalisierePublishSettings(body.publishConfig)
+            : null
+      }
 
       if (body.wochentag !== undefined || body.uhrzeit !== undefined || body.startAm !== undefined) {
         const plan = loeseZeitplanFuerEingabe({

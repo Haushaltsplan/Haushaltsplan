@@ -6,11 +6,181 @@
  */
 import { createClient } from '@supabase/supabase-js'
 import { promises as fs } from 'node:fs'
+import {
+  DEFAULT_YOUTUBE_PUBLISH_SETTINGS,
+  effektiveYoutubePrivacy,
+  normalisierePublishSettings,
+  validierePublishAt,
+  type YoutubePublishSettings,
+} from '@/lib/youtube/youtube-publish-types'
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
-const UPLOAD_INIT_URL = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status'
+const YT_API = 'https://www.googleapis.com/youtube/v3'
+const UPLOAD_INIT_URL = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable'
 const CHUNK_BYTES = 16 * 1024 * 1024 // 16 MB Chunks (Vielfaches von 256 KB laut Google API)
 const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024 // 4 GB
+
+function baueCliUploadRequest(opts: {
+  title: string
+  description: string
+  tags: string[]
+  privacy: 'private' | 'unlisted' | 'public'
+  publishConfig?: Partial<YoutubePublishSettings> | null
+}): {
+  url: string
+  meta: Record<string, unknown>
+  parts: string[]
+  effectivePrivacy: 'private' | 'unlisted' | 'public'
+  publishAt: string | null
+  settings: YoutubePublishSettings
+} {
+  const settings = normalisierePublishSettings(
+    {
+      ...DEFAULT_YOUTUBE_PUBLISH_SETTINGS,
+      ...(opts.publishConfig ?? {}),
+      privacy: opts.publishConfig?.privacy ?? opts.privacy,
+    },
+    DEFAULT_YOUTUBE_PUBLISH_SETTINGS,
+  )
+
+  let publishAt: string | null = null
+  if (settings.publishAt) {
+    const check = validierePublishAt(settings.publishAt, 5)
+    if (check.ok) publishAt = check.iso
+  }
+
+  const effectivePrivacy = effektiveYoutubePrivacy({ privacy: settings.privacy, publishAt })
+  const parts = ['snippet', 'status']
+  const meta: Record<string, unknown> = {
+    snippet: {
+      title: opts.title.slice(0, 100),
+      description: opts.description.slice(0, 4950),
+      tags: opts.tags.slice(0, 30),
+      categoryId: settings.categoryId || '27',
+      ...(settings.defaultLanguage ? { defaultLanguage: settings.defaultLanguage } : {}),
+      ...(settings.defaultAudioLanguage ? { defaultAudioLanguage: settings.defaultAudioLanguage } : {}),
+    },
+    status: {
+      privacyStatus: effectivePrivacy,
+      ...(publishAt ? { publishAt } : {}),
+      selfDeclaredMadeForKids: settings.selfDeclaredMadeForKids,
+      containsSyntheticMedia: settings.containsSyntheticMedia,
+      license: settings.license,
+      embeddable: settings.embeddable,
+      publicStatsViewable: settings.publicStatsViewable,
+    },
+  }
+
+  if (settings.hasPaidProductPlacement) {
+    parts.push('paidProductPlacementDetails')
+    meta.paidProductPlacementDetails = { hasPaidProductPlacement: true }
+  }
+  if (settings.recordingDate) {
+    parts.push('recordingDetails')
+    meta.recordingDetails = { recordingDate: `${settings.recordingDate}T00:00:00Z` }
+  }
+
+  const url = `${UPLOAD_INIT_URL}&part=${parts.join(',')}&notifySubscribers=${settings.notifySubscribers ? 'true' : 'false'}`
+  return { url, meta, parts, effectivePrivacy, publishAt, settings }
+}
+
+async function initResumableMitFallback(opts: {
+  accessToken: string
+  fileSize: number
+  built: ReturnType<typeof baueCliUploadRequest>
+}): Promise<Response> {
+  const headers = {
+    Authorization: `Bearer ${opts.accessToken}`,
+    'Content-Type': 'application/json; charset=UTF-8',
+    'X-Upload-Content-Type': 'video/mp4',
+    'X-Upload-Content-Length': String(opts.fileSize),
+  }
+
+  let activeParts = [...opts.built.parts]
+  const activeMeta: Record<string, unknown> = {
+    ...opts.built.meta,
+    status: { ...(opts.built.meta.status as Record<string, unknown>) },
+  }
+
+  const makeUrl = () =>
+    `${UPLOAD_INIT_URL}&part=${activeParts.join(',')}&notifySubscribers=${opts.built.settings.notifySubscribers ? 'true' : 'false'}`
+
+  let initRes = await fetch(makeUrl(), { method: 'POST', headers, body: JSON.stringify(activeMeta) })
+  for (let i = 0; i < 2 && !initRes.ok; i++) {
+    const errText = await initRes.clone().text()
+    if (/containsSyntheticMedia/i.test(errText) && 'containsSyntheticMedia' in (activeMeta.status as Record<string, unknown>)) {
+      delete (activeMeta.status as Record<string, unknown>).containsSyntheticMedia
+      initRes = await fetch(makeUrl(), { method: 'POST', headers, body: JSON.stringify(activeMeta) })
+      continue
+    }
+    if (/paidProductPlacementDetails/i.test(errText) && activeParts.includes('paidProductPlacementDetails')) {
+      activeParts = activeParts.filter((p) => p !== 'paidProductPlacementDetails')
+      delete activeMeta.paidProductPlacementDetails
+      initRes = await fetch(makeUrl(), { method: 'POST', headers, body: JSON.stringify(activeMeta) })
+      continue
+    }
+    if (/recordingDetails/i.test(errText) && activeParts.includes('recordingDetails')) {
+      activeParts = activeParts.filter((p) => p !== 'recordingDetails')
+      delete activeMeta.recordingDetails
+      initRes = await fetch(makeUrl(), { method: 'POST', headers, body: JSON.stringify(activeMeta) })
+      continue
+    }
+    break
+  }
+  return initRes
+}
+
+async function nachUploadAktionenCli(opts: {
+  accessToken: string
+  videoId: string
+  settings: YoutubePublishSettings
+  effectivePrivacy: 'private' | 'unlisted' | 'public'
+  publishAt: string | null
+  pinnedComment?: string | null
+}): Promise<void> {
+  // 1) Playlists zuordnen (fail-open)
+  for (const plId of opts.settings.playlistIds) {
+    try {
+      await fetch(`${YT_API}/playlistItems?part=snippet`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${opts.accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify({
+          snippet: {
+            playlistId: plId,
+            resourceId: { kind: 'youtube#video', videoId: opts.videoId },
+          },
+        }),
+      })
+    } catch {
+      /* fail-open */
+    }
+  }
+
+  // 2) Ersten Kommentar posten (nur wenn nicht privat / nicht geplant)
+  const commentText = (opts.settings.pinnedCommentText || opts.pinnedComment || '').trim()
+  if (opts.settings.autoPostComment && commentText && opts.effectivePrivacy !== 'private' && !opts.publishAt) {
+    try {
+      await fetch(`${YT_API}/commentThreads?part=snippet`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${opts.accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify({
+          snippet: {
+            videoId: opts.videoId,
+            topLevelComment: { snippet: { textOriginal: commentText.slice(0, 1500) } },
+          },
+        }),
+      })
+    } catch {
+      /* fail-open */
+    }
+  }
+}
 
 function supabaseAdminCli() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
@@ -132,6 +302,8 @@ export async function ladeLongformVideoAufYoutubeHoch(opts: {
   description: string
   tags: string[]
   privacy: 'private' | 'unlisted' | 'public'
+  publishConfig?: Partial<YoutubePublishSettings> | null
+  pinnedComment?: string | null
 }): Promise<{ videoId: string; studioUrl: string; channelTitle: string | null }> {
   const stat = await fs.stat(opts.filePath)
   const fileSize = stat.size
@@ -140,34 +312,12 @@ export async function ladeLongformVideoAufYoutubeHoch(opts: {
   }
 
   const { accessToken, channelTitle } = await holeFrischenYoutubeTokenCli()
-  process.stdout.write(`  [YouTube] Starte ${opts.privacy.toUpperCase()}-Upload auf Kanal "${channelTitle ?? 'Default'}" (${(fileSize / 1e6).toFixed(1)} MB)...\n`)
+  const built = baueCliUploadRequest(opts)
+  process.stdout.write(
+    `  [YouTube] Starte ${built.publishAt ? `SCHEDULED (${built.publishAt})` : built.effectivePrivacy.toUpperCase()}-Upload auf Kanal "${channelTitle ?? 'Default'}" (${(fileSize / 1e6).toFixed(1)} MB)...\n`,
+  )
 
-  const meta = {
-    snippet: {
-      title: opts.title.slice(0, 100),
-      description: opts.description.slice(0, 4950),
-      tags: opts.tags.slice(0, 30),
-      categoryId: '27', // Education
-    },
-    status: {
-      privacyStatus: opts.privacy,
-      selfDeclaredMadeForKids: false,
-      containsSyntheticMedia: true,
-    },
-  }
-
-  const initHeaders = {
-    Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json; charset=UTF-8',
-    'X-Upload-Content-Type': 'video/mp4',
-    'X-Upload-Content-Length': String(fileSize),
-  }
-
-  let initRes = await fetch(UPLOAD_INIT_URL, { method: 'POST', headers: initHeaders, body: JSON.stringify(meta) })
-  if (!initRes.ok && /containsSyntheticMedia|unknown|invalid/i.test(await initRes.clone().text())) {
-    const fallbackMeta = { ...meta, status: { privacyStatus: opts.privacy, selfDeclaredMadeForKids: false } }
-    initRes = await fetch(UPLOAD_INIT_URL, { method: 'POST', headers: initHeaders, body: JSON.stringify(fallbackMeta) })
-  }
+  const initRes = await initResumableMitFallback({ accessToken, fileSize, built })
   if (!initRes.ok) {
     throw new Error(`YouTube Upload-Init ${initRes.status}: ${(await initRes.text()).slice(0, 280)}`)
   }
@@ -202,6 +352,16 @@ export async function ladeLongformVideoAufYoutubeHoch(opts: {
       if (putRes.status === 200 || putRes.status === 201) {
         const result = (await putRes.json()) as { id?: string }
         const videoId = result.id ?? 'unknown'
+        if (videoId !== 'unknown') {
+          await nachUploadAktionenCli({
+            accessToken,
+            videoId,
+            settings: built.settings,
+            effectivePrivacy: built.effectivePrivacy,
+            publishAt: built.publishAt,
+            pinnedComment: opts.pinnedComment,
+          })
+        }
         return {
           videoId,
           studioUrl: `https://studio.youtube.com/video/${videoId}/edit`,
@@ -251,6 +411,8 @@ export async function ladeVideoVonUrlAufYoutubeHoch(opts: {
   description: string
   tags: string[]
   privacy: 'private' | 'unlisted' | 'public'
+  publishConfig?: Partial<YoutubePublishSettings> | null
+  pinnedComment?: string | null
   onProgress?: (pct: number, uploadedBytes: number, totalBytes: number) => void
 }): Promise<{ videoId: string; studioUrl: string; channelTitle: string | null }> {
   const fileSize = await ermittleRemoteDateigroesse(opts.sourceUrl)
@@ -259,36 +421,12 @@ export async function ladeVideoVonUrlAufYoutubeHoch(opts: {
   }
 
   const { accessToken, channelTitle } = await holeFrischenYoutubeTokenCli()
+  const built = baueCliUploadRequest(opts)
   process.stdout.write(
-    `  [YouTube Cloud] Starte ${opts.privacy.toUpperCase()}-Upload auf "${channelTitle ?? 'Default'}" (${(fileSize / 1e6).toFixed(1)} MB)...\n`,
+    `  [YouTube Cloud] Starte ${built.publishAt ? `SCHEDULED (${built.publishAt})` : built.effectivePrivacy.toUpperCase()}-Upload auf "${channelTitle ?? 'Default'}" (${(fileSize / 1e6).toFixed(1)} MB)...\n`,
   )
 
-  const meta = {
-    snippet: {
-      title: opts.title.slice(0, 100),
-      description: opts.description.slice(0, 4950),
-      tags: opts.tags.slice(0, 30),
-      categoryId: '27',
-    },
-    status: {
-      privacyStatus: opts.privacy,
-      selfDeclaredMadeForKids: false,
-      containsSyntheticMedia: true,
-    },
-  }
-
-  const initHeaders = {
-    Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json; charset=UTF-8',
-    'X-Upload-Content-Type': 'video/mp4',
-    'X-Upload-Content-Length': String(fileSize),
-  }
-
-  let initRes = await fetch(UPLOAD_INIT_URL, { method: 'POST', headers: initHeaders, body: JSON.stringify(meta) })
-  if (!initRes.ok && /containsSyntheticMedia|unknown|invalid/i.test(await initRes.clone().text())) {
-    const fallbackMeta = { ...meta, status: { privacyStatus: opts.privacy, selfDeclaredMadeForKids: false } }
-    initRes = await fetch(UPLOAD_INIT_URL, { method: 'POST', headers: initHeaders, body: JSON.stringify(fallbackMeta) })
-  }
+  const initRes = await initResumableMitFallback({ accessToken, fileSize, built })
   if (!initRes.ok) {
     throw new Error(`YouTube Upload-Init ${initRes.status}: ${(await initRes.text()).slice(0, 280)}`)
   }
@@ -330,6 +468,16 @@ export async function ladeVideoVonUrlAufYoutubeHoch(opts: {
         if (putRes.status === 200 || putRes.status === 201) {
           const result = (await putRes.json()) as { id?: string }
           const videoId = result.id ?? 'unknown'
+          if (videoId !== 'unknown') {
+            await nachUploadAktionenCli({
+              accessToken,
+              videoId,
+              settings: built.settings,
+              effectivePrivacy: built.effectivePrivacy,
+              publishAt: built.publishAt,
+              pinnedComment: opts.pinnedComment,
+            })
+          }
           return {
             videoId,
             studioUrl: `https://studio.youtube.com/video/${videoId}/edit`,

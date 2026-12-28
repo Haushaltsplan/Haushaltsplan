@@ -133,6 +133,7 @@ import {
 import { baueSmartPinnedComment } from '@/lib/youtube/vidiq/vidiq-scoring'
 import { ladeThumbnailBytesAusStorage } from '@/lib/youtube/thumbnail/thumbnail-pipeline-server'
 import { setzeYoutubeThumbnail } from '@/lib/youtube/youtube-upload-server'
+import { leseYoutubePublishDefaults } from '@/lib/youtube/youtube-publish-defaults-server'
 import { youtubeWatchUrl } from '@/lib/youtube/youtube-upload-client'
 
 export type CloudAgentPhase =
@@ -1847,6 +1848,13 @@ async function phaseUploadUndAbschluss(owner: string, auftrag: AgentAuftrag, cp:
     label: `S3 Download URL ${auftrag.ticker}`,
   })
 
+  const kanalDefaults = await leseYoutubePublishDefaults(owner).catch(() => null)
+  const mergedPublishConfig = {
+    ...(kanalDefaults ?? {}),
+    ...(auftrag.publishConfig ?? {}),
+    privacy: auftrag.publishConfig?.privacy ?? auftrag.privacy,
+  }
+
   const up = await mitRetry(
     () =>
       ladeVideoVonUrlAufYoutubeHoch({
@@ -1855,6 +1863,8 @@ async function phaseUploadUndAbschluss(owner: string, auftrag: AgentAuftrag, cp:
         description: cp.youtubeMeta!.description,
         tags: cp.youtubeMeta!.tags,
         privacy: auftrag.privacy,
+        publishConfig: mergedPublishConfig,
+        pinnedComment: cp.analystBericht?.packaging?.pinnedComment ?? null,
         onProgress: (pct) => {
           const scaled = 92 + Math.round((pct / 100) * 7)
           void schritt(auftrag.id, `YouTube-Upload (${auftrag.privacy}): ${pct}%…`, scaled)

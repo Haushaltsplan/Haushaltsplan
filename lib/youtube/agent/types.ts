@@ -1,7 +1,7 @@
 /** Reine Typen für den autonomen Longform-YouTube-Produktions-Agenten, Daten-Audits & Analysten-Reviews. */
 import type { AgentWochentag } from '@/lib/youtube/agent/zeitplan'
 import type { LongformAbschnittId } from '@/lib/youtube/longform/longform-types'
-import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
+import type { YoutubePrivacy, YoutubePublishSettings } from '@/lib/youtube/youtube-publish-types'
 
 export type AgentLongformModell = 'aktienanalyse' | 'aktienduell' | 'quarterly_earnings'
 export type AgentVideoTyp = AgentLongformModell
@@ -233,6 +233,7 @@ export type AgentAuftrag = {
   uhrzeit: string | null
   zeitzone: string
   privacy: YoutubePrivacy
+  publishConfig?: Partial<YoutubePublishSettings> | null
   status: AgentAuftragStatus
   schritt: string
   fortschritt: number

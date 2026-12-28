@@ -25,6 +25,7 @@ import {
   type AgentWochentag,
 } from '@/lib/youtube/agent/zeitplan'
 import type { YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
+import type { YoutubePublishSettings } from '@/lib/youtube/youtube-publish-types'
 
 export { AGENT_MANUELL_GESTOPPT_TEXT, istManuellGestoppt, istTransienterAgentFehler }
 
@@ -61,6 +62,7 @@ type Zeile = {
   uhrzeit?: string | null
   zeitzone?: string | null
   privacy: YoutubePrivacy
+  publish_config?: Partial<YoutubePublishSettings> | null
   status: AgentAuftragStatus
   schritt: string
   fortschritt: number
@@ -116,6 +118,7 @@ function zuAuftrag(z: Zeile): AgentAuftrag {
     uhrzeit: normalisiereUhrzeit(z.uhrzeit),
     zeitzone: z.zeitzone?.trim() || AGENT_STANDARD_ZEITZONE,
     privacy: z.privacy,
+    publishConfig: z.publish_config ?? null,
     status: z.status,
     schritt: z.schritt,
     fortschritt: z.fortschritt,
@@ -256,6 +259,7 @@ export type NeuerAgentAuftragEingabe = {
   uhrzeit?: string | null
   zeitzone?: string | null
   privacy?: YoutubePrivacy
+  publishConfig?: Partial<YoutubePublishSettings> | null
 }
 
 export function loeseZeitplanFuerEingabe(e: {
@@ -336,6 +340,7 @@ export async function legeAgentAuftraegeAn(eintraege: NeuerAgentAuftragEingabe[]
       uhrzeit: plan.uhrzeit,
       zeitzone: plan.zeitzone,
       privacy: e.privacy === 'unlisted' || e.privacy === 'public' ? e.privacy : 'private',
+      ...(e.publishConfig ? { publish_config: e.publishConfig } : {}),
       status: 'wartend',
       schritt: plan.schritt,
       fortschritt: 0,
@@ -359,6 +364,7 @@ export async function aktualisiereAgentAuftrag(
     uhrzeit: string | null
     zeitzone: string
     privacy: YoutubePrivacy
+    publish_config: Partial<YoutubePublishSettings> | null
     status: AgentAuftragStatus
     schritt: string
     fortschritt: number

@@ -4,6 +4,8 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER } from '@/components/youtube/longform/longform-api'
+import { YoutubePublishPanel } from '@/components/youtube/youtube-publish-panel.client'
+import { baueSrtAusKapiteln } from '@/lib/youtube/youtube-publish-types'
 import {
   ELEVENLABS_V4_SIMILARITY_DEFAULT,
   ELEVENLABS_V4_STABILITY_DEFAULT,
@@ -3180,59 +3182,42 @@ export function EarningsStudio() {
             </div>
           </section>
 
-          <section className="app-section-shell">
-            <div className="app-surface-card-header px-5 py-3">
-              <h3 className="text-base font-semibold text-[var(--app-text)]">YouTube Packaging &amp; Upload</h3>
-            </div>
-            <div className="space-y-3 p-5">
-              {(plan.youtubeMeta.titleOptions ?? []).length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {plan.youtubeMeta.titleOptions!.map((opt, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setUploadTitle(opt)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs ${
-                        uploadTitle === opt
-                          ? 'border-sky-500 bg-sky-500/15 text-sky-200'
-                          : 'border-[var(--app-border)] text-[var(--app-text-muted)]'
-                      }`}
-                    >
-                      Titel {idx + 1}: {opt}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <input value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} className={LF_FELD} placeholder="Video-Titel" />
-              <textarea rows={5} value={uploadDesc} onChange={(e) => setUploadDesc(e.target.value)} className={`${LF_FELD} text-xs`} />
-              <div className="flex flex-wrap items-center gap-3">
-                <select value={ytPrivacy} onChange={(e) => setYtPrivacy(e.target.value as YoutubePrivacy)} className={`${LF_FELD} max-w-[160px]`}>
-                  <option value="private">Private</option>
-                  <option value="unlisted">Unlisted</option>
-                  <option value="public">Public</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={uploading || !renderStatus.blob || !ytConnected}
-                  onClick={() => void nachYoutubeHochladen()}
-                  className={LF_KNOPF_PRIMAER}
-                >
-                  {uploading ? `Upload ${uploadPct}%` : 'Zu YouTube hochladen'}
-                </button>
-                {videoId && (
-                  <div className="flex gap-3 text-xs">
-                    <a href={youtubeWatchUrl(videoId)} target="_blank" rel="noreferrer" className="text-sky-400 underline">Watch</a>
-                    <a href={youtubeStudioUrl(videoId)} target="_blank" rel="noreferrer" className="text-sky-400 underline">Studio</a>
-                  </div>
-                )}
-              </div>
-              {pinnedComment && (
-                <div className="text-xs text-[var(--app-text-muted)]">
-                  Pinned Comment Vorschlag: <span className="italic">{pinnedComment}</span>
-                </div>
-              )}
-            </div>
-          </section>
+          <YoutubePublishPanel
+            heading="YouTube Publish Center (Quarterly Earnings)"
+            projectKey={plan.projectId}
+            initialTitle={uploadTitle || plan.youtubeMeta.title}
+            initialDescription={uploadDesc || plan.youtubeMeta.description}
+            autoTags={plan.youtubeMeta.tags ?? []}
+            titleOptions={plan.youtubeMeta.titleOptions ?? []}
+            pinnedCommentSuggestion={pinnedComment || plan.youtubeMeta.pinnedComment || ''}
+            autoSrtContent={baueSrtAusKapiteln(
+              plan.chapters.reduce<Array<{ startSec: number; endSec: number; text: string }>>((acc, ch) => {
+                const start = acc.length ? acc[acc.length - 1].endSec : 0
+                const dur = Math.max(10, (ch.durationMs || 60_000) / 1000)
+                if (ch.scriptText?.trim()) acc.push({ startSec: start, endSec: start + dur, text: ch.scriptText })
+                return acc
+              }, []),
+            )}
+            renderedBlob={
+              renderStatus.blob
+                ? {
+                    blob: renderStatus.blob,
+                    dateiname: renderStatus.dateiname || `${plan.ticker || 'EARNINGS'}-QE.mp4`,
+                  }
+                : null
+            }
+            brandThumbnailContext={{
+              format: 'quarterly_earnings',
+              ticker: plan.ticker,
+              companyName: plan.companyName,
+            }}
+            vidiqContext={{
+              contextType: 'quarterly_earnings',
+              ticker: plan.ticker,
+              companyName: plan.companyName,
+            }}
+            onUploaded={(id) => setVideoId(id)}
+          />
         </div>
       )}
     </div>

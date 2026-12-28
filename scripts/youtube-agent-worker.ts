@@ -754,6 +754,7 @@ async function verarbeiteAktienanalyse(
     description: baueLongformYoutubeBeschreibung(finalUrls, katalog),
     tags: baueLongformYoutubeTags(finalUrls),
     privacy: params.privacy,
+    publishConfig: auftrag?.publishConfig ?? null,
   })
   const watchUrl = youtubeWatchUrl(up.videoId)
   const endStatus = qa.gesamtStatus === 'WARN' ? 'qa_warnung' : 'fertig'
@@ -1074,6 +1075,8 @@ async function verarbeiteAktienduell(
     description: plan.youtubeMeta.description,
     tags: plan.youtubeMeta.tags,
     privacy: params.privacy,
+    publishConfig: auftrag?.publishConfig ?? null,
+    pinnedComment: plan.youtubeMeta.pinnedComment ?? null,
   })
   const watchUrl = youtubeWatchUrl(up.videoId)
   const endStatus = qa.gesamtStatus === 'WARN' ? 'qa_warnung' : 'fertig'
@@ -1401,6 +1404,8 @@ async function verarbeiteQuarterlyEarnings(
     description: plan.youtubeMeta.description,
     tags: plan.youtubeMeta.tags,
     privacy: params.privacy,
+    publishConfig: auftrag?.publishConfig ?? null,
+    pinnedComment: plan.youtubeMeta.pinnedComment ?? null,
   })
   const watchUrl = youtubeWatchUrl(up.videoId)
   const endStatus = qa.gesamtStatus === 'WARN' ? 'qa_warnung' : 'fertig'

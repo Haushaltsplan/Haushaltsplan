@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server'
 import { createSupabaseFuerRequest, ownerUserIdAusRequest } from '@/lib/supabase-user'
-import { starteYoutubeUpload, type YoutubePrivacy } from '@/lib/youtube/youtube-upload-server'
 import { youtubeApiKonfiguriert } from '@/lib/youtube/youtube-oauth-server'
+import { normalisierePublishSettings } from '@/lib/youtube/youtube-publish-types'
+import { starteYoutubeUpload } from '@/lib/youtube/youtube-upload-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
-
-const PRIVACY: YoutubePrivacy[] = ['unlisted', 'private', 'public']
 
 export async function POST(req: Request) {
   if (!youtubeApiKonfiguriert()) {
@@ -27,21 +26,26 @@ export async function POST(req: Request) {
   const title = String(body.title ?? '').trim()
   const description = String(body.description ?? '').trim()
   const dateigroesse = Number(body.dateigroesse)
-  const privacy = PRIVACY.includes(body.privacy as YoutubePrivacy) ? (body.privacy as YoutubePrivacy) : 'unlisted'
-  const tags = Array.isArray(body.tags) ? body.tags.map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean) : []
-  if (!title || title.length > 100) return NextResponse.json({ error: 'Titel fehlt oder ist zu lang.' }, { status: 400 })
+  const tags = Array.isArray(body.tags)
+    ? body.tags.map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean)
+    : []
+  if (!title || title.length > 100) {
+    return NextResponse.json({ error: 'Titel fehlt oder ist länger als 100 Zeichen.' }, { status: 400 })
+  }
+
+  const settings = normalisierePublishSettings(body)
 
   try {
-    const { uploadUrl } = await starteYoutubeUpload({
+    const result = await starteYoutubeUpload({
+      ...settings,
       ownerUserId: owner,
       title,
       description,
       tags,
-      privacy,
       dateigroesse,
       origin: new URL(req.url).origin,
     })
-    return NextResponse.json({ ok: true, uploadUrl })
+    return NextResponse.json({ ok: true, ...result })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Upload-Init fehlgeschlagen' }, { status: 400 })
   }

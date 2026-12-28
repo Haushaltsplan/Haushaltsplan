@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfolio-analyse/pa-aktien-suche-input'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
-import { VidiqPackagingWidget } from '@/components/youtube/vidiq/vidiq-packaging-widget.client'
+import { YoutubePublishPanel } from '@/components/youtube/youtube-publish-panel.client'
+import { baueSrtAusKapiteln } from '@/lib/youtube/youtube-publish-types'
 import {
   ELEVENLABS_V4_SIMILARITY_DEFAULT,
   ELEVENLABS_V4_STABILITY_DEFAULT,
@@ -1011,125 +1012,72 @@ export function Top5Studio() {
             />
 
             {plan ? (
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
-                  <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <label className="flex items-center gap-1.5">
-                      <span className="text-[var(--app-text-muted)]">Tempo:</span>
-                      <select
-                        value={plan.wiedergabeTempo ?? TOP5_STANDARD_TEMPO}
-                        onChange={(e) =>
-                          persistPlan({ ...plan, wiedergabeTempo: Number(e.target.value) as 1 | 1.1 | 1.12 })
-                        }
-                        className="rounded border border-[var(--app-border)] bg-black/30 px-2 py-1"
-                      >
-                        <option value={1}>1.0×</option>
-                        <option value={1.1}>1.1× (Standard)</option>
-                        <option value={1.12}>1.12×</option>
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[var(--app-text-muted)]">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(plan.uiSfxEnabled)}
-                        onChange={(e) => persistPlan({ ...plan, uiSfxEnabled: e.target.checked })}
-                      />
-                      Dezente UI-SFX (keine Musik)
-                    </label>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5 text-xs">
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[var(--app-text-muted)]">Tempo:</span>
                     <select
-                      value={plan.youtubeMeta.privacy}
+                      value={plan.wiedergabeTempo ?? TOP5_STANDARD_TEMPO}
                       onChange={(e) =>
-                        persistPlan({
-                          ...plan,
-                          youtubeMeta: { ...plan.youtubeMeta, privacy: e.target.value as YoutubePrivacy },
-                        })
+                        persistPlan({ ...plan, wiedergabeTempo: Number(e.target.value) as 1 | 1.1 | 1.12 })
                       }
                       className="rounded border border-[var(--app-border)] bg-black/30 px-2 py-1"
                     >
-                      <option value="private">Privat</option>
-                      <option value="unlisted">Unlisted</option>
-                      <option value="public">Öffentlich</option>
+                      <option value={1}>1.0×</option>
+                      <option value={1.1}>1.1× (Standard)</option>
+                      <option value={1.12}>1.12×</option>
                     </select>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" disabled={rendering || voicedCount < 7} onClick={() => void imBrowserRendern()} className={LF_KNOPF_PRIMAER}>
-                      {rendering ? `Rendert… ${renderProgress}%` : 'MP4 im Browser rendern'}
-                    </button>
-                    {renderedBlob ? (
-                      <>
-                        <button type="button" onClick={mp4Download} className={LF_KNOPF}>
-                          MP4 herunterladen
-                        </button>
-                        <button type="button" disabled={uploading} onClick={() => void zuYoutubeHochladen()} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50">
-                          {uploading ? 'Lädt hoch…' : 'Auf YouTube hochladen'}
-                        </button>
-                      </>
-                    ) : null}
-                    <button type="button" onClick={metaTxtDownload} className={LF_KNOPF}>
-                      Meta (.txt)
-                    </button>
-                  </div>
-
-                  {uploadedVideoId ? (
-                    <div className="flex gap-3 text-xs text-emerald-300">
-                      <a href={youtubeStudioUrl(uploadedVideoId)} target="_blank" rel="noreferrer" className="underline">
-                        YouTube Studio öffnen
-                      </a>
-                      <a href={youtubeWatchUrl(uploadedVideoId)} target="_blank" rel="noreferrer" className="underline">
-                        Video ansehen
-                      </a>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5 text-xs">
-                  <VidiqPackagingWidget
-                    contextType="top5"
-                    ticker={plan.comparison.stocks.map((s) => s.ticker).join(', ')}
-                    companyName="Top 5 Wide-Moat Buy Zone Stocks"
-                    baseTitle={plan.youtubeMeta.title}
-                    baseDescription={plan.youtubeMeta.description}
-                    baseTags={plan.youtubeMeta.tags}
-                    onApply={(patch) => {
-                      const nextMeta = { ...plan.youtubeMeta }
-                      if (patch.title) nextMeta.title = patch.title.slice(0, 100)
-                      if (patch.tags) nextMeta.tags = patch.tags
-                      if (patch.descriptionLead && !nextMeta.description.startsWith(patch.descriptionLead)) {
-                        nextMeta.description = `${patch.descriptionLead}\n\n${nextMeta.description}`.slice(0, 4900)
-                      }
-                      persistPlan({ ...plan, youtubeMeta: nextMeta })
-                    }}
-                  />
-                  <label className="block space-y-1">
-                    <span className="text-[var(--app-text-muted)]">YouTube-Titel</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[var(--app-text-muted)]">
                     <input
-                      type="text"
-                      value={plan.youtubeMeta.title}
-                      onChange={(e) =>
-                        persistPlan({
-                          ...plan,
-                          youtubeMeta: { ...plan.youtubeMeta, title: e.target.value },
-                        })
-                      }
-                      className={LF_FELD}
+                      type="checkbox"
+                      checked={Boolean(plan.uiSfxEnabled)}
+                      onChange={(e) => persistPlan({ ...plan, uiSfxEnabled: e.target.checked })}
                     />
+                    Dezente UI-SFX (keine Musik)
                   </label>
-                  <label className="block space-y-1">
-                    <span className="text-[var(--app-text-muted)]">Beschreibung &amp; Kapitel</span>
-                    <textarea
-                      rows={5}
-                      value={plan.youtubeMeta.description}
-                      onChange={(e) =>
-                        persistPlan({
-                          ...plan,
-                          youtubeMeta: { ...plan.youtubeMeta, description: e.target.value },
-                        })
-                      }
-                      className={LF_FELD}
-                    />
-                  </label>
+                  <button type="button" disabled={rendering || voicedCount < 7} onClick={() => void imBrowserRendern()} className={LF_KNOPF_PRIMAER}>
+                    {rendering ? `Rendert… ${renderProgress}%` : 'MP4 im Browser rendern'}
+                  </button>
+                  {renderedBlob ? (
+                    <button type="button" onClick={mp4Download} className={LF_KNOPF}>
+                      MP4 herunterladen
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={metaTxtDownload} className={LF_KNOPF}>
+                    Meta (.txt)
+                  </button>
                 </div>
+
+                <YoutubePublishPanel
+                  heading="YouTube Publish Center (Top 5 Buy Zone)"
+                  projectKey={plan.projectId}
+                  initialTitle={plan.youtubeMeta.title}
+                  initialDescription={plan.youtubeMeta.description}
+                  autoTags={plan.youtubeMeta.tags}
+                  titleOptions={plan.youtubeMeta.titleOptions ?? []}
+                  pinnedCommentSuggestion={plan.youtubeMeta.pinnedComment ?? ''}
+                  autoSrtContent={baueSrtAusKapiteln(
+                    plan.chapters.reduce<Array<{ startSec: number; endSec: number; text: string }>>((acc, ch) => {
+                      const start = acc.length ? acc[acc.length - 1].endSec : 0
+                      const dur = Math.max(10, (ch.durationMs || 60_000) / 1000)
+                      if (ch.scriptText?.trim()) acc.push({ startSec: start, endSec: start + dur, text: ch.scriptText })
+                      return acc
+                    }, []),
+                  )}
+                  renderedBlob={renderedBlob ? { blob: renderedBlob, dateiname: 'top5-buy-zone.mp4' } : null}
+                  brandThumbnailContext={{
+                    format: 'top5',
+                    ticker: plan.comparison.stocks[0]?.ticker || 'TOP5',
+                    companyName: 'Top 5 Wide-Moat Buy Zone Stocks',
+                  }}
+                  vidiqContext={{
+                    contextType: 'top5',
+                    ticker: plan.comparison.stocks.map((s) => s.ticker).join(', '),
+                    companyName: 'Top 5 Wide-Moat Buy Zone Stocks',
+                  }}
+                  onUploaded={(id) => setUploadedVideoId(id)}
+                />
               </div>
             ) : null}
           </div>
