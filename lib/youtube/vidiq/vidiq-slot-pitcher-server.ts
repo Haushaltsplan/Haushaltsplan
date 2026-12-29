@@ -508,8 +508,8 @@ export async function generiereSlotPitchesMitVidiq(input: {
           desiredTemplate === 'quarterly_earnings'
             ? `${name} (${ticker}) Earnings Breakdown: Beat, Miss & What Comes Next`
             : desiredTemplate === 'aktienduell' && rivalTicker
-              ? `${baseTicker} vs. ${rivalTicker}: Which Trending Stock Is the Better Buy Right Now?`
-              : `${name} (${ticker}) Stock Analysis — Moat, Valuation & Growth Outlook`
+              ? `${name} vs ${rivalName || rivalTicker} Stock: Which One Wins?`
+              : `${name} Stock: Real Opportunity or Value Trap?`
         const fromSocial = Boolean(buzz && buzz.mentions > 0)
         const fromRising = risingMatchedTickers.has(baseTicker)
         candidates.push({
@@ -527,7 +527,7 @@ export async function generiereSlotPitchesMitVidiq(input: {
           targetKeywords:
             desiredTemplate === 'aktienduell' && rivalTicker
               ? [`${baseTicker} vs ${rivalTicker}`, `${baseTicker} stock`, `${rivalTicker} stock`, 'best stock to buy']
-              : [`${baseTicker} stock`, `${name} stock analysis`, 'stocks to buy now'],
+              : [`${baseTicker} stock`, `${name} stock`, 'stocks to buy now'],
           viralScore: fromSocial ? 74 : fromRising ? 72 : 62,
           rankBoost: (buzz ? buzz.mentions * 8 : 0) + (fromRising ? 10 : 0) + fit.totalDelta,
           whyNow: [

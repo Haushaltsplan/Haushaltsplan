@@ -87,7 +87,7 @@ import {
 import { CURRENT_TEMPLATE_VERSIONS } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
-import { korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
+import { bereinigeFirmenname, korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import {
   erzeugeLeitfrage,
   erzeugeSkript,
@@ -111,6 +111,7 @@ import {
   baueLongformYoutubeBeschreibung,
   baueLongformYoutubeTags,
   baueLongformYoutubeTitel,
+  bereinigeBrowseTitel,
 } from '@/lib/youtube/longform/longform-youtube-meta'
 import {
   holeLambdaDownloadUrl,
@@ -419,14 +420,17 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
       throw new Error(`Daten-Audit blockiert ${auftrag.ticker}: ${contentKritisch.join('; ')}`)
     }
     try {
-      const basePfTitle = `${z.faktenblatt.firmenname || auftrag.ticker} (${auftrag.ticker}) Stock Analysis`
+      const basePfTitle = baueLongformYoutubeTitel(z)
+      const cleanCompanyName = bereinigeFirmenname(z.faktenblatt.firmenname || auftrag.firmenname || auftrag.ticker)
       const [pkg, binge] = await Promise.all([
         istVidiqKonfiguriert()
           ? optimierePackagingMitVidiq({
               contextType: 'aktienanalyse',
               ticker: auftrag.ticker,
               companyName: z.faktenblatt.firmenname || auftrag.firmenname || auftrag.ticker,
-              baseTitle: auftrag.thema?.trim() || basePfTitle,
+              baseTitle: auftrag.thema?.trim()
+                ? bereinigeBrowseTitel(auftrag.thema.trim(), cleanCompanyName)
+                : basePfTitle,
               topicHint: auftrag.thema,
               callerContext: 'agent',
               generateThumbnailConcept: false,
@@ -534,7 +538,9 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
       throw new Error(`Duel Daten-Audit blockiert ${slug}: ${contentKritisch.join('; ')}`)
     }
     try {
-      const basePfTitle = `${auftrag.ticker} vs. ${auftrag.tickerB}: Which Stock Is the Better Buy?`
+      const nameA = bereinigeFirmenname(cmp.companyA.companyName) || auftrag.ticker
+      const nameB = bereinigeFirmenname(cmp.companyB.companyName) || auftrag.tickerB
+      const basePfTitle = `${nameA} vs ${nameB} Stock: Which One Wins?`
       const [pkg, binge] = await Promise.all([
         istVidiqKonfiguriert()
           ? optimierePackagingMitVidiq({
@@ -542,7 +548,7 @@ async function phaseDatenUndAudit(auftrag: AgentAuftrag, cp: CloudCheckpoint): P
               ticker: auftrag.ticker,
               tickerB: auftrag.tickerB,
               companyName: cmp.companyA.companyName || auftrag.ticker,
-              baseTitle: auftrag.thema?.trim() || basePfTitle,
+              baseTitle: auftrag.thema?.trim() ? bereinigeBrowseTitel(auftrag.thema.trim()) : basePfTitle,
               topicHint: auftrag.thema,
               callerContext: 'agent',
               generateThumbnailConcept: false,

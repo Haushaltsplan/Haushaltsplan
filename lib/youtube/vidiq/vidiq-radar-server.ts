@@ -593,7 +593,7 @@ export async function fuehreOpportunityRadarScanAus(opts?: {
     const topicTitle =
       template === 'quarterly_earnings'
         ? `${cleanName} (${cand.ticker}) Earnings Breakdown: Expectations vs. Reality`
-        : `${cleanName} (${cand.ticker}) Stock Analysis — Moat, Valuation & Buy Zone`
+        : `${cleanName} Stock: Real Opportunity or Value Trap?`
 
     const angleParts: string[] = []
     if (sig.searchVolume && sig.searchVolume > 0) {
