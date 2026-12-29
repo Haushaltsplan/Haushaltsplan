@@ -242,6 +242,17 @@ function cleanClause(raw: string): string {
   return `${cleaned[0]!.toUpperCase()}${cleaned.slice(1)}`
 }
 
+/** Kürzt lange Texte sauber an Satz- oder Wortgrenze für Mobile-First Broadcast-Grafiken (keine Textwände). */
+export function condenseForScreen(text: string, maxChars = 128): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxChars) return clean
+  const firstSentence = clean.match(/^[^.!?]{12,}[.!?]/)?.[0]?.trim()
+  if (firstSentence && firstSentence.length <= maxChars) return firstSentence
+  const slice = clean.slice(0, Math.max(20, maxChars - 1))
+  const lastSpace = slice.lastIndexOf(' ')
+  return `${(lastSpace > 24 ? slice.slice(0, lastSpace) : slice).replace(/[,;:\s—–-]+$/, '')}.`
+}
+
 /** Extrahiert den vollständigen „On one hand / On the other hand“- oder „If ... Yet the catch is ...“-Trade-off ohne Abschneiden (`…`). */
 export function extractStrategicTradeoff(textSlice: string): StrategicTradeoff | null {
   if (!textSlice) return null

@@ -314,11 +314,25 @@ export function Ch01DuelRealityCheck({
 
   return (
     <AbsoluteFill>
+      {/* Kino-Atmosphäre (identisch zu Ch02): ultrafeines Dot-Grid + ausgewogenes Ambient-Licht */}
+      <AbsoluteFill
+        style={{
+          backgroundImage: 'radial-gradient(rgba(243,241,236,0.05) 1px, transparent 1px)',
+          backgroundSize: '36px 36px',
+          pointerEvents: 'none',
+        }}
+      />
+      <AbsoluteFill
+        style={{
+          background: `radial-gradient(ellipse 48% 46% at 22% 38%, ${mitAlpha(colorA, 0.09)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 48% 46% at 78% 38%, ${mitAlpha(colorB, 0.09)} 0%, rgba(10,10,12,0) 70%)`,
+          pointerEvents: 'none',
+        }}
+      />
       {/* PHASE 1: Überlappungsfreie Full-Stage Split-Screen Clash-Ansicht */}
       {showClashLayer && (
         <AbsoluteFill
           style={{
-            padding: '74px 96px 44px',
+            padding: '74px 96px 46px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
@@ -501,13 +515,13 @@ export function Ch01DuelRealityCheck({
                         style={{
                           fontFamily: LONG_MONO,
                           fontWeight: 800,
-                          fontSize: 11,
+                          fontSize: 13,
                           letterSpacing: 1.1,
                           color: adv.winnerColor,
                           background: mitAlpha(adv.winnerColor, 0.14),
-                          border: `1px solid ${mitAlpha(adv.winnerColor, 0.45)}`,
+                          border: `1px solid ${mitAlpha(adv.winnerColor, 0.48)}`,
                           borderRadius: 999,
-                          padding: '3px 10px',
+                          padding: '4px 12px',
                           whiteSpace: 'nowrap',
                         }}
                       >
@@ -560,7 +574,7 @@ export function Ch01DuelRealityCheck({
               <span
                 style={{
                   fontFamily: LONG_SANS,
-                  fontSize: 19,
+                  fontSize: 20,
                   color: LONG_TEXT,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
@@ -932,40 +946,40 @@ export function Ch01DuelRealityCheck({
             <circle cx={geo.x(curIdxFloat)} cy={geo.y(curA)} r={8} fill={colorA} opacity={dimA ? 0.35 : 1} />
             <circle cx={geo.x(curIdxFloat)} cy={geo.y(curB)} r={8} fill={colorB} opacity={dimB ? 0.35 : 1} />
 
-            {/* Live schwebende Endpunkt-Pills (Ticker + Wert, mit vertikaler Kollisionsvermeidung) */}
+            {/* Live schwebende Endpunkt-Pills (Ticker + Wert, Mobile-optimiert mit vertikaler Kollisionsvermeidung) */}
             {frame >= raceStartFrame && (() => {
               const tipX = geo.x(curIdxFloat)
-              const pillW = 118
-              const pillH = 26
+              const pillW = 136
+              const pillH = 30
               const placeLeft = tipX + 14 + pillW > 1892
               const px = placeLeft ? Math.max(X0 + 4, tipX - 14 - pillW) : Math.min(1892 - pillW, tipX + 14)
-              const rawYA = Math.max(Y0 + 4, Math.min(y1 - 34, geo.y(curA) - pillH / 2))
-              const rawYB = Math.max(Y0 + 4, Math.min(y1 - 34, geo.y(curB) - pillH / 2))
+              const rawYA = Math.max(Y0 + 4, Math.min(y1 - 38, geo.y(curA) - pillH / 2))
+              const rawYB = Math.max(Y0 + 4, Math.min(y1 - 38, geo.y(curB) - pillH / 2))
               let pyA = rawYA
               let pyB = rawYB
-              const minSep = 36
+              const minSep = 38
               if (Math.abs(pyA - pyB) < minSep) {
                 if (rawYA <= rawYB) {
                   pyA = Math.max(Y0 + 4, (rawYA + rawYB) / 2 - minSep / 2)
-                  pyB = Math.min(y1 - 34, pyA + minSep)
+                  pyB = Math.min(y1 - 38, pyA + minSep)
                   if (pyB - pyA < minSep) pyA = Math.max(Y0 + 4, pyB - minSep)
                 } else {
                   pyB = Math.max(Y0 + 4, (rawYA + rawYB) / 2 - minSep / 2)
-                  pyA = Math.min(y1 - 34, pyB + minSep)
+                  pyA = Math.min(y1 - 38, pyB + minSep)
                   if (pyA - pyB < minSep) pyB = Math.max(Y0 + 4, pyA - minSep)
                 }
               }
               return (
                 <>
                   <g transform={`translate(${px}, ${pyA})`} opacity={dimA ? 0.35 : 1}>
-                    <rect width={pillW} height={pillH} rx={7} fill="rgba(12,12,16,0.92)" stroke={mitAlpha(colorA, 0.78)} strokeWidth={1.3} />
-                    <text x={pillW / 2} y={17.5} textAnchor="middle" fill={colorA} fontFamily={LONG_MONO} fontWeight={800} fontSize={12.5}>
+                    <rect width={pillW} height={pillH} rx={8} fill="rgba(12,12,16,0.94)" stroke={mitAlpha(colorA, 0.82)} strokeWidth={1.4} />
+                    <text x={pillW / 2} y={20} textAnchor="middle" fill={colorA} fontFamily={LONG_MONO} fontWeight={800} fontSize={14.5}>
                       {a.ticker} {fmtUsdAxis(curA)}
                     </text>
                   </g>
                   <g transform={`translate(${px}, ${pyB})`} opacity={dimB ? 0.35 : 1}>
-                    <rect width={pillW} height={pillH} rx={7} fill="rgba(12,12,16,0.92)" stroke={mitAlpha(colorB, 0.78)} strokeWidth={1.3} />
-                    <text x={pillW / 2} y={17.5} textAnchor="middle" fill={colorB} fontFamily={LONG_MONO} fontWeight={800} fontSize={12.5}>
+                    <rect width={pillW} height={pillH} rx={8} fill="rgba(12,12,16,0.94)" stroke={mitAlpha(colorB, 0.82)} strokeWidth={1.4} />
+                    <text x={pillW / 2} y={20} textAnchor="middle" fill={colorB} fontFamily={LONG_MONO} fontWeight={800} fontSize={14.5}>
                       {b.ticker} {fmtUsdAxis(curB)}
                     </text>
                   </g>
