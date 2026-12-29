@@ -301,7 +301,7 @@ export function Ch01RealityCheck({
               border: `1px solid ${spyHighlighted ? mitAlpha(d.stockEndUsd != null && d.spyEndUsd != null && d.stockEndUsd >= d.spyEndUsd ? LONG_GRUEN : LONG_SPY, 0.7) : 'rgba(243,241,236,0.10)'}`,
               borderRadius: 20,
               padding: '22px 28px',
-              opacity: inDrawdownFocus ? 0.3 : 1,
+              opacity: showMuteHookV2 ? Math.max(0, 1 - muteHookOpacity) : inDrawdownFocus ? 0.3 : 1,
               transition: 'opacity 0.2s',
               minWidth: 360,
             }}

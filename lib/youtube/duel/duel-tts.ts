@@ -151,6 +151,15 @@ export function formatiereDuelFuerElevenLabs(raw: string, opts?: DuelTtsFormatOp
       new RegExp(`(^|[,(:/—–-]\\s*|\\s+)([+-])?\\s*${rePrefix}\\s*(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\b`, 'gi'),
       (_, lead, sign, num) => {
         const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
+        const numericVal = Number(String(num).replace(/,/g, ''))
+        if (String(num).includes(',') && Number.isFinite(numericVal)) {
+          if (numericVal >= 1_000_000 && numericVal % 100_000 !== 0) {
+            return `${lead}${prefix}${(Math.round(numericVal / 100_000) / 10).toFixed(1).replace(/\.0$/, '')} million ${word}`
+          }
+          if (numericVal >= 25_000 && numericVal < 1_000_000 && numericVal % 1000 !== 0) {
+            return `${lead}${prefix}${Math.round(numericVal / 1000)} thousand ${word}`
+          }
+        }
         return `${lead}${prefix}${num} ${word}`
       },
     )

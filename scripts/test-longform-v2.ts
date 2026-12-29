@@ -3663,6 +3663,13 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.54 / 0.72 / Speaker Boost / PVC cl
   const nakedTicker = formatiereFuerElevenLabs('$NOW trades at 19.1x EBITDA.')
   assert.ok(nakedTicker.includes('NOW trades at 19.1 times E-bit-dah'), nakedTicker)
   assert.equal(pruefeTtsSanity(nakedTicker).length, 0)
+
+  // Große unrunde Dollar-Endwerte werden natürlich auf Tausender gerundet; $10,000 und €2,150 bleiben exakt
+  const roundedCash = formatiereFuerElevenLabs('$10,000 became $511,649 while Hermès traded at €2,150.')
+  assert.ok(roundedCash.includes('10,000 dollars'), roundedCash)
+  assert.ok(roundedCash.includes('512 thousand dollars'), roundedCash)
+  assert.ok(roundedCash.includes('2,150 euros'), roundedCash)
+  assert.equal(pruefeTtsSanity(roundedCash).length, 0)
   assert.ok(FINANCE_TTS_DICTIONARY.length >= 20)
   assert.deepEqual([...ELEVENLABS_V4_AUDIO_TAGS], ['calm, measured', 'pause'])
 

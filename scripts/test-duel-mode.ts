@@ -1823,4 +1823,51 @@ test('Ch03 sauberer Header (ohne COMPETITIVE OVERLAP Box / VERBATIM) & Ch07 Tota
   }
 })
 
+test('Ch01 3-Phasen-Sync (MU-VS-NVDA Muster), Wort-Drawdown-Trigger, Clash-Metriken & gerundete TTS-Beträge', () => {
+  const plan = structuredClone(DEFAULT_DUEL_PLAN)
+  plan.wiedergabeTempo = 1.1
+  plan.comparison.companyA.growthProfitability.capexPctOfRev = 23.1
+  plan.comparison.companyB.growthProfitability.capexPctOfRev = 2.8
+  plan.comparison.companyA.valuation.forwardPe.current = 4.0
+  plan.comparison.companyB.valuation.forwardPe.current = 14.5
+
+  const ch1 = plan.chapters[0]!
+  const sents = [
+    {
+      text: 'AI silicon runs on two chokepoints — yet Micron absorbs 23.1 percent of revenue in heavy factory capital expenditures while fabless NVIDIA spends just 2.8 percent.',
+      videoSec: 0,
+    },
+    {
+      text: 'Over 10 years, pure earnings growth compounded $10,000 into $511,649 for NVIDIA despite a brutal minus 65 percent peak-to-trough wipeout.',
+      videoSec: 17.8,
+    },
+    {
+      text: 'With Micron trading at 4x forward earnings versus NVIDIA 14.5x, which chipmaker wins our 5-Year Return Corridor?',
+      videoSec: 36.7,
+    },
+  ]
+  ch1.scriptText = sents.map((s) => s.text).join(' ')
+  ch1.wordTimings = buildSentenceTimingsAt(sents, 1.1)
+  ch1.beats = [
+    { id: 'c1', anchorPhrase: 'AI silicon runs', visualType: 'backtest_10y_overlay', focusTarget: 'overview' },
+    { id: 'c2', anchorPhrase: 'Over 10 years', visualType: 'return_attribution', focusTarget: 'attribution' },
+    { id: 'c3', anchorPhrase: 'which chipmaker wins', visualType: 'return_attribution', focusTarget: 'open_loop' },
+  ]
+  const dur = 1500 // 50s @ 30fps
+  const resolved = resolveDuelChapterBeats(ch1, dur, 1.1)
+  const sync1 = computeCh01SyncPlan({ plan, beats: resolved, durationInFrames: dur })
+
+  assert.ok(sync1.clashEndFrame > 0, 'Phase 1 Full-Stage Clash muss aktiv sein wenn Satz 1 nicht über 10Y-Backtest spricht')
+  assert.equal(sync1.raceStartFrame, sync1.clashEndFrame, 'Phase 2 Chart-Rennen muss exakt am Ende von Phase 1 starten')
+  assert.ok(Math.abs(sync1.clashEndFrame - Math.round(17.8 * 30)) <= 10, `clashEndFrame=${sync1.clashEndFrame} erwartet ~${Math.round(17.8 * 30)}`)
+  assert.ok(sync1.ddStart > sync1.attrStart + 120, `Drawdown (${sync1.ddStart}) muss nach attrStart (${sync1.attrStart}) auf Wort-Ebene feuern`)
+  assert.equal(sync1.clashMetrics[0]?.id, 'capex', `Erste Clash-Metrik muss capex sein, war: ${sync1.clashMetrics[0]?.id}`)
+
+  const ttsRounded = formatiereDuelFuerElevenLabs('compounded $10,000 into $511,649 vs $328,135')
+  assert.ok(ttsRounded.includes('10,000 dollars'), ttsRounded)
+  assert.ok(ttsRounded.includes('512 thousand dollars'), ttsRounded)
+  assert.ok(ttsRounded.includes('328 thousand dollars'), ttsRounded)
+  assert.equal(pruefeDuelTtsSanity(ttsRounded).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsRounded)))
+})
+
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

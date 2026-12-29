@@ -1,8 +1,8 @@
 /**
- * Kapitel 1: The 10-Year Reality Check (00:00 – 01:45)
- * - Knackiger 20-Sekunden-Aufbau der 3 Kurven (Ticker A, Ticker B, S&P 500) + Live-Dollar-Counter
- * - Ab Sekunde ~20 synchronisierte Voiceover-Highlights: Endwert-Glow, Max-Drawdown-Marker & Return Attribution
- * - Saubere Achsen (Jahresleiste 2016–2026 & glatte Y-Dollar-Stufen), mobile-optimierte Typografie & überlappungsfreies Layout
+ * Kapitel 1: The 10-Year Reality Check (3-Phasen-Sync ohne Überlappung)
+ * - Phase 1 (0s bis Start des 10Y-Satzes): Full-Stage Split-Screen Clash mit den echten Streit-Kennzahlen (z. B. CapEx/Rev, Forward P/E)
+ * - Phase 2 (ab 10Y-Satz): Synchronisiertes 10Y-$10k-Chart-Rennen (adaptiver Log-Scale ab $120k), Wort-synchronisierte Drawdown-Marker & Return Attribution
+ * - Phase 3 (ab Schlussfrage): Bewertungs-Kontrast-Pill (Fwd P/E) + Open-Loop-Fragekarte bündig am unteren Rand
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
@@ -58,6 +58,13 @@ export function Ch01DuelRealityCheck({
   const pts = cmp.backtestPoints
   const n = pts.length
 
+  // Synchronisierte 3-Phasen-Planung (Clash → 10Y-Rennen → Attribution/Drawdown → Open Loop)
+  const ch01Sync = useMemo(
+    () => computeCh01SyncPlan({ plan, beats, durationInFrames }),
+    [plan, beats, durationInFrames],
+  )
+  const { clashEndFrame, raceStartFrame, raceEndFrame, attrStart, ddStart, openLoopStart, clashMetrics } = ch01Sync
+
   const baseGeo = useMemo(() => {
     if (n < 2) return null
     const vals = pts
@@ -65,19 +72,40 @@ export function Ch01DuelRealityCheck({
       .filter((v): v is number => v != null && v > 0)
     const rawMin = Math.min(...vals, 10_000)
     const rawMax = Math.max(...vals, 12_000)
-    const scale = computeCleanDollarScale(rawMin, rawMax)
+    const useLogScale = rawMax >= 120_000
     const dates = pts.map((p) => p.date)
     const x = createTimeXScale(dates, X0, X1)
     const yearTicks = extractCleanYearTicks(dates, x, 95)
-    return { scale, x, gridTicks: scale.ticks, yearTicks }
+
+    if (useLogScale) {
+      const yMinLog = Math.max(2_500, rawMin * 0.72)
+      const yMaxLog = rawMax * 1.08
+      const candidateTicks = [5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000]
+      const logTicks = candidateTicks.filter((t) => t >= yMinLog * 0.95 && t <= yMaxLog)
+      const gridTicks = logTicks.length >= 3 ? logTicks : computeCleanDollarScale(rawMin, rawMax).ticks
+      return {
+        useLogScale: true,
+        yMin: yMinLog,
+        yMax: yMaxLog,
+        x,
+        gridTicks,
+        yearTicks,
+      }
+    }
+
+    const scale = computeCleanDollarScale(rawMin, rawMax)
+    return {
+      useLogScale: false,
+      yMin: scale.yMin,
+      yMax: scale.yMax,
+      x,
+      gridTicks: scale.ticks,
+      yearTicks,
+    }
   }, [pts, n])
 
-  // Knackiger 11-Sekunden-Aufbau (~11s bei 30fps) für stummes Browse-Autoplay
-  const raceEndFrame = Math.min(
-    Math.round(11 * fps),
-    Math.max(Math.round(7 * fps), Math.round(durationInFrames * 0.28)),
-  )
-  const progress = interpolate(frame, [0, raceEndFrame], [0, 1], {
+  // Synchronisiertes Chart-Rennen exakt über [raceStartFrame, raceEndFrame]
+  const progress = interpolate(frame, [raceStartFrame, Math.max(raceStartFrame + 1, raceEndFrame)], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   })
@@ -97,27 +125,21 @@ export function Ch01DuelRealityCheck({
       : null
 
   const raceFinished = frame >= raceEndFrame
-
-  // Synchronisierte Beat- & Satzstart-Anker für Phase 2 (ab ~20s)
-  const ch01Sync = useMemo(
-    () => computeCh01SyncPlan({ plan, beats, durationInFrames, raceEndFrame }),
-    [plan, beats, durationInFrames, raceEndFrame],
-  )
-  const { attrStart, ddStart, openLoopStart } = ch01Sync
   const ddBeat = beats.find(
     (x) =>
       (x.focusTarget ?? '').includes('drawdown') ||
-      /drawdown|peak|trough|drop|slide|fall/i.test(x.anchorPhrase),
+      /drawdown|peak|trough|drop|slide|fall|wipeout|plunge|crash/i.test(x.anchorPhrase),
   )
 
-  // Return Attribution & Open Loop bleiben sichtbar sobald einmal eingeblendet
-  const showAttribution = frame >= attrStart || focus.includes('attribution')
-  const showDrawdown = frame >= ddStart || focus.includes('drawdown')
+  // Return Attribution & Open Loop starten frühestens in Phase 2 (nie über dem Phase-1-Clash)
+  const showAttribution = frame >= raceStartFrame && (frame >= attrStart || focus.includes('attribution'))
+  const showDrawdown = frame >= raceStartFrame && (frame >= ddStart || focus.includes('drawdown'))
   const inDrawdownBeat =
-    focus.includes('drawdown') ||
-    (frame >= ddStart &&
-      (ddBeat ? frame < Math.max(ddBeat.localTo, ddStart + 120) : frame < Math.min(openLoopStart, ddStart + 150)))
-  const showOpenLoop = frame >= openLoopStart || focus.includes('open_loop')
+    frame >= raceStartFrame &&
+    (focus.includes('drawdown') ||
+      (frame >= ddStart &&
+        (ddBeat ? frame < Math.max(ddBeat.localTo, ddStart + 120) : frame < Math.min(openLoopStart, ddStart + 150))))
+  const showOpenLoop = frame >= raceStartFrame && (frame >= openLoopStart || focus.includes('open_loop'))
 
   const dimA = focus.includes('ticker_b') || focus.includes('spy')
   const dimB = focus.includes('ticker_a') || focus.includes('spy')
@@ -156,8 +178,15 @@ export function Ch01DuelRealityCheck({
 
   const geo = useMemo(() => {
     if (!baseGeo) return null
+    if (baseGeo.useLogScale) {
+      const logMin = Math.log(Math.max(1, baseGeo.yMin))
+      const logSpan = Math.max(0.001, Math.log(Math.max(baseGeo.yMin + 1, baseGeo.yMax)) - logMin)
+      const y = (v: number) =>
+        y1 - ((y1 - Y0) * (Math.log(Math.max(baseGeo.yMin, v)) - logMin)) / logSpan
+      return { ...baseGeo, y }
+    }
     const y = (v: number) =>
-      y1 - ((y1 - Y0) * (v - baseGeo.scale.yMin)) / Math.max(1, baseGeo.scale.yMax - baseGeo.scale.yMin)
+      y1 - ((y1 - Y0) * (v - baseGeo.yMin)) / Math.max(1, baseGeo.yMax - baseGeo.yMin)
     return { ...baseGeo, y }
   }, [baseGeo, y1])
 
@@ -212,58 +241,338 @@ export function Ch01DuelRealityCheck({
   const axisStartYear = pts[0]?.date?.slice(0, 4) || cmp.startDate.slice(0, 4)
   const axisEndYear = pts[n - 1]?.date?.slice(0, 4) || cmp.endDate.slice(0, 4)
 
-  const muteClashFade = interpolate(frame, [230, 260], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-  const showMuteClashBanner = frame <= 265 && !showOpenLoop && !showAttribution
   const fwdPeA = a.valuation.forwardPe.current
   const fwdPeB = b.valuation.forwardPe.current
 
+  const showClashLayer = clashEndFrame > 0 && frame < clashEndFrame + 12
+  const clashOpacity =
+    clashEndFrame > 0
+      ? interpolate(frame, [clashEndFrame - 6, clashEndFrame + 8], [1, 0], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : 0
+  const chartOpacity =
+    clashEndFrame > 0
+      ? interpolate(frame, [clashEndFrame - 6, clashEndFrame + 8], [0, 1], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : 1
+
+  const clashProgress = clashEndFrame > 0 ? Math.max(0, Math.min(1, frame / clashEndFrame)) : 0
+  const activeClashRowIdx = clashProgress < 0.42 ? 0 : clashProgress < 0.74 ? 1 : 2
+  const catalystLine =
+    a.currentCatalyst?.headline || b.currentCatalyst?.headline || cmp.competitiveOverlapNote
+  const clashHeadlineSize = questionText.length > 92 ? 24 : questionText.length > 68 ? 28 : 34
+
   return (
-    <AbsoluteFill style={{ padding: '62px 96px 36px' }}>
-      {showMuteClashBanner && (
-        <div
+    <AbsoluteFill>
+      {/* PHASE 1: Überlappungsfreie Full-Stage Split-Screen Clash-Ansicht */}
+      {showClashLayer && (
+        <AbsoluteFill
           style={{
-            position: 'absolute',
-            left: 96,
-            right: 96,
-            top: 178,
-            zIndex: 12,
+            padding: '74px 96px 44px',
             display: 'flex',
-            alignItems: 'center',
+            flexDirection: 'column',
             justifyContent: 'space-between',
-            gap: 20,
-            padding: '13px 22px',
-            borderRadius: 16,
-            background: 'linear-gradient(135deg, rgba(16,18,24,0.96) 0%, rgba(10,11,15,0.98) 100%)',
-            border: `1.5px solid ${mitAlpha(colorA, 0.5)}`,
-            boxShadow: '0 16px 40px rgba(0,0,0,0.58)',
-            opacity: muteClashFade,
-            pointerEvents: 'none',
+            opacity: clashOpacity,
           }}
         >
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 2, color: colorA }}>
-              HEAD-TO-HEAD DEBATE · {a.ticker} VS {b.ticker}
+          {/* Zentrierter Konflikt-Header */}
+          <div style={{ textAlign: 'center', maxWidth: 1520, margin: '0 auto' }}>
+            <div
+              style={{
+                display: 'inline-block',
+                fontFamily: LONG_MONO,
+                fontWeight: 800,
+                fontSize: 14,
+                letterSpacing: 2.6,
+                color: colorA,
+                background: mitAlpha(colorA, 0.12),
+                border: `1px solid ${mitAlpha(colorA, 0.4)}`,
+                borderRadius: 999,
+                padding: '6px 18px',
+                marginBottom: 14,
+              }}
+            >
+              HEAD-TO-HEAD CLASH · {a.ticker} VS {b.ticker}
             </div>
-            <div style={{ fontFamily: LONG_SERIF, fontSize: questionText.length > 84 ? 22 : 25, lineHeight: 1.18, color: LONG_TEXT, marginTop: 3 }}>
+            <div
+              style={{
+                fontFamily: LONG_SERIF,
+                fontSize: clashHeadlineSize,
+                lineHeight: 1.2,
+                color: LONG_TEXT,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}
+            >
               {questionText}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
-            <div style={{ background: mitAlpha(colorA, 0.14), border: `1px solid ${mitAlpha(colorA, 0.45)}`, borderRadius: 10, padding: '6px 12px', textAlign: 'right' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: colorA, fontWeight: 800 }}>{a.ticker} 10Y</div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontSize: 20, color: LONG_TEXT, fontWeight: 900 }}>
-                {fmtPct(a.backtest.cagrPct)}{fwdPeA != null ? ` · ${fwdPeA.toFixed(1)}x` : ''}
+
+          {/* Rivalen-Identität + 3 animierte Side-by-Side Kennzahlen-Balken */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr auto 1fr',
+                alignItems: 'center',
+                gap: 28,
+                marginBottom: 4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                <div
+                  style={{
+                    width: 66,
+                    height: 66,
+                    borderRadius: 16,
+                    background: mitAlpha(colorA, 0.14),
+                    border: `2px solid ${mitAlpha(colorA, 0.72)}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: LONG_MONO,
+                    fontWeight: 900,
+                    fontSize: 20,
+                    color: colorA,
+                  }}
+                >
+                  {a.ticker}
+                </div>
+                <div>
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 34, color: LONG_TEXT, lineHeight: 1.05 }}>
+                    {a.companyName}
+                  </div>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED, marginTop: 4 }}>
+                    {a.businessModel.revenueModelTag.toUpperCase()} · {a.industry.toUpperCase()}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 900,
+                  fontSize: 22,
+                  letterSpacing: 3,
+                  color: LONG_TEXT,
+                  padding: '10px 22px',
+                  borderRadius: 999,
+                  background: 'rgba(243,241,236,0.06)',
+                  border: `1.5px solid rgba(243,241,236,0.22)`,
+                  boxShadow: `0 0 28px ${mitAlpha(colorA, 0.18 + pulse * 0.14)}`,
+                }}
+              >
+                VS
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 16, textAlign: 'right' }}>
+                <div>
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 34, color: LONG_TEXT, lineHeight: 1.05 }}>
+                    {b.companyName}
+                  </div>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED, marginTop: 4 }}>
+                    {b.businessModel.revenueModelTag.toUpperCase()} · {b.industry.toUpperCase()}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    width: 66,
+                    height: 66,
+                    borderRadius: 16,
+                    background: mitAlpha(colorB, 0.14),
+                    border: `2px solid ${mitAlpha(colorB, 0.72)}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: LONG_MONO,
+                    fontWeight: 900,
+                    fontSize: 20,
+                    color: colorB,
+                  }}
+                >
+                  {b.ticker}
+                </div>
               </div>
             </div>
-            <div style={{ background: mitAlpha(colorB, 0.14), border: `1px solid ${mitAlpha(colorB, 0.45)}`, borderRadius: 10, padding: '6px 12px', textAlign: 'right' }}>
-              <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: colorB, fontWeight: 800 }}>{b.ticker} 10Y</div>
-              <div style={{ fontFamily: LONG_DISPLAY, fontSize: 20, color: LONG_TEXT, fontWeight: 900 }}>
-                {fmtPct(b.backtest.cagrPct)}{fwdPeB != null ? ` · ${fwdPeB.toFixed(1)}x` : ''}
-              </div>
+
+            {clashMetrics.slice(0, 3).map((m, idx) => {
+              const rowDelay = idx * 8
+              const rowSpring = spring({
+                frame: Math.max(0, frame - rowDelay),
+                fps,
+                config: { damping: 16, mass: 0.85 },
+              })
+              const absA = Math.abs(m.numA)
+              const absB = Math.abs(m.numB)
+              const denom = Math.max(absA, absB, 0.01)
+              const pctA = Math.max(8, (absA / denom) * 100) * rowSpring
+              const pctB = Math.max(8, (absB / denom) * 100) * rowSpring
+              const isActive = idx === activeClashRowIdx
+              return (
+                <div
+                  key={m.id}
+                  style={{
+                    background: isActive ? 'rgba(22,22,28,0.96)' : DUEL_CARD,
+                    border: `1.5px solid ${isActive ? mitAlpha(colorA, 0.65) : DUEL_BORDER}`,
+                    boxShadow: isActive ? `0 0 32px ${mitAlpha(colorA, 0.18)}` : 'none',
+                    borderRadius: 20,
+                    padding: '24px 32px',
+                    display: 'grid',
+                    gridTemplateColumns: '175px 1fr 240px 1fr 175px',
+                    alignItems: 'center',
+                    gap: 22,
+                    opacity: Math.max(0.2, rowSpring),
+                    transform: `translateY(${(1 - rowSpring) * 14}px) scale(${isActive ? 1.012 : 1})`,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: LONG_DISPLAY,
+                      fontWeight: 900,
+                      fontSize: 50,
+                      color: colorA,
+                      lineHeight: 1,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {m.textA}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', height: 26, background: 'rgba(243,241,236,0.05)', borderRadius: 999, overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${pctA}%`,
+                        height: '100%',
+                        borderRadius: 999,
+                        background: `linear-gradient(270deg, ${colorA}, ${mitAlpha(colorA, 0.55)})`,
+                      }}
+                    />
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div
+                      style={{
+                        fontFamily: LONG_MONO,
+                        fontWeight: 800,
+                        fontSize: 15,
+                        letterSpacing: 1.8,
+                        color: isActive ? LONG_TEXT : LONG_MUTED,
+                      }}
+                    >
+                      {m.label}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-start', height: 26, background: 'rgba(243,241,236,0.05)', borderRadius: 999, overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${pctB}%`,
+                        height: '100%',
+                        borderRadius: 999,
+                        background: `linear-gradient(90deg, ${colorB}, ${mitAlpha(colorB, 0.55)})`,
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: LONG_DISPLAY,
+                      fontWeight: 900,
+                      fontSize: 50,
+                      color: colorB,
+                      lineHeight: 1,
+                      textAlign: 'right',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {m.textB}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Untere Stakes-/Catalyst-Zeile + Fortschritt bis zum 10Y-Chart */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                background: 'rgba(18,18,24,0.92)',
+                border: `1px solid ${DUEL_BORDER}`,
+                borderRadius: 14,
+                padding: '13px 22px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 20,
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: LONG_SANS,
+                  fontSize: 19,
+                  color: LONG_TEXT,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  flex: 1,
+                }}
+              >
+                {catalystLine}
+              </span>
+              <span
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 800,
+                  fontSize: 13,
+                  letterSpacing: 1.6,
+                  color: colorB,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                NEXT · 10-YEAR $10,000 REALITY CHECK
+              </span>
+            </div>
+            <div style={{ height: 4, width: '100%', background: 'rgba(243,241,236,0.08)', borderRadius: 999, overflow: 'hidden' }}>
+              <div
+                style={{
+                  height: '100%',
+                  width: `${Math.round(clashProgress * 100)}%`,
+                  background: `linear-gradient(90deg, ${colorA}, ${colorB})`,
+                  borderRadius: 999,
+                }}
+              />
             </div>
           </div>
-        </div>
+        </AbsoluteFill>
       )}
+
+      {/* PHASE 2 & 3: Synchronisierter 10-Jahres-Backtest, Drawdown-Marker, Attribution & Open Loop */}
+      <AbsoluteFill style={{ padding: '62px 96px 36px', opacity: chartOpacity }}>
+        {baseGeo?.useLogScale && (
+          <div
+            style={{
+              position: 'absolute',
+              left: X0 + 12,
+              top: Y0 + 10,
+              zIndex: 4,
+              fontFamily: LONG_MONO,
+              fontWeight: 800,
+              fontSize: 11,
+              letterSpacing: 1.5,
+              color: LONG_MUTED,
+              background: 'rgba(18,18,22,0.88)',
+              border: `1px solid ${DUEL_BORDER}`,
+              borderRadius: 6,
+              padding: '3px 9px',
+              pointerEvents: 'none',
+            }}
+          >
+            LOG SCALE
+          </div>
+        )}
       {/* Header + Live-KPI-Karten */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20 }}>
         <div>
@@ -643,10 +952,33 @@ export function Ch01DuelRealityCheck({
               >
                 {questionText}
               </span>
+              {fwdPeA != null && fwdPeB != null && (
+                <div
+                  style={{
+                    flexShrink: 0,
+                    background: 'rgba(243,241,236,0.05)',
+                    border: `1px solid ${mitAlpha(colorB, 0.45)}`,
+                    borderRadius: 11,
+                    padding: '8px 14px',
+                    textAlign: 'right',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 11, letterSpacing: 1.2, color: LONG_MUTED, fontWeight: 700 }}>
+                    FWD P/E CLASH
+                  </div>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 15, fontWeight: 900, marginTop: 2 }}>
+                    <span style={{ color: colorA }}>{a.ticker} {fwdPeA.toFixed(1)}x</span>
+                    <span style={{ color: LONG_MUTED }}> vs </span>
+                    <span style={{ color: colorB }}>{b.ticker} {fwdPeB.toFixed(1)}x</span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }

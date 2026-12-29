@@ -15,6 +15,7 @@ import {
   DUEL_FPS,
   resolveDuelTempo,
   type DuelCompanyData,
+  type DuelComparisonData,
   type DuelMoatPillar,
   type DuelScoreCategoryId,
   type DuelVideoPlan,
@@ -50,11 +51,187 @@ function mentionsCompany(text: string, names: string[]): boolean {
 // Kapitel 1: 10-Year Reality Check
 // ---------------------------------------------------------------------------
 
+export type Ch01ClashMetric = {
+  id: string
+  label: string
+  textA: string
+  textB: string
+  numA: number
+  numB: number
+  higherIsBetter: boolean
+}
+
 export type Ch01SyncPlan = {
+  clashEndFrame: number
+  raceStartFrame: number
   raceEndFrame: number
   attrStart: number
   ddStart: number
   openLoopStart: number
+  clashMetrics: Ch01ClashMetric[]
+}
+
+const CH01_BACKTEST_RE =
+  /\b(?:10\s*years?|ten\s*years?|10,000|ten\s+thousand|compounded|backtest|turned\s+\$?10)\b/i
+
+function fmtClashNum(v: number, unit: '%' | 'x'): string {
+  const digits = unit === 'x' ? 1 : 1
+  return `${v.toFixed(digits)}${unit}`
+}
+
+export function selectCh01ClashMetrics(
+  cmp: DuelComparisonData,
+  hookText: string,
+): Ch01ClashMetric[] {
+  const a = cmp.companyA
+  const b = cmp.companyB
+  const excludeGm = Boolean(cmp.directives?.excludeGrossMargin)
+
+  type Candidate = {
+    id: string
+    label: string
+    numA: number | null | undefined
+    numB: number | null | undefined
+    unit: '%' | 'x'
+    higherIsBetter: boolean
+    triggerRe?: RegExp
+  }
+
+  const allCandidates: Candidate[] = [
+    {
+      id: 'capex',
+      label: 'CAPEX / REVENUE',
+      numA: a.growthProfitability.capexPctOfRev,
+      numB: b.growthProfitability.capexPctOfRev,
+      unit: '%',
+      higherIsBetter: false,
+      triggerRe: /\b(?:capex|capital\s+expenditure|factory|fabless|fab|foundry)\b/i,
+    },
+    {
+      id: 'forward_pe',
+      label: 'FORWARD P/E',
+      numA: a.valuation.forwardPe.current,
+      numB: b.valuation.forwardPe.current,
+      unit: 'x',
+      higherIsBetter: false,
+      triggerRe: /\b(?:forward|p\/e|multiple|earnings|valuation|cheap|expensive|trading\s+at)\b/i,
+    },
+    ...(!excludeGm
+      ? [
+          {
+            id: 'gross_margin',
+            label: 'GROSS MARGIN',
+            numA: a.growthProfitability.grossMarginPct,
+            numB: b.growthProfitability.grossMarginPct,
+            unit: '%' as const,
+            higherIsBetter: true,
+            triggerRe: /\b(?:gross\s+margin|pricing\s+power)\b/i,
+          },
+        ]
+      : []),
+    {
+      id: 'op_margin',
+      label: 'OPERATING MARGIN',
+      numA: a.growthProfitability.operatingMarginPct,
+      numB: b.growthProfitability.operatingMarginPct,
+      unit: '%',
+      higherIsBetter: true,
+      triggerRe: /\b(?:operating\s+margin|ebit|margin|profitability)\b/i,
+    },
+    {
+      id: 'fcf_margin',
+      label: 'FCF MARGIN',
+      numA: a.growthProfitability.fcfMarginPct,
+      numB: b.growthProfitability.fcfMarginPct,
+      unit: '%',
+      higherIsBetter: true,
+      triggerRe: /\b(?:free\s+cash\s+flow|fcf|cash\s+flow)\b/i,
+    },
+    {
+      id: 'roic',
+      label: 'ROIC',
+      numA: a.capitalBalance.roicPct,
+      numB: b.capitalBalance.roicPct,
+      unit: '%',
+      higherIsBetter: true,
+      triggerRe: /\b(?:roic|return\s+on\s+invested|capital\s+efficiency)\b/i,
+    },
+    {
+      id: 'rev_cagr',
+      label: '5Y REVENUE CAGR',
+      numA: a.growthProfitability.revCagr5yPct,
+      numB: b.growthProfitability.revCagr5yPct,
+      unit: '%',
+      higherIsBetter: true,
+      triggerRe: /\b(?:revenue\s+growth|top[- ]line|growing|sales\s+growth)\b/i,
+    },
+    {
+      id: 'net_debt',
+      label: 'NET DEBT / EBITDA',
+      numA: a.capitalBalance.netDebtToEbitda,
+      numB: b.capitalBalance.netDebtToEbitda,
+      unit: 'x',
+      higherIsBetter: false,
+      triggerRe: /\b(?:debt|leverage|balance\s+sheet)\b/i,
+    },
+    {
+      id: 'cagr_10y',
+      label: '10Y ANNUAL RETURN',
+      numA: a.backtest.cagrPct,
+      numB: b.backtest.cagrPct,
+      unit: '%',
+      higherIsBetter: true,
+    },
+    {
+      id: 'max_dd',
+      label: 'MAX 10Y DRAWDOWN',
+      numA: a.backtest.maxDrawdown?.pct,
+      numB: b.backtest.maxDrawdown?.pct,
+      unit: '%',
+      higherIsBetter: true,
+      triggerRe: /\b(?:drawdown|downturn|wipeout|cycle|cyclical|volatility)\b/i,
+    },
+  ]
+
+  const valid = allCandidates.filter(
+    (c): c is Candidate & { numA: number; numB: number } =>
+      c.numA != null && Number.isFinite(c.numA) && c.numB != null && Number.isFinite(c.numB),
+  )
+
+  const matched = valid
+    .map((c) => {
+      const m = c.triggerRe ? c.triggerRe.exec(hookText) : null
+      return m ? { c, idx: m.index } : null
+    })
+    .filter((x): x is { c: Candidate & { numA: number; numB: number }; idx: number } => x != null)
+    .sort((x, y) => x.idx - y.idx)
+    .map((x) => x.c)
+
+  const defaultOrder = ['forward_pe', 'capex', 'op_margin', 'roic', 'cagr_10y', 'max_dd']
+  const picked: (Candidate & { numA: number; numB: number })[] = []
+  const seen = new Set<string>()
+  const push = (c: Candidate & { numA: number; numB: number }) => {
+    if (seen.has(c.id) || picked.length >= 3) return
+    seen.add(c.id)
+    picked.push(c)
+  }
+
+  for (const c of matched) push(c)
+  for (const id of defaultOrder) {
+    const found = valid.find((c) => c.id === id)
+    if (found) push(found)
+  }
+  for (const c of valid) push(c)
+
+  return picked.map((c) => ({
+    id: c.id,
+    label: c.label,
+    textA: fmtClashNum(c.numA, c.unit),
+    textB: fmtClashNum(c.numB, c.unit),
+    numA: c.numA,
+    numB: c.numB,
+    higherIsBetter: c.higherIsBetter,
+  }))
 }
 
 export function computeCh01SyncPlan(opts: {
@@ -64,15 +241,23 @@ export function computeCh01SyncPlan(opts: {
   raceEndFrame?: number
 }): Ch01SyncPlan {
   const { plan, beats, durationInFrames } = opts
-  const raceEndFrame =
-    opts.raceEndFrame ??
-    Math.min(
-      Math.round(11 * DUEL_FPS),
-      Math.max(Math.round(7 * DUEL_FPS), Math.round(durationInFrames * 0.28)),
-    )
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
   const ch01 = plan.chapters.find((c) => c.id === 'ch01_reality_check')
   const sentences = ch01 ? splitSentencesWithFrames(ch01, durationInFrames, tempo) : []
+
+  const sent0 = sentences[0]
+  const sent0MentionsBacktest = sent0 ? CH01_BACKTEST_RE.test(sent0.text) : false
+  const backtestSent = sentences.find((s, idx) => idx >= 1 && CH01_BACKTEST_RE.test(s.text))
+
+  let clashEndFrame = 0
+  if (sentences.length >= 2 && sent0 && !sent0MentionsBacktest) {
+    const rawClashEnd = backtestSent?.startFrame ?? sentences[1]!.startFrame
+    clashEndFrame = Math.max(
+      Math.round(3.5 * DUEL_FPS),
+      Math.min(Math.round(durationInFrames * 0.48), rawClashEnd),
+    )
+  }
+  const raceStartFrame = clashEndFrame
 
   const attrBeat = beats.find(
     (x) =>
@@ -82,7 +267,7 @@ export function computeCh01SyncPlan(opts: {
   const ddBeat = beats.find(
     (x) =>
       (x.focusTarget ?? '').includes('drawdown') ||
-      /drawdown|peak|trough|drop|slide|fall/i.test(x.anchorPhrase),
+      /drawdown|peak|trough|drop|slide|fall|wipeout|plunge|crash/i.test(x.anchorPhrase),
   )
   const openLoopBeat = beats.find((x) => (x.focusTarget ?? '').includes('open_loop'))
 
@@ -96,7 +281,7 @@ export function computeCh01SyncPlan(opts: {
   const ddSent = sentences.find(
     (s) =>
       s.startFrame >= Math.round(durationInFrames * 0.22) &&
-      /\b(?:drawdown|peak[-\s]to[-\s]trough|sell[-\s]?off|worst\s+drop|trough|pullback|volatility|stomach)\b/i.test(
+      /\b(?:drawdown|peak[-\s]to[-\s]trough|sell[-\s]?off|worst\s+drop|trough|pullback|volatility|stomach|wipeout|plunge|crash)\b/i.test(
         s.text,
       ),
   )
@@ -106,18 +291,68 @@ export function computeCh01SyncPlan(opts: {
 
   const attrStart =
     earliestFrame([attrBeat?.localFrom, attrSent?.startFrame]) ??
-    Math.max(raceEndFrame + 30, Math.round(durationInFrames * 0.44))
-  const ddStart =
-    earliestFrame([ddBeat?.localFrom, ddSent?.startFrame]) ?? Math.round(durationInFrames * 0.65)
+    Math.max(raceStartFrame + Math.round(5 * DUEL_FPS), Math.round(durationInFrames * 0.44))
   const openLoopStart =
     earliestFrame([openLoopBeat?.localFrom, openLoopSent?.startFrame]) ??
     Math.max(attrStart + 60, durationInFrames - 150)
 
+  let ddStart: number
+  if (ddSent && attrSent && ddSent.index === attrSent.index && ch01?.wordTimings?.length) {
+    const startIdx = Math.max(0, ddSent.wordIdx ?? 0)
+    let wordFrame: number | null = null
+    for (let i = startIdx; i < ch01.wordTimings.length; i++) {
+      const w = ch01.wordTimings[i]!
+      const low = w.text.toLowerCase().trim()
+      const norm = low.replace(/[^a-z0-9]/g, '')
+      const isTrigger =
+        /^(?:drawdown|peak|trough|wipeout|selloff|plunge|crash)$/.test(norm) ||
+        low.includes('peak-to-trough')
+      if (!isTrigger) continue
+      const f = Math.round(((w.startMs / tempo) / 1000) * DUEL_FPS)
+      if (f >= ddSent.startFrame + 30 && f < openLoopStart - 15) {
+        wordFrame = f
+        break
+      }
+    }
+    ddStart =
+      wordFrame ?? Math.min(Math.max(attrStart + 30, openLoopStart - 45), ddSent.startFrame + Math.round(6 * DUEL_FPS))
+  } else {
+    ddStart =
+      earliestFrame([ddBeat?.localFrom, ddSent?.startFrame]) ?? Math.round(durationInFrames * 0.65)
+  }
+
+  let raceEndFrame: number
+  if (opts.raceEndFrame != null) {
+    raceEndFrame = opts.raceEndFrame
+  } else if (clashEndFrame > 0) {
+    const targetEnd = Math.min(
+      Math.max(raceStartFrame + Math.round(5 * DUEL_FPS), ddStart - 10),
+      Math.min(openLoopStart - 20, raceStartFrame + Math.round(9.5 * DUEL_FPS)),
+    )
+    raceEndFrame = Math.max(
+      raceStartFrame + 90,
+      Math.min(Math.max(raceStartFrame + 90, durationInFrames - 30), targetEnd),
+    )
+  } else {
+    raceEndFrame = Math.min(
+      Math.round(11 * DUEL_FPS),
+      Math.max(Math.round(7 * DUEL_FPS), Math.round(durationInFrames * 0.28)),
+    )
+  }
+
+  const clashMetrics = selectCh01ClashMetrics(
+    plan.comparison,
+    `${sent0?.text ?? ''} ${plan.openLoopQuestion ?? ''}`,
+  )
+
   return {
+    clashEndFrame,
+    raceStartFrame,
     raceEndFrame,
     attrStart,
     ddStart,
     openLoopStart,
+    clashMetrics,
   }
 }
 

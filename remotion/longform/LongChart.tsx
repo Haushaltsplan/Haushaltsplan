@@ -480,8 +480,8 @@ export function LongChart(sp: SzeneProps) {
             position: 'absolute',
             right: LONG_RAND_X,
             top: 66,
-            maxWidth: 740,
-            padding: '16px 24px',
+            maxWidth: 720,
+            padding: '14px 22px',
             borderRadius: 18,
             background: 'linear-gradient(135deg, rgba(16,18,24,0.96) 0%, rgba(10,11,15,0.98) 100%)',
             border: `1.5px solid ${mitAlpha(akzent, 0.58)}`,
@@ -515,7 +515,7 @@ export function LongChart(sp: SzeneProps) {
           <div
             style={{
               fontFamily: LONG_SERIF,
-              fontSize: (sp.p.leitfrage?.length ?? 0) > 74 ? 26 : 31,
+              fontSize: (sp.p.leitfrage?.length ?? 0) > 88 ? 22 : (sp.p.leitfrage?.length ?? 0) > 66 ? 26 : 30,
               lineHeight: 1.18,
               color: LONG_TEXT,
             }}
