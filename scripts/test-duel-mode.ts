@@ -1877,4 +1877,48 @@ test('Ch01 3-Phasen-Sync (MU-VS-NVDA Muster), Wort-Drawdown-Trigger, Clash-Metri
   assert.equal(pruefeDuelTtsSanity(ttsExpanded).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsExpanded)))
 })
 
+test('Ch02 Upgrade: Semiconductor-Archetyp, If/Yet-Catch Trade-off, Donut-Logos & keine harten Payment-Strings', () => {
+  const semiPlan = structuredClone(DEFAULT_DUEL_PLAN)
+  semiPlan.tickerA = 'MU'
+  semiPlan.tickerB = 'NVDA'
+  semiPlan.companyAName = 'Micron Technology'
+  semiPlan.companyBName = 'NVIDIA'
+  semiPlan.comparison.companyA.companyName = 'Micron Technology'
+  semiPlan.comparison.companyA.ticker = 'MU'
+  semiPlan.comparison.companyA.industry = 'Semiconductors'
+  semiPlan.comparison.companyA.growthProfitability.capexPctOfRev = 23.1
+  semiPlan.comparison.companyA.businessModel.segments = [
+    { name: 'DRAM', sharePct: 75.6, revenueUsdM: 20000, growthPct: 24.0, operatingMarginPct: null },
+    { name: 'NAND', sharePct: 24.4, revenueUsdM: 6500, growthPct: 12.0, operatingMarginPct: null },
+  ]
+  semiPlan.comparison.companyB.companyName = 'NVIDIA'
+  semiPlan.comparison.companyB.ticker = 'NVDA'
+  semiPlan.comparison.companyB.industry = 'Semiconductors'
+  semiPlan.comparison.companyB.growthProfitability.capexPctOfRev = 2.8
+  semiPlan.comparison.companyB.businessModel.segments = [
+    { name: 'Compute & Networking', sharePct: 89.6, revenueUsdM: 120000, growthPct: 66.5, operatingMarginPct: 67.3 },
+    { name: 'Graphics', sharePct: 10.4, revenueUsdM: 14000, growthPct: 15.0, operatingMarginPct: 35.0 },
+  ]
+  semiPlan.chapters[1]!.scriptText =
+    'Both sell into the exact same AI buildout. Micron is a pure-play memory manufacturer with DRAM generating 75.6 percent. If tight supply holds, Micron captures explosive pricing upside on every gigabit shipped. Yet the catch is structural cyclicality — memory remains standardized hardware.'
+
+  const semiFlow = buildSharedBusinessFlow(semiPlan)
+  assert.equal(semiFlow.archetype, 'semiconductor_chain')
+  assert.equal(semiFlow.centerEyebrow, 'AI SILICON VALUE CHAIN')
+  assert.equal(semiFlow.primaryBadge, 'FAB-HEAVY VS. FABLESS')
+
+  const muTradeoff = extractStrategicTradeoff(semiPlan.chapters[1]!.scriptText)
+  assert.ok(muTradeoff, 'If ... Yet the catch is ... muss als Trade-off erkannt werden')
+  assert.ok(muTradeoff.pro.toLowerCase().includes('tight supply'), muTradeoff.pro)
+  assert.ok(muTradeoff.con.toLowerCase().includes('structural cyclicality'), muTradeoff.con)
+
+  // Dauerhafter Guard: echte Firmenlogos in Donuts & keine hartcodierten Payment-Labels mehr
+  const ch02Src = fs.readFileSync(path.join(process.cwd(), 'remotion/duel/scenes/Ch02DuelBusinessModel.tsx'), 'utf8')
+  const logoSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/duel/components/DuelBrandLogo.tsx'), 'utf8')
+  assert.ok(ch02Src.includes('logoUrl={logoUrl}') && ch02Src.includes('variant="donut"'), 'SegmentDonut muss logoUrl + variant="donut" weiterreichen')
+  assert.equal(ch02Src.includes('NETWORK TOLLBOOTH'), false, 'Ch02 darf kein hartcodiertes NETWORK TOLLBOOTH rendern')
+  assert.equal(ch02Src.includes('CORE NETWORK VS. DIVERSIFIED SERVICES'), false, 'Ch02 darf kein hartcodiertes Payment-Subtitle rendern')
+  assert.ok(logoSrc.includes('logoUrl') && logoSrc.includes("'NVDA'") && logoSrc.includes("'MU'"), 'DuelBrandLogo muss logoUrl, NVDA und MU unterstützen')
+})
+
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

@@ -20,7 +20,7 @@ import {
   type DuelWordTiming,
 } from './duel-types'
 
-export type SharedFlowArchetype = 'payment_rail' | 'cloud_platform' | 'universal'
+export type SharedFlowArchetype = 'payment_rail' | 'semiconductor_chain' | 'cloud_platform' | 'universal'
 
 export type SharedFlowNode = {
   title: string
@@ -32,11 +32,13 @@ export type SharedBusinessFlowModel = {
   archetype: SharedFlowArchetype
   eyebrow: string
   title: string
+  centerEyebrow: string
   nodes: SharedFlowNode[]
   centerTollLabel: string
   centerTollSub: string
   primaryBadge: string
   secondaryBadges: string[]
+  mixComparisonSubtitle: string
 }
 
 export type ResolvedSegmentDisplay = DuelSegmentSlice & {
@@ -73,6 +75,8 @@ export type Ch02PhasePlan = {
 
 const PAYMENT_RE =
   /\b(payment\s+network|card\s+network|cardholder|merchant|issuing\s+bank|acquiring|interchange|cross-border|payment\s+processing|transaction\s+processing|mastercard|visa|american\s+express|discover)\b/i
+const SEMICONDUCTOR_RE =
+  /\b(semiconductor|dram|nand|hbm|high-bandwidth\s+memory|foundry|fabless|wafer|gpu|memory\s+manufacturer|accelerator|silicon\s+design|ai\s+chips?|ai\s+silicon)\b/i
 const CLOUD_PLATFORM_RE =
   /\b(cloud|saas|software|azure|aws|search|advertising|ecosystem|platform|subscription|operating\s+system|ai\s+overviews)\b/i
 
@@ -102,6 +106,7 @@ export function buildSharedBusinessFlow(
       archetype: 'payment_rail',
       eyebrow: 'SHARED BUSINESS MODEL · PAYMENT RAIL TOLLBOOTH',
       title: 'How Both Networks Collect a Fee on Every Transaction',
+      centerEyebrow: 'NETWORK TOLLBOOTH',
       nodes: [
         { title: 'Cardholder', subtitle: 'Initiates global spend', role: 'endpoint' },
         { title: 'Merchant', subtitle: 'Accepts & pays network fee', role: 'endpoint' },
@@ -111,6 +116,29 @@ export function buildSharedBusinessFlow(
       centerTollSub: 'Routing · Authorization · Tokenization Toll',
       primaryBadge: 'ZERO CONSUMER CREDIT RISK',
       secondaryBadges: ['ASSET-LIGHT TOLLBOOTH', 'CROSS-BORDER & VAS SCALE'],
+      mixComparisonSubtitle: 'CORE NETWORK VS. DIVERSIFIED SERVICES',
+    }
+  }
+
+  if (SEMICONDUCTOR_RE.test(haystack)) {
+    const capexDiff = Math.abs(
+      (a.growthProfitability.capexPctOfRev ?? 0) - (b.growthProfitability.capexPctOfRev ?? 0),
+    )
+    return {
+      archetype: 'semiconductor_chain',
+      eyebrow: 'SHARED BUSINESS MODEL · AI SILICON VALUE CHAIN',
+      title: 'Same AI Buildout — Radically Different Silicon Economics',
+      centerEyebrow: 'AI SILICON VALUE CHAIN',
+      nodes: [
+        { title: 'AI Data Centers & Hyperscalers', subtitle: 'Explosive server & cluster demand', role: 'endpoint' },
+        { title: 'Fab vs. Fabless Economics', subtitle: 'Heavy wafer fabs vs. outsourced design', role: 'endpoint' },
+        { title: 'Pricing & Cycle Profile', subtitle: 'Spot memory cycles vs. platform lock-in', role: 'endpoint' },
+      ],
+      centerTollLabel: `${plan.tickerA} / ${plan.tickerB} SILICON STACK`,
+      centerTollSub: `${a.businessModel.revenueModelTag} vs. ${b.businessModel.revenueModelTag} · ${a.industry}`,
+      primaryBadge: capexDiff >= 8 ? 'FAB-HEAVY VS. FABLESS' : 'TWO SILICON CHOKEPOINTS',
+      secondaryBadges: ['MEMORY BOTTLENECK VS. COMPUTE MONOPOLY', 'MARGIN & CYCLE ASYMMETRY'],
+      mixComparisonSubtitle: 'MEMORY CYCLICALITY VS. AI COMPUTE DOMINANCE',
     }
   }
 
@@ -119,6 +147,7 @@ export function buildSharedBusinessFlow(
       archetype: 'cloud_platform',
       eyebrow: 'SHARED BUSINESS MODEL · PLATFORM & CLOUD FLYWHEEL',
       title: 'Core Distribution Monetized Into High-Margin Engines',
+      centerEyebrow: 'PLATFORM MONETIZATION',
       nodes: [
         { title: 'Global Users & Clients', subtitle: 'Daily engagement & lock-in', role: 'endpoint' },
         { title: 'Core Cash Engine', subtitle: 'High-margin base distribution', role: 'endpoint' },
@@ -128,6 +157,7 @@ export function buildSharedBusinessFlow(
       centerTollSub: `${a.businessModel.revenueModelTag} vs. ${b.businessModel.revenueModelTag} Flywheel`,
       primaryBadge: `${a.businessModel.revenueModelTag.toUpperCase()} VS. ${b.businessModel.revenueModelTag.toUpperCase()}`,
       secondaryBadges: ['HIGH INCREMENTAL MARGINS', 'MULTI-PRODUCT EXPANSION'],
+      mixComparisonSubtitle: 'CORE PLATFORM VS. CLOUD & SERVICES',
     }
   }
 
@@ -135,6 +165,7 @@ export function buildSharedBusinessFlow(
     archetype: 'universal',
     eyebrow: 'SHARED BUSINESS MODEL · VALUE CREATION ENGINE',
     title: 'How Customer Demand Converts Into Operating Cash Flow',
+    centerEyebrow: 'VALUE CREATION ENGINE',
     nodes: [
       { title: 'End Demand', subtitle: 'Customer & enterprise spend', role: 'endpoint' },
       { title: 'Operating Scale', subtitle: 'Pricing power & cost leverage', role: 'endpoint' },
@@ -144,6 +175,7 @@ export function buildSharedBusinessFlow(
     centerTollSub: `${a.businessModel.revenueModelTag} vs. ${b.businessModel.revenueModelTag} Model`,
     primaryBadge: `${a.businessModel.revenueModelTag.toUpperCase()} VS. ${b.businessModel.revenueModelTag.toUpperCase()}`,
     secondaryBadges: ['SEGMENT MIX QUALITY', 'MARGIN DURABILITY'],
+    mixComparisonSubtitle: 'REVENUE CONCENTRATION & DIVERSIFICATION',
   }
 }
 
@@ -210,26 +242,35 @@ function cleanClause(raw: string): string {
   return `${cleaned[0]!.toUpperCase()}${cleaned.slice(1)}`
 }
 
-/** Extrahiert den vollständigen „On one hand / On the other hand“-Trade-off ohne Abschneiden (`…`). */
+/** Extrahiert den vollständigen „On one hand / On the other hand“- oder „If ... Yet the catch is ...“-Trade-off ohne Abschneiden (`…`). */
 export function extractStrategicTradeoff(textSlice: string): StrategicTradeoff | null {
   if (!textSlice) return null
   const re =
     /\bon\s+(?:the\s+)?one\s+hand[,:\s]+([^.!?\n]{10,280}?)[,.;\s]+(?:while\s+|and\s+|yet\s+|but\s+)?on\s+the\s+other\s+hand[,:\s]+([^.!?\n]{10,280})/i
   const m = re.exec(textSlice)
-  if (!m) return null
-  const pro = cleanClause(m[1]!)
-  const con = cleanClause(m[2]!)
-  if (!pro || !con) return null
-  return {
-    pro,
-    con,
-    triggerPhrase: 'on one hand',
+  if (m) {
+    const pro = cleanClause(m[1]!)
+    const con = cleanClause(m[2]!)
+    if (pro && con) {
+      return { pro, con, triggerPhrase: 'on one hand' }
+    }
   }
+  const ifCatchRe =
+    /\bif\s+([^.!?\n]{12,240}?)[.!?]+\s*(?:yet|but|however)[,\s]+the\s+catch\s+is\s+([^.!?\n]{12,280})/i
+  const mc = ifCatchRe.exec(textSlice)
+  if (mc) {
+    const pro = cleanClause(mc[1]!)
+    const con = cleanClause(mc[2]!)
+    if (pro && con) {
+      return { pro, con, triggerPhrase: 'the catch is' }
+    }
+  }
+  return null
 }
 
 /**
  * Liefert für BEIDE Rivalen eine vollständige, faktengestützte `STRATEGIC TRADE-OFF`-Box (PRO / CON)
- * ohne Textkürzung (`…`) — bevorzugt direkt aus dem Skript, sonst aus verifizierten Segment-/Filing-Fakten.
+ * ohne Textkürzung (`…`) — bevorzugt direkt aus dem Skript, dann aus `currentCatalyst`, sonst aus verifizierten Segment-/Filing-Fakten.
  */
 export function resolveStrategicTradeoff(
   textSlice: string,
@@ -238,6 +279,14 @@ export function resolveStrategicTradeoff(
 ): StrategicTradeoff {
   const fromScript = extractStrategicTradeoff(textSlice)
   if (fromScript) return fromScript
+
+  if (company.currentCatalyst?.positiveImpact?.trim() && company.currentCatalyst?.negativeImpact?.trim()) {
+    return {
+      pro: cleanClause(company.currentCatalyst.positiveImpact),
+      con: cleanClause(company.currentCatalyst.negativeImpact),
+      triggerPhrase: 'current_catalyst',
+    }
+  }
 
   const segs = company.businessModel.segments
   const topSeg = segs[0]
@@ -526,7 +575,7 @@ const REV_MIX_INTRO_RE =
 const REV_MIX_DIRECT_RE =
   /\b(?:revenue\s+mix|segment\s+mix|segment\s+breakdown|revenue\s+breakdown|revenue\s+split)\b/i
 const FILING_SENT_RE =
-  /\b(?:key\s+filing\s+insight|filing\s+insight|earnings\s+call|first\s+quarter|Q[1-4]\s+20\d{2}|10-K|backlog|remaining\s+performance|value-added\s+services\b[^.!?]{0,45}\b(?:grew|expanded|surged|account))\b/i
+  /\b(?:key\s+filing\s+insight|filing\s+insight|earnings\s+call|first\s+quarter|Q[1-4]\s+20\d{2}|10-K|backlog|remaining\s+performance|right\s+now|bottlenecks?|unprecedented\s+demand|outsourcing|segment\s+operating\s+margin|operating\s+margin|accelerator\s+clusters?|value-added\s+services\b[^.!?]{0,45}\b(?:grew|expanded|surged|account))\b/i
 const TRADEOFF_SENT_RE =
   /\b(?:on\s+(?:the\s+)?one\s+hand|on\s+the\s+other\s+hand|trade-off|trade\s+off|the\s+catch|flip\s+side)\b/i
 

@@ -54,6 +54,7 @@ und Verlauf in `youtube_longform_projekt` (letzte 5 Videos).
 - MP4-Export: **Browser-Render** (`longform-render-web.ts` / `@remotion/web-renderer`) — funktioniert lokal und auf der Live-Domain (Chrome/Edge).
 - Server-CLI-Render (`/api/youtube/longform/render`) bleibt optional für localhost; auf Vercel 501.
 - Storage-Bucket: `youtube-longform`. Migration: `20261121210000_youtube_longform.sql`.
+- **Firmenlogos in allen Donuts & Duel-Karten Pflicht:** Jedes Donut-Chart und jede Duel-Szene muss immer das echte Firmenlogo (`logoUrl` + Inline-Brand-SVG für Kern-Ticker wie `NVDA`, `MU`, `MA`, `V`, `MSFT`, `GOOGL`) zentriert im Donut rendern — niemals leere Donuts oder generische Ticker-Rechtecke.
 
 ## Bilder
 - Automatisch: Wikimedia + Openverse (CC, Credits in Beschreibung).

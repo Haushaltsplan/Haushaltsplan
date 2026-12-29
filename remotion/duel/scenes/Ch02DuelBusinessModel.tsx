@@ -1,10 +1,10 @@
 /**
- * Kapitel 2: How They Make Money (01:45 – 04:15)
- * Hochdynamische 4-Phasen-Choreografie synchron zum Voiceover:
- *  - Phase 1 (~00:00–00:31): Animierter Flow mit laufenden Licht-Impulsen, Stationen-Glow & ZERO CONSUMER CREDIT RISK
- *  - Phase 2 (~00:34–01:35): 70% / 30% Active Stage auf Ticker A (Donut, animierte Segment-Balken, Hero-KPI, voller Trade-Off)
- *  - Phase 3 (~01:35–02:11): Gleitender Bühnenwechsel auf 30% / 70% Active Stage für Ticker B (inkl. Hero-KPI & Trade-Off)
- *  - Phase 4 (~02:14–Ende): 50/50 Head-to-Head Recap + Gestapelter 100-%-Mix-Vergleichsbalken + QUESTION-Box
+ * Kapitel 2: How They Make Money
+ * Filmreife 4-Phasen-Choreografie synchron zum Voiceover (ohne gequetschte 70/30-Spalten & ohne leere Flächen):
+ *  - Phase 1: Shared Business Flow (dynamisch: Payment Rail / AI Silicon Value Chain / Cloud Platform / Universal)
+ *  - Phase 2: Full-Width Company Spotlight Stage für Ticker A (großer Donut mit echtem Logo, 3-Karten-Story-Stack & Rival-Dock)
+ *  - Phase 3: Weicher Crossfade/Slide auf Full-Width Company Spotlight Stage für Ticker B (identische Qualität & Rival-Dock)
+ *  - Phase 4: 50/50 Head-to-Head Recap + Gestapelter 100-%-Mix-Vergleichsbalken + Übergangsfrage in Kapitel 3
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
@@ -43,16 +43,18 @@ import { activeDuelBeatAt, type TimedDuelBeat } from '../duel-timeline'
 function SegmentDonut({
   ticker,
   companyName,
+  logoUrl,
   segments,
   palette,
   progress,
   activeIdx,
   color,
-  size = 228,
+  size = 248,
   idSuffix = '0',
 }: {
   ticker: string
   companyName: string
+  logoUrl?: string | null
   segments: ResolvedSegmentDisplay[]
   palette: string[]
   progress: number
@@ -67,11 +69,20 @@ function SegmentDonut({
   const r = size * 0.36
   const circ = 2 * Math.PI * r
   const total = Math.max(1, segments.reduce((s, x) => s + x.sharePct, 0))
-  const logoSize = Math.round(size * 0.21)
+  const logoSize = Math.round(size * 0.25)
 
   let accOffset = 0
   return (
     <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <div
+        style={{
+          position: 'absolute',
+          inset: Math.round(size * 0.14),
+          borderRadius: 999,
+          background: `radial-gradient(circle, ${mitAlpha(color, 0.14)} 0%, rgba(10,10,12,0) 70%)`,
+          pointerEvents: 'none',
+        }}
+      />
       <svg width={size} height={size} style={{ overflow: 'visible', display: 'block' }}>
         <circle cx={cx} cy={cy} r={r} fill="none" stroke="rgba(243,241,236,0.06)" strokeWidth={baseStrokeW} />
         {segments.map((seg, idx) => {
@@ -113,7 +124,7 @@ function SegmentDonut({
         })}
       </svg>
 
-      {/* Echtes Firmen-SVG-Logo zentriert im Donut */}
+      {/* Pflicht: echtes Firmenlogo immer zentriert im Donut */}
       <div
         style={{
           position: 'absolute',
@@ -122,13 +133,33 @@ function SegmentDonut({
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 4,
+          gap: 5,
           pointerEvents: 'none',
         }}
       >
-        <DuelBrandLogo ticker={ticker} companyName={companyName} color={color} size={logoSize} idSuffix={`donut-${idSuffix}`} />
-        {size >= 170 && activeIdx != null && segments[activeIdx] && (
-          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, color, letterSpacing: 1 }}>
+        <DuelBrandLogo
+          ticker={ticker}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          color={color}
+          size={logoSize}
+          idSuffix={`donut-${idSuffix}`}
+          variant="donut"
+        />
+        {size >= 180 && activeIdx != null && segments[activeIdx] && (
+          <span
+            style={{
+              fontFamily: LONG_MONO,
+              fontWeight: 800,
+              fontSize: 12,
+              color,
+              letterSpacing: 1,
+              background: 'rgba(10,10,14,0.82)',
+              padding: '2px 8px',
+              borderRadius: 999,
+              border: `1px solid ${mitAlpha(color, 0.35)}`,
+            }}
+          >
             {segments[activeIdx]!.sharePct.toFixed(1)}% MIX
           </span>
         )}
@@ -144,8 +175,8 @@ function SharedBusinessFlowPhase({
   colorB,
   frame,
   fps,
+  phaseEnd,
   flowStep,
-  opacity,
 }: {
   flow: SharedBusinessFlowModel
   plan: DuelVideoPlan
@@ -153,23 +184,22 @@ function SharedBusinessFlowPhase({
   colorB: string
   frame: number
   fps: number
+  phaseEnd: number
   flowStep: 0 | 1 | 2 | 3
-  opacity: number
 }) {
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
   const dashOffset = -(frame * 2.6) % 36
   const pulse = 0.5 + 0.5 * Math.sin(frame * 0.16)
+  const phasePct = Math.max(0, Math.min(100, (frame / Math.max(1, phaseEnd)) * 100))
 
-  // Laufende Lichtpunkte entlang der Pfade (0..1 zyklisch)
-  const orbT1 = ((frame * 0.018) % 1)
-  const orbT2 = (((frame * 0.018) + 0.5) % 1)
+  const orbT1 = (frame * 0.018) % 1
+  const orbT2 = ((frame * 0.018) + 0.5) % 1
   const orbLeftX = 325 + (615 - 325) * orbT1
   const orbLeftX2 = 325 + (615 - 325) * orbT2
   const orbRightX = 1040 + (1325 - 1040) * orbT1
   const orbRightX2 = 1040 + (1325 - 1040) * orbT2
 
-  // Rückfluss-Kurve Q-Bezier (1490,205 -> control 828,275 -> 170,205)
   const qBez = (t: number) => {
     const u = 1 - t
     const x = u * u * 1490 + 2 * u * t * 828 + t * t * 170
@@ -180,18 +210,18 @@ function SharedBusinessFlowPhase({
 
   const nodeEntrance = (idx: number) =>
     spring({
-      frame: Math.max(0, frame - idx * 8),
+      frame: Math.max(0, frame - idx * 7),
       fps,
       config: { damping: 16, mass: 0.85 },
     })
 
   const tollSpring = spring({
-    frame: Math.max(0, frame - 16),
+    frame: Math.max(0, frame - 14),
     fps,
     config: { damping: 15, mass: 0.9 },
   })
   const badgeSpring = spring({
-    frame: Math.max(0, frame - (flowStep >= 3 ? 0 : 28)),
+    frame: Math.max(0, frame - (flowStep >= 3 ? 0 : 24)),
     fps,
     config: { damping: 14, mass: 0.8 },
   })
@@ -201,7 +231,7 @@ function SharedBusinessFlowPhase({
   const n2 = flow.nodes[2]!
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 22, flex: 1, opacity }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1, minHeight: 0 }}>
       <div
         style={{
           background: DUEL_CARD,
@@ -241,7 +271,7 @@ function SharedBusinessFlowPhase({
               transform: `scale(${flowStep >= 3 ? 1 + pulse * 0.03 : 0.94 + 0.06 * badgeSpring})`,
             }}
           >
-            ✓ {flow.primaryBadge}
+            {flow.primaryBadge}
           </div>
         </div>
 
@@ -283,8 +313,6 @@ function SharedBusinessFlowPhase({
               strokeDasharray="7 7"
               strokeDashoffset={-dashOffset}
             />
-
-            {/* Laufende Lichtpunkte / Zahlungsimpulse */}
             <circle cx={orbLeftX} cy={142} r={11} fill={mitAlpha(colorA, 0.28)} />
             <circle cx={orbLeftX} cy={142} r={5.5} fill="#FFFFFF" />
             <circle cx={orbLeftX2} cy={142} r={8} fill={mitAlpha(colorA, 0.2)} />
@@ -302,7 +330,7 @@ function SharedBusinessFlowPhase({
           {/* Station 1 */}
           <div
             style={{
-              width: 315,
+              width: 318,
               background: DUEL_CARD_ELEVATED,
               border: `2px solid ${flowStep === 0 ? colorA : mitAlpha(colorA, 0.4)}`,
               boxShadow: flowStep === 0 ? `0 0 26px ${mitAlpha(colorA, 0.28)}` : 'none',
@@ -314,16 +342,16 @@ function SharedBusinessFlowPhase({
             }}
           >
             <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.8, color: colorA }}>STEP 01</div>
-            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_TEXT, marginTop: 6 }}>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 26, color: LONG_TEXT, marginTop: 6, lineHeight: 1.15 }}>
               {n0.title}
             </div>
             <div style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_MUTED, marginTop: 6 }}>{n0.subtitle}</div>
           </div>
 
-          {/* Zentrales NETWORK TOLLBOOTH mit echten Marken-SVGs */}
+          {/* Zentraler Branchen-Knoten mit echten Markenlogos */}
           <div
             style={{
-              width: 430,
+              width: 440,
               background: `linear-gradient(135deg, ${mitAlpha(colorA, 0.16)} 0%, ${mitAlpha(colorB, 0.16)} 100%)`,
               border: `2px solid ${flowStep === 1 ? colorA : mitAlpha(colorA, 0.55 + pulse * 0.2)}`,
               boxShadow: `0 0 ${flowStep === 1 ? 36 : 20 + pulse * 12}px ${mitAlpha(colorA, flowStep === 1 ? 0.34 : 0.18)}`,
@@ -336,12 +364,12 @@ function SharedBusinessFlowPhase({
             }}
           >
             <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, letterSpacing: 2, color: LONG_GRUEN }}>
-              NETWORK TOLLBOOTH
+              {flow.centerEyebrow}
             </div>
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 22, marginTop: 12, marginBottom: 10 }}>
-              <DuelBrandLogo ticker={plan.tickerA} companyName={a.companyName} color={colorA} size={40} idSuffix="flow-a" />
-              <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>×</span>
-              <DuelBrandLogo ticker={plan.tickerB} companyName={b.companyName} color={colorB} size={36} idSuffix="flow-b" />
+              <DuelBrandLogo ticker={plan.tickerA} companyName={a.companyName} logoUrl={a.logoUrl} color={colorA} size={46} idSuffix="flow-a" />
+              <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>×</span>
+              <DuelBrandLogo ticker={plan.tickerB} companyName={b.companyName} logoUrl={b.logoUrl} color={colorB} size={46} idSuffix="flow-b" />
             </div>
             <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 23, color: LONG_TEXT }}>
               {flow.centerTollLabel}
@@ -351,8 +379,8 @@ function SharedBusinessFlowPhase({
             </div>
           </div>
 
-          {/* Rechte Stationen: Merchant & Issuing Bank */}
-          <div style={{ width: 325, display: 'flex', flexDirection: 'column', gap: 14, zIndex: 1 }}>
+          {/* Rechte Stationen */}
+          <div style={{ width: 328, display: 'flex', flexDirection: 'column', gap: 14, zIndex: 1 }}>
             {[n1, n2].map((nd, idx) => (
               <div
                 key={nd.title}
@@ -400,13 +428,13 @@ function SharedBusinessFlowPhase({
             ))}
           </div>
           <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1 }}>
-            NEXT: ACTIVE STAGE DEEP DIVE…
+            UP NEXT · {a.ticker} SEGMENT SPOTLIGHT →
           </span>
         </div>
       </div>
 
-      {/* Untere Start-Karten mit echten SVG-Logos */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 22 }}>
+      {/* Untere Start-Karten mit echten Logos */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
         {[
           { co: a, color: colorA, id: 'start-a' },
           { co: b, color: colorB, id: 'start-b' },
@@ -419,15 +447,15 @@ function SharedBusinessFlowPhase({
                 background: DUEL_CARD,
                 border: `1.5px solid ${mitAlpha(color, 0.48)}`,
                 borderRadius: 18,
-                padding: '16px 24px',
+                padding: '15px 22px',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 gap: 16,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={36} idSuffix={id} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} logoUrl={co.logoUrl} color={color} size={40} idSuffix={id} />
                 <div>
                   <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 22, color: LONG_TEXT }}>
                     {co.companyName}
@@ -440,8 +468,8 @@ function SharedBusinessFlowPhase({
               <span
                 style={{
                   fontFamily: LONG_MONO,
-                  fontSize: 13,
-                  fontWeight: 700,
+                  fontSize: 12,
+                  fontWeight: 800,
                   color,
                   border: `1px solid ${mitAlpha(color, 0.45)}`,
                   background: mitAlpha(color, 0.1),
@@ -455,113 +483,166 @@ function SharedBusinessFlowPhase({
           )
         })}
       </div>
+
+      {/* Phasen-Fortschritt */}
+      <div style={{ height: 4, width: '100%', background: 'rgba(243,241,236,0.07)', borderRadius: 999, overflow: 'hidden' }}>
+        <div
+          style={{
+            height: '100%',
+            width: `${phasePct}%`,
+            background: `linear-gradient(90deg, ${colorA}, ${colorB})`,
+            borderRadius: 999,
+          }}
+        />
+      </div>
     </div>
   )
 }
 
-function ActiveStageCompanyCard({
+function CompanySpotlightStage({
   co,
+  rival,
   color,
+  rivalColor,
   palette,
   segments,
   activeSegIdx,
   donutProgress,
-  showFiling,
-  filingSpring,
+  filingStart,
+  tradeoffStart,
   calloutBanner,
   tradeoff,
-  showTradeoff,
-  tradeoffSpring,
-  frame,
   segTimeline,
-  isRecap,
+  phaseStart,
+  phaseEnd,
+  frame,
+  fps,
+  dockLabel,
   idSuffix,
 }: {
   co: DuelCompanyData
+  rival: DuelCompanyData
   color: string
+  rivalColor: string
   palette: string[]
   segments: ResolvedSegmentDisplay[]
   activeSegIdx: number | null
   donutProgress: number
-  showFiling: boolean
-  filingSpring: number
+  filingStart: number
+  tradeoffStart: number
   calloutBanner: string | null
   tradeoff: { pro: string; con: string }
-  showTradeoff: boolean
-  tradeoffSpring: number
-  frame: number
   segTimeline: { index: number; startFrame: number }[]
-  isRecap: boolean
+  phaseStart: number
+  phaseEnd: number
+  frame: number
+  fps: number
+  dockLabel: string
   idSuffix: string
 }) {
-  const heroPop = 0.9 + 0.1 * filingSpring
+  const topSeg = segments[0]
+  const rivalTop = rival.businessModel.segments[0]
+  const phasePct = Math.max(0, Math.min(100, ((frame - phaseStart) / Math.max(1, phaseEnd - phaseStart)) * 100))
+
+  const filingActive = frame >= filingStart
+  const tradeoffActive = frame >= tradeoffStart
+  const filingSpring = spring({
+    frame: Math.max(0, frame - filingStart),
+    fps,
+    config: { damping: 16, mass: 0.85 },
+  })
+  const tradeoffSpring = spring({
+    frame: Math.max(0, frame - tradeoffStart),
+    fps,
+    config: { damping: 16, mass: 0.85 },
+  })
+
+  const capexSelf = co.growthProfitability.capexPctOfRev
+  const capexRival = rival.growthProfitability.capexPctOfRev
+  const showCapexPair = capexSelf != null && capexRival != null && Math.abs(capexSelf - capexRival) >= 4
+
   return (
-    <div
-      style={{
-        background: DUEL_CARD,
-        border: `1.5px solid ${mitAlpha(color, isRecap ? 0.55 : 0.85)}`,
-        boxShadow: isRecap ? 'none' : `0 0 32px ${mitAlpha(color, 0.16)}`,
-        borderRadius: 22,
-        padding: isRecap ? '16px 22px' : '22px 28px',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        gap: isRecap ? 10 : 14,
-        height: '100%',
-      }}
-    >
-      {/* Header mit SVG-Logo + Firmenname + Tag */}
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: isRecap ? 10 : 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={isRecap ? 32 : 40} idSuffix={`hdr-${idSuffix}`} />
-            <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: isRecap ? 23 : 28, color: LONG_TEXT }}>
-              {co.companyName}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1, minHeight: 0 }}>
+      {/* Hauptbühne: 44% Donut & Segmente | 56% Ausbalancierter 3-Karten-Story-Stack */}
+      <div style={{ display: 'flex', gap: 22, flex: 1, minHeight: 0 }}>
+        {/* LINKE SPALTE: Identity + Hero-Donut + Animierte Segment-Balken */}
+        <div
+          style={{
+            flex: '0 0 44%',
+            background: DUEL_CARD,
+            border: `1.5px solid ${mitAlpha(color, 0.72)}`,
+            boxShadow: `0 0 36px ${mitAlpha(color, 0.14)}`,
+            borderRadius: 22,
+            padding: '22px 26px',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            gap: 14,
+            minWidth: 0,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+              <DuelBrandLogo
+                ticker={co.ticker}
+                companyName={co.companyName}
+                logoUrl={co.logoUrl}
+                color={color}
+                size={44}
+                idSuffix={`spot-hdr-${idSuffix}`}
+              />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_TEXT, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {co.companyName}
+                </div>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.4, marginTop: 3 }}>
+                  {co.ticker} · {co.industry.toUpperCase()}
+                </div>
+              </div>
+            </div>
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontSize: 12,
+                fontWeight: 800,
+                color,
+                border: `1px solid ${mitAlpha(color, 0.45)}`,
+                background: mitAlpha(color, 0.12),
+                padding: '4px 12px',
+                borderRadius: 999,
+                flexShrink: 0,
+              }}
+            >
+              {co.businessModel.revenueModelTag.toUpperCase()}
             </span>
           </div>
-          <span
-            style={{
-              fontFamily: LONG_MONO,
-              fontSize: 13,
-              fontWeight: 700,
-              color,
-              border: `1px solid ${mitAlpha(color, 0.45)}`,
-              background: mitAlpha(color, 0.1),
-              padding: '4px 12px',
-              borderRadius: 999,
-            }}
-          >
-            {co.businessModel.revenueModelTag.toUpperCase()}
-          </span>
-        </div>
 
-        {/* Donut + Animierte Segment-Balken */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: isRecap ? 18 : 26 }}>
-          <SegmentDonut
-            ticker={co.ticker}
-            companyName={co.companyName}
-            segments={segments}
-            palette={palette}
-            progress={donutProgress}
-            activeIdx={activeSegIdx}
-            color={color}
-            size={isRecap ? 156 : 232}
-            idSuffix={idSuffix}
-          />
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '2px 0' }}>
+            <SegmentDonut
+              ticker={co.ticker}
+              companyName={co.companyName}
+              logoUrl={co.logoUrl}
+              segments={segments}
+              palette={palette}
+              progress={donutProgress}
+              activeIdx={activeSegIdx}
+              color={color}
+              size={252}
+              idSuffix={`spot-${idSuffix}`}
+            />
+          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: isRecap ? 7 : 11, flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {segments.slice(0, 5).map((seg, idx) => {
               const isHighlighted = activeSegIdx === idx
               const isSegDimmed = activeSegIdx != null && !isHighlighted
               const segColor = palette[idx % palette.length]!
               const growth = seg.resolvedGrowthPct
-              const segStart = segTimeline[idx]?.startFrame ?? 0
-              const barGrow = isRecap
-                ? 1
-                : interpolate(frame, [segStart, segStart + 24], [0.22, 1], {
-                    extrapolateLeft: 'clamp',
-                    extrapolateRight: 'clamp',
-                  })
+              const segStart = segTimeline[idx]?.startFrame ?? phaseStart
+              const barGrow = interpolate(frame, [segStart, segStart + 22], [0.25, 1], {
+                extrapolateLeft: 'clamp',
+                extrapolateRight: 'clamp',
+              })
               const barPct = Math.max(4, Math.min(100, seg.sharePct * barGrow))
 
               return (
@@ -575,18 +656,17 @@ function ActiveStageCompanyCard({
                     borderRadius: 10,
                     background: isHighlighted ? mitAlpha(color, 0.14) : 'transparent',
                     borderLeft: `3px solid ${isHighlighted ? color : 'transparent'}`,
-                    opacity: isSegDimmed ? 0.35 : 1,
+                    opacity: isSegDimmed ? 0.4 : 1,
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                       <span
                         style={{
-                          width: 11,
-                          height: 11,
+                          width: 10,
+                          height: 10,
                           borderRadius: 3,
                           background: isHighlighted ? color : segColor,
-                          display: 'inline-block',
                           flexShrink: 0,
                         }}
                       />
@@ -594,7 +674,7 @@ function ActiveStageCompanyCard({
                         style={{
                           fontFamily: LONG_SANS,
                           fontWeight: isHighlighted ? 800 : 600,
-                          fontSize: isRecap ? 16 : isHighlighted ? 21 : 18,
+                          fontSize: isHighlighted ? 19 : 17,
                           color: LONG_TEXT,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -604,13 +684,12 @@ function ActiveStageCompanyCard({
                         {seg.name}
                       </span>
                     </div>
-
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                       {growth != null && (
                         <span
                           style={{
                             fontFamily: LONG_MONO,
-                            fontSize: 12,
+                            fontSize: 11.5,
                             color: growth >= 0 ? LONG_GRUEN : LONG_ROT,
                             fontWeight: 800,
                             background: mitAlpha(growth >= 0 ? LONG_GRUEN : LONG_ROT, 0.14),
@@ -621,39 +700,29 @@ function ActiveStageCompanyCard({
                           YoY {fmtPct(growth, 1, true)}
                         </span>
                       )}
-                      {seg.operatingMarginPct != null && !isRecap && (
-                        <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+                      {seg.operatingMarginPct != null && (
+                        <span style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED }}>
                           OpM {fmtPct(seg.operatingMarginPct)}
                         </span>
                       )}
-                      <span
-                        style={{
-                          fontFamily: LONG_MONO,
-                          fontWeight: 800,
-                          fontSize: isRecap ? 17 : isHighlighted ? 22 : 19,
-                          color,
-                        }}
-                      >
+                      <span style={{ fontFamily: LONG_MONO, fontWeight: 900, fontSize: 19, color }}>
                         {seg.sharePct.toFixed(1)}%
                       </span>
                     </div>
                   </div>
-
-                  {/* Animierter horizontaler Segment-Balken */}
-                  <div style={{ height: isRecap ? 5 : 7, borderRadius: 999, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
+                  <div style={{ height: 6, borderRadius: 999, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
                     <div
                       style={{
                         height: '100%',
                         width: `${barPct}%`,
                         borderRadius: 999,
                         background: isHighlighted ? color : segColor,
-                        boxShadow: isHighlighted ? `0 0 10px ${mitAlpha(color, 0.6)}` : 'none',
+                        boxShadow: isHighlighted ? `0 0 10px ${mitAlpha(color, 0.55)}` : 'none',
                       }}
                     />
                   </div>
-
-                  {!isRecap && growth == null && seg.revenueUsdM != null && (
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+                  {growth == null && seg.revenueUsdM != null && (
+                    <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>
                       ~{fmtMoneyM(seg.revenueUsdM, co.currency)} Revenue
                     </div>
                   )}
@@ -662,118 +731,253 @@ function ActiveStageCompanyCard({
             })}
           </div>
         </div>
-      </div>
 
-      {/* Unterer Block: Filing Insight (OHNE VERIFIED QUOTE) + KPI-Hero-Badge + komplette Trade-Off-Box */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: isRecap ? 8 : 11 }}>
-        <div
-          style={{
-            background: DUEL_CARD_ELEVATED,
-            border: `1.5px solid ${mitAlpha(color, showFiling ? 0.58 : 0.25)}`,
-            borderRadius: 16,
-            padding: isRecap ? '11px 16px' : '15px 20px',
-            opacity: showFiling ? filingSpring : 0,
-            transform: `translateY(${showFiling ? (1 - filingSpring) * 12 : 12}px)`,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 6 }}>
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, letterSpacing: 1.4, color }}>
-              FILING INSIGHT · {co.businessModel.filingInsight.sourceLabel.toUpperCase()}
-            </span>
-            {calloutBanner && (
-              <span
-                style={{
-                  padding: '4px 12px',
-                  borderRadius: 8,
-                  background: mitAlpha(color, 0.2),
-                  border: `1.5px solid ${mitAlpha(color, 0.72)}`,
-                  fontFamily: LONG_MONO,
-                  fontWeight: 900,
-                  fontSize: isRecap ? 12 : 14,
-                  letterSpacing: 0.9,
-                  color,
-                  transform: `scale(${heroPop})`,
-                }}
-              >
-                {calloutBanner}
-              </span>
-            )}
-          </div>
-          <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: isRecap ? 18 : 22, color: LONG_TEXT }}>
-            {co.businessModel.filingInsight.headline}
-          </div>
-          {!isRecap && (
-            <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED, marginTop: 4, lineHeight: 1.38 }}>
-              {co.businessModel.filingInsight.detail}
-            </div>
-          )}
-        </div>
-
-        {/* Vollständige, nie abgeschnittene STRATEGIC TRADE-OFF Box (für beide Unternehmen) */}
-        {!isRecap && (
+        {/* RECHTE SPALTE: Ausbalancierter 3-Karten-Story-Stack (nie leere schwarze Fläche!) */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          {/* Karte 1: #1 Revenue Engine Summary (sofort präsent) */}
           <div
             style={{
-              background: 'rgba(20, 20, 26, 0.96)',
-              border: `1px solid ${DUEL_BORDER}`,
-              borderRadius: 14,
-              padding: '13px 18px',
-              opacity: showTradeoff ? tradeoffSpring : 0,
-              transform: `translateY(${showTradeoff ? (1 - tradeoffSpring) * 10 : 10}px)`,
+              background: DUEL_CARD,
+              border: `1.5px solid ${tradeoffActive ? DUEL_BORDER : mitAlpha(color, 0.55)}`,
+              borderRadius: 20,
+              padding: '20px 26px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              opacity: tradeoffActive ? 0.72 : 1,
             }}
           >
-            <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 1.5, color, marginBottom: 7 }}>
-              STRATEGIC TRADE-OFF
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12.5, letterSpacing: 1.8, color }}>
+                #1 REVENUE ENGINE · {co.ticker}
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {topSeg?.resolvedGrowthPct != null && (
+                  <span
+                    style={{
+                      fontFamily: LONG_MONO,
+                      fontWeight: 800,
+                      fontSize: 12,
+                      color: topSeg.resolvedGrowthPct >= 0 ? LONG_GRUEN : LONG_ROT,
+                      background: mitAlpha(topSeg.resolvedGrowthPct >= 0 ? LONG_GRUEN : LONG_ROT, 0.14),
+                      border: `1px solid ${mitAlpha(topSeg.resolvedGrowthPct >= 0 ? LONG_GRUEN : LONG_ROT, 0.4)}`,
+                      borderRadius: 8,
+                      padding: '3px 10px',
+                    }}
+                  >
+                    YoY {fmtPct(topSeg.resolvedGrowthPct, 1, true)}
+                  </span>
+                )}
+                {topSeg?.operatingMarginPct != null && (
+                  <span
+                    style={{
+                      fontFamily: LONG_MONO,
+                      fontWeight: 800,
+                      fontSize: 12,
+                      color: LONG_TEXT,
+                      background: 'rgba(243,241,236,0.08)',
+                      border: `1px solid ${DUEL_BORDER}`,
+                      borderRadius: 8,
+                      padding: '3px 10px',
+                    }}
+                  >
+                    OpM {fmtPct(topSeg.operatingMarginPct)}
+                  </span>
+                )}
+              </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                <span
+
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 18 }}>
+              <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 58, color, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+                {topSeg ? `${topSeg.sharePct.toFixed(1)}%` : '—'}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontFamily: LONG_SERIF, fontSize: 30, color: LONG_TEXT, lineHeight: 1.1 }}>
+                  {topSeg ? topSeg.name : co.industry}
+                </div>
+                <div
                   style={{
-                    fontFamily: LONG_MONO,
-                    fontWeight: 800,
-                    fontSize: 11,
-                    color: LONG_GRUEN,
-                    background: mitAlpha(LONG_GRUEN, 0.14),
-                    padding: '2px 8px',
-                    borderRadius: 5,
-                    flexShrink: 0,
-                    marginTop: 2,
+                    fontFamily: LONG_SANS,
+                    fontSize: 16,
+                    color: LONG_MUTED,
+                    marginTop: 5,
+                    lineHeight: 1.35,
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
                   }}
                 >
-                  PRO
+                  {co.businessModel.summary}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Karte 2: Catalyst & Filing Intelligence (leicht vorgeblendet, leuchtet beim Filing-Beat auf) */}
+          <div
+            style={{
+              background: filingActive && !tradeoffActive ? 'rgba(22,22,30,0.98)' : DUEL_CARD_ELEVATED,
+              border: `1.5px solid ${filingActive ? mitAlpha(color, tradeoffActive ? 0.45 : 0.85) : DUEL_BORDER}`,
+              boxShadow: filingActive && !tradeoffActive ? `0 0 28px ${mitAlpha(color, 0.18)}` : 'none',
+              borderRadius: 20,
+              padding: '20px 26px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 9,
+              flex: 1,
+              justifyContent: 'center',
+              opacity: filingActive ? 0.45 + 0.55 * filingSpring : 0.34,
+              transform: `translateY(${filingActive ? (1 - filingSpring) * 8 : 6}px)`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12.5, letterSpacing: 1.6, color }}>
+                {co.currentCatalyst
+                  ? `WHAT IS HAPPENING NOW · ${co.currentCatalyst.sourceLabel.toUpperCase()}`
+                  : `FILING INSIGHT · ${co.businessModel.filingInsight.sourceLabel.toUpperCase()}`}
+              </span>
+              {calloutBanner && (
+                <span
+                  style={{
+                    padding: '4px 12px',
+                    borderRadius: 8,
+                    background: mitAlpha(color, 0.18),
+                    border: `1.5px solid ${mitAlpha(color, 0.7)}`,
+                    fontFamily: LONG_MONO,
+                    fontWeight: 900,
+                    fontSize: 12.5,
+                    letterSpacing: 0.9,
+                    color,
+                  }}
+                >
+                  {calloutBanner}
                 </span>
-                <span style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_TEXT, lineHeight: 1.38, whiteSpace: 'normal' }}>
+              )}
+            </div>
+            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 23, color: LONG_TEXT, lineHeight: 1.2 }}>
+              {co.currentCatalyst ? co.currentCatalyst.headline : co.businessModel.filingInsight.headline}
+            </div>
+            <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED, lineHeight: 1.4 }}>
+              {co.businessModel.filingInsight.detail}
+            </div>
+          </div>
+
+          {/* Karte 3: Dual Impact Matrix (UPSIDE ↑ vs. THE CATCH ↓) */}
+          <div
+            style={{
+              background: DUEL_CARD,
+              border: `1.5px solid ${tradeoffActive ? mitAlpha(color, 0.6) : DUEL_BORDER}`,
+              boxShadow: tradeoffActive ? `0 0 26px ${mitAlpha(color, 0.14)}` : 'none',
+              borderRadius: 20,
+              padding: '18px 22px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              opacity: tradeoffActive ? 0.4 + 0.6 * tradeoffSpring : 0.28,
+              transform: `translateY(${tradeoffActive ? (1 - tradeoffSpring) * 8 : 6}px)`,
+            }}
+          >
+            <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 1.6, color: tradeoffActive ? LONG_TEXT : LONG_MUTED }}>
+              STRATEGIC TRADE-OFF · {co.ticker}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+              <div
+                style={{
+                  background: mitAlpha(LONG_GRUEN, 0.08),
+                  border: `1px solid ${mitAlpha(LONG_GRUEN, 0.35)}`,
+                  borderRadius: 13,
+                  padding: '12px 15px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 900, fontSize: 11.5, letterSpacing: 1.3, color: LONG_GRUEN }}>
+                  ↑ UPSIDE
+                </span>
+                <span style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_TEXT, lineHeight: 1.38 }}>
                   {tradeoff.pro}
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                <span
-                  style={{
-                    fontFamily: LONG_MONO,
-                    fontWeight: 800,
-                    fontSize: 11,
-                    color: LONG_ROT,
-                    background: mitAlpha(LONG_ROT, 0.14),
-                    padding: '2px 8px',
-                    borderRadius: 5,
-                    flexShrink: 0,
-                    marginTop: 2,
-                  }}
-                >
-                  CON
+              <div
+                style={{
+                  background: mitAlpha(LONG_ROT, 0.08),
+                  border: `1px solid ${mitAlpha(LONG_ROT, 0.35)}`,
+                  borderRadius: 13,
+                  padding: '12px 15px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 900, fontSize: 11.5, letterSpacing: 1.3, color: LONG_ROT }}>
+                  ↓ THE CATCH
                 </span>
-                <span style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_TEXT, lineHeight: 1.38, whiteSpace: 'normal' }}>
+                <span style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_TEXT, lineHeight: 1.38 }}>
                   {tradeoff.con}
                 </span>
               </div>
             </div>
           </div>
-        )}
+        </div>
+      </div>
+
+      {/* Kompaktes Rival-Comparison-Dock am unteren Rand + Phasen-Fortschritt */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div
+          style={{
+            height: 54,
+            background: 'rgba(16,16,22,0.95)',
+            border: `1px solid ${DUEL_BORDER}`,
+            borderRadius: 14,
+            padding: '0 22px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 1.6, color: rivalColor }}>
+              {dockLabel}
+            </span>
+            <DuelBrandLogo
+              ticker={rival.ticker}
+              companyName={rival.companyName}
+              logoUrl={rival.logoUrl}
+              color={rivalColor}
+              size={28}
+              idSuffix={`dock-${idSuffix}`}
+            />
+            <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 16, color: LONG_TEXT }}>
+              {rival.companyName}
+            </span>
+            {rivalTop && (
+              <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
+                #1: {rivalTop.name} ({rivalTop.sharePct.toFixed(1)}%)
+              </span>
+            )}
+          </div>
+
+          {showCapexPair && (
+            <div style={{ fontFamily: LONG_MONO, fontSize: 12.5, fontWeight: 800, display: 'flex', gap: 10, alignItems: 'center' }}>
+              <span style={{ color: LONG_MUTED }}>CAPEX / REV:</span>
+              <span style={{ color }}>{co.ticker} {capexSelf!.toFixed(1)}%</span>
+              <span style={{ color: LONG_MUTED }}>vs</span>
+              <span style={{ color: rivalColor }}>{rival.ticker} {capexRival!.toFixed(1)}%</span>
+            </div>
+          )}
+        </div>
+        <div style={{ height: 4, width: '100%', background: 'rgba(243,241,236,0.07)', borderRadius: 999, overflow: 'hidden' }}>
+          <div style={{ height: '100%', width: `${phasePct}%`, background: color, borderRadius: 999 }} />
+        </div>
       </div>
     </div>
   )
 }
 
-function SidebarReferenceCard({
+function RecapCompanyCard({
   co,
   color,
   palette,
@@ -794,67 +998,74 @@ function SidebarReferenceCard({
     <div
       style={{
         background: DUEL_CARD,
-        border: `1.5px solid ${DUEL_BORDER}`,
+        border: `1.5px solid ${mitAlpha(color, 0.58)}`,
         borderRadius: 22,
-        padding: '20px 22px',
+        padding: '18px 24px',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        gap: 14,
-        opacity: 0.62,
+        gap: 12,
         height: '100%',
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={28} idSuffix={`side-${idSuffix}`} />
-            <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 700, fontSize: 20, color: LONG_TEXT, textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-              {co.companyName}
-            </span>
-          </div>
-          <span
-            style={{
-              fontFamily: LONG_MONO,
-              fontSize: 11,
-              fontWeight: 700,
-              color,
-              border: `1px solid ${mitAlpha(color, 0.4)}`,
-              padding: '3px 9px',
-              borderRadius: 999,
-              flexShrink: 0,
-            }}
-          >
-            BENCHMARK
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <DuelBrandLogo
+            ticker={co.ticker}
+            companyName={co.companyName}
+            logoUrl={co.logoUrl}
+            color={color}
+            size={36}
+            idSuffix={`recap-hdr-${idSuffix}`}
+          />
+          <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 25, color: LONG_TEXT }}>
+            {co.companyName}
           </span>
         </div>
+        <span
+          style={{
+            fontFamily: LONG_MONO,
+            fontSize: 12,
+            fontWeight: 800,
+            color,
+            border: `1px solid ${mitAlpha(color, 0.45)}`,
+            background: mitAlpha(color, 0.1),
+            padding: '4px 12px',
+            borderRadius: 999,
+          }}
+        >
+          {co.businessModel.revenueModelTag.toUpperCase()}
+        </span>
+      </div>
 
+      <div style={{ display: 'flex', alignItems: 'center', gap: 22 }}>
         <SegmentDonut
           ticker={co.ticker}
           companyName={co.companyName}
+          logoUrl={co.logoUrl}
           segments={segments}
           palette={palette}
           progress={donutProgress}
           activeIdx={null}
           color={color}
-          size={148}
-          idSuffix={`side-${idSuffix}`}
+          size={154}
+          idSuffix={`recap-${idSuffix}`}
         />
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 9, width: '100%' }}>
-          {segments.slice(0, 4).map((seg, idx) => {
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
+          {segments.slice(0, 3).map((seg, idx) => {
             const segColor = palette[idx % palette.length]!
             return (
-              <div key={seg.name} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontFamily: LONG_SANS, fontSize: 14, color: LONG_TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <div key={seg.name} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 17, color: LONG_TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {seg.name}
                   </span>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 14, color, flexShrink: 0 }}>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 900, fontSize: 18, color, flexShrink: 0 }}>
                     {seg.sharePct.toFixed(1)}%
                   </span>
                 </div>
-                <div style={{ height: 4, borderRadius: 999, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                <div style={{ height: 6, borderRadius: 999, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
                   <div style={{ height: '100%', width: `${seg.sharePct}%`, background: segColor, borderRadius: 999 }} />
                 </div>
               </div>
@@ -863,23 +1074,27 @@ function SidebarReferenceCard({
         </div>
       </div>
 
-      {calloutBanner && (
-        <div
-          style={{
-            background: DUEL_CARD_ELEVATED,
-            border: `1px solid ${mitAlpha(color, 0.38)}`,
-            borderRadius: 12,
-            padding: '10px 12px',
-            textAlign: 'center',
-            fontFamily: LONG_MONO,
-            fontWeight: 800,
-            fontSize: 12,
-            color,
-          }}
-        >
-          {calloutBanner}
-        </div>
-      )}
+      <div
+        style={{
+          background: DUEL_CARD_ELEVATED,
+          border: `1px solid ${mitAlpha(color, 0.42)}`,
+          borderRadius: 13,
+          padding: '10px 16px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <span style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_TEXT, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
+          {co.businessModel.filingInsight.headline}
+        </span>
+        {calloutBanner && (
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 900, fontSize: 12, color, flexShrink: 0, whiteSpace: 'nowrap' }}>
+            {calloutBanner}
+          </span>
+        )}
+      </div>
     </div>
   )
 }
@@ -893,6 +1108,7 @@ function StackedMixComparisonBar({
   colorB,
   paletteA,
   paletteB,
+  subtitle,
   progress,
 }: {
   a: DuelCompanyData
@@ -903,6 +1119,7 @@ function StackedMixComparisonBar({
   colorB: string
   paletteA: string[]
   paletteB: string[]
+  subtitle: string
   progress: number
 }) {
   const rows = [
@@ -928,7 +1145,7 @@ function StackedMixComparisonBar({
           STRUCTURAL REVENUE MIX COMPARISON · 100% STACKED
         </span>
         <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
-          CORE NETWORK VS. DIVERSIFIED SERVICES
+          {subtitle}
         </span>
       </div>
 
@@ -936,8 +1153,8 @@ function StackedMixComparisonBar({
         const total = Math.max(1, segs.reduce((s, x) => s + x.sharePct, 0))
         return (
           <div key={co.ticker} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <div style={{ width: 145, display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-              <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={24} idSuffix={id} />
+            <div style={{ width: 152, display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+              <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} logoUrl={co.logoUrl} color={color} size={26} idSuffix={id} />
               <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, color }}>{co.ticker}</span>
             </div>
             <div
@@ -952,7 +1169,7 @@ function StackedMixComparisonBar({
               }}
             >
               {segs.slice(0, 5).map((seg, idx) => {
-                const wPct = ((seg.sharePct / total) * 100) * progress
+                const wPct = (seg.sharePct / total) * 100 * progress
                 const bg = idx === 0 ? color : palette[idx % palette.length]!
                 return (
                   <div
@@ -1056,22 +1273,45 @@ export function Ch02DuelBusinessModel({
   const activePhase = phasePlan.activePhaseAt(frame)
   const flowStep = phasePlan.flowStepAt(frame)
 
-  const transitionStart = Math.max(0, phasePlan.phase2Start - 10)
-  const splitFadeIn = interpolate(frame, [transitionStart, phasePlan.phase2Start + 2], [0, 1], {
+  const X = 12 // weicher 12-Frame-Crossfade zwischen allen 4 Phasen
+  const p1Opacity =
+    frame >= phasePlan.phase2Start - X / 2
+      ? interpolate(frame, [phasePlan.phase2Start - X / 2, phasePlan.phase2Start + X / 2], [1, 0], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : 1
+  const p2In = interpolate(frame, [phasePlan.phase2Start - X / 2, phasePlan.phase2Start + X / 2], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   })
-  const showPhase1Layer = frame < phasePlan.phase2Start + 2
-  const phase1Opacity = 1 - splitFadeIn
+  const p2Out = interpolate(frame, [phasePlan.phase3Start - X / 2, phasePlan.phase3Start + X / 2], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
+  const p2Opacity = p2In * p2Out
 
-  const donutAnim = spring({
+  const p3In = interpolate(frame, [phasePlan.phase3Start - X / 2, phasePlan.phase3Start + X / 2], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
+  const p3Out = interpolate(frame, [phasePlan.phase4Start - X / 2, phasePlan.phase4Start + X / 2], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
+  const p3Opacity = p3In * p3Out
+
+  const p4In = interpolate(frame, [phasePlan.phase4Start - X / 2, phasePlan.phase4Start + X / 2], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  })
+
+  const donutAnimA = spring({
     frame: Math.max(0, frame - phasePlan.phase2Start),
     fps,
     config: { damping: 18, mass: 0.9 },
   })
-
-  // Gleitendes 70% / 30% Active-Stage-Sizing -> 30% / 70% -> 50% / 50% Recap
-  const toPhase3 = spring({
+  const donutAnimB = spring({
     frame: Math.max(0, frame - phasePlan.phase3Start),
     fps,
     config: { damping: 18, mass: 0.9 },
@@ -1081,36 +1321,7 @@ export function Ch02DuelBusinessModel({
     fps,
     config: { damping: 17, mass: 0.85 },
   })
-  const weightA = 70 - 40 * toPhase3 + 20 * toPhase4
-  const weightB = 100 - weightA
 
-  const showFilingA = frame >= phasePlan.filingStartA || focus === 'filing_a'
-  const showFilingB = frame >= phasePlan.filingStartB || focus === 'filing_b'
-  const filingSpringA = spring({
-    frame: Math.max(0, frame - phasePlan.filingStartA),
-    fps,
-    config: { damping: 16, mass: 0.8 },
-  })
-  const filingSpringB = spring({
-    frame: Math.max(0, frame - phasePlan.filingStartB),
-    fps,
-    config: { damping: 16, mass: 0.8 },
-  })
-
-  const showTradeoffA = frame >= phasePlan.tradeoffStartA
-  const showTradeoffB = frame >= phasePlan.tradeoffStartB
-  const tradeoffSpringA = spring({
-    frame: Math.max(0, frame - phasePlan.tradeoffStartA),
-    fps,
-    config: { damping: 16, mass: 0.8 },
-  })
-  const tradeoffSpringB = spring({
-    frame: Math.max(0, frame - phasePlan.tradeoffStartB),
-    fps,
-    config: { damping: 16, mass: 0.8 },
-  })
-
-  const showPhase4 = activePhase === 4
   const activeSegA = activePhase === 2 ? phasePlan.activeSegmentIdxA(frame) : null
   const activeSegB = activePhase === 3 ? phasePlan.activeSegmentIdxB(frame) : null
 
@@ -1118,20 +1329,23 @@ export function Ch02DuelBusinessModel({
     activePhase === 1
       ? 'SHARED ECONOMICS'
       : activePhase === 2
-        ? `${a.ticker} ACTIVE STAGE`
+        ? `${a.ticker} SPOTLIGHT`
         : activePhase === 3
-          ? `${b.ticker} ACTIVE STAGE`
+          ? `${b.ticker} SPOTLIGHT`
           : 'HEAD-TO-HEAD RECAP'
 
+  const effectiveFilingA = focus === 'filing_a' ? Math.min(phasePlan.filingStartA, frame) : phasePlan.filingStartA
+  const effectiveFilingB = focus === 'filing_b' ? Math.min(phasePlan.filingStartB, frame) : phasePlan.filingStartB
+
   return (
-    <AbsoluteFill style={{ padding: '56px 96px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <AbsoluteFill style={{ padding: '54px 96px 28px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Kapitel-Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexShrink: 0 }}>
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.4, color: LONG_MUTED }}>
-            HOW THEY MAKE MONEY · SEGMENT MIX &amp; SEC FILINGS
+          <div style={{ fontFamily: LONG_MONO, fontSize: 14.5, letterSpacing: 2.4, color: LONG_MUTED }}>
+            HOW THEY MAKE MONEY · SEGMENT MIX &amp; CATALYSTS
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 2, lineHeight: 1.05 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 46, color: LONG_TEXT, marginTop: 2, lineHeight: 1.05 }}>
             Business Model &amp; Revenue Engines
           </div>
         </div>
@@ -1152,171 +1366,190 @@ export function Ch02DuelBusinessModel({
         </div>
       </div>
 
-      {/* Phase 1: Shared Business Flow */}
-      {showPhase1Layer ? (
-        <SharedBusinessFlowPhase
-          flow={flow}
-          plan={plan}
-          colorA={colorA}
-          colorB={colorB}
-          frame={frame}
-          fps={fps}
-          flowStep={flowStep}
-          opacity={phase1Opacity}
-        />
-      ) : null}
-
-      {/* Phasen 2–4: Active Stage (70%/30%) -> 30%/70% -> 50/50 Recap + Stacked Mix Bar + Question */}
-      {frame >= transitionStart && (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 14,
-            flex: 1,
-            opacity: splitFadeIn,
-            minHeight: 0,
-            ...(showPhase1Layer
-              ? {
-                  position: 'absolute' as const,
-                  left: 96,
-                  right: 96,
-                  top: 146,
-                  bottom: 32,
-                }
-              : {}),
-          }}
-        >
-          <div style={{ display: 'flex', gap: 20, flex: 1, minHeight: 0 }}>
-            {/* Linker Slot (Ticker A) */}
-            <div style={{ flex: weightA, minWidth: 0, height: '100%' }}>
-              {activePhase === 3 ? (
-                <SidebarReferenceCard
-                  co={a}
-                  color={colorA}
-                  palette={paletteA}
-                  segments={segmentsA}
-                  donutProgress={donutAnim}
-                  calloutBanner={calloutA}
-                  idSuffix="a"
-                />
-              ) : (
-                <ActiveStageCompanyCard
-                  co={a}
-                  color={colorA}
-                  palette={paletteA}
-                  segments={segmentsA}
-                  activeSegIdx={activeSegA}
-                  donutProgress={donutAnim}
-                  showFiling={showFilingA || showPhase4}
-                  filingSpring={showPhase4 ? 1 : filingSpringA}
-                  calloutBanner={calloutA}
-                  tradeoff={tradeoffA}
-                  showTradeoff={showTradeoffA}
-                  tradeoffSpring={tradeoffSpringA}
-                  frame={frame}
-                  segTimeline={phasePlan.segTimelineA}
-                  isRecap={showPhase4}
-                  idSuffix="a"
-                />
-              )}
-            </div>
-
-            {/* Rechter Slot (Ticker B) */}
-            <div style={{ flex: weightB, minWidth: 0, height: '100%' }}>
-              {activePhase === 2 ? (
-                <SidebarReferenceCard
-                  co={b}
-                  color={colorB}
-                  palette={paletteB}
-                  segments={segmentsB}
-                  donutProgress={donutAnim}
-                  calloutBanner={calloutB}
-                  idSuffix="b"
-                />
-              ) : (
-                <ActiveStageCompanyCard
-                  co={b}
-                  color={colorB}
-                  palette={paletteB}
-                  segments={segmentsB}
-                  activeSegIdx={activeSegB}
-                  donutProgress={donutAnim}
-                  showFiling={showFilingB || showPhase4}
-                  filingSpring={showPhase4 ? 1 : filingSpringB}
-                  calloutBanner={calloutB}
-                  tradeoff={tradeoffB}
-                  showTradeoff={showTradeoffB}
-                  tradeoffSpring={tradeoffSpringB}
-                  frame={frame}
-                  segTimeline={phasePlan.segTimelineB}
-                  isRecap={showPhase4}
-                  idSuffix="b"
-                />
-              )}
-            </div>
+      {/* Bühnen-Container mit überlagerungsfreiem Crossfade + dezentem Slide */}
+      <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
+        {frame < phasePlan.phase2Start + X && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              opacity: p1Opacity,
+              transform: `translateX(${(1 - p1Opacity) * -28}px)`,
+            }}
+          >
+            <SharedBusinessFlowPhase
+              flow={flow}
+              plan={plan}
+              colorA={colorA}
+              colorB={colorB}
+              frame={frame}
+              fps={fps}
+              phaseEnd={phasePlan.phase2Start}
+              flowStep={flowStep}
+            />
           </div>
+        )}
 
-          {/* Phase 4: Gestapelter 100-%-Mix-Vergleichsbalken + QUESTION-Box */}
-          {showPhase4 && (
-            <>
-              <StackedMixComparisonBar
-                a={a}
-                b={b}
-                segmentsA={segmentsA}
-                segmentsB={segmentsB}
-                colorA={colorA}
-                colorB={colorB}
-                paletteA={paletteA}
-                paletteB={paletteB}
-                progress={toPhase4}
+        {frame >= phasePlan.phase2Start - X && frame < phasePlan.phase3Start + X && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              opacity: p2Opacity,
+              transform: `translateX(${(1 - p2In) * 32 - (1 - p2Out) * 28}px)`,
+            }}
+          >
+            <CompanySpotlightStage
+              co={a}
+              rival={b}
+              color={colorA}
+              rivalColor={colorB}
+              palette={paletteA}
+              segments={segmentsA}
+              activeSegIdx={activeSegA}
+              donutProgress={donutAnimA}
+              filingStart={effectiveFilingA}
+              tradeoffStart={phasePlan.tradeoffStartA}
+              calloutBanner={calloutA}
+              tradeoff={tradeoffA}
+              segTimeline={phasePlan.segTimelineA}
+              phaseStart={phasePlan.phase2Start}
+              phaseEnd={phasePlan.phase3Start}
+              frame={frame}
+              fps={fps}
+              dockLabel="UP NEXT →"
+              idSuffix="a"
+            />
+          </div>
+        )}
+
+        {frame >= phasePlan.phase3Start - X && frame < phasePlan.phase4Start + X && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              opacity: p3Opacity,
+              transform: `translateX(${(1 - p3In) * 32 - (1 - p3Out) * 28}px)`,
+            }}
+          >
+            <CompanySpotlightStage
+              co={b}
+              rival={a}
+              color={colorB}
+              rivalColor={colorA}
+              palette={paletteB}
+              segments={segmentsB}
+              activeSegIdx={activeSegB}
+              donutProgress={donutAnimB}
+              filingStart={effectiveFilingB}
+              tradeoffStart={phasePlan.tradeoffStartB}
+              calloutBanner={calloutB}
+              tradeoff={tradeoffB}
+              segTimeline={phasePlan.segTimelineB}
+              phaseStart={phasePlan.phase3Start}
+              phaseEnd={phasePlan.phase4Start}
+              frame={frame}
+              fps={fps}
+              dockLabel="CONTRAST VS"
+              idSuffix="b"
+            />
+          </div>
+        )}
+
+        {frame >= phasePlan.phase4Start - X && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+              opacity: p4In,
+              transform: `translateY(${(1 - p4In) * 16}px)`,
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, flex: 1, minHeight: 0 }}>
+              <RecapCompanyCard
+                co={a}
+                color={colorA}
+                palette={paletteA}
+                segments={segmentsA}
+                donutProgress={toPhase4}
+                calloutBanner={calloutA}
+                idSuffix="a"
               />
+              <RecapCompanyCard
+                co={b}
+                color={colorB}
+                palette={paletteB}
+                segments={segmentsB}
+                donutProgress={toPhase4}
+                calloutBanner={calloutB}
+                idSuffix="b"
+              />
+            </div>
 
-              <div
+            <StackedMixComparisonBar
+              a={a}
+              b={b}
+              segmentsA={segmentsA}
+              segmentsB={segmentsB}
+              colorA={colorA}
+              colorB={colorB}
+              paletteA={paletteA}
+              paletteB={paletteB}
+              subtitle={flow.mixComparisonSubtitle}
+              progress={toPhase4}
+            />
+
+            <div
+              style={{
+                background: DUEL_CARD,
+                border: `1.5px solid ${mitAlpha(colorB, 0.55)}`,
+                borderLeft: `5px solid ${colorB}`,
+                borderRadius: 15,
+                padding: '13px 26px 13px 30px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 24,
+              }}
+            >
+              <span
                 style={{
-                  background: DUEL_CARD,
-                  border: `1.5px solid ${mitAlpha(colorB, 0.55)}`,
-                  borderLeft: `5px solid ${colorB}`,
-                  borderRadius: 15,
-                  padding: '13px 26px 13px 30px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 24,
-                  opacity: toPhase4,
-                  transform: `translateY(${(1 - toPhase4) * 12}px)`,
+                  fontFamily: LONG_MONO,
+                  fontWeight: 800,
+                  fontSize: 14,
+                  letterSpacing: 2.0,
+                  color: colorB,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                  paddingRight: 20,
+                  borderRight: `1px solid ${DUEL_BORDER}`,
                 }}
               >
-                <span
-                  style={{
-                    fontFamily: LONG_MONO,
-                    fontWeight: 800,
-                    fontSize: 15,
-                    letterSpacing: 2.2,
-                    color: colorB,
-                    flexShrink: 0,
-                    whiteSpace: 'nowrap',
-                    paddingRight: 20,
-                    borderRight: `1px solid ${DUEL_BORDER}`,
-                  }}
-                >
-                  QUESTION
-                </span>
-                <span
-                  style={{
-                    fontFamily: LONG_SERIF,
-                    fontSize: transitionQuestion.length > 95 ? 24 : 27,
-                    lineHeight: 1.22,
-                    color: LONG_TEXT,
-                    flex: 1,
-                  }}
-                >
-                  {transitionQuestion}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+                NEXT · THE MOAT
+              </span>
+              <span
+                style={{
+                  fontFamily: LONG_SERIF,
+                  fontSize: transitionQuestion.length > 95 ? 23 : 26,
+                  lineHeight: 1.22,
+                  color: LONG_TEXT,
+                  flex: 1,
+                }}
+              >
+                {transitionQuestion}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
     </AbsoluteFill>
   )
 }

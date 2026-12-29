@@ -1,22 +1,125 @@
 /**
- * Hochauflösende Inline-SVG-Markenlogos für Stock Duels (`MA`, `V`, `MSFT`, `GOOGL`, usw.)
- * sowie sauberer universeller Fallback für beliebige S&P 500 / Nasdaq 100 Ticker.
- * Keine externen Netzwerk-Requests — 100 % deterministisch in Browser & Remotion-Render.
+ * Hochauflösende Inline-SVG-Markenlogos für Stock Duels (`MA`, `V`, `MSFT`, `GOOGL`, `NVDA`, `MU`, usw.)
+ * sowie echte `logoUrl`-Unterstützung und sauberer universeller Fallback für beliebige S&P 500 / Nasdaq 100 Ticker.
+ * Keine externen Netzwerk-Requests für Kern-Ticker — 100 % deterministisch in Browser & Remotion-Render.
  */
+import { useState } from 'react'
+import { Img, staticFile } from 'remotion'
+import { originaleLogoQuelle } from '../../../lib/youtube/moat-short-media-src'
 import { LONG_MONO, badgeTextColor, mitAlpha } from '../duel-look'
+
+function resolveDuelLogoSrc(logoUrl: string | null | undefined): string | null {
+  if (!logoUrl?.trim()) return null
+  const trimmed = logoUrl.trim()
+  if (/^(https?:|blob:|data:)/i.test(trimmed)) return trimmed
+
+  const inBrowserPreview =
+    typeof window !== 'undefined' &&
+    !('remotion_staticBase' in window && Boolean((window as { remotion_staticBase?: unknown }).remotion_staticBase))
+
+  if (trimmed.startsWith('/api/youtube/logo')) {
+    if (inBrowserPreview) return `${window.location.origin}${trimmed}`
+    const unwrapped = originaleLogoQuelle(trimmed)
+    return /^https?:\/\//i.test(unwrapped) ? unwrapped : null
+  }
+  if (trimmed.startsWith('/')) {
+    return inBrowserPreview ? `${window.location.origin}${trimmed}` : staticFile(trimmed.replace(/^\/+/, ''))
+  }
+  return staticFile(trimmed.replace(/^\/+/, ''))
+}
+
+function DuelImageLogo({
+  src,
+  alt,
+  color,
+  size,
+  variant,
+}: {
+  src: string
+  alt: string
+  color: string
+  size: number
+  variant: 'clean' | 'donut'
+}) {
+  const [failed, setFailed] = useState(false)
+  const [trackedSrc, setTrackedSrc] = useState(src)
+  if (trackedSrc !== src) {
+    setTrackedSrc(src)
+    setFailed(false)
+  }
+
+  if (failed) {
+    return (
+      <div
+        style={{
+          height: size,
+          minWidth: variant === 'donut' ? size : Math.round(size * 1.45),
+          padding: `0 ${Math.round(size * 0.24)}px`,
+          borderRadius: variant === 'donut' ? 999 : Math.round(size * 0.24),
+          background: color,
+          border: `1.5px solid ${mitAlpha('#FFFFFF', 0.2)}`,
+          color: badgeTextColor(color),
+          fontFamily: LONG_MONO,
+          fontWeight: 900,
+          fontSize: Math.round(size * (variant === 'donut' ? 0.34 : 0.42)),
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          letterSpacing: 0.6,
+          flexShrink: 0,
+        }}
+      >
+        {alt.slice(0, 5)}
+      </div>
+    )
+  }
+
+  const pad = Math.max(3, Math.round(size * 0.12))
+  const boxSize = Math.round(size * (variant === 'donut' ? 1.08 : 1.0))
+  return (
+    <div
+      style={{
+        width: boxSize,
+        height: boxSize,
+        borderRadius: variant === 'donut' ? 999 : Math.round(boxSize * 0.24),
+        background: 'rgba(255,255,255,0.95)',
+        border: `1.5px solid ${mitAlpha(color, 0.55)}`,
+        padding: pad,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        flexShrink: 0,
+        boxSizing: 'border-box',
+        boxShadow: '0 4px 14px rgba(0,0,0,0.34)',
+      }}
+    >
+      <Img
+        src={src}
+        alt={alt}
+        onError={() => setFailed(true)}
+        style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+      />
+    </div>
+  )
+}
 
 export function DuelBrandLogo({
   ticker,
   companyName,
+  logoUrl,
   color,
   size = 44,
   idSuffix = '0',
+  variant = 'clean',
 }: {
   ticker: string
   companyName?: string
+  logoUrl?: string | null
   color: string
   size?: number
   idSuffix?: string
+  variant?: 'clean' | 'donut'
 }) {
   const t = (ticker || '').trim().toUpperCase()
   const lowName = (companyName || '').toLowerCase()
@@ -70,6 +173,58 @@ export function DuelBrandLogo({
     )
   }
 
+  // NVIDIA (NVDA): scharfes grünes Auge-Emblem (#76B900) ohne weiße Box
+  if (t === 'NVDA' || lowName.includes('nvidia')) {
+    const w = Math.round(size * 1.28)
+    const h = size
+    return (
+      <svg width={w} height={h} viewBox="0 0 64 48" style={{ display: 'block', flexShrink: 0 }}>
+        <rect x="2" y="2" width="60" height="44" rx="10" fill="#101808" stroke="#76B900" strokeWidth="2.4" />
+        <path
+          d="M30 14.5c8.4-.7 15.8 4.4 19 10.2-3.5 5.4-10.4 10.1-19 9.5V29c5.1.4 9.5-2.1 11.8-5-2.4-2.8-6.4-4.7-11.8-4.3v-5.2z"
+          fill="#76B900"
+        />
+        <path
+          d="M30 9.5v5.2C20.2 15.4 13.4 20.6 10.2 26c3.8 6.5 11.4 11.3 19.8 12v-3.8c-6.8-.6-12.7-4.1-15.4-8.2 2.9-3.9 8.3-7.3 15.4-7.9v4.1c-4.5.5-8.1 2.5-9.8 5 1.8 2.4 5.2 4.2 9.8 4.6v3.7c-10-.8-17.8-6.3-21.6-12.3 3.7-6.7 11.4-12.8 21.6-13.7z"
+          fill="#8CD400"
+        />
+        <circle cx="30" cy="24.2" r="3.4" fill="#E8F9C4" />
+      </svg>
+    )
+  }
+
+  // Micron (MU): modernes orbitales M-Emblem für Dark-Mode & Donut-Zentrum
+  if (t === 'MU' || lowName.includes('micron')) {
+    const gradId = `mu-ring-${idSuffix}-${Math.round(size)}`
+    const accent = color || '#00AEEF'
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" style={{ display: 'block', flexShrink: 0 }}>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={accent} />
+            <stop offset="100%" stopColor="#38BDF8" />
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="32" r="29" fill="#0B1620" stroke={`url(#${gradId})`} strokeWidth="2.6" />
+        <ellipse
+          cx="32"
+          cy="32"
+          rx="25"
+          ry="11"
+          fill="none"
+          stroke={accent}
+          strokeWidth="2.2"
+          opacity="0.72"
+          transform="rotate(-24 32 32)"
+        />
+        <path
+          d="M18 42V22h6.2l7.8 12.6L39.8 22H46v20h-5.6V30.8L33.8 41.2h-3.6l-6.6-10.4V42H18z"
+          fill="#F4F8FB"
+        />
+      </svg>
+    )
+  }
+
   // Microsoft (MSFT): klassisches 4-Farben-Quadrat
   if (t === 'MSFT' || lowName.includes('microsoft')) {
     const pad = 2
@@ -108,20 +263,26 @@ export function DuelBrandLogo({
     )
   }
 
-  // Universeller High-End-Badge für alle übrigen Unternehmen
+  // Echte Unternehmenslogos aus logoUrl für alle übrigen S&P 500 / Nasdaq 100 / EU-Aktien
+  const resolvedSrc = resolveDuelLogoSrc(logoUrl)
+  if (resolvedSrc) {
+    return <DuelImageLogo src={resolvedSrc} alt={t || companyName || '?'} color={color} size={size} variant={variant} />
+  }
+
+  // Universeller High-End-Badge als letzter Fallback
   return (
     <div
       style={{
         height: size,
-        minWidth: Math.round(size * 1.45),
+        minWidth: variant === 'donut' ? size : Math.round(size * 1.45),
         padding: `0 ${Math.round(size * 0.28)}px`,
-        borderRadius: Math.round(size * 0.24),
+        borderRadius: variant === 'donut' ? 999 : Math.round(size * 0.24),
         background: color,
         border: `1.5px solid ${mitAlpha('#FFFFFF', 0.18)}`,
         color: badgeTextColor(color),
         fontFamily: LONG_MONO,
         fontWeight: 900,
-        fontSize: Math.round(size * 0.42),
+        fontSize: Math.round(size * (variant === 'donut' ? 0.34 : 0.42)),
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
