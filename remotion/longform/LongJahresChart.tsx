@@ -902,6 +902,89 @@ export function LongJahresChart(sp: SzeneProps) {
 
   const firstEstJahr = geo.jahre.find((j) => j.schaetzung)?.jahr ?? null
 
+  // Zero-Static-Frame Sentence-Sync: dynamische Analyse-Linse & Fortschrittsleiste pro aktivem Satz im Fokus
+  const fokusSaetze = sp.block.saetze.filter((k) => {
+    const r = reiheVon(sp, k, sp.p.reihen)
+    return r?.id === reihe.id
+  })
+  const curBlockIdx = aktiverSatz(sp, frame)
+  const satzImFokusIdx = Math.max(0, fokusSaetze.indexOf(curBlockIdx))
+  const fokusStartFrame = fokusSaetze.length ? (sp.t.saetze[fokusSaetze[0]!]?.from ?? sp.block.from) : sp.block.from
+  const fokusEndFrame = fokusSaetze.length
+    ? (() => {
+        const lastIdx = fokusSaetze[fokusSaetze.length - 1]!
+        const lastT = sp.t.saetze[lastIdx]
+        return lastT ? lastT.from + lastT.dauer : sp.block.from + sp.block.dauer
+      })()
+    : sp.block.from + sp.block.dauer
+  const fokusProgressPct = Math.max(
+    0,
+    Math.min(100, ((sp.block.from + frame - fokusStartFrame) / Math.max(1, fokusEndFrame - fokusStartFrame)) * 100),
+  )
+
+  const lensChip = (() => {
+    const lensLabels: Record<string, string> = {
+      umsatz: fcfComboLinie ? 'REVENUE & FCF CONVERSION' : 'REVENUE TRAJECTORY',
+      gewinn: 'EARNINGS QUALITY',
+      fcf: 'OWNER FREE CASH FLOW',
+      marge: 'MARGIN DURABILITY',
+      roic: 'ROIC VS. WACC SPREAD',
+      capex: 'REINVESTMENT INTENSITY',
+      aktien: 'BUYBACKS VS. DILUTION',
+      schulden: 'BALANCE SHEET FORTRESS',
+      kgv: 'HISTORICAL P/E CORRIDOR',
+      ev_ebitda: 'EV / EBITDA CORRIDOR',
+      ev_rev: 'EV / SALES CORRIDOR',
+      fcf_rendite: 'FREE CASH FLOW YIELD',
+    }
+    if (satzImFokusIdx === 0) {
+      return { text: lensLabels[reihe.id] ?? reihe.label.toUpperCase(), color: cardAccent }
+    }
+    if (reihe.id === 'roic' && valueSpreadPp != null) {
+      return {
+        text: `VALUE SPREAD ${valueSpreadPp >= 0 ? '+' : ''}${valueSpreadPp.toFixed(1)} PP`,
+        color: valueSpreadPp >= 0 ? CASH : LONG_ROT,
+      }
+    }
+    if (reihe.id === 'aktien' && shareCagrPct != null) {
+      return {
+        text: `FLOAT Δ ${shareCagrPct > 0 ? '+' : ''}${shareCagrPct.toFixed(1)}% / YR`,
+        color: shareCagrPct > 0.3 ? LONG_ROT : CASH,
+      }
+    }
+    if (reihe.schnitt) {
+      const istPts = reihe.linien[0]?.punkte.filter((pt) => !pt.schaetzung).sort((a, b) => a.jahr - b.jahr) ?? []
+      const last = istPts[istPts.length - 1]
+      if (last && reihe.schnitt.wert !== 0) {
+        const deltaPct = ((last.wert - reihe.schnitt.wert) / Math.abs(reihe.schnitt.wert)) * 100
+        return {
+          text: `VS ${reihe.schnitt.jahre}Y AVG: ${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(1)}%`,
+          color: korridorGuenstiger === true ? CASH : korridorGuenstiger === false ? LONG_ROT : GOLD,
+        }
+      }
+    }
+    const basePts = reihe.linien[0]?.punkte.filter((pt) => !pt.schaetzung).sort((a, b) => a.jahr - b.jahr) ?? []
+    if (basePts.length >= 2) {
+      const first = basePts[0]!
+      const last = basePts[basePts.length - 1]!
+      if (reihe.einheit === 'pct') {
+        const diff = last.wert - first.wert
+        return {
+          text: `${first.jahr}→${last.jahr}: ${diff >= 0 ? '+' : ''}${diff.toFixed(1)} PP`,
+          color: diff >= 0 ? CASH : LONG_ROT,
+        }
+      }
+      if (first.wert > 0 && last.wert > 0) {
+        const chg = ((last.wert - first.wert) / first.wert) * 100
+        return {
+          text: `${first.jahr}→${last.jahr}: ${chg >= 0 ? '+' : ''}${Math.round(chg)}%`,
+          color: chg >= 0 ? CASH : LONG_ROT,
+        }
+      }
+    }
+    return { text: hatSchaetzung ? 'ESTIMATE TRAJECTORY' : lensLabels[reihe.id] ?? reihe.label.toUpperCase(), color: cardAccent }
+  })()
+
   return (
     <AbsoluteFill style={{ opacity: einblend }}>
       <div style={{ position: 'absolute', left: LONG_RAND_X, top: 76, maxWidth: hero || schuldenOverride || introHero || reihe.linien.length > 1 ? 920 : 1240 }}>
@@ -950,9 +1033,26 @@ export function LongJahresChart(sp: SzeneProps) {
             </span>
           ) : null}
         </div>
-        <div style={{ fontFamily: LONG_MONO, fontSize: 20, letterSpacing: 2, color: LONG_MUTED, marginTop: 8, marginLeft: 60 }}>
-          {von}–{bis}
-          {hatSchaetzung ? ' · estimates marked' : ''}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontFamily: LONG_MONO, fontSize: 18, letterSpacing: 1.8, color: LONG_MUTED, marginTop: 8, marginLeft: 60 }}>
+          <span>
+            {von}–{bis}
+            {hatSchaetzung ? ' · estimates marked' : ''}
+          </span>
+          <span
+            key={lensChip.text}
+            style={{
+              padding: '3px 10px',
+              borderRadius: 999,
+              background: mitAlpha(lensChip.color, 0.14),
+              border: `1px solid ${mitAlpha(lensChip.color, 0.45)}`,
+              color: lensChip.color,
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: 1.2,
+            }}
+          >
+            {lensChip.text}
+          </span>
         </div>
       </div>
       {schuldenOverride ? (
@@ -1170,8 +1270,17 @@ export function LongJahresChart(sp: SzeneProps) {
           x2={CARD_X + CARD_W - 24}
           y1={CARD_Y + 0.8}
           y2={CARD_Y + 0.8}
-          stroke={mitAlpha(cardAccent, 0.35)}
+          stroke={mitAlpha(cardAccent, 0.25)}
           strokeWidth={1.2}
+        />
+        <line
+          x1={CARD_X + 24}
+          x2={CARD_X + 24 + ((CARD_W - 48) * fokusProgressPct) / 100}
+          y1={CARD_Y + CARD_H - 1.5}
+          y2={CARD_Y + CARD_H - 1.5}
+          stroke={mitAlpha(cardAccent, 0.65)}
+          strokeWidth={2.5}
+          strokeLinecap="round"
         />
         <rect x={X0} y={Y0} width={X1 - X0} height={Y1 - Y0} rx={8} fill="rgba(243, 241, 236, 0.015)" />
         {/* Fair-Value-Korridor: grün vs. rot ober-/unterhalb des historischen Durchschnitts (links platziert, rechts für 2026e/2027e frei) */}

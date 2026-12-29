@@ -53,7 +53,12 @@ import {
   recalculateAndGroundDuel,
   verifyDuelEvidenceQuote,
 } from '@/lib/youtube/duel/duel-math'
-import { computeDuelRemotionYoutubeChapters, formatDuelYoutubeMetaTxt } from '@/lib/youtube/duel/duel-packaging'
+import {
+  buildDuelBrowseTitleCandidates,
+  buildDuelTitleOptions,
+  computeDuelRemotionYoutubeChapters,
+  formatDuelYoutubeMetaTxt,
+} from '@/lib/youtube/duel/duel-packaging'
 import {
   baueDuelTtsUndDisplayText,
   duelKapitelStabilityV4,
@@ -229,10 +234,12 @@ test('TTS Sanitizer für Stock Duels formatiert Q1-Q4, YoY, bps, ROIC, 84/100, %
   assert.ok(issues.some((x) => x.token === '81/100'))
 })
 
-test('DEFAULT_DUEL_PLAN besteht Validator strikt im 1.550–1.750 Wörter-Budget (12–13 Min.)', () => {
-  assert.equal(DUEL_WORT_BUDGET.gesamtMin, 1550)
-  assert.equal(DUEL_WORT_BUDGET.gesamtMax, 1750)
-  assert.ok(DUEL_KAPITEL_SPECS[0]!.zielWoerterMax <= 110)
+test('DEFAULT_DUEL_PLAN besteht Validator strikt im 1.350–1.560 Wörter-Budget (10–12 Min.)', () => {
+  assert.equal(DUEL_WORT_BUDGET.gesamtMin, 1350)
+  assert.equal(DUEL_WORT_BUDGET.gesamtMax, 1560)
+  assert.equal(DUEL_WORT_BUDGET.zielMinutenMin, 10)
+  assert.equal(DUEL_WORT_BUDGET.zielMinutenMax, 12)
+  assert.ok(DUEL_KAPITEL_SPECS[0]!.zielWoerterMax <= 95)
   const specMin = DUEL_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMin, 0)
   const specMax = DUEL_KAPITEL_SPECS.reduce((s, k) => s + k.zielWoerterMax, 0)
   const specMid = Math.round((specMin + specMax) / 2)
@@ -275,26 +282,29 @@ test('Duel-Validator erlaubt Mid-Roll-Übergang in Ch03, blockt Klischees, falsc
   assert.ok(mono.some((m) => m.includes('Anti-Monotonie')))
 })
 
-test('Timeline, YouTube-Timestamps, 1,5s-Kapitel-Bumper, 3s-Disclaimer-Outro, Packaging & YPP Anti-Schablonen', () => {
+test('Timeline, YouTube-Timestamps, Frame-0-Start, 33f-Kapitel-Bumper, Ch06-CTA, 3s-Disclaimer-Outro, Packaging & YPP Anti-Schablonen', () => {
   const tl = computeDuelTimeline(DEFAULT_DUEL_PLAN)
   assert.equal(tl.chapters.length, 7)
+  // Kapitel 1 startet direkt bei Frame 0 ohne toten Bumper (Browse-Autoplay-Optimierung)
   assert.equal(tl.chapters[0]!.bumperFrom, 0)
-  assert.equal(tl.chapters[0]!.bumperDurationInFrames, 45)
-  assert.equal(tl.chapters[0]!.from, 45)
-  for (let i = 0; i < tl.chapters.length; i++) {
+  assert.equal(tl.chapters[0]!.bumperDurationInFrames, 0)
+  assert.equal(tl.chapters[0]!.from, 0)
+  for (let i = 1; i < tl.chapters.length; i++) {
     const ch = tl.chapters[i]!
-    assert.equal(ch.bumperDurationInFrames, 45)
-    assert.equal(ch.from, ch.bumperFrom + 45)
-    if (i > 0) {
-      const prev = tl.chapters[i - 1]!
-      assert.equal(ch.bumperFrom, prev.from + prev.durationInFrames)
-    }
+    assert.equal(ch.bumperDurationInFrames, 33)
+    assert.equal(ch.from, ch.bumperFrom + 33)
+    const prev = tl.chapters[i - 1]!
+    assert.equal(ch.bumperFrom, prev.from + prev.durationInFrames)
   }
   const ch3 = tl.chapters[2]!
   assert.equal(tl.silentBanner.spokenBridge, true)
   assert.equal(tl.silentBanner.nextChapterLabel, 'UP NEXT · 04 GROWTH & CASH MACHINE')
   assert.ok(tl.silentBanner.from >= ch3.from && tl.silentBanner.from < ch3.from + ch3.durationInFrames)
   assert.ok(tl.silentBanner.durationInFrames >= 150)
+  const ch6 = tl.chapters[5]!
+  assert.ok(tl.ch06Banner != null, 'ch06Banner muss 3s nach Ch06-Start erscheinen')
+  assert.equal(tl.ch06Banner!.from, ch6.from + 90)
+  assert.equal(tl.ch06Banner!.spokenBridge, false)
   assert.equal(tl.disclaimerOutro.durationInFrames, 90)
   const ch7 = tl.chapters[6]!
   assert.ok(tl.disclaimerOutro.from >= ch7.from + ch7.durationInFrames)
@@ -304,6 +314,15 @@ test('Timeline, YouTube-Timestamps, 1,5s-Kapitel-Bumper, 3s-Disclaimer-Outro, Pa
   assert.equal(ytChaps.length, 7)
   assert.equal(ytChaps[0]!.timestamp, '00:00')
   assert.equal(computeDuelRemotionYoutubeChapters(DEFAULT_DUEL_PLAN).length, 7)
+
+  const browseTitles = buildDuelBrowseTitleCandidates(DEFAULT_DUEL_PLAN)
+  const [t1, t2, t3] = buildDuelTitleOptions(DEFAULT_DUEL_PLAN)
+  for (const title of [...browseTitles, t1, t2, t3]) {
+    assert.ok(!/\bstock\s+analysis\b/i.test(title), `Titel darf kein "Stock Analysis" enthalten: ${title}`)
+    assert.ok(!/\bstock\s+duel\b/i.test(title), `Titel darf kein "Stock Duel" enthalten: ${title}`)
+    assert.ok(!/\(\$?[A-Z0-9.]{1,8}\)/.test(title), `Titel darf keine Ticker-Klammern enthalten: ${title}`)
+    assert.ok(title.length <= 66, `Browse-Titel zu lang: ${title}`)
+  }
 
   const metaTxt = formatDuelYoutubeMetaTxt(DEFAULT_DUEL_PLAN)
   assert.ok(metaTxt.includes('=== 3 TITLE OPTIONS ==='))
@@ -342,10 +361,10 @@ test('baueLeerenDuelPlan & singleChapterPreview-Timeline für den 5-Schritte-Wor
   })
   assert.equal(singleTl.chapters.length, 1)
   assert.equal(singleTl.chapters[0]!.bumperFrom, 0)
-  assert.equal(singleTl.chapters[0]!.bumperDurationInFrames, 45)
-  assert.equal(singleTl.chapters[0]!.from, 45)
+  assert.equal(singleTl.chapters[0]!.bumperDurationInFrames, 0)
+  assert.equal(singleTl.chapters[0]!.from, 0)
   assert.equal(singleTl.chapters[0]!.durationInFrames, 300) // 10s Fallback für leeres Test-Kapitel
-  assert.equal(singleTl.durationInFrames, 345)
+  assert.equal(singleTl.durationInFrames, 300)
   assert.equal(singleTl.silentBanner.durationInFrames, 0)
   assert.equal(singleTl.disclaimerOutro.durationInFrames, 0)
 })

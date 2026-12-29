@@ -178,6 +178,8 @@ export type AgentPackagingMeta = {
   thumbnailVariants?: { variant: string; url: string; score: number | null }[]
   bingeNextVideo?: { videoId: string; title: string; url: string } | null
   vidiqViewForecastMedian?: number | null
+  templateVersion?: string
+  hasMidrollCta?: boolean
 }
 
 export type AgentAnalystBericht = {

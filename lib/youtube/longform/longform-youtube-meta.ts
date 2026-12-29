@@ -24,7 +24,41 @@ export type LongformKapitelTimestamp = {
 }
 
 const MAX_TITEL_ZEICHEN = 100
+const BROWSE_TITEL_ZIEL = 62
 const MAX_BESCHREIBUNG_ZEICHEN = 4900
+
+const VERBOTENE_TITEL_MUSTER: { re: RegExp; grund: string }[] = [
+  { re: /\bstock\s+analysis\b/i, grund: 'Enthält trockenes SEO-Präfix "Stock Analysis"' },
+  { re: /\(\s*\$?[A-Z0-9.]{1,8}\s*\)/, grund: 'Enthält Ticker-Klammern wie ($TICKER)' },
+  { re: /\bstock\s+duel\b/i, grund: 'Enthält Label "Stock Duel"' },
+]
+
+export function pruefeBrowseTitelQualitaet(titel: string): { ok: boolean; gruende: string[] } {
+  const clean = titel.replace(/\s+/g, ' ').trim()
+  const gruende: string[] = []
+  for (const m of VERBOTENE_TITEL_MUSTER) {
+    if (m.re.test(clean)) gruende.push(m.grund)
+  }
+  if (clean.length > 72) gruende.push(`Zu lang für Browse (${clean.length} Zeichen, Ziel <= 62 / max 72)`)
+  return { ok: gruende.length === 0, gruende }
+}
+
+export function bereinigeBrowseTitel(raw: string, firma?: string): string {
+  let clean = raw
+    .replace(/\(\s*\$?[A-Z0-9.]{1,8}\s*\)/g, '')
+    .replace(/\bstock\s+analysis\b\s*[:—–-]?/gi, 'Stock:')
+    .replace(/\bstock\s+duel\b\s*[:—–-]?/gi, '')
+    .replace(/\s*:\s*:\s*/g, ': ')
+    .replace(/\s+[—–-]\s+/g, ': ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[:\s—–-]+|[:\s—–-]+$/g, '')
+    .trim()
+  if (firma && !new RegExp(`\\b${firma.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(clean)) {
+    clean = `${firma} Stock: ${clean}`
+  }
+  clean = clean.replace(/\bStock\s+Stock:/gi, 'Stock:')
+  return kuerzeAufWortgrenze(clean, BROWSE_TITEL_ZIEL + 6)
+}
 
 export function formatYoutubeTimestamp(sekunden: number): string {
   const gesamt = Math.max(0, Math.round(sekunden))
@@ -103,14 +137,46 @@ function kuerzeAufWortgrenze(text: string, maxZeichen: number): string {
   return (letztesLeer > Math.floor(maxZeichen * 0.6) ? schnitt.slice(0, letztesLeer) : schnitt).trim()
 }
 
-export function baueLongformYoutubeTitel(zustand: LongformProjektZustand): string {
+export function baueLongformTitelKandidaten(zustand: LongformProjektZustand): string[] {
   const firma = bereinigeFirmenname(zustand.faktenblatt.firmenname) || zustand.faktenblatt.ticker
-  const ticker = zustand.faktenblatt.ticker.trim().toUpperCase()
-  const lang = `${firma} (${ticker}) Stock Analysis — 10-Year Return, Moat & Fair Value`
-  if (lang.length <= MAX_TITEL_ZEICHEN) return lang
-  const mittel = `${firma} (${ticker}) Stock Analysis & Valuation`
-  if (mittel.length <= MAX_TITEL_ZEICHEN) return mittel
-  return kuerzeAufWortgrenze(mittel, MAX_TITEL_ZEICHEN)
+  const abstand = zustand.faktenblatt.fakten.find((f) => f.id === 'val.fwd_ev_ebitda_abstand')?.wert ?? null
+  const leitfrage = zustand.skript?.leitfrage?.replace(/\s+/g, ' ').trim() ?? ''
+  const leitfrageHook =
+    leitfrage && !/\bstock\s+analysis\b/i.test(leitfrage) && leitfrage.length <= 48
+      ? leitfrage.replace(/^is\s+[a-z0-9\s.&'-]+\s+(still\s+)?/i, (m) => (m.length > 0 ? m : ''))
+      : ''
+
+  const basis: string[] = [
+    `${firma} Stock: The Real Reason to Buy (or Avoid) Now`,
+    abstand != null && abstand <= -10
+      ? `${firma} Stock: Is It Finally Cheap Enough to Buy?`
+      : abstand != null && abstand >= 10
+        ? `${firma} Stock: Overpriced Trap or Worth Paying Up?`
+        : `${firma} Stock: Real Opportunity or Value Trap?`,
+    `${firma} Stock: Don't Buy Before Seeing This Risk`,
+    `${firma} Stock: What Wall Street Is Missing Right Now`,
+    leitfrageHook
+      ? `${firma} Stock: ${leitfrageHook}`
+      : `${firma} Stock: Buy, Hold, or Wait for a Pullback?`,
+  ]
+
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of basis) {
+    const clean = kuerzeAufWortgrenze(bereinigeBrowseTitel(raw, firma), Math.min(MAX_TITEL_ZEICHEN, BROWSE_TITEL_ZIEL + 6))
+    const key = clean.toLowerCase()
+    if (!clean || seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+export function baueLongformYoutubeTitel(zustand: LongformProjektZustand): string {
+  const kandidaten = baueLongformTitelKandidaten(zustand)
+  if (kandidaten[0]) return kandidaten[0]
+  const firma = bereinigeFirmenname(zustand.faktenblatt.firmenname) || zustand.faktenblatt.ticker
+  return kuerzeAufWortgrenze(`${firma} Stock: Buy or Avoid Right Now?`, BROWSE_TITEL_ZIEL)
 }
 
 export function baueLongformYoutubeBeschreibung(

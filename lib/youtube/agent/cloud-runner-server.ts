@@ -84,6 +84,7 @@ import {
   ladeDokumente,
   ladeOderErzeugeQuellenDigest,
 } from '@/lib/youtube/longform/longform-projekt-server'
+import { CURRENT_TEMPLATE_VERSIONS } from '@/lib/youtube/longform/longform-storytelling-regeln'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import { pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
 import { korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
@@ -1418,7 +1419,16 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       thumbnailUrl: null,
     }
     const analystBericht = cp.analystBericht
-      ? { ...cp.analystBericht, packaging: { ...(cp.analystBericht.packaging ?? {}), titel, ...vidiqPkgMeta } }
+      ? {
+          ...cp.analystBericht,
+          packaging: {
+            ...(cp.analystBericht.packaging ?? {}),
+            titel,
+            templateVersion: CURRENT_TEMPLATE_VERSIONS.deep_dive,
+            hasMidrollCta: true,
+            ...vidiqPkgMeta,
+          },
+        }
       : null
 
     const tickerSlug = (z.faktenblatt.ticker || auftrag.ticker).replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 16) || 'VIDEO'
@@ -1589,6 +1599,17 @@ async function phaseVisionQaUndRenderStart(auftrag: AgentAuftrag, cp: CloudCheck
       seoLead: duelSeoLead,
       binge: duelBinge ? { ...duelBinge, views: 0, videoType: 'duel' } : null,
     })
+    duelAnalystBericht = duelAnalystBericht
+      ? {
+          ...duelAnalystBericht,
+          packaging: {
+            ...(duelAnalystBericht.packaging ?? {}),
+            titel: duelTitle,
+            templateVersion: CURRENT_TEMPLATE_VERSIONS.duel,
+            hasMidrollCta: true,
+          },
+        }
+      : null
     return {
       ...cp,
       phase: 'render_polling',

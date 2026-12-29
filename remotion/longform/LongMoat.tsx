@@ -1567,6 +1567,28 @@ export function LongMoat(sp: SzeneProps) {
     const from = sp.t.saetze[ersteFin] ? sp.t.saetze[ersteFin].from - sp.block.from : lauf.from
     gezeigt = { szene: 'moat_finanzen', from, bis: lauf.bis, saetze: finSaetze.length ? finSaetze : [idx] }
   }
+  const catalyst = sp.p.forensicInsights?.catalystInsight ?? null
+  const catalystAlpha = (() => {
+    if (!catalyst || (szene !== 'moat_geschaeft' && szene !== 'moat_segmente')) return 0
+    const saetzeInfo = gezeigt.saetze.map((si) => ({
+      from: sp.t.saetze[si]?.from ?? 0,
+      text: sp.p.saetze[si]?.text ?? '',
+      woerter: sp.t.saetze[si]?.woerter,
+    }))
+    const keywords = catalyst.headlineMetric
+      .split(/[^a-zA-Z0-9]+/)
+      .map((w) => w.toLowerCase())
+      .filter((w) => w.length >= 4)
+    const trigger = ermittleForensicTriggerFrame({
+      saetze: saetzeInfo,
+      keywords,
+      fallbackFrame: (sp.block.from + gezeigt.from) + 90,
+    })
+    const nowAbs = sp.block.from + frame
+    if (trigger == null || nowAbs < trigger) return 0
+    return ein(nowAbs - trigger, 0, 14)
+  })()
+
   return (
     <Sequence from={gezeigt.from} layout="none" durationInFrames={Math.max(1, gezeigt.bis - gezeigt.from)}>
       {szene === 'moat_pfeiler' ? (
@@ -1580,6 +1602,32 @@ export function LongMoat(sp: SzeneProps) {
       ) : (
         <Geschaeft sp={sp} lauf={gezeigt} />
       )}
+      {catalyst && catalystAlpha > 0 ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: LONG_RAND_X,
+            right: LONG_RAND_X,
+            bottom: 24,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 14,
+            padding: '9px 18px',
+            borderRadius: 12,
+            background: 'rgba(14,15,20,0.92)',
+            border: `1px solid ${mitAlpha(sp.p.varianten.akzent, 0.45)}`,
+            opacity: catalystAlpha,
+            pointerEvents: 'none',
+          }}
+        >
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 11, letterSpacing: 1.4, color: sp.p.varianten.akzent, flexShrink: 0 }}>
+            NOW · {catalyst.headlineMetric}
+          </span>
+          <span style={{ fontFamily: LONG_SANS, fontSize: 14, color: LONG_TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {catalyst.whatIsHappening}
+          </span>
+        </div>
+      ) : null}
     </Sequence>
   )
 }

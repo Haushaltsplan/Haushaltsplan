@@ -28,7 +28,7 @@ import { aktualisiereEarningsBeschreibung } from '@/lib/youtube/earnings/earning
 import { schreibeEarningsKapitelUm } from '@/lib/youtube/earnings/earnings-script-server'
 import { EARNINGS_WORT_BUDGET, type EarningsKapitelId, type EarningsVideoPlan } from '@/lib/youtube/earnings/earnings-types'
 import { pruefeEarningsKapitel, pruefeEarningsVideoPlan } from '@/lib/youtube/earnings/earnings-validator'
-import { pruefeFazitStruktur, pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
+import { pruefeFazitStruktur, pruefeLongformPacing, pruefeSkript } from '@/lib/youtube/longform/longform-pruefung'
 import { korrigiereFazitSzenen } from '@/lib/youtube/longform/longform-sync'
 import { forensicZahlenTexte } from '@/lib/youtube/longform/longform-forensic-logik'
 import {
@@ -377,11 +377,11 @@ async function bewerteSkriptMitAnalyst(opts: {
   const system = `You are the Head of Equity Research & Senior Managing Editor reviewing a 100% English YouTube script (${opts.modellLabel}).
 Think like a veteran buy-side Wall Street analyst and broadcast editor. Score 0–100 across 6 dimensions:
 1. zahlenIntegritaet: Every number matches the verified Fact Sheet without invented metrics or contradictions.
-2. boersenTiefe: Sector-specific analytical focus (no generic template!), Chart-vs.-Voice discipline (max 1–2 anchor numbers per chart followed immediately by a "So What?" shareholder takeaway rather than reading out tables/segments/years), honest contradiction-free verdict (conservative valuation with little margin of safety must be called out openly), and zero cross-chapter repetition of the same risk.
+2. boersenTiefe: Sector-specific analytical focus (no generic template!), live current catalyst (WHAT is happening right now), plain-English Cause -> Positive Upside vs. Negative Downside consequences for the #1 risk/strategic bet, Chart-vs.-Voice discipline (max 1–2 anchor numbers per chart followed immediately by a "So What?" shareholder takeaway rather than reading out tables/segments/years), honest contradiction-free verdict (conservative valuation with little margin of safety must be called out openly), and zero cross-chapter repetition of the same risk.
 3. themaHinweise: Creator's Topic and Optional Hints + Pre-Script Analyst Briefing are genuinely woven into the thesis.
-4. spannungsbogen: Hard Hook conflict in the first 15 seconds (Deep-Dive & Stock Duel: compact 1,550–1,750 words / 12–13 min; Quarterly Earnings: strictly max ${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words / 6–8 min calibrated for a calm slower cloned voice, including fact-anchored after-hours market-reaction hypotheses in Chapter 1, overreaction check in Chapter 5, and a short 1–2 sentence polarizing either-or viewer comment question DIRECTLY before the closing disclosure in Chapter 5 with zero pause — never penalize this required comment hook, flag it if missing), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in"), ZERO clumsy/cliché Like & Subscribe begging ("if you liked this video so far", "smash that like", "notification bell") or Like & Subscribe outside the designated mid-roll bridge (end of Moat chapter for Deep Dive & Stock Duel; end of Chapter 2 for Quarterly Earnings) — note that ONE short (12–20 words for Quarterly Earnings), organic, value-first Like & Subscribe bridge at that exact mid-roll spot is REQUIRED and must NEVER be penalized, and no premature spoiler in Moat/Scorecard/Ch1.
+4. spannungsbogen: Tight 3-Beat Hard Hook conflict in the first 12–15 seconds (Deep-Dive: 70–90 words Ch01, 1,340–1,560 words total / 10–12 min; Stock Duel: 75–95 words Ch01, 1,350–1,560 words total / 10–12 min; compact Ch04/Ch05 with zero mid-video drag; Quarterly Earnings: strictly max ${EARNINGS_WORT_BUDGET.gesamtMin}–${EARNINGS_WORT_BUDGET.gesamtMax} words / 6–8 min calibrated for a calm slower cloned voice, including fact-anchored after-hours market-reaction hypotheses in Chapter 1, overreaction check in Chapter 5, and a short 1–2 sentence polarizing either-or viewer comment question DIRECTLY before the closing disclosure in Chapter 5 with zero pause — never penalize this required comment hook, flag it if missing), calm analyst-to-a-friend tone without filler, contrast bridges between chapters, ZERO dry lecture signposting ("First,... Second,... Third,...", "Stepping into...", "Moving to...", "Welcome back", "Let's dive in"), ZERO clumsy/cliché Like & Subscribe begging ("if you liked this video so far", "smash that like", "notification bell") or Like & Subscribe outside the designated mid-roll bridge (end of Moat chapter for Deep Dive & Stock Duel; end of Chapter 2 for Quarterly Earnings) — note that ONE short (12–20 words for Quarterly Earnings), organic, value-first Like & Subscribe bridge at that exact mid-roll spot is REQUIRED and must NEVER be penalized, and no premature spoiler in Moat/Scorecard/Ch1.
 5. ttsSprechbarkeit: Clean spoken English flow, zero German tokens, no raw abbreviations/unspoken symbols.
-6. visualSync: Chapter transitions, anchor phrases, and visual focus align naturally with the narrative.
+6. visualSync: Chapter transitions, anchor phrases, betonung callout words, and visual focus align densely with the narration (no long static chart stretches).
 
 Mark a chapter "kritisch" ONLY for real factual errors, hallucinated numbers, contradiction with verified facts (including direct contradiction between valuation math and final verdict), ignored explicit Creator Hints (e.g. gross margin mentioned when excluded), German words, or broken/missing narrative core.
 Use "warnung" for table-reading monologues, cross-chapter risk repetition, bloated pacing, or stylistic polish opportunities. Write all review comments and korrekturAnweisung in concise German (keep each comment concise, max 160 chars, max 7 items in befunde).
@@ -532,6 +532,13 @@ export async function pruefeUndPerfektioniereAktienanalyseSkript(opts: {
       }
       kapitelHinweise.set('fazit', prevList)
       kapitelKritischeHinweise.set('fazit', prevKrit)
+    }
+    const pacingFehler = pruefeLongformPacing(skript)
+    for (const pf of pacingFehler) {
+      const kid = pf.kapitelId as LongformAbschnittId
+      const prevList = kapitelHinweise.get(kid) ?? []
+      prevList.push(`[pacing] ${pf.hinweis}`)
+      kapitelHinweise.set(kid, prevList)
     }
     detKritischGesamt = detKrit
     spracheFehler = langKrit

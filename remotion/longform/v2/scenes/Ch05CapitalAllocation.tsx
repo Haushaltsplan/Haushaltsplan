@@ -310,6 +310,25 @@ export function Ch05CapitalAllocation({
           ))}
         </div>
       </div>
+      {frame > Math.round(14 * fps) && (
+        <div
+          style={{
+            position: 'absolute',
+            right: SAFE_ZONE.marginX,
+            bottom: SAFE_ZONE.captionReserveBottom + 10,
+            padding: '6px 14px',
+            borderRadius: 999,
+            background: 'rgba(18,20,26,0.92)',
+            border: `1px solid ${mitAlpha(shareColor, 0.5)}`,
+            fontFamily: LONG_MONO,
+            fontWeight: 700,
+            fontSize: 13,
+            color: shareColor,
+          }}
+        >
+          FLOAT Δ {shareBadgeText}{d.netDebtToEbitda != null ? ` · ND/EBITDA ${d.netDebtToEbitda.toFixed(1)}x` : ''}
+        </div>
+      )}
       <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? plan.deepResearch?.capitalAllocationProof?.source ?? 'SEC 10-K & Proxy Filing'} accent={accent} />
     </AbsoluteFill>
   )

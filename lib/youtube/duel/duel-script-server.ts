@@ -48,7 +48,9 @@ import {
 } from '@/lib/youtube/duel/duel-types'
 import { pruefeDuelKapitel, zaehleDuelWoerter } from '@/lib/youtube/duel/duel-validator'
 import {
+  CURRENT_TEMPLATE_VERSIONS,
   ELEVENLABS_V4_PROSODY_REGELN,
+  INSTITUTIONAL_PLAIN_ENGLISH_DEPTH_REGELN,
   YPP_ANTI_SCHABLONEN_REGELN,
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
@@ -243,19 +245,21 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Duel-Skript fehlgeschlagen: ${letzterFehler}`)
 }
 
-const DUEL_SYSTEM_PROMPT = `You are a seasoned, calm, razor-sharp institutional equity analyst explaining a Head-to-Head Stock Duel to a smart friend across a table — writing a tight 12 to 13 minute (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} words total, calibrated for a calm cloned voice with deliberate pauses) breakdown in ENGLISH ONLY.
+const DUEL_SYSTEM_PROMPT = `You are a seasoned, calm, razor-sharp institutional equity analyst explaining a Head-to-Head Stock Duel to a smart friend across a table — writing a tight ${DUEL_WORT_BUDGET.zielMinutenMin} to ${DUEL_WORT_BUDGET.zielMinutenMax} minute (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} words total, calibrated for a calm cloned voice with deliberate pauses) breakdown in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / STRICT GROUNDING: Every single number, CAGR, margin, ROIC, WACC, valuation multiple, implied 5Y return, and score MUST come verbatim from the provided VERIFIED DUEL FACT SHEET. Every qualitative filing nuance MUST be grounded in the provided evidence quotes.
 2. THE "SO WHAT?" RULE PER METRIC: Never rattle off stats back-to-back. Immediately pair every spoken figure with one crisp consequence sentence explaining what it means for shareholder risk, return, or why the two rivals diverge.
 3. CHART-VS.-VOICE RULE (FEWER NUMBERS, MORE MEANING): Viewers ALREADY see the numbers in the animated charts. State AT MOST 1 to 2 anchor numbers per chart per company (key trend or sharpest outlier). NEVER read out all sub-segments, individual years, or every historical multiple sequentially. When comparing a multiple to its 10Y median, immediately interrogate whether the median was distorted by a boom/low-rate era or reflects real deceleration.
-4. HARD HOOK RULE (FIRST 15 SECONDS): Open at 00:00 with the central sector-specific head-to-head investment conflict (real compounder edge vs. valuation trap / cyclicality / AI disruption) and compress the 10-year lookback to 1–2 punchy sentences.
+4. HARD 3-BEAT SPLIT-SCREEN HOOK (00:00–00:35): Never introduce Company A then Company B sequentially! Confront the direct head-to-head investment conflict and current catalyst in the FIRST 12 SECONDS, compress the 10-year lookback to 1 punchy sentence, and end with an open-loop teaser promising the Valuation & 5-Year Return Corridor verdict.
 5. ANALYST-AT-THE-TABLE TONE & CROSS-CHAPTER NON-REDUNDANCY: Direct, calm, matter-of-fact — zero marketing fluff or filler words. Explain each core risk or quirk (SBC dilution, CapEx spike, debt, antitrust) ONCE cleanly in its primary chapter; only reference it briefly in later chapters.
 6. CONTRAST BRIDGES BETWEEN CHAPTERS: End Chapters 1 through 6 with ONE unique, curiosity-driven contrast bridge sentence pulling the viewer into the next chapter — WITHOUT introducing new numbers and WITHOUT generic transitions like "Now let's look at...".
 7. NO BOILERPLATE / ONE EARNED MID-ROLL CTA ONLY:
    - Never say "Imagine investing $10,000 into", "Welcome back", "In today's video", "Let's dive in", "Game changer", "No-brainer", "smash that like", "if you liked this video so far", or "notification bell".
    - Include ONE seamless, earned, value-first Like & Subscribe bridge ONLY at the very end of Chapter 3 (Head-to-Head Moat reveal) pivoting into Chapter 4 (Growth, Margins & Cash Machine). NEVER mention "like" or "subscribe" in any other chapter.
-8. VISUAL PACING (ANTI-MONOTONY): Return chronological visual beats every ~24–34 words (8–12 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the exact same visualType + focusTarget back-to-back.
+8. VISUAL PACING (ANTI-STATIC-FRAME 6–9s): Return chronological visual beats every ~18–24 words (6–9 seconds). Each beat's anchorPhrase MUST be an exact, verbatim 3–6 word substring from your scriptText. Never repeat the exact same visualType + focusTarget back-to-back.
+
+${INSTITUTIONAL_PLAIN_ENGLISH_DEPTH_REGELN}
 
 ${ELEVENLABS_V4_PROSODY_REGELN}
 
@@ -369,12 +373,13 @@ VERIFIED BACKTEST & ATTRIBUTION FACTS:
 ${factLines(cmp, ['a.years', 'a.end_usd', 'a.total_return', 'a.cagr_10y', 'a.attr_', 'a.max_dd', 'b.end_usd', 'b.total_return', 'b.cagr_10y', 'b.attr_', 'b.max_dd', 'cmp.'])}
 
 INSTRUCTIONS:
-- HARD HOOK RULE (00:00–00:45, ${spec.zielWoerterMin}–${spec.zielWoerterMax} words total): In the FIRST 15 SECONDS state the central sector-specific head-to-head investment conflict (${fokusA.hookKonfliktBeispiel} — which rival offers real compounding edge vs. valuation trap?). Never say "Imagine investing $10,000 into...".
-- Compress the ${cleanYears}-year $10,000 check, earnings-vs-multiple attribution, and worst drawdowns to 1–2 punchy sentences citing AT MOST 1–2 anchor numbers per visual beat.
+- 3-BEAT SPLIT-SCREEN COLD OPEN (00:00–00:35, strictly ${spec.zielWoerterMin}–${spec.zielWoerterMax} words total, ZERO sequential intro of Company A then Company B):
+  * Beat A (0–12s): Hit the direct head-to-head conflict and current catalyst (${fokusA.hookKonfliktBeispiel}) with ONE decisive side-by-side metric clash. Never say "Imagine investing $10,000 into..." or introduce the two companies one by one.
+  * Beat B (12–24s): Compress the ${cleanYears}-year $10,000 clash, earnings-vs-multiple attribution, and worst drawdowns to 1 punchy sentence citing AT MOST 1–2 anchor numbers per visual beat.
+  * Beat C (24–35s): End with EXACTLY ONE sharp open comparison question teasing the Valuation & 5-Year Return Corridor verdict in Chapters 6–7 (ending with "?").
 - Never write unnecessary ".0" decimals on whole years or whole numbers (write "10 years", never "10.0 years").
 - Proofread every sentence for clean, typo-free spoken English flow — especially the closing question.
-- End the chapter with EXACTLY ONE sharp open comparison question (ending with "?").
-- Visual beats (3–5 tight chronological beats alternating "backtest_10y_overlay" and "return_attribution"; focusTargets: "overview", "ticker_a", "ticker_b", "spy_benchmark", "attribution", "drawdown", "open_loop"): ${p.visualFokusHinweis}`,
+- Visual beats (4–5 tight chronological beats alternating "backtest_10y_overlay" and "return_attribution"; focusTargets: "overview", "ticker_a", "ticker_b", "spy_benchmark", "attribution", "drawdown", "open_loop"): ${p.visualFokusHinweis}`,
         schema: {
           type: 'object',
           properties: {
@@ -402,10 +407,10 @@ OPEN LOOP TO KEEP ALIVE: ${openLoopQuestion}
 BUSINESS MODELS & SEGMENTS:
 - ${a.ticker} (${a.businessModel.revenueModelTag}): ${a.businessModel.summary}
   Segments: ${JSON.stringify(a.businessModel.segments)}
-  Verified Filing Insight: ${a.businessModel.filingInsight.headline} — ${a.businessModel.filingInsight.detail} [Source: ${a.businessModel.filingInsight.sourceLabel} | Quote: "${a.businessModel.filingInsight.evidenceQuote}"]
+  Verified Filing Insight: ${a.businessModel.filingInsight.headline} — ${a.businessModel.filingInsight.detail} [Source: ${a.businessModel.filingInsight.sourceLabel} | Quote: "${a.businessModel.filingInsight.evidenceQuote}"]${a.currentCatalyst ? `\n  What Is Happening Right Now (${a.currentCatalyst.sourceLabel}): ${a.currentCatalyst.headline} | Positive upside: ${a.currentCatalyst.positiveImpact} | Negative downside: ${a.currentCatalyst.negativeImpact}` : ''}
 - ${b.ticker} (${b.businessModel.revenueModelTag}): ${b.businessModel.summary}
   Segments: ${JSON.stringify(b.businessModel.segments)}
-  Verified Filing Insight: ${b.businessModel.filingInsight.headline} — ${b.businessModel.filingInsight.detail} [Source: ${b.businessModel.filingInsight.sourceLabel} | Quote: "${b.businessModel.filingInsight.evidenceQuote}"]${secKpiSection}
+  Verified Filing Insight: ${b.businessModel.filingInsight.headline} — ${b.businessModel.filingInsight.detail} [Source: ${b.businessModel.filingInsight.sourceLabel} | Quote: "${b.businessModel.filingInsight.evidenceQuote}"]${b.currentCatalyst ? `\n  What Is Happening Right Now (${b.currentCatalyst.sourceLabel}): ${b.currentCatalyst.headline} | Positive upside: ${b.currentCatalyst.positiveImpact} | Negative downside: ${b.currentCatalyst.negativeImpact}` : ''}${secKpiSection}
 
 FACT SHEET:
 ${factLines(cmp, ['a.seg.', 'b.seg.'])}
@@ -645,14 +650,15 @@ ${factLines(cmp, ['a.scorecard.', 'b.scorecard.', 'cmp.scorecard_delta'])}
 WINNER BY POINTS: ${cmp.winnerTicker}
 
 INVESTOR FIT & GUARDRAILS:
-- Choose ${a.ticker} if: ${a.guardrail.chooseIf} | Thesis Holds: ${a.guardrail.thesisHoldsIf} | Exit Trigger: ${a.guardrail.exitTriggerIf}
-- Choose ${b.ticker} if: ${b.guardrail.chooseIf} | Thesis Holds: ${b.guardrail.thesisHoldsIf} | Exit Trigger: ${b.guardrail.exitTriggerIf}
+- Choose ${a.ticker} if: ${a.guardrail.chooseIf} | Thesis Holds: ${a.guardrail.thesisHoldsIf} | Exit Trigger: ${a.guardrail.exitTriggerIf}${a.currentCatalyst ? ` | Current Risk/Catalyst: ${a.currentCatalyst.headline} (Upside: ${a.currentCatalyst.positiveImpact} / Downside: ${a.currentCatalyst.negativeImpact})` : ''}
+- Choose ${b.ticker} if: ${b.guardrail.chooseIf} | Thesis Holds: ${b.guardrail.thesisHoldsIf} | Exit Trigger: ${b.guardrail.exitTriggerIf}${b.currentCatalyst ? ` | Current Risk/Catalyst: ${b.currentCatalyst.headline} (Upside: ${b.currentCatalyst.positiveImpact} / Downside: ${b.currentCatalyst.negativeImpact})` : ''}
 
 OWNERSHIP & DISCLAIMER RULE:
 ${disc}
 
 INSTRUCTIONS:
 - Present the 100-point scorecard comparison concisely (NO mechanical row-by-row table reading — spotlight where the duel is actually won or lost!).
+- Unpack each rival's #1 risk in plain everyday English: cause -> positive upside if managed vs. negative downside if it hits shareholders.
 - ZERO cross-chapter repetition: briefly reference core risks already unpacked earlier instead of re-explaining them from scratch.
 - Deliver an honest, contradiction-free verdict ("Choose ${a.ticker} if... vs. Choose ${b.ticker} if..."): if conservative modeling leaves little margin of safety for either stock, state that openly! Give one measurable Thesis Guardrail and Exit Trigger per stock, and close naturally with the varied ownership disclosure.
 ${directives.excludeGrossMargin ? '- Gross Margin is intentionally excluded from the Moat evaluation and Scorecard — do NOT mention Gross Margin.\n' : ''}- Visual beats (7–9 chronological beats transitioning from "dual_scorecard_table" to "investor_fit_guardrails"; focusTargets: "categories", "total_score", "choose_a", "choose_b", "guardrails").`,
@@ -941,19 +947,21 @@ export async function generiereDuelVideoPlan(opts: {
     backgroundMusicSrc: null,
     customAngle: opts.customAngle ?? cmp.directives?.userNotes,
     wiedergabeTempo: DUEL_STANDARD_TEMPO,
+    templateVersion: CURRENT_TEMPLATE_VERSIONS.duel,
+    hasMidrollCta: true,
     comparison: cmp,
     chapters,
     youtubeChapters: [],
     youtubeMeta: {
-      title: `${cmp.companyA.companyName} (${cmp.companyA.ticker}) vs ${cmp.companyB.companyName} (${cmp.companyB.ticker}): Head-to-Head Stock Duel`,
+      title: `${cmp.companyA.companyName} vs ${cmp.companyB.companyName} Stock: Which One Wins?`,
       titleOptions: [],
       description: '',
       pinnedComment: '',
       tags: [
         `${cmp.companyA.ticker} vs ${cmp.companyB.ticker}`,
         `${cmp.companyA.companyName} vs ${cmp.companyB.companyName}`,
-        `${cmp.companyA.ticker} stock analysis`,
-        `${cmp.companyB.ticker} stock analysis`,
+        `${cmp.companyA.ticker} stock`,
+        `${cmp.companyB.ticker} stock`,
         'stock comparison',
         'fundamental investing',
       ],

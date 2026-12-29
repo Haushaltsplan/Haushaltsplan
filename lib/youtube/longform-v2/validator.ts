@@ -111,6 +111,12 @@ export function pruefeKapitel(ch: KapitelPlan, facts: Record<string, FactEntry>)
     if (!cleanScript.trim().endsWith('?')) {
       warnings.push(`${prefix}: Kapitel 1 sollte mit einer offenen Bewertungsfrage (?) enden.`)
     }
+    if (words > 110) {
+      warnings.push(`${prefix}: Hook zu lang (${words} Wörter, max. 110 für ~35s Cold Open).`)
+    }
+    if (/^(?:imagine investing|welcome|hello|hey guys|in today'?s video|let'?s dive)/i.test(cleanScript.trim())) {
+      errors.push(`${prefix}: Kapitel 1 startet mit einer generischen Begrüßung/Floskel statt direktem Konflikt.`)
+    }
   }
 
   for (const re of VERBOTENE_PHRASEN) {
@@ -170,7 +176,7 @@ export function pruefeVideoPlan(plan: VideoPlan): ValidationReport {
 
   if (totalWords < LONGFORM_WORT_BUDGET.gesamtMin || totalWords > LONGFORM_WORT_BUDGET.gesamtMax) {
     warnings.push(
-      `Gesamtwortzahl ${totalWords} liegt außerhalb des 12–13-Minuten-Zielbereichs (${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} Wörter).`,
+      `Gesamtwortzahl ${totalWords} liegt außerhalb des ${LONGFORM_WORT_BUDGET.zielMinutenMin}–${LONGFORM_WORT_BUDGET.zielMinutenMax}-Minuten-Zielbereichs (${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} Wörter).`,
     )
   }
 

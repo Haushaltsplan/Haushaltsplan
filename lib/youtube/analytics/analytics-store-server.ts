@@ -342,19 +342,31 @@ function mapReportRow(row: Record<string, unknown>): YoutubeAnalyticsReport {
 
 export async function ladeAgentAuftragZuordnung(
   ownerUserId: string,
-): Promise<Map<string, { id: string; typ: string }>> {
-  const map = new Map<string, { id: string; typ: string }>()
+): Promise<Map<string, { id: string; typ: string; templateVersion: string | null; hasMidrollCta: boolean | null }>> {
+  const map = new Map<string, { id: string; typ: string; templateVersion: string | null; hasMidrollCta: boolean | null }>()
   try {
     const sb = createSupabaseAdmin()
     const { data } = await sb
       .from('youtube_agent_auftrag')
-      .select('id, typ, youtube_video_id')
+      .select('id, typ, youtube_video_id, analyst_bericht')
       .eq('owner_user_id', ownerUserId)
       .not('youtube_video_id', 'is', null)
       .limit(500)
-    for (const r of (data ?? []) as Array<{ id?: string; typ?: string; youtube_video_id?: string | null }>) {
+    for (const r of (data ?? []) as Array<{
+      id?: string
+      typ?: string
+      youtube_video_id?: string | null
+      analyst_bericht?: { packaging?: { templateVersion?: string | null; hasMidrollCta?: boolean | null } | null } | null
+    }>) {
       const vid = r.youtube_video_id?.trim()
-      if (vid && r.id) map.set(vid, { id: String(r.id), typ: String(r.typ ?? '') })
+      if (!vid || !r.id) continue
+      const pkg = r.analyst_bericht?.packaging ?? null
+      map.set(vid, {
+        id: String(r.id),
+        typ: String(r.typ ?? ''),
+        templateVersion: typeof pkg?.templateVersion === 'string' && pkg.templateVersion.trim() ? pkg.templateVersion.trim() : null,
+        hasMidrollCta: typeof pkg?.hasMidrollCta === 'boolean' ? pkg.hasMidrollCta : null,
+      })
     }
   } catch {
     /* optionales Auto-Tagging */
@@ -448,20 +460,20 @@ export interface StoredStudioOverride {
 }
 
 export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promise<{
-  videos: Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null }>
+  videos: Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null; hasMidrollCta: boolean | null }>
   latestCtr: Map<string, { impressions: number | null; impressionsCtr: number | null }>
   latestTrafficCtr: Map<string, Map<string, { impressions: number | null; impressionsCtr: number | null }>>
   latestStudioOverride: Map<string, StoredStudioOverride>
 }> {
   const sb = createSupabaseAdmin()
-  const videos = new Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null }>()
+  const videos = new Map<string, { videoType: YoutubeVideoType; agentAuftragId: string | null; templateVersion: string | null; hasMidrollCta: boolean | null }>()
   const latestCtr = new Map<string, { impressions: number | null; impressionsCtr: number | null }>()
   const latestTrafficCtr = new Map<string, Map<string, { impressions: number | null; impressionsCtr: number | null }>>()
   const latestStudioOverride = new Map<string, StoredStudioOverride>()
 
   const { data: vidRows, error: vidErr } = await sb
     .from('youtube_analytics_videos')
-    .select('video_id, video_type, agent_auftrag_id, template_version')
+    .select('video_id, video_type, agent_auftrag_id, template_version, has_midroll_cta')
     .eq('owner_user_id', ownerUserId)
     .limit(1000)
 
@@ -477,6 +489,7 @@ export async function ladeExistierendeVideoZustaende(ownerUserId: string): Promi
       videoType: String(r.video_type ?? 'unknown') as YoutubeVideoType,
       agentAuftragId: r.agent_auftrag_id ? String(r.agent_auftrag_id) : null,
       templateVersion: r.template_version ? String(r.template_version) : null,
+      hasMidrollCta: typeof r.has_midroll_cta === 'boolean' ? r.has_midroll_cta : null,
     })
   }
 
@@ -598,6 +611,7 @@ export async function upsertVideoUndSnapshot(
     videoType: YoutubeVideoType
     agentAuftragId: string | null
     autoTemplateVersion?: string | null
+    autoHasMidrollCta?: boolean | null
   },
   snapshot: Omit<YoutubeAnalyticsSnapshot, 'id' | 'videoId' | 'capturedAt'> & {
     studioOverrideSnapshot?: StoredStudioOverride | null
@@ -622,6 +636,9 @@ export async function upsertVideoUndSnapshot(
   }
   if (video.autoTemplateVersion) {
     videoRow.template_version = video.autoTemplateVersion
+  }
+  if (typeof video.autoHasMidrollCta === 'boolean') {
+    videoRow.has_midroll_cta = video.autoHasMidrollCta
   }
 
   const { error: vidErr } = await sb

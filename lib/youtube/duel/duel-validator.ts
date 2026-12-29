@@ -78,9 +78,9 @@ export type DuelValidationReport = {
 export function pruefeDuelAntiMonotonie(beats: DuelVisualBeat[], scriptText: string): string[] {
   const issues: string[] = []
   const words = zaehleDuelWoerter(scriptText)
-  const minBeats = Math.max(2, Math.floor(words / 38))
+  const minBeats = Math.max(2, Math.floor(words / 24))
   if (beats.length < minBeats) {
-    issues.push(`Zu wenige visuelle Beats (${beats.length}, empfohlen >= ${minBeats} bei ${words} Wörtern).`)
+    issues.push(`Zu wenige visuelle Beats (${beats.length}, empfohlen >= ${minBeats} für 6–9s Anti-Static-Frame-Pacing bei ${words} Wörtern).`)
   }
 
   const lowScript = scriptText.toLowerCase()
@@ -119,8 +119,16 @@ export function pruefeDuelKapitel(
     warnings.push(`${prefix}: zu lang (${words} Wörter, Ziel ${ch.targetWords[0]}–${ch.targetWords[1]}).`)
   }
 
-  if (ch.nummer === 1 && words > 0 && !cleanScript.trim().endsWith('?')) {
-    warnings.push(`${prefix}: Kapitel 1 sollte mit einer offenen Vergleichsfrage (?) enden.`)
+  if (ch.nummer === 1 && words > 0) {
+    if (!cleanScript.trim().endsWith('?')) {
+      warnings.push(`${prefix}: Kapitel 1 sollte mit einer offenen Vergleichsfrage (?) enden.`)
+    }
+    if (words > 110) {
+      warnings.push(`${prefix}: Hook zu lang (${words} Wörter, max. 110 für ~35s Split-Screen Cold Open).`)
+    }
+    if (/^(?:imagine investing|welcome|hello|hey guys|in today'?s video|let'?s dive)/i.test(cleanScript.trim())) {
+      errors.push(`${prefix}: Kapitel 1 startet mit einer generischen Begrüßung/Floskel statt direktem Duel-Konflikt.`)
+    }
   }
 
   for (const re of VERBOTENE_PHRASEN) {
@@ -200,7 +208,7 @@ export function pruefeDuelVideoPlan(plan: DuelVideoPlan): DuelValidationReport {
 
   if (totalWords < DUEL_WORT_BUDGET.gesamtMin || totalWords > DUEL_WORT_BUDGET.gesamtMax) {
     warnings.push(
-      `Gesamtwortzahl ${totalWords} liegt außerhalb des strikten Budgets (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} Wörter / 12–13 Min.).`,
+      `Gesamtwortzahl ${totalWords} liegt außerhalb des strikten Budgets (${DUEL_WORT_BUDGET.gesamtMin}–${DUEL_WORT_BUDGET.gesamtMax} Wörter / ${DUEL_WORT_BUDGET.zielMinutenMin}–${DUEL_WORT_BUDGET.zielMinutenMax} Min.).`,
     )
   }
 

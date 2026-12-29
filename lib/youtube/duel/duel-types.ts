@@ -22,10 +22,10 @@ export const DUEL_COLOR_A = '#38BDF8' // Cyan / Blau für Ticker A
 export const DUEL_COLOR_B = '#F59E0B' // Amber / Gold für Ticker B
 
 export const DUEL_WORT_BUDGET = {
-  gesamtMin: 1550,
-  gesamtMax: 1750,
-  zielMinutenMin: 12,
-  zielMinutenMax: 13,
+  gesamtMin: 1350,
+  gesamtMax: 1560,
+  zielMinutenMin: 10,
+  zielMinutenMax: 12,
 } as const
 
 export const DUEL_KAPITEL_IDS = [
@@ -50,13 +50,13 @@ export type DuelKapitelSpec = {
 }
 
 export const DUEL_KAPITEL_SPECS: readonly DuelKapitelSpec[] = [
-  { id: 'ch01_reality_check', nummer: 1, titel: 'The 10-Year Reality Check', zielZeit: '00:00 – 00:45', zielWoerterMin: 85, zielWoerterMax: 105 },
-  { id: 'ch02_business_model', nummer: 2, titel: 'How They Make Money', zielZeit: '00:45 – 02:35', zielWoerterMin: 215, zielWoerterMax: 240 },
-  { id: 'ch03_moat_edge', nummer: 3, titel: 'Moat & Competitive Edge', zielZeit: '02:35 – 04:40', zielWoerterMin: 250, zielWoerterMax: 275 },
-  { id: 'ch04_growth_profitability', nummer: 4, titel: 'Growth & Profitability Showdown', zielZeit: '04:40 – 06:35', zielWoerterMin: 235, zielWoerterMax: 260 },
-  { id: 'ch05_capital_balance', nummer: 5, titel: 'Capital Efficiency & Balance Sheet', zielZeit: '06:35 – 08:05', zielWoerterMin: 180, zielWoerterMax: 205 },
-  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & 5-Year Return Corridor', zielZeit: '08:05 – 10:35', zielWoerterMin: 300, zielWoerterMax: 330 },
-  { id: 'ch07_scorecard_verdict', nummer: 7, titel: 'Dual Scorecard & Final Verdict', zielZeit: '10:35 – 12:45', zielWoerterMin: 265, zielWoerterMax: 295 },
+  { id: 'ch01_reality_check', nummer: 1, titel: 'The 10-Year Reality Check', zielZeit: '00:00 – 00:38', zielWoerterMin: 75, zielWoerterMax: 95 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'How They Make Money', zielZeit: '00:38 – 02:15', zielWoerterMin: 200, zielWoerterMax: 230 },
+  { id: 'ch03_moat_edge', nummer: 3, titel: 'Moat & Competitive Edge', zielZeit: '02:15 – 04:05', zielWoerterMin: 225, zielWoerterMax: 255 },
+  { id: 'ch04_growth_profitability', nummer: 4, titel: 'Growth & Profitability Showdown', zielZeit: '04:05 – 05:30', zielWoerterMin: 180, zielWoerterMax: 210 },
+  { id: 'ch05_capital_balance', nummer: 5, titel: 'Capital Efficiency & Balance Sheet', zielZeit: '05:30 – 06:35', zielWoerterMin: 135, zielWoerterMax: 165 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & 5-Year Return Corridor', zielZeit: '06:35 – 08:45', zielWoerterMin: 275, zielWoerterMax: 310 },
+  { id: 'ch07_scorecard_verdict', nummer: 7, titel: 'Dual Scorecard & Final Verdict', zielZeit: '08:45 – 10:55', zielWoerterMin: 260, zielWoerterMax: 295 },
 ] as const
 
 export type DuelVisualType =
@@ -286,6 +286,12 @@ export type DuelCompanyData = {
     groundingStatus: DuelGroundingStatus
   }
   verifiedSecKpis?: SecKpiYoutubeBlock | null
+  currentCatalyst?: {
+    headline: string
+    positiveImpact: string
+    negativeImpact: string
+    sourceLabel: string
+  } | null
 }
 
 export type DuelBacktestPoint = {
@@ -377,6 +383,10 @@ export type DuelVideoPlan = {
   /** Export-/Vorschau-Tempo: 1 = normal, 1.1 = etwas knapper (Stimme+Bild). ElevenLabs-Takes bleiben 1.0. */
   wiedergabeTempo?: 1 | 1.1 | 1.12
   singleChapterPreview?: boolean
+  /** Template-Version für Analytics-A/B-Tracking (z. B. `duel_v3_hook_depth_visual`). */
+  templateVersion?: string
+  /** Kennzeichnet, ob ein aktiver Midroll-/Valuation-CTA im Video gerendert wird. */
+  hasMidrollCta?: boolean
   comparison: DuelComparisonData
   chapters: DuelChapterPlan[]
   youtubeChapters: { timestamp: string; title: string }[]

@@ -69,9 +69,10 @@ async function generierePreScriptBriefing(opts: {
 
   const system = `You are a Managing Director of Equity Research briefing your lead analyst before writing an institutional YouTube video script (${opts.modellLabel}).
 Deliver 4 to 6 razor-sharp, actionable analytical directives in concise German:
+- Identify the #1 CURRENT real-world catalyst or market debate happening RIGHT NOW for the stock(s) (latest filings, Earnings Call, CapEx cycle, segment inflection, regulatory overhang).
+- Specify the exact CAUSE -> POSITIVE UPSIDE vs. NEGATIVE DOWNSIDE consequence for shareholders of the biggest risk or strategic bet, explained in plain everyday English (zero Wall Street jargon).
 - Point out any sector-specific accounting quirks (e.g. financial/payment firms where gross margin is meaningless, CapEx cycles, SBC dilution, currency mismatch, or valuation outliers).
-- Specify how to integrate the Creator's Topic and Optional Hints directly into the narrative arc.
-- Flag the 2 most important numerical contrasts or thesis risks that separate surface-level commentary from real institutional insight.`
+- Specify how to integrate the Creator's Topic and Optional Hints directly into the narrative arc, and tighten Ch01 (<= 90 words) and Ch04/Ch05 (no spreadsheet recitation).`
 
   const warnungen = opts.audit.punkte
     .filter((p) => p.severity !== 'ok')

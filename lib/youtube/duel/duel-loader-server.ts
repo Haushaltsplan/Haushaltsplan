@@ -293,6 +293,8 @@ type GroundedExtractionResult = {
   thesisHoldsB: string
   exitTriggerB: string
   guardrailQuoteB: string | null
+  currentCatalystA?: { headline: string; positiveImpact: string; negativeImpact: string; sourceLabel: string } | null
+  currentCatalystB?: { headline: string; positiveImpact: string; negativeImpact: string; sourceLabel: string } | null
 }
 
 async function extractGroundedDuelInsights(opts: {
@@ -321,8 +323,9 @@ STRICT GROUNDING RULES:
 2. Whenever you populate an "evidenceQuote" or "Quote" field, you MUST copy an exact verbatim substring (>= 20 chars) from that company's SCRAPED SOURCES. Prefer English 10-K/10-Q or English transcript excerpts whenever present. If no exact quote exists, return null for that quote field.
 3. For moatEvidenceQuoteEnA / moatEvidenceQuoteEnB / anomalyQuoteEnA / anomalyQuoteEnB: if the verbatim quote you picked from SCRAPED SOURCES is in German, provide its clean, faithful ENGLISH translation (without changing numbers); if it is already English, copy it verbatim.
 4. All viewer-facing text must be crisp, plain ENGLISH (translate German summaries cleanly without changing numbers).
-5. Keep "headline" <= 8 words, "detail" <= 20 words, "chooseIf" <= 16 words, "thesisHolds" / "exitTrigger" <= 12 words.
-6. For brandColorA / brandColorB, provide each company's authentic, recognizable corporate brand hex color (#RRGGBB) that reads crisply on a dark #0A0A0C background (avoid near-black). Also provide brandColorAltA / brandColorAltB as a distinct secondary corporate accent (#RRGGBB).`
+5. Keep "headline" <= 8 words, "detail" <= 20 words, "chooseIf" <= 16 words, "thesisHolds" / "exitTrigger" <= 12 words, and currentCatalyst positiveImpact / negativeImpact each <= 20 words in plain everyday English (zero jargon).
+6. For currentCatalystA / currentCatalystB, capture what is happening RIGHT NOW at each rival (latest Earnings Call / 10-Q / 10-K / strategic bet / risk debate) with concrete positive upside if it works and concrete negative downside if it stalls — strictly grounded in SCRAPED SOURCES.
+7. For brandColorA / brandColorB, provide each company's authentic, recognizable corporate brand hex color (#RRGGBB) that reads crisply on a dark #0A0A0C background (avoid near-black). Also provide brandColorAltA / brandColorAltB as a distinct secondary corporate accent (#RRGGBB).`
 
   const prompt = [
     `COMPANY A: ${opts.fbA.firmenname} (${opts.fbA.ticker}) | Sector: ${opts.fbA.sektor ?? 'N/A'} | Segments: ${(opts.fbA.segmente?.eintraege ?? []).map((s) => `${s.name} ${s.anteilPct}%`).join(', ') || 'N/A'}`,
@@ -330,7 +333,7 @@ STRICT GROUNDING RULES:
     `COMPANY B: ${opts.fbB.firmenname} (${opts.fbB.ticker}) | Sector: ${opts.fbB.sektor ?? 'N/A'} | Segments: ${(opts.fbB.segmente?.eintraege ?? []).map((s) => `${s.name} ${s.anteilPct}%`).join(', ') || 'N/A'}`,
     `COMPANY B SCRAPED SOURCES:\n${opts.corpusB.slice(0, 14000) || '(no filings/call text available)'}`,
     ...directiveLines,
-    `Extract the structured comparison fields as JSON. Identify brandColorA/brandColorAltA and brandColorB/brandColorAltB (#RRGGBB), revenueModelTag (Recurring / Transactional / Hybrid), one grounded filingInsight per company (segment driver/headwind or recurring dynamics), competitiveOverlapNote explaining where they directly compete vs. diverge, moat edge summaries with verbatim quotes, any 1-time accounting/CapEx/SBC anomaly note with quote, and crisp chooseIf + measurable thesisHolds + exitTrigger per stock.`,
+    `Extract the structured comparison fields as JSON. Identify brandColorA/brandColorAltA and brandColorB/brandColorAltB (#RRGGBB), revenueModelTag (Recurring / Transactional / Hybrid), one grounded filingInsight per company (segment driver/headwind or recurring dynamics), currentCatalystA/currentCatalystB (what is happening right now + plain-English positive vs. negative shareholder impact), competitiveOverlapNote explaining where they directly compete vs. diverge, moat edge summaries with verbatim quotes, any 1-time accounting/CapEx/SBC anomaly note with quote, and crisp chooseIf + measurable thesisHolds + exitTrigger per stock (concrete risk consequence, not vague labels).`,
   ].join('\n\n')
 
   const schema = {
@@ -387,6 +390,28 @@ STRICT GROUNDING RULES:
       thesisHoldsB: { type: 'string' },
       exitTriggerB: { type: 'string' },
       guardrailQuoteB: { type: 'string', nullable: true },
+      currentCatalystA: {
+        type: 'object',
+        nullable: true,
+        properties: {
+          headline: { type: 'string' },
+          positiveImpact: { type: 'string' },
+          negativeImpact: { type: 'string' },
+          sourceLabel: { type: 'string' },
+        },
+        required: ['headline', 'positiveImpact', 'negativeImpact', 'sourceLabel'],
+      },
+      currentCatalystB: {
+        type: 'object',
+        nullable: true,
+        properties: {
+          headline: { type: 'string' },
+          positiveImpact: { type: 'string' },
+          negativeImpact: { type: 'string' },
+          sourceLabel: { type: 'string' },
+        },
+        required: ['headline', 'positiveImpact', 'negativeImpact', 'sourceLabel'],
+      },
     },
     required: [
       'revenueModelTagA',
@@ -457,6 +482,7 @@ function buildCompanyData(opts: {
   thesisHoldsIf: string
   exitTriggerIf: string
   guardrailQuote: string | null
+  currentCatalyst?: DuelCompanyData['currentCatalyst']
   verifiedSecKpis?: ReturnType<typeof baueSecKpiYoutubeBlock>
 }): DuelCompanyData {
   const { paket, fb } = opts
@@ -685,6 +711,7 @@ function buildCompanyData(opts: {
       groundingStatus: opts.guardrailQuote ? 'unverified' : 'deterministic_kpi',
     },
     verifiedSecKpis: opts.verifiedSecKpis ?? fb.secKpiBlock ?? null,
+    currentCatalyst: opts.currentCatalyst ?? null,
   }
 }
 
@@ -764,6 +791,7 @@ export async function loadDuelComparisonData(opts: {
     thesisHoldsIf: extracted?.thesisHoldsA ?? '',
     exitTriggerIf: extracted?.exitTriggerA ?? '',
     guardrailQuote: extracted?.guardrailQuoteA ?? null,
+    currentCatalyst: extracted?.currentCatalystA ?? null,
     verifiedSecKpis: sideA.fb.secKpiBlock ?? null,
   })
 
@@ -784,6 +812,7 @@ export async function loadDuelComparisonData(opts: {
     thesisHoldsIf: extracted?.thesisHoldsB ?? '',
     exitTriggerIf: extracted?.exitTriggerB ?? '',
     guardrailQuote: extracted?.guardrailQuoteB ?? null,
+    currentCatalyst: extracted?.currentCatalystB ?? null,
     verifiedSecKpis: sideB.fb.secKpiBlock ?? null,
   })
 

@@ -34,6 +34,7 @@ export type LongTimeline = {
   sprechen: [number, number][]
   abos: { from: number; dauer: number }[]
   silentBanner: { from: number; dauer: number; nextChapterLabel?: string; spokenBridge?: boolean } | null
+  ch06Banner?: { from: number; dauer: number; nextChapterLabel?: string; spokenBridge?: boolean } | null
   disclosure: { from: number; dauer: number } | null
 }
 
@@ -58,8 +59,8 @@ function kapitelNummer(id: LongformAbschnittId): number {
 const VORLAUF = 3
 /** Keine Extra-Pause. Die Kapitelkarte ist die einzige Lücke. */
 const LUECKE = 0
-/** Kapitelkarte 1,5 Sekunden, mit Ein- und Ausblendung und Standzeit dazwischen. */
-const BUMPER = 45
+/** Kapitelkarte 1,1 Sekunden (nur Kap. 2–7; Kap. 1 startet direkt bei Frame 0 für Browse-Autoplay). */
+const BUMPER = 33
 export const LONG_ABSPANN = 15
 export const LONG_ABO_DAUER = 150
 export const LONG_DISCLAIMER_PAUSE = 18 // 0,6s dramatische Pause nach letztem Fazit-Satz vor Disclaimer
@@ -128,9 +129,14 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
       if (abschnitte.length) abschnitte[abschnitte.length - 1]!.bis = f
       aktuell = s.abschnittId
       if (s.abschnittId !== 'hook') {
-        bumper.push({ abschnittId: s.abschnittId, from: f, dauer: BUMPER, nummer: kapitelNummer(s.abschnittId) })
-        abschnitte.push({ id: s.abschnittId, from: f, bis: f })
-        f += BUMPER
+        const isFirstFullIntro = abschnitte.length === 0 && p.filmStartFrame == null && kapitelNummer(s.abschnittId) === 1
+        if (!isFirstFullIntro) {
+          bumper.push({ abschnittId: s.abschnittId, from: f, dauer: BUMPER, nummer: kapitelNummer(s.abschnittId) })
+          abschnitte.push({ id: s.abschnittId, from: f, bis: f })
+          f += BUMPER
+        } else {
+          abschnitte.push({ id: s.abschnittId, from: 0, bis: f })
+        }
       } else {
         abschnitte.push({ id: s.abschnittId, from: 0, bis: f })
       }
@@ -236,7 +242,26 @@ export function berechneLongTimeline(p: AktienAnalyseProps): LongTimeline {
     }
   }
 
-  return { durationInFrames, saetze, bloecke, bumper, abschnitte, sprechen, abos, silentBanner, disclosure }
+  let ch06Banner: LongTimeline['ch06Banner'] = null
+  const valAbs = abschnitte.find((a) => a.id === 'bewertung')
+  const hasMoatAbs = abschnitte.some((a) => a.id === 'burggraben')
+  if (valAbs && hasMoatAbs && p.filmStartFrame == null && valAbs.bis - valAbs.from >= LONG_FPS * 12) {
+    const startCandidate = valAbs.from + LONG_FPS * 3
+    const overlapsSilent =
+      silentBanner != null &&
+      startCandidate < silentBanner.from + silentBanner.dauer + LONG_FPS * 10 &&
+      startCandidate + LONG_ABO_DAUER > silentBanner.from - LONG_FPS * 10
+    if (!overlapsSilent && startCandidate + LONG_ABO_DAUER <= durationInFrames) {
+      ch06Banner = {
+        from: startCandidate,
+        dauer: LONG_ABO_DAUER,
+        nextChapterLabel: 'VALUATION & BUY ZONE · SUBSCRIBE',
+        spokenBridge: false,
+      }
+    }
+  }
+
+  return { durationInFrames, saetze, bloecke, bumper, abschnitte, sprechen, abos, silentBanner, ch06Banner, disclosure }
 }
 
 /** Volle Datei, wenn die Länge bekannt ist. Alte Takes enden am letzten Wort und bekommen den Ausklang dazu. */

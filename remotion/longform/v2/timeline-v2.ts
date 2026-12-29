@@ -50,6 +50,7 @@ export type HighEndTimeline = {
   chapters: TimedChapter[]
   /** Like-&-Subscribe-Animation synchron zum Moat-Übergang (oder Fallback bei ~06:30). */
   silentBanner: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean }
+  ch06Banner?: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean } | null
 }
 
 const GAP_FRAMES = Math.round((CHAPTER_GAP_MS / 1000) * HIGHEND_FPS)
@@ -278,6 +279,25 @@ export function computeHighEndTimeline(plan: VideoPlan): HighEndTimeline {
       ? targetBannerFrame
       : Math.max(HIGHEND_FPS * 10, Math.round(durationInFrames * 0.43))
 
+  const valTimed = chapters.find((c) => c.id === 'ch06_valuation_corridor')
+  const baseBannerFrom = matchedAbo ? matchedAbo.from : bannerFrom
+  const baseBannerDur = matchedAbo ? matchedAbo.durationInFrames : BANNER_DURATION_FRAMES
+  let ch06Banner: HighEndTimeline['ch06Banner'] = null
+  if (valTimed && moatTimed && valTimed.durationInFrames >= HIGHEND_FPS * 12) {
+    const startCandidate = valTimed.from + HIGHEND_FPS * 3
+    const overlaps =
+      startCandidate < baseBannerFrom + baseBannerDur + HIGHEND_FPS * 10 &&
+      startCandidate + BANNER_DURATION_FRAMES > baseBannerFrom - HIGHEND_FPS * 10
+    if (!overlaps && startCandidate + BANNER_DURATION_FRAMES <= durationInFrames) {
+      ch06Banner = {
+        from: startCandidate,
+        durationInFrames: BANNER_DURATION_FRAMES,
+        nextChapterLabel: 'VALUATION & BUY ZONE · SUBSCRIBE',
+        spokenBridge: false,
+      }
+    }
+  }
+
   return {
     durationInFrames,
     chapters,
@@ -289,6 +309,7 @@ export function computeHighEndTimeline(plan: VideoPlan): HighEndTimeline {
           spokenBridge: true,
         }
       : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+    ch06Banner,
   }
 }
 

@@ -167,6 +167,59 @@ export function anzahlKritisch(skript: LongformSkript): number {
 }
 
 /**
+ * Deterministisches Pacing- & Hook-Gate für Deep Dives:
+ * Erkennt zu lange Kapitel-1-Hooks (>105 Wörter), fehlende Konflikt-Eröffnung sowie
+ * aufgeblähte Mittelteil-Kapitel (`zahlen` > 240, `inhaber` > 195), die Desktop-Zuschauer kosten.
+ */
+export function pruefeLongformPacing(skript: LongformSkript): { kapitelId: string; hinweis: string }[] {
+  const issues: { kapitelId: string; hinweis: string }[] = []
+  const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length
+
+  const ch1 = skript.abschnitte.find((a) => a.id === 'chart10k')
+  if (ch1?.saetze.length) {
+    const full = ch1.saetze.map((s) => bereinigeDisplayText(s.displayText ?? s.text)).join(' ')
+    const wc = countWords(full)
+    if (wc > 105) {
+      issues.push({
+        kapitelId: 'chart10k',
+        hinweis: `Hook zu lang (${wc} Wörter, Ziel 70–90 / max. 105 für 30–35s Cold Open).`,
+      })
+    }
+    const first = (ch1.saetze[0]?.displayText ?? ch1.saetze[0]?.text ?? '').trim()
+    if (/^(?:imagine investing|welcome|hello|hey guys|in today'?s video|let'?s dive)/i.test(first)) {
+      issues.push({
+        kapitelId: 'chart10k',
+        hinweis: `Hook-Einstieg startet mit verbotener Floskel ("${first.slice(0, 48)}…") statt direktem Konflikt.`,
+      })
+    }
+  }
+
+  const zahlen = skript.abschnitte.find((a) => a.id === 'zahlen')
+  if (zahlen?.saetze.length) {
+    const wc = countWords(zahlen.saetze.map((s) => bereinigeDisplayText(s.displayText ?? s.text)).join(' '))
+    if (wc > 240) {
+      issues.push({
+        kapitelId: 'zahlen',
+        hinweis: `Mittelteil 'zahlen' zu lang (${wc} Wörter, Ziel 185–215 / max. 240 gegen Desktop-Retention-Loch).`,
+      })
+    }
+  }
+
+  const inhaber = skript.abschnitte.find((a) => a.id === 'inhaber')
+  if (inhaber?.saetze.length) {
+    const wc = countWords(inhaber.saetze.map((s) => bereinigeDisplayText(s.displayText ?? s.text)).join(' '))
+    if (wc > 195) {
+      issues.push({
+        kapitelId: 'inhaber',
+        hinweis: `Mittelteil 'inhaber' zu lang (${wc} Wörter, Ziel 140–170 / max. 195 gegen Desktop-Retention-Loch).`,
+      })
+    }
+  }
+
+  return issues
+}
+
+/**
  * Deterministisches Struktur-Gate für Kapitel 7 (`fazit`):
  * Verhindert, dass Agent oder Critic ein Skript ohne Risiko-Tafel oder Step-by-Step Scorecard freigeben.
  */

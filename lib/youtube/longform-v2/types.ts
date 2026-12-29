@@ -30,13 +30,13 @@ export type KapitelSpec = {
 }
 
 export const KAPITEL_SPECS: readonly KapitelSpec[] = [
-  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 00:50', zielWoerterMin: 75, zielWoerterMax: 90 },
-  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '00:50 – 02:25', zielWoerterMin: 205, zielWoerterMax: 230 },
-  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '02:25 – 04:25', zielWoerterMin: 250, zielWoerterMax: 280 },
-  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '04:25 – 06:25', zielWoerterMin: 250, zielWoerterMax: 280 },
-  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '06:25 – 08:00', zielWoerterMin: 190, zielWoerterMax: 220 },
-  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '08:00 – 10:30', zielWoerterMin: 300, zielWoerterMax: 340 },
-  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '10:30 – 12:30', zielWoerterMin: 250, zielWoerterMax: 290 },
+  { id: 'ch01_reality_check', nummer: 1, titel: '10-Year Reality Check', zielZeit: '00:00 – 00:38', zielWoerterMin: 70, zielWoerterMax: 90 },
+  { id: 'ch02_business_model', nummer: 2, titel: 'Business Model & Growth Engines', zielZeit: '00:38 – 02:10', zielWoerterMin: 195, zielWoerterMax: 225 },
+  { id: 'ch03_economic_moat', nummer: 3, titel: '4-Pillar Economic Moat', zielZeit: '02:10 – 03:55', zielWoerterMin: 225, zielWoerterMax: 255 },
+  { id: 'ch04_cash_machine', nummer: 4, titel: 'Fundamental Quality & Cash Machine', zielZeit: '03:55 – 05:25', zielWoerterMin: 185, zielWoerterMax: 215 },
+  { id: 'ch05_capital_allocation', nummer: 5, titel: 'Capital Allocation, Balance Sheet & Ownership', zielZeit: '05:25 – 06:35', zielWoerterMin: 140, zielWoerterMax: 170 },
+  { id: 'ch06_valuation_corridor', nummer: 6, titel: 'Valuation & Historical Fair-Value Corridor', zielZeit: '06:35 – 08:45', zielWoerterMin: 275, zielWoerterMax: 315 },
+  { id: 'ch07_risks_scorecard_action', nummer: 7, titel: 'Risks, Quality Scorecard & Buy Zone', zielZeit: '08:45 – 10:50', zielWoerterMin: 250, zielWoerterMax: 290 },
 ] as const
 
 export type VisualType =
@@ -449,6 +449,10 @@ export type VideoPlan = {
   uiSfxGainDb?: number
   /** Optionale untere Caption-Leiste in der reservierten 132px-Safe-Zone (Standard: false). */
   showCaptions?: boolean
+  /** Template-Version für Analytics-A/B-Tracking (z. B. `dd_v3_hook_depth_visual`). */
+  templateVersion?: string
+  /** Kennzeichnet, ob ein aktiver Midroll-/Valuation-CTA im Video gerendert wird. */
+  hasMidrollCta?: boolean
   data: FundamentalsPayload
   chapters: KapitelPlan[]
   youtubeChapters: { timestamp: string; title: string }[]

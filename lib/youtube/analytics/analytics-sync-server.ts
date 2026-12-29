@@ -276,9 +276,10 @@ export async function synchronisiereYoutubeAnalytics(opts: {
             }
           })
 
-          // Auto-Tagging: Wenn Video noch kein template_version hat und nach Start eines eindeutigen laufenden Experiments erschien
-          let autoTemplateVersion: string | null = null
-          if (!existing?.templateVersion && runningExperiments.length > 0 && Number.isFinite(pubMs)) {
+          // Auto-Tagging: zuerst aus dem verknüpften Agent-Auftrag, sonst aus einem eindeutigen laufenden Experiment
+          let autoTemplateVersion: string | null = !existing?.templateVersion ? (agentHit?.templateVersion ?? null) : null
+          const autoHasMidrollCta: boolean | null = existing?.hasMidrollCta == null ? (agentHit?.hasMidrollCta ?? null) : null
+          if (!existing?.templateVersion && !autoTemplateVersion && runningExperiments.length > 0 && Number.isFinite(pubMs)) {
             const matchingExps = runningExperiments.filter(
               (exp) =>
                 (exp.videoType === 'all' || exp.videoType === videoType) &&
@@ -305,6 +306,7 @@ export async function synchronisiereYoutubeAnalytics(opts: {
               videoType,
               agentAuftragId,
               autoTemplateVersion,
+              autoHasMidrollCta,
             },
             {
               snapshotWindow,

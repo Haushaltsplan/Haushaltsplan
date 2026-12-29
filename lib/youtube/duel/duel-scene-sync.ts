@@ -67,8 +67,8 @@ export function computeCh01SyncPlan(opts: {
   const raceEndFrame =
     opts.raceEndFrame ??
     Math.min(
-      Math.round(20 * DUEL_FPS),
-      Math.max(Math.round(8 * DUEL_FPS), Math.round(durationInFrames * 0.32)),
+      Math.round(11 * DUEL_FPS),
+      Math.max(Math.round(7 * DUEL_FPS), Math.round(durationInFrames * 0.28)),
     )
   const tempo = resolveDuelTempo(plan.wiedergabeTempo)
   const ch01 = plan.chapters.find((c) => c.id === 'ch01_reality_check')

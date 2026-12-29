@@ -56,13 +56,14 @@ export type TimedDuelChapter = {
   beats: TimedDuelBeat[]
 }
 
-export const DUEL_CHAPTER_BUMPER_FRAMES = 45 // 1,5 Sek. Kapitel-Einleitungsfolie (wie LongBumper)
+export const DUEL_CHAPTER_BUMPER_FRAMES = 33 // 1,1 Sek. Kapitel-Einleitungsfolie für Kap. 2–7 (Kap. 1 startet sofort bei Frame 0)
 export const DUEL_DISCLAIMER_OUTRO_FRAMES = 3 * DUEL_FPS // 90 Frames = 3 Sekunden
 
 export type DuelTimeline = {
   durationInFrames: number
   chapters: TimedDuelChapter[]
   silentBanner: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean }
+  ch06Banner?: { from: number; durationInFrames: number; nextChapterLabel?: string; spokenBridge?: boolean } | null
   disclaimerOutro: { from: number; durationInFrames: number }
 }
 
@@ -710,7 +711,9 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
 
   for (const ch of plan.chapters) {
     const bumperFrom = cursor
-    const bumperDurationInFrames = DUEL_CHAPTER_BUMPER_FRAMES
+    // Kapitel 1 startet im Vollvideo (oder Ch01-Einzelvorschau) direkt bei Frame 0 ohne toten Bumper für Browse-Autoplay!
+    const bumperDurationInFrames =
+      ch.nummer === 1 || ch.id === 'ch01_reality_check' ? 0 : DUEL_CHAPTER_BUMPER_FRAMES
     const sceneFrom = bumperFrom + bumperDurationInFrames
     const chTempo: 1 | 1.1 | 1.12 = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
     const { rawEndMs, rawTrimEndMs } = estimateChapterMs(ch, chTempo, isSinglePreview)
@@ -791,6 +794,25 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
     ? Math.max(moatTimed.from, moatTimed.from + moatTimed.durationInFrames - BANNER_DURATION_FRAMES)
     : Math.max(DUEL_FPS * 10, Math.round(outroFrom * 0.45))
 
+  const valTimed = chapters.find((c) => c.id === 'ch06_valuation_corridor')
+  let ch06Banner: DuelTimeline['ch06Banner'] = null
+  if (valTimed && moatTimed && valTimed.durationInFrames >= DUEL_FPS * 12) {
+    const startCandidate = valTimed.from + DUEL_FPS * 3
+    const baseBannerFrom = matchedAbo ? matchedAbo.from : bannerFrom
+    const baseBannerDur = matchedAbo ? matchedAbo.durationInFrames : BANNER_DURATION_FRAMES
+    const overlapsSilent =
+      startCandidate < baseBannerFrom + baseBannerDur + DUEL_FPS * 10 &&
+      startCandidate + BANNER_DURATION_FRAMES > baseBannerFrom - DUEL_FPS * 10
+    if (!overlapsSilent && startCandidate + BANNER_DURATION_FRAMES <= outroFrom) {
+      ch06Banner = {
+        from: startCandidate,
+        durationInFrames: BANNER_DURATION_FRAMES,
+        nextChapterLabel: 'VALUATION & 5-YEAR RETURN CORRIDOR',
+        spokenBridge: false,
+      }
+    }
+  }
+
   return {
     durationInFrames,
     chapters,
@@ -804,6 +826,7 @@ export function computeDuelTimeline(plan: DuelVideoPlan): DuelTimeline {
             spokenBridge: true,
           }
         : { from: bannerFrom, durationInFrames: BANNER_DURATION_FRAMES },
+    ch06Banner: isStandaloneCh07 ? null : ch06Banner,
     disclaimerOutro: { from: outroFrom, durationInFrames: DUEL_DISCLAIMER_OUTRO_FRAMES },
   }
 }

@@ -5,20 +5,25 @@
  * Kein `server-only`, damit auch V2-CLI, Validator und Unit-Tests sie direkt nutzen können.
  */
 
+export const CURRENT_TEMPLATE_VERSIONS = {
+  deep_dive: 'dd_v3_hook_depth_visual',
+  duel: 'duel_v3_hook_depth_visual',
+} as const
+
 export const LONGFORM_WORT_BUDGET = {
-  gesamtMin: 1550,
-  gesamtMax: 1750,
-  zielMinutenMin: 12,
-  zielMinutenMax: 13,
+  gesamtMin: 1340,
+  gesamtMax: 1560,
+  zielMinutenMin: 10,
+  zielMinutenMax: 12,
 } as const
 
 export const LONGFORM_KAPITEL_WORT_BUDGET = {
-  chart10k: [75, 90],
-  geschaeft: [205, 230],
-  burggraben: [250, 280],
-  zahlen: [250, 280],
-  inhaber: [190, 220],
-  bewertung: [300, 340],
+  chart10k: [70, 90],
+  geschaeft: [195, 225],
+  burggraben: [225, 255],
+  zahlen: [185, 215],
+  inhaber: [140, 170],
+  bewertung: [275, 315],
   fazit: [250, 290],
 } as const satisfies Record<
   'chart10k' | 'geschaeft' | 'burggraben' | 'zahlen' | 'inhaber' | 'bewertung' | 'fazit',
@@ -210,14 +215,30 @@ export const ELEVENLABS_V4_PROSODY_REGELN = `ELEVENLABS V4 VOICE PROSODY & INLIN
 - RHYTHM & PAUSES: Let natural sentence structure create emphasis — mix crisp 4–6 word punchy sentences ("Look closer at the cash.", "One number changed everything.") between longer explanatory sentences, and use em-dashes ("—") for natural breathing pauses.
 - NEVER output SSML XML tags (<break>, <prosody>, <phoneme>, etc.).`
 
+export const INSTITUTIONAL_PLAIN_ENGLISH_DEPTH_REGELN = `INSTITUTIONAL DEPTH IN PLAIN ENGLISH (MANDATORY FOR DEEP DIVE & DUEL):
+1. WHAT IS HAPPENING RIGHT NOW (LIVE CATALYST & DEBATE):
+   - Ground the analysis in the company's ACTUAL current operational inflection from the latest filings, Earnings Call, or recent verified context (e.g., AI CapEx wave, segment slowdown, pricing reset, regulatory overhang, margin inflection, spin-off). Never sound like an evergreen textbook biography.
+   - Surface what is happening right now in Chapter 1 (hook conflict), Chapter 2 (live business driver), and Chapter 7 (risk-consequence & verdict).
+2. CAUSE -> POSITIVE & NEGATIVE IMPACT (REAL SHAREHOLDER CONSEQUENCES):
+   - For every major strategic bet, competitive threat, or accounting/capital risk, state concisely in plain everyday English:
+     (a) what is happening right now,
+     (b) the positive upside for shareholders if it succeeds, and
+     (c) the negative downside for shareholders if it stalls or backfires.
+3. PLAIN-ENGLISH TRANSLATION RULE (ZERO JARGON WALL):
+   - Immediately translate any technical metric or mechanic (ROIC-WACC spread, SBC dilution, RPO backlog, operating leverage, depreciation drag, interchange/regulatory risk, EV/EBITDA) into one concrete, easy-to-grasp takeaway an everyday investor understands instantly.
+4. 3-BEAT COLD OPEN (00:00–00:35 | MAX 90 WORDS DEEP DIVE / 95 WORDS DUEL):
+   - Beat A (0s–12s): Confront the current market debate directly with ONE hard deterministic metric (no throat-clearing, no "$10,000 history" opener).
+   - Beat B (12s–24s): Ultra-compressed 1-sentence 10-year $10k reality check (plus max drawdown only if it sharpens the tension; peak before trough).
+   - Beat C (24s–35s): Explicit Open-Loop teaser promising the Fair-Value Corridor & Buy Zone / 5-Year Return Verdict in Chapters 6–7 (ending with "?").`
+
 /**
  * Zentrale Storytelling- und Pacing-Regeln für den System-Prompt:
  * 1. „So What?“-Regel pro Kennzahl (Aktionärs-Konsequenz statt Zahlensalat)
  * 2. „Chart-vs.-Voice“-Regel (max. 1–2 Ankerzahlen pro Grafik, kein Tabellen-Vorlesen)
- * 3. Harte Hook-Regel (00:00–00:35, 75–90 Wörter, Branchenkonflikt in den ersten 15 Sek.)
+ * 3. Harte 3-Beat-Hook-Regel (00:00–00:35, 70–90 Wörter, aktueller Konflikt in den ersten 12 Sek.)
  * 4. Spannungsbögen & Kontrast-Brücken zwischen den Kapiteln (ohne neue Zahlen)
- * 5. Striktes Wort- & Längen-Budget (1.550–1.750 Wörter ≈ 12–13 Min) + 1:1 Verdrängungs-Regel
- * 6. Analysten-am-Tisch-Ton & Wiederholungs-Stopp zwischen Kapiteln
+ * 5. Striktes Wort- & Längen-Budget (1.340–1.560 Wörter ≈ 10–12 Min) + 1:1 Verdrängungs-Regel
+ * 6. Institutionelle Tiefe in klarem Englisch (Cause -> Positiv/Negativ Impact)
  * 7. YPP-Originalität & Anti-Schablonen-Regeln & Eleven v4 Prosodie-Regeln
  */
 export const LONGFORM_STORYTELLING_REGELN = `STORYTELLING & PACING RULES (MANDATORY FOR EVERY CHAPTER):
@@ -228,17 +249,20 @@ export const LONGFORM_STORYTELLING_REGELN = `STORYTELLING & PACING RULES (MANDAT
    - Viewers ALREADY see the numbers inside the animated chart. State AT MOST 1 to 2 anchor numbers per chart or graphic (the key trend or the sharpest outlier).
    - NEVER read out all sub-segments, individual historical years, or every historical multiple sequentially.
    - Example logic: never stop at "the multiple sits below its historical average" — immediately interrogate whether the average was distorted by a boom/low-rate era or reflects a genuine slowdown in growth.
-3. HARD HOOK RULE (00:00–00:35 | 75–90 WORDS):
-   - Compress multi-year historical lookbacks to at most 1–2 crisp sentences.
-   - Name the central, sector-specific investment conflict in the FIRST 15 SECONDS (strong business vs. cyclical risk / patent cliff / valuation trap / AI threat — real opportunity or value trap?).
+3. HARD 3-BEAT HOOK RULE (00:00–00:35 | 70–90 WORDS):
+   - Beat A (0–12s): Name the central, current sector-specific investment conflict and catalyst right away with one hard metric (real opportunity or value trap?).
+   - Beat B (12–24s): Compress multi-year historical lookbacks to 1 crisp sentence.
+   - Beat C (24–35s): End with an explicit open-loop question teasing the Valuation Corridor & Buy Zone verdict in Chapters 6–7.
 4. TENSION ARCS & CONTRAST BRIDGES BETWEEN CHAPTERS:
    - End every chapter before the final disclaimer (or open its transition cleanly) with one sharp, curiosity-driven contrast bridge sentence that pulls the viewer directly into the next chapter — WITHOUT introducing any new numbers.
 5. ANALYST-AT-THE-TABLE TONE & CROSS-CHAPTER NON-REDUNDANCY:
    - Write like a seasoned equity analyst explaining a stock to a smart friend across a table — direct, calm, matter-of-fact, zero marketing fluff, zero filler sentences.
    - Explain any core risk or quirk (such as high SBC dilution, no dividend, or debt load) ONCE cleanly in its main chapter; in later chapters only reference it briefly instead of re-explaining it from scratch.
-6. STRICT WORD & LENGTH BUDGET (12 TO 13 MINUTES | ${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} ENGLISH WORDS TOTAL):
-   - Our cloned ElevenLabs voice speaks calmly with deliberate pauses. Stay tightly inside the chapter's word target so the full 7-chapter narration totals strictly ${LONGFORM_WORT_BUDGET.gesamtMin} to ${LONGFORM_WORT_BUDGET.gesamtMax} spoken English words (~12 to 13 minutes). Cut every filler word.
+6. STRICT WORD & LENGTH BUDGET (10 TO 12 MINUTES | ${LONGFORM_WORT_BUDGET.gesamtMin}–${LONGFORM_WORT_BUDGET.gesamtMax} ENGLISH WORDS TOTAL):
+   - Our cloned ElevenLabs voice speaks calmly with deliberate pauses. Stay tightly inside the chapter's word target so the full 7-chapter narration totals strictly ${LONGFORM_WORT_BUDGET.gesamtMin} to ${LONGFORM_WORT_BUDGET.gesamtMax} spoken English words (~10 to 12 minutes). Cut every filler word.
    - DISPLACEMENT RULE (1-FOR-1): Whenever you add a verified insider insight from SEC 10-Q/10-K filings or Earnings Calls, you MUST delete one generic filler sentence of equal length so analytical depth rises while video runtime stays constant.
+
+${INSTITUTIONAL_PLAIN_ENGLISH_DEPTH_REGELN}
 
 ${ELEVENLABS_V4_PROSODY_REGELN}
 
@@ -267,7 +291,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'bewertungs_anomalie',
     titel: 'Valuation Anomaly vs. Track Record',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, state the central sector-specific investment conflict (strong business vs. valuation trap, cyclicality, patent cliff, or AI disruption — real opportunity or value trap?). Compress the $10,000 multi-year return and CAGR to 1–2 punchy sentences (75–90 words total; NEVER use "Imagine investing $10,000").',
+      '3-BEAT COLD OPEN (70–90 words total; NEVER use "Imagine investing $10,000"): Beat A (0–12s) confront the current catalyst and sector-specific investment conflict with one hard metric. Beat B (12–24s) compress the $10,000 multi-year return and CAGR into 1 punchy sentence. Beat C (24–35s) end with an open-loop question teasing the Valuation Corridor & Buy Zone verdict in Chapters 6–7.',
     visualFokusHinweis:
       'Emphasize the CAGR badge early right after the starting $10,000 balance, then cut sharply into the historical drawdown pause before comparing against the S&P 500.',
   },
@@ -275,7 +299,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'kapitalallokations_pivot',
     titel: 'Capital Compounding & Reinvestment Reality',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, frame the sector-specific investment conflict facing shareholders today — opportunity or trap. Compress the $10,000 compounding result (total return / dividends) to 1–2 crisp sentences (75–90 words total; NEVER use "Imagine investing $10,000 into ...").',
+      '3-BEAT COLD OPEN (70–90 words total; NEVER use "Imagine investing $10,000 into ..."): Beat A (0–12s) frame today’s current sector-specific conflict — real opportunity or value trap — with one hard metric. Beat B (12–24s) compress the $10,000 compounding result (total return / dividends) into 1 crisp sentence. Beat C (24–35s) tease the Valuation Corridor & Buy Zone check in Chapters 6–7 with one open question.',
     visualFokusHinweis:
       'Highlight price-only vs. total-return compounding first on the split race, save the S&P 500 benchmark race as the midpoint contrast, and punctuate the drawdown pause near the transition.',
   },
@@ -283,7 +307,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'segment_verschiebung',
     titel: 'Business Transformation & Outcome Contrast',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, hit viewers with the central sector-specific investment tension between what this business earned in the past and the risk threatening it today. Compress the $10,000 vs. S&P 500 comparison to 1–2 tight sentences (75–90 words total; strictly avoid "Imagine investing $10,000").',
+      '3-BEAT COLD OPEN (70–90 words total; strictly avoid "Imagine investing $10,000"): Beat A (0–12s) hit viewers with today’s sharpest tension between past profits and the current risk reshaping the business. Beat B (12–24s) compress the $10,000 vs. S&P 500 check into 1 tight sentence. Beat C (24–35s) end with an open-loop question teasing the Fair-Value Corridor & Buy Zone.',
     visualFokusHinweis:
       'Pair the S&P 500 split-race comparison early with custom callout badges showing outperformance or lag, then drop into the drawdown check before posing the valuation question.',
   },
@@ -291,7 +315,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'drawdown_realitaetscheck',
     titel: 'Drawdown Pain Before the Reward',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, pair the central sector-specific conflict with the gut-check drawdown shareholders survived, ALWAYS naming the reached peak dollar value BEFORE the trough value (never say "$10,000 compressed down to $64,326"). Compress the 10-year $10,000 outcome to 1–2 crisp sentences (75–90 words total; do NOT start with "Imagine investing $10,000").',
+      '3-BEAT COLD OPEN (70–90 words total; do NOT start with "Imagine investing $10,000"): Beat A (0–12s) collide today’s catalyst conflict with the gut-check drawdown shareholders survived, ALWAYS naming the reached peak dollar value BEFORE the trough value. Beat B (12–24s) compress the 10-year $10,000 outcome to 1 crisp sentence. Beat C (24–35s) tease the Valuation Corridor & Buy Zone verdict in Chapters 6–7.',
     visualFokusHinweis:
       'Trigger the drawdown_pause beat early while narrating the gut-check drop, then rebound visually into the S&P 500 comparison and closing open-loop badge.',
   },
@@ -299,7 +323,7 @@ export const EINSTIEGS_PERSPEKTIVEN_DEEPDIVE: readonly EinstiegsPerspektive[] = 
     id: 'erwartungs_kontrast',
     titel: 'Expectation Gap & Benchmark Reality',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, lead with the central sector-specific investment conflict — real compounder opportunity or value trap — and compress the $10,000 vs. S&P 500 compounding check to 1–2 punchy sentences (75–90 words total; zero boilerplate).',
+      '3-BEAT COLD OPEN (70–90 words total; zero boilerplate): Beat A (0–12s) lead with the current market debate — real compounder opportunity or value trap — anchored in one hard metric. Beat B (12–24s) compress the $10,000 vs. S&P 500 compounding check to 1 punchy sentence. Beat C (24–35s) close tightly on an open-loop teaser for the Valuation Corridor & Buy Zone.',
     visualFokusHinweis:
       'Lead with a benchmark-gap callout badge on split_race_10y, alternate between S&P 500 spread and drawdown check, and end tightly on the valuation open loop.',
   },
@@ -345,41 +369,41 @@ export const EINSTIEGS_PERSPEKTIVEN_DUEL: readonly EinstiegsPerspektive[] = [
     id: 'compounding_gap',
     titel: 'Compounding Gap vs. Today’s Trade-Off',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, hit viewers with the central sector-specific head-to-head investment conflict between Ticker A and Ticker B (real compounder edge vs. valuation trap, cyclicality, or AI disruption). Compress the 10-year $10,000 results, attribution, and drawdown into 1–2 punchy sentences (85–105 words total; strictly avoid "Imagine investing $10,000").',
+      '3-BEAT SPLIT-SCREEN COLD OPEN (75–95 words total; strictly avoid "Imagine investing $10,000"): Beat A (0–12s) hit the direct head-to-head conflict and current catalyst between Ticker A and Ticker B with ONE decisive metric clash (never introduce A then B sequentially). Beat B (12–24s) compress the 10-year $10,000 gap into 1 punchy sentence. Beat C (24–35s) close with an open-loop teaser promising the Valuation & 5-Year Return Corridor verdict in Chapters 6–7.',
     visualFokusHinweis:
-      'Let the 10-year curves race to completion swiftly, then spotlight ending dollar badges, return attribution, worst drawdowns, and the closing comparison question.',
+      'Let the 10-year curves race to completion swiftly (11s), then spotlight ending dollar badges, return attribution, worst drawdowns, and the closing comparison question.',
   },
   {
     id: 'multiple_vs_earnings',
     titel: 'Earnings Engine vs. Multiple Expansion',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, spotlight the core sector-specific clash between fundamental EPS growth and valuation multiple expansion across both rivals — opportunity or trap? Compress the $10,000 ending balances and benchmark check into 1–2 crisp sentences (85–105 words total; never start with "Imagine investing $10,000").',
+      '3-BEAT SPLIT-SCREEN COLD OPEN (75–95 words total; never start with "Imagine investing $10,000"): Beat A (0–12s) spotlight today’s clash between real earnings power and valuation multiple expansion across both rivals — opportunity or trap. Beat B (12–24s) compress the $10,000 ending gap into 1 crisp sentence. Beat C (24–35s) tease the Valuation & 5-Year Return Corridor verdict in Chapters 6–7.',
     visualFokusHinweis:
-      'Build the 3-line backtest race briskly, then transition into return_attribution, drawdown reality check, and the open valuation question.',
+      'Build the 3-line backtest race briskly (11s), then transition into return_attribution, drawdown reality check, and the open valuation question.',
   },
   {
     id: 'moat_clash',
     titel: 'Two Giants, Diverging Economics',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, frame the sharpest sector-specific conflict separating why two comparable rivals face completely different risk-reward trade-offs today. Compress the $10,000 outcomes and drawdowns to 1–2 tight sentences (85–105 words total; zero boilerplate).',
+      '3-BEAT SPLIT-SCREEN COLD OPEN (75–95 words total; zero boilerplate): Beat A (0–12s) frame the sharpest current risk-reward clash separating both rivals right now (side by side, zero sequential company bios). Beat B (12–24s) compress the $10,000 outcome and drawdown into 1 tight sentence. Beat C (24–35s) tease the 5-Year Return Corridor & Dual Scorecard verdict.',
     visualFokusHinweis:
-      'Alternate focus after the backtest race between Ticker A and Ticker B ending balances, S&P 500 benchmark, drawdown markers, and return attribution.',
+      'Alternate focus after the 11s backtest race between Ticker A and Ticker B ending balances, S&P 500 benchmark, drawdown markers, and return attribution.',
   },
   {
     id: 'capital_efficiency_contrast',
     titel: 'Drawdown Pain & Compounding Efficiency',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, pair the central sector-specific head-to-head conflict with the gut-check drawdown shareholders survived, compressing the $10,000 compounding result and attribution split into 1–2 crisp sentences (85–105 words total).',
+      '3-BEAT SPLIT-SCREEN COLD OPEN (75–95 words total): Beat A (0–12s) pair today’s head-to-head debate with the brutal drawdown contrast shareholders survived. Beat B (12–24s) compress the $10,000 compounding gap into 1 crisp sentence. Beat C (24–35s) tease the Valuation & 5-Year Return Corridor verdict in Chapters 6–7.',
     visualFokusHinweis:
-      'Complete the backtest race briskly, trigger drawdown markers when narrating peak-to-trough pain, and keep return attribution visible into the closing question.',
+      'Complete the backtest race briskly (11s), trigger drawdown markers when narrating peak-to-trough pain, and keep return attribution visible into the closing question.',
   },
   {
     id: 'valuation_paradox',
     titel: 'Winner’s Premium vs. Runner-Up Opportunity',
     promptAnweisung:
-      'In the FIRST 15 SECONDS, open with the paradox between which rival won the past decade and which faces the steeper valuation or sector risk today. Compress the $10,000 figures, benchmark, and attribution split to 1–2 punchy sentences (85–105 words total).',
+      '3-BEAT SPLIT-SCREEN COLD OPEN (75–95 words total): Beat A (0–12s) open with the paradox between which rival won the past decade and which carries the steeper valuation or disruption risk today. Beat B (12–24s) compress the $10,000 gap into 1 punchy sentence. Beat C (24–35s) close on an open-loop teaser for the Valuation & 5-Year Return Corridor verdict.',
     visualFokusHinweis:
-      'Run the backtest race first, then spotlight CAGR/end values, worst drawdowns, and earnings vs. multiple attribution before the closing question.',
+      'Run the backtest race first (11s), then spotlight CAGR/end values, worst drawdowns, and earnings vs. multiple attribution before the closing question.',
   },
 ] as const
 

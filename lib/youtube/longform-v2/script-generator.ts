@@ -22,6 +22,7 @@ import { baueTtsUndDisplayText, bereinigeDisplayText } from '@/lib/youtube/longf
 import { HOOK_VARIANT_META, loeseMarkenAkzentFarbe } from '@/lib/youtube/longform-v2/video-history'
 import { bereinigeAktienklassenImText, bereinigeDoppelteArtikel, bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import {
+  CURRENT_TEMPLATE_VERSIONS,
   LONGFORM_STORYTELLING_REGELN,
   formatiereBranchenFokusFuerPrompt,
   waehleBranchenFokus,
@@ -149,7 +150,7 @@ async function rufeGeminiJson<T>(opts: {
   throw new Error(`Gemini Skript-Aufruf fehlgeschlagen: ${letzterFehler}`)
 }
 
-const SYSTEM_PROMPT = `You are a seasoned, calm, institutional-grade equity analyst explaining a Quality-Compounder stock to a smart friend across a table — writing a tight 12 to 13 minute (1,550–1,750 words) YouTube deep-dive in ENGLISH ONLY.
+const SYSTEM_PROMPT = `You are a seasoned, calm, institutional-grade equity analyst explaining a Quality-Compounder stock to a smart friend across a table — writing a tight 10 to 12 minute (1,340–1,560 words) YouTube deep-dive in ENGLISH ONLY.
 
 NON-NEGOTIABLE RULES:
 1. ZERO MATH / ZERO HALLUCINATION / STRICT SOURCE GROUNDING: Every single number, percentage, multiple, dollar figure, date, product name, legal event, quote, and score MUST come verbatim from the provided FACT SHEET JSON or DEEP-RESEARCH BRIEF. Never invent a CEO quote, never paraphrase management statements inside quotation marks, never compute new ratios, and never cite external news not in the JSON. If a specific detail lacks a source proof, omit it or state your own analytical observation directly (e.g., "Looking at the margin trend...").
@@ -252,8 +253,10 @@ ROTATING HOOK TYPE ${hookMeta.id} — ${hookMeta.name} (DIFFERENT FROM PREVIOUS 
 ${hookMeta.scriptInstruction}
 
 INSTRUCTIONS:
-- HARD HOOK RULE (00:00–00:50, ${spec.zielWoerterMin}–${spec.zielWoerterMax} words total, ZERO separate intro): In the FIRST 10–15 SECONDS state the central sector-specific investment conflict (${branchenFokus.hookKonfliktBeispiel} — real opportunity or value trap?). Strictly NEVER use "Imagine investing $10,000", "A $10,000 stake in...", or "Welcome back".
-- Compress the ${yrs.toFixed(1)}-year $10,000 lookback to 1–2 punchy sentences citing AT MOST 1–2 anchor numbers per beat (ch1.stock_end / ch1.stock_cagr, ch1.spy_end if contrasting vs. S&P 500, and ch1.drawdown_pct if relevant).
+- 3-BEAT COLD OPEN (00:00–00:35, ${spec.zielWoerterMin}–${spec.zielWoerterMax} words total, ZERO separate intro):
+  * Beat A (0–12s): Confront the current catalyst and sector-specific investment conflict (${branchenFokus.hookKonfliktBeispiel} — real opportunity or value trap?) with ONE hard deterministic metric. Strictly NEVER use "Imagine investing $10,000", "A $10,000 stake in...", or "Welcome back".
+  * Beat B (12–24s): Compress the ${yrs.toFixed(1)}-year $10,000 lookback to 1 punchy sentence citing AT MOST 1–2 anchor numbers per beat (ch1.stock_end / ch1.stock_cagr, ch1.spy_end if contrasting vs. S&P 500, and ch1.drawdown_pct if relevant).
+  * Beat C (24–35s): End with ONE sharp open valuation question teasing the Fair-Value Corridor & Buy Zone check in Chapters 6–7.
 - PEAK-BEFORE-TROUGH RULE: Whenever stating the trough portfolio dollar value (ch1.drawdown_usd), ALWAYS state the reached peak value (ch1.drawdown_peak_usd) FIRST before describing the drop.
 - Insert ONE subtle [pause] right before the closing open valuation question (and make sure the very last sentence of scriptText IS that question ending with "?").
 - Visual beats (3 to 4 tight beats across "metric_spotlight", "drawdown_pause", and "split_race_10y" using focusTargets from: "start", "growth", "max_drawdown", "spy_compare", "cagr_badge", "open_loop"):
@@ -887,16 +890,18 @@ export async function generiereVideoPlan(opts: {
     thesisBreakers,
     uiSfxEnabled: true,
     uiSfxGainDb: -23,
+    templateVersion: CURRENT_TEMPLATE_VERSIONS.deep_dive,
+    hasMidrollCta: true,
     data,
     chapters,
     youtubeChapters: KAPITEL_SPECS.map((s) => ({ timestamp: s.zielZeit.split('–')[0]!.trim(), title: s.titel })),
     youtubeMeta: {
-      title: `${data.companyName} (${data.ticker}) Stock Analysis: ${verdictShort} [10-Year Deep Dive]`,
+      title: `${data.companyName} Stock: ${verdictShort === 'Buy?' ? 'Is It Finally a Buy?' : 'Real Opportunity or Trap?'}`,
       description: `${data.companyName} (${data.ticker}) 10-year fundamental analysis.\n\n${openLoopQuestion}`,
       tags: [
         `${data.companyName} stock`,
-        `${data.ticker} stock analysis`,
-        `${data.companyName} stock analysis`,
+        `${data.ticker} stock`,
+        `${data.companyName} analysis`,
         'fundamental analysis',
         'economic moat',
         'long term investing',

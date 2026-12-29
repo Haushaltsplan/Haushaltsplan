@@ -262,13 +262,63 @@ export function Ch04DuelGrowthProfitability({
   const bulletsA = useMemo(() => buildForensicCheckBullets(ga.oneTimeAnomalyNote), [ga.oneTimeAnomalyNote])
   const bulletsB = useMemo(() => buildForensicCheckBullets(gb.oneTimeAnomalyNote), [gb.oneTimeAnomalyNote])
 
+  const ch04EdgePill = useMemo(() => {
+    if (mode === 'cagr') {
+      const va = ga.revCagr5yPct
+      const vb = gb.revCagr5yPct
+      if (va != null && vb != null && Math.abs(va - vb) >= 0.2) {
+        const aLeads = va > vb
+        return { text: `5Y REV EDGE: ${aLeads ? a.ticker : b.ticker} +${Math.abs(va - vb).toFixed(1)} pp`, color: aLeads ? colorA : colorB }
+      }
+      return { text: 'COMPOUNDING CHECK', color: colorA }
+    }
+    if (mode === 'margins') {
+      const va = ga.fcfConversionPct
+      const vb = gb.fcfConversionPct
+      if (showFcfRightPanel && va != null && vb != null && Math.abs(va - vb) >= 1) {
+        const aLeads = va > vb
+        return { text: `FCF CONV. EDGE: ${aLeads ? a.ticker : b.ticker} +${Math.round(Math.abs(va - vb))} pp`, color: aLeads ? colorA : colorB }
+      }
+      const oma = ga.operatingMarginPct
+      const omb = gb.operatingMarginPct
+      if (oma != null && omb != null && Math.abs(oma - omb) >= 0.5) {
+        const aLeads = oma > omb
+        return { text: `OP. MARGIN EDGE: ${aLeads ? a.ticker : b.ticker} +${Math.abs(oma - omb).toFixed(1)} pp`, color: aLeads ? colorA : colorB }
+      }
+      return { text: 'PROFITABILITY CHECK', color: colorA }
+    }
+    return { text: 'FORENSIC QUALITY AUDIT', color: colorB }
+  }, [mode, showFcfRightPanel, ga, gb, a.ticker, b.ticker, colorA, colorB])
+  const ch04ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+
   return (
     <AbsoluteFill style={{ padding: '72px 96px 50px', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: 96, right: 96, top: 56, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+        <div style={{ height: '100%', width: `${ch04ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+      </div>
       {/* Header (ohne "· IDENTICAL SCALE") */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 24 }}>
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
-            GROWTH &amp; PROFITABILITY SHOWDOWN
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
+              GROWTH &amp; PROFITABILITY SHOWDOWN
+            </span>
+            <span
+              key={ch04EdgePill.text}
+              style={{
+                fontFamily: LONG_MONO,
+                fontSize: 11,
+                fontWeight: 800,
+                letterSpacing: 1.1,
+                color: ch04EdgePill.color,
+                background: mitAlpha(ch04EdgePill.color, 0.14),
+                border: `1px solid ${mitAlpha(ch04EdgePill.color, 0.45)}`,
+                borderRadius: 999,
+                padding: '2px 10px',
+              }}
+            >
+              {ch04EdgePill.text}
+            </span>
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
             {mode === 'cagr'

@@ -228,6 +228,18 @@ export const AktienAnalyse: React.FC<VideoPlan> = (plan) => {
           spokenBridge={timeline.silentBanner.spokenBridge}
         />
       </Sequence>
+      {timeline.ch06Banner && timeline.ch06Banner.durationInFrames > 0 && (
+        <Sequence from={timeline.ch06Banner.from} durationInFrames={timeline.ch06Banner.durationInFrames}>
+          <SilentSubscribeBanner
+            durationInFrames={timeline.ch06Banner.durationInFrames}
+            kanalName={plan.kanalName || 'DailyMoat'}
+            kanalLogoUrl={plan.kanalLogoUrl}
+            accentColor={plan.accentColor || '#E9B44C'}
+            nextChapterLabel={timeline.ch06Banner.nextChapterLabel}
+            spokenBridge={timeline.ch06Banner.spokenBridge}
+          />
+        </Sequence>
+      )}
     </AbsoluteFill>
   )
 }

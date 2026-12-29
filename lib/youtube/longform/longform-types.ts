@@ -293,6 +293,23 @@ export type LongformThesisGuardrails = {
   sourceLabel: string
 }
 
+/** Insight 4 (Kapitel 1, 2 & 7): Aktuelle operative Entwicklung + konkrete positive & negative Auswirkung. */
+export type LongformCatalystInsight = {
+  /** Kurze Headline-Kennzahl oder Label (max. 6 Wörter, Großbuchstaben). */
+  headlineMetric: string
+  /** Was passiert gerade operativ beim Unternehmen (1 klarer Satz in einfachem Englisch)? */
+  whatIsHappening: string
+  /** Positive Auswirkung / Upside für Aktionäre, wenn die Wette aufgeht. */
+  positiveImpact: string
+  /** Negative Auswirkung / Downside für Aktionäre, wenn die Wette stockt oder scheitert. */
+  negativeImpact: string
+  /** Präziser 1-Satz-Fakt fürs Voiceover (ersetzt generischen Füllsatz). */
+  voiceoverFact: string
+  /** Wörtliches Zitat aus den gescrapten Quartals-/Call-/SEC-Daten. */
+  sourceEvidence: string
+  sourceLabel: string
+}
+
 export type LongformForensicInsights = {
   extractedAt: string
   segmentInsight: LongformSegmentInsight | null
@@ -300,6 +317,7 @@ export type LongformForensicInsights = {
   bullInsight: LongformThesisInsight | null
   riskInsight: LongformThesisInsight | null
   thesisGuardrails?: LongformThesisGuardrails | null
+  catalystInsight?: LongformCatalystInsight | null
 }
 
 export type LongformHookKarte = { wert: string; label: string; quelle: string }

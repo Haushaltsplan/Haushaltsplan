@@ -5,6 +5,7 @@
  */
 import 'server-only'
 
+import { pruefeBrowseTitelQualitaet } from '@/lib/youtube/longform/longform-youtube-meta'
 import { findeMarktAktie } from '@/lib/youtube/vidiq/vidiq-market-universe'
 import { istVidiqKonfiguriert } from '@/lib/youtube/vidiq/vidiq-mcp-client'
 import {
@@ -96,7 +97,7 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
         ? `${company} earnings`
         : input.contextType === 'top5'
           ? 'best wide moat stocks to buy now'
-          : `${company} stock analysis`
+          : `${company} stock`
 
   const fallbackResult = (reason: string): VidiqPackagingResult => ({
     runId: null,
@@ -232,13 +233,33 @@ export async function optimierePackagingMitVidiq(input: VidiqPackagingInput): Pr
     }
   }
 
+  // Browse-Disziplin-Filter für Deep Dive & Duel: "Stock Analysis", Ticker-Klammern & >72 Zeichen hart abstrafen
+  const enforceBrowseDiscipline =
+    input.contextType === 'aktienanalyse' || input.contextType === 'aktienduell'
+  if (enforceBrowseDiscipline) {
+    for (let i = 0; i < scoredCandidates.length; i++) {
+      const c = scoredCandidates[i]!
+      const check = pruefeBrowseTitelQualitaet(c.title)
+      if (!check.ok) {
+        scoredCandidates[i] = {
+          ...c,
+          score: c.score != null ? Math.max(0, c.score - 40) : null,
+          reasons: [...(c.reasons ?? []), ...check.gruende],
+        }
+      }
+    }
+  }
+
   // Sortiere nach Score (höchster zuerst; fehlende Scores nach hinten)
   scoredCandidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
   const best = scoredCandidates[0] ?? { title: input.baseTitle, score: null, source: 'base' as const }
+  const baseCheck = enforceBrowseDiscipline ? pruefeBrowseTitelQualitaet(input.baseTitle) : { ok: true, gruende: [] }
+  const bestCheck = enforceBrowseDiscipline ? pruefeBrowseTitelQualitaet(best.title) : { ok: true, gruende: [] }
   const shouldUseBest =
     best.source !== 'base' &&
+    (bestCheck.ok || !baseCheck.ok) &&
     best.score !== null &&
-    (baseTitleScore === null || best.score >= baseTitleScore)
+    (baseTitleScore === null || !baseCheck.ok || best.score >= baseTitleScore)
   const selectedTitle = (shouldUseBest ? best.title : input.baseTitle).slice(0, 100)
   const selectedTitleScore = shouldUseBest ? best.score : baseTitleScore
 

@@ -376,11 +376,22 @@ run('baueInsufficientDataReport builds complete 3-section markdown when 0 videos
 
 run('bereinigeZielDateien rejects hallucinated paths and baueAntigravityPrompt includes verification', () => {
   const cleaned = bereinigeZielDateien(
-    ['src/fake/does-not-exist.ts', 'remotion/longform/v2/scenes/Ch01RealityCheck.tsx'],
+    [
+      'src/fake/does-not-exist.ts',
+      'remotion/longform/AktienAnalyseLegacy.tsx',
+      'remotion/longform/LongChart.tsx',
+      'remotion/longform/LongJahresChart.tsx',
+      'remotion/longform/v2/scenes/Ch01RealityCheck.tsx',
+    ],
     'Deep Dive',
     'remotion_visual',
   )
-  assert.deepEqual(cleaned, ['remotion/longform/v2/scenes/Ch01RealityCheck.tsx'])
+  assert.deepEqual(cleaned, [
+    'remotion/longform/AktienAnalyseLegacy.tsx',
+    'remotion/longform/LongChart.tsx',
+    'remotion/longform/LongJahresChart.tsx',
+    'remotion/longform/v2/scenes/Ch01RealityCheck.tsx',
+  ])
 
   const fallback = bereinigeZielDateien(['foo/bar.ts'], 'Duel', 'skript_prompt')
   assert.ok(fallback.includes('lib/youtube/duel/duel-script-server.ts'))

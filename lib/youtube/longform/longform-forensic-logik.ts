@@ -8,6 +8,7 @@ import { normToken, type WortZeit } from './longform-sync'
 import type {
   LongformAbschnittId,
   LongformAccountingInsight,
+  LongformCatalystInsight,
   LongformFaktenblatt,
   LongformForensicInsights,
   LongformRenditeSpanne5J,
@@ -485,7 +486,45 @@ export function validiereForensicInsights(
   const riskInsight = validiereThesis(o.riskInsight, quellenText, faktenText)
   const thesisGuardrails = validiereGuardrails(o.thesisGuardrails, quellenText, faktenText)
 
-  if (!segmentInsight && !accountingInsight && !bullInsight && !riskInsight && !thesisGuardrails) return null
+  let catalystInsight: LongformCatalystInsight | null = null
+  if (o.catalystInsight && typeof o.catalystInsight === 'object') {
+    const c = o.catalystInsight as Record<string, unknown>
+    const headlineMetric = asNonEmptyString(c.headlineMetric, 64)
+    const whatIsHappening = asNonEmptyString(c.whatIsHappening, 220)
+    const positiveImpact = asNonEmptyString(c.positiveImpact, 220)
+    const negativeImpact = asNonEmptyString(c.negativeImpact, 220)
+    const voiceoverFact = asNonEmptyString(c.voiceoverFact, 320)
+    const sourceEvidence = asNonEmptyString(c.sourceEvidence, 800)
+    const sourceLabel = asNonEmptyString(c.sourceLabel, 80) ?? 'SEC / Earnings Call'
+    const belegBasis = `${sourceEvidence ?? ''}\n${faktenText}`
+    if (
+      headlineMetric &&
+      wortAnzahl(headlineMetric) <= 8 &&
+      whatIsHappening &&
+      positiveImpact &&
+      negativeImpact &&
+      voiceoverFact &&
+      sourceEvidence &&
+      verifiziereSourceEvidence(sourceEvidence, quellenText) &&
+      zahlenImTextBelegt(headlineMetric, belegBasis) &&
+      zahlenImTextBelegt(whatIsHappening, belegBasis) &&
+      zahlenImTextBelegt(positiveImpact, belegBasis) &&
+      zahlenImTextBelegt(negativeImpact, belegBasis) &&
+      zahlenImTextBelegt(voiceoverFact, belegBasis)
+    ) {
+      catalystInsight = {
+        headlineMetric: headlineMetric.toUpperCase(),
+        whatIsHappening,
+        positiveImpact,
+        negativeImpact,
+        voiceoverFact,
+        sourceEvidence,
+        sourceLabel,
+      }
+    }
+  }
+
+  if (!segmentInsight && !accountingInsight && !bullInsight && !riskInsight && !thesisGuardrails && !catalystInsight) return null
 
   return {
     extractedAt: opts.extractedAt ?? new Date().toISOString(),
@@ -494,6 +533,7 @@ export function validiereForensicInsights(
     bullInsight,
     riskInsight,
     thesisGuardrails,
+    ...(catalystInsight ? { catalystInsight } : {}),
   }
 }
 
@@ -886,6 +926,10 @@ export function forensicZahlenTexte(insights: LongformForensicInsights | null | 
     const g = insights.thesisGuardrails
     out.push(...g.holdsIf, ...g.exitIf, g.holdsVoiceover, g.exitVoiceover, g.sourceEvidence)
   }
+  if (insights.catalystInsight) {
+    const c = insights.catalystInsight
+    out.push(c.headlineMetric, c.whatIsHappening, c.positiveImpact, c.negativeImpact, c.voiceoverFact, c.sourceEvidence)
+  }
   return out
 }
 
@@ -901,23 +945,50 @@ export function formatiereForensicFuerPrompt(
     fallbackGuardrails?: LongformThesisGuardrails | null
   },
 ): string {
-  if (abschnitt === 'geschaeft' && insights?.segmentInsight) {
-    const s = insights.segmentInsight
-    const istSeparation = /spin[- ]?off|spinoff|separat|discontinued|divest|carve[- ]?out|independent/i.test(
-      `${s.calloutText} ${s.voiceoverFact} ${s.sourceEvidence}`,
-    )
+  if (abschnitt === 'chart10k' && insights?.catalystInsight) {
+    const c = insights.catalystInsight
     return [
-      `VERIFIED FILING / EARNINGS CALL INSIGHT (Chapter 2 — Segments, source: ${s.sourceLabel}):`,
-      `- Affected segment: "${s.segmentName}" (${s.direction === 'gegenwind' ? 'headwind' : 'tailwind'}).`,
-      `- Contrast "${s.segmentName}" directly against the core headline story (e.g., "While [core segment] keeps compounding, ${s.segmentName}...").`,
-      ...(istSeparation
-        ? [
-            `- CRITICAL SEPARATION CONTEXT: Make unmistakably clear that the FY segment pie shows historical pre-separation revenue and that "${s.segmentName}" has since been separated/spun off — do NOT describe it merely as an ongoing growth engine without noting the spin-off.`,
-          ]
-        : []),
-      `- Replace ONE generic segment filler sentence (or the generic growth follow-up on "${s.segmentName}") with this exact factual insight: "${s.voiceoverFact}"`,
-      `- Keep spoken length strictly within 225 to 255 words total (1-for-1 Displacement Rule: cut one generic filler sentence for every filing/call insight integrated); mention the exact segment name "${s.segmentName}" cleanly so the on-screen callout syncs.`,
+      `VERIFIED CURRENT CATALYST & MARKET DEBATE (Chapter 1 Hook — source: ${c.sourceLabel}):`,
+      `- Headline tension: ${c.headlineMetric}`,
+      `- What is happening RIGHT NOW: "${c.whatIsHappening}"`,
+      `- Positive upside if it works: "${c.positiveImpact}" | Negative downside if it stalls: "${c.negativeImpact}"`,
+      `- Use this real-world tension in Beat A (0–12s) in plain everyday English — never invent numbers outside the fact sheet or this insight.`,
     ].join('\n')
+  }
+
+  if (abschnitt === 'geschaeft' && (insights?.segmentInsight || insights?.catalystInsight)) {
+    const lines: string[] = []
+    if (insights.segmentInsight) {
+      const s = insights.segmentInsight
+      const istSeparation = /spin[- ]?off|spinoff|separat|discontinued|divest|carve[- ]?out|independent/i.test(
+        `${s.calloutText} ${s.voiceoverFact} ${s.sourceEvidence}`,
+      )
+      lines.push(
+        `VERIFIED FILING / EARNINGS CALL INSIGHT (Chapter 2 — Segments, source: ${s.sourceLabel}):`,
+        `- Affected segment: "${s.segmentName}" (${s.direction === 'gegenwind' ? 'headwind' : 'tailwind'}).`,
+        `- Contrast "${s.segmentName}" directly against the core headline story (e.g., "While [core segment] keeps compounding, ${s.segmentName}...").`,
+        ...(istSeparation
+          ? [
+              `- CRITICAL SEPARATION CONTEXT: Make unmistakably clear that the FY segment pie shows historical pre-separation revenue and that "${s.segmentName}" has since been separated/spun off — do NOT describe it merely as an ongoing growth engine without noting the spin-off.`,
+            ]
+          : []),
+        `- Replace ONE generic segment filler sentence (or the generic growth follow-up on "${s.segmentName}") with this exact factual insight: "${s.voiceoverFact}"`,
+        `- Mention the exact segment name "${s.segmentName}" cleanly so the on-screen callout syncs.`,
+      )
+    }
+    if (insights.catalystInsight) {
+      const c = insights.catalystInsight
+      lines.push(
+        `WHAT IS HAPPENING RIGHT NOW (${c.sourceLabel} · ${c.headlineMetric}):`,
+        `- Current operational driver: "${c.whatIsHappening}"`,
+        `- Plain-English impact: Positive upside if it works -> "${c.positiveImpact}" | Negative downside if it stalls -> "${c.negativeImpact}"`,
+        `- Weave this cause-and-effect in plain English (replace generic filler; 1-for-1 Displacement Rule — keep total Chapter 2 strictly within 195 to 225 words).`,
+      )
+    }
+    if (!insights.catalystInsight && insights.segmentInsight) {
+      lines.push(`- Keep spoken length strictly within 195 to 225 words total (1-for-1 Displacement Rule: cut one generic filler sentence for every filing/call insight integrated).`)
+    }
+    return lines.join('\n')
   }
 
   if ((abschnitt === 'zahlen' || abschnitt === 'bewertung') && insights?.accountingInsight?.kapitel === abschnitt) {
@@ -965,6 +1036,16 @@ export function formatiereForensicFuerPrompt(
         )
       }
     }
+    if (insights?.catalystInsight) {
+      const c = insights.catalystInsight
+      bloecke.push(
+        `CURRENT CATALYST CAUSE -> POSITIVE vs. NEGATIVE IMPACT (${c.sourceLabel} · ${c.headlineMetric}):`,
+        `- What is happening: "${c.whatIsHappening}"`,
+        `- Positive upside if it works: "${c.positiveImpact}"`,
+        `- Negative downside if it stalls: "${c.negativeImpact}"`,
+        `- Translate this plainly so viewers leave knowing exactly what can go right AND what can go wrong for shareholders.`,
+      )
+    }
     if (opts?.renditeSpanne5J) {
       const r = opts.renditeSpanne5J
       bloecke.push(
@@ -983,7 +1064,7 @@ export function formatiereForensicFuerPrompt(
       )
     }
     if (bloecke.length > 0) {
-      bloecke.push('- Keep total Chapter 7 word count strictly 295 to 330 words (1-for-1 Displacement Rule: cut generic filler for every filing/call insight integrated).')
+      bloecke.push('- Keep total Chapter 7 word count strictly 250 to 290 words (1-for-1 Displacement Rule: cut generic filler for every filing/call insight integrated).')
       return bloecke.join('\n')
     }
   }

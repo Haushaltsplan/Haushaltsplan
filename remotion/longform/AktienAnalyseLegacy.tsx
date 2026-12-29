@@ -6,6 +6,7 @@ import { Hintergrund, Korn, easeOut, type SzeneProps } from './long-bausteine'
 import { bereinigeFirmenname } from '../../lib/youtube/longform/longform-sync'
 import { LONGFORM_KANAL_LOGO } from '../../lib/youtube/longform/longform-kanal'
 import { berechneLongTimeline, LONG_KAPITEL_REIHE, type LongBlock, type LongFamilie, type LongTimeline } from './long-timeline'
+import { LONG_MONO, LONG_MUTED } from './long-look'
 import type { AktienAnalyseProps } from './long-types'
 import { SilentSubscribeBanner } from './v2/SilentSubscribeBanner'
 import { LongBild, LongBumper, LongTitelKarte } from './LongBild'
@@ -122,6 +123,48 @@ function NaechstesBild({ p, t }: { p: AktienAnalyseProps; t: LongTimeline }) {
   return null
 }
 
+function LegacyTopStatusBar({
+  p,
+  t,
+}: {
+  p: AktienAnalyseProps
+  t: LongTimeline
+}) {
+  const frame = useCurrentFrame()
+  const inBumper = t.bumper.some((b) => frame >= b.from && frame < b.from + b.dauer)
+  const pct = Math.max(0, Math.min(100, (frame / Math.max(1, t.durationInFrames - 1)) * 100))
+  const active = t.abschnitte.find((a) => frame >= a.from && frame < a.bis) ?? t.abschnitte[t.abschnitte.length - 1]
+  const kapIdx = active ? LONG_KAPITEL_REIHE.indexOf(active.id) + 1 : 0
+  const titel = active ? (p.abschnittTitel[active.id] ?? active.id) : ''
+
+  return (
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, pointerEvents: 'none' }}>
+      <div style={{ height: 3, width: '100%', background: 'rgba(243,241,236,0.06)' }}>
+        <div style={{ height: '100%', width: `${pct}%`, background: p.varianten.akzent }} />
+      </div>
+      {!inBumper && active && kapIdx >= 1 ? (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            gap: 10,
+            padding: '12px 96px 0',
+            opacity: 0.72,
+          }}
+        >
+          <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 12, color: p.varianten.akzent, letterSpacing: 1.4 }}>
+            0{kapIdx} / 0{LONG_KAPITEL_REIHE.length}
+          </span>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.1 }}>
+            {titel.toUpperCase()}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function AktienAnalyse(p: AktienAnalyseProps) {
   const bereinigt = useMemo(() => ({ ...p, firmenname: bereinigeFirmenname(p.firmenname) }), [p])
   const t = useMemo(() => berechneLongTimeline(bereinigt), [bereinigt])
@@ -173,6 +216,19 @@ export function AktienAnalyse(p: AktienAnalyseProps) {
           />
         </Sequence>
       ) : null}
+      {t.ch06Banner ? (
+        <Sequence from={t.ch06Banner.from} durationInFrames={t.ch06Banner.dauer}>
+          <SilentSubscribeBanner
+            durationInFrames={t.ch06Banner.dauer}
+            kanalName={bereinigt.kanalName || 'DailyMoat'}
+            kanalLogoUrl={bereinigt.kanalLogoUrl ?? LONGFORM_KANAL_LOGO}
+            accentColor={bereinigt.varianten.akzent}
+            nextChapterLabel={t.ch06Banner.nextChapterLabel}
+            spokenBridge={t.ch06Banner.spokenBridge}
+          />
+        </Sequence>
+      ) : null}
+      <LegacyTopStatusBar p={bereinigt} t={t} />
       <Ton p={bereinigt} t={t} />
     </AbsoluteFill>
   )

@@ -28,10 +28,19 @@ export const ALLOWED_EXPERIMENT_METRIC_KEYS: ExperimentMetricKey[] = [
 export const KNOWN_YOUTUBE_TARGET_FILES: Record<'deep_dive' | 'duel' | 'earnings' | 'shared', string[]> = {
   deep_dive: [
     'lib/youtube/longform/longform-skript-server.ts',
+    'lib/youtube/longform/longform-forensic-server.ts',
+    'lib/youtube/longform/longform-forensic-logik.ts',
+    'lib/youtube/longform/longform-pruefung.ts',
     'lib/youtube/longform/longform-storytelling-regeln.ts',
     'lib/youtube/longform/longform-youtube-meta.ts',
     'lib/youtube/longform-v2/script-generator.ts',
     'lib/youtube/longform-v2/validator.ts',
+    'remotion/longform/AktienAnalyseLegacy.tsx',
+    'remotion/longform/long-timeline.ts',
+    'remotion/longform/LongChart.tsx',
+    'remotion/longform/LongMoat.tsx',
+    'remotion/longform/LongJahresChart.tsx',
+    'remotion/longform/LongKapitel.tsx',
     'remotion/longform/AktienAnalyse.tsx',
     'remotion/longform/v2/timeline-v2.ts',
     'remotion/longform/v2/components/PatternInterrupts.tsx',
@@ -76,6 +85,8 @@ export const KNOWN_YOUTUBE_TARGET_FILES: Record<'deep_dive' | 'duel' | 'earnings
   ],
   shared: [
     'lib/youtube/agent/analyst-script-critic-server.ts',
+    'lib/youtube/agent/analyst-data-repair-server.ts',
+    'lib/youtube/vidiq/vidiq-packaging-server.ts',
     'lib/youtube/youtube-tags.ts',
     'lib/youtube/top5/top5-script-server.ts',
     'remotion/top5/Top5BuyZone.tsx',
@@ -103,9 +114,9 @@ export function mapFormatLabelToScope(formatRaw: string | undefined): Experiment
 
 export function baueCodebaseKontextFuerPrompt(): string {
   return `REALE REPO-DATEIEN (verwende in \`zielDateien\` AUSSCHLIESSLICH Pfade aus dieser Liste!):
-- Deep Dive (Aktienanalyse, startet mit \`chart10k\` ~90s in \`Ch01RealityCheck.tsx\`):
-  - Skript/Prompts: ${KNOWN_YOUTUBE_TARGET_FILES.deep_dive.slice(0, 5).join(', ')}
-  - Remotion: ${KNOWN_YOUTUBE_TARGET_FILES.deep_dive.slice(5).join(', ')}
+- Deep Dive (Aktive Produktion = \`AktienAnalyseStudio\` in \`AktienAnalyseLegacy.tsx\` + \`LongChart.tsx\`/\`LongMoat.tsx\`/\`LongJahresChart.tsx\`/\`LongKapitel.tsx\`; V2-Core = \`longform-v2/\`):
+  - Skript/Prompts: ${KNOWN_YOUTUBE_TARGET_FILES.deep_dive.slice(0, 8).join(', ')}
+  - Remotion (Produktion & V2): ${KNOWN_YOUTUBE_TARGET_FILES.deep_dive.slice(8).join(', ')}
 - Duel (Aktienduell):
   - Skript/Prompts: ${KNOWN_YOUTUBE_TARGET_FILES.duel.slice(0, 4).join(', ')}
   - Remotion: ${KNOWN_YOUTUBE_TARGET_FILES.duel.slice(4).join(', ')}

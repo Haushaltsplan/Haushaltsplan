@@ -115,15 +115,15 @@ export function LongChart(sp: SzeneProps) {
   const szene = sp.p.saetze[i]!.visual.szene
   const firma = bereinigeFirmenname(sp.p.firmenname)
 
-  // Synchrones Chart-Wachstum mit kurzer 0,5s Drawdown-Pause exakt am Kurvenminimum
+  // Schnellerer Chart-Aufbau (~3.2s) mit kurzer 0,5s Drawdown-Pause für stummes Browse-Autoplay
   const ddFrac = geo.dd && c.punkte.length > 2 ? geo.dd.b / Math.max(1, c.punkte.length - 1) : 0
   let zeichnen = 1
   let inDrawdownPause = false
   if (!schon) {
     if (geo.dd && ddFrac > 0.12 && ddFrac < 0.88) {
-      const tStart = 8
-      const pauseLen = 16 // ~0,53 Sek. bei 30 fps
-      const drawSpan = 124
+      const tStart = 4
+      const pauseLen = 14 // ~0,47 Sek. bei 30 fps
+      const drawSpan = 96
       const preLen = Math.round(drawSpan * ddFrac)
       const pauseStart = tStart + preLen
       const pauseEnd = pauseStart + pauseLen
@@ -137,7 +137,7 @@ export function LongChart(sp: SzeneProps) {
         zeichnen = interpolate(frame, [pauseEnd, tEnd], [ddFrac, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
       }
     } else {
-      zeichnen = ein(frame, 8, 125)
+      zeichnen = ein(frame, 4, 96)
     }
   }
 
@@ -209,6 +209,10 @@ export function LongChart(sp: SzeneProps) {
   const sektLabel = c.sektorEtf ?? 'Sector'
   const ddLabelX = geo.dd ? Math.min(Math.max(LONG_RAND_X, geo.x(geo.dd.b) - 40), 1180) : LONG_RAND_X
   const ddLabelY = Y0 + 14
+
+  const catalystHeadline = sp.p.forensicInsights?.catalystInsight?.headlineMetric ?? null
+  const muteBannerFadeOut = interpolate(frame, [240, 268], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const showMuteHookBanner = !schon && frame <= 270 && Boolean(sp.p.leitfrage?.trim()) && !(hudRes && hudEin > 0.65 && frame > 130)
 
   return (
     <AbsoluteFill>
@@ -470,7 +474,88 @@ export function LongChart(sp: SzeneProps) {
         ) : null}
       </AbsoluteFill>
 
-      {hudRes && hudEin > 0 ? (() => {
+      {showMuteHookBanner ? (
+        <div
+          style={{
+            position: 'absolute',
+            right: LONG_RAND_X,
+            top: 66,
+            maxWidth: 740,
+            padding: '16px 24px',
+            borderRadius: 18,
+            background: 'linear-gradient(135deg, rgba(16,18,24,0.96) 0%, rgba(10,11,15,0.98) 100%)',
+            border: `1.5px solid ${mitAlpha(akzent, 0.58)}`,
+            boxShadow: `0 18px 46px rgba(0,0,0,0.56), 0 0 28px ${mitAlpha(akzent, 0.14)}`,
+            opacity: ein(frame, 0, 10) * muteBannerFadeOut,
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 6 }}>
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, letterSpacing: 2, color: akzent }}>
+              THE REAL DEBATE · {sp.p.ticker}
+            </span>
+            {catalystHeadline ? (
+              <span
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 700,
+                  fontSize: 11,
+                  letterSpacing: 1,
+                  color: LONG_TEXT,
+                  background: mitAlpha(akzent, 0.18),
+                  border: `1px solid ${mitAlpha(akzent, 0.45)}`,
+                  borderRadius: 999,
+                  padding: '2px 10px',
+                }}
+              >
+                {catalystHeadline}
+              </span>
+            ) : null}
+          </div>
+          <div
+            style={{
+              fontFamily: LONG_SERIF,
+              fontSize: (sp.p.leitfrage?.length ?? 0) > 74 ? 26 : 31,
+              lineHeight: 1.18,
+              color: LONG_TEXT,
+            }}
+          >
+            {sp.p.leitfrage}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontWeight: 700,
+                fontSize: 13,
+                color: akzent,
+                background: 'rgba(243,241,236,0.06)',
+                borderRadius: 8,
+                padding: '4px 10px',
+              }}
+            >
+              $10K → {usd(c.endwertGesamt)}
+            </span>
+            {c.drawdown ? (
+              <span
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 700,
+                  fontSize: 13,
+                  color: LONG_ROT,
+                  background: mitAlpha(LONG_ROT, 0.12),
+                  borderRadius: 8,
+                  padding: '4px 10px',
+                }}
+              >
+                MAX DD {pct(c.drawdown.pct, { vorzeichen: true })}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {hudRes && hudEin > 0 && !showMuteHookBanner ? (() => {
         const h = hudRes.item
         const valColor =
           h.ton === 'gruen' ? LONG_GRUEN : h.ton === 'rot' ? LONG_ROT : h.ton === 'akzent' ? akzent : LONG_TEXT

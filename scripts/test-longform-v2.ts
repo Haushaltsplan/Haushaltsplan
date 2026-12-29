@@ -77,10 +77,12 @@ import { baueFaktenblatt, haengeRisikoUndFazit } from '@/lib/youtube/longform/lo
 import { signiereS3DownloadUrl } from '@/lib/youtube/remotion-lambda-server'
 import {
   baueLongformKapitelTimestamps,
+  baueLongformTitelKandidaten,
   baueLongformYoutubeBeschreibung,
   baueLongformYoutubeTags,
   baueLongformYoutubeTitel,
   formatYoutubeTimestamp,
+  pruefeBrowseTitelQualitaet,
 } from '@/lib/youtube/longform/longform-youtube-meta'
 import { baueAnalyseProps } from '@/lib/youtube/longform/longform-props'
 import {
@@ -95,7 +97,7 @@ import {
   verifiziereSourceEvidence,
   zahlenImTextBelegt,
 } from '@/lib/youtube/longform/longform-forensic-logik'
-import { pruefeSatz } from '@/lib/youtube/longform/longform-pruefung'
+import { pruefeLongformPacing, pruefeSatz } from '@/lib/youtube/longform/longform-pruefung'
 import { geldKurz, waehrungSymbol } from '@/lib/youtube/longform/longform-format'
 import {
   aktiverGeoIndexAusWoertern,
@@ -2064,9 +2066,16 @@ test('YouTube Longform-Upload: Kapitel-Timestamps, Titel, Beschreibung, Disclosu
   assert.equal(ts[2]!.zeit, '03:00')
 
   const titel = baueLongformYoutubeTitel(zustand)
-  assert.ok(titel.length > 10 && titel.length <= 100)
+  assert.ok(titel.length > 10 && titel.length <= 68)
   assert.ok(titel.includes('Microsoft'))
-  assert.ok(titel.includes('(MSFT)'))
+  assert.ok(!/\bstock\s+analysis\b/i.test(titel))
+  assert.ok(!/\(MSFT\)/.test(titel))
+  assert.equal(pruefeBrowseTitelQualitaet(titel).ok, true)
+  const kandidaten = baueLongformTitelKandidaten(zustand)
+  assert.ok(kandidaten.length >= 4)
+  for (const k of kandidaten) {
+    assert.equal(pruefeBrowseTitelQualitaet(k).ok, true, `Kandidat verfehlt Browse-Check: ${k}`)
+  }
 
   const beschreibungJa = baueLongformYoutubeBeschreibung(zustand, [])
   assert.ok(beschreibungJa.length <= 4900)
@@ -3090,16 +3099,17 @@ test('Live-Render-Progress-Parser erkennt Bundling, Rendering, Encoding, ANSI & 
   assert.ok(formatiereRenderSchritt(e, 'Rendere Longform-MP4 (1,1×)').includes('Encodiere MP4 96%'))
 })
 
-test('Storytelling- & Pacing-Regeln: So-What, Chart-vs.-Voice, Hard Hook, 1.550–1.750 Wortbudget & Verdrängungs-Regel', () => {
-  assert.equal(LONGFORM_WORT_BUDGET.gesamtMin, 1550)
-  assert.equal(LONGFORM_WORT_BUDGET.gesamtMax, 1750)
-  assert.equal(LONGFORM_WORT_BUDGET.zielMinutenMin, 12)
-  assert.equal(LONGFORM_WORT_BUDGET.zielMinutenMax, 13)
-  assert.ok(LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0] >= 70 && LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1] <= 95)
+test('Storytelling- & Pacing-Regeln: So-What, Chart-vs.-Voice, Hard 3-Beat Hook, 1.340–1.560 Wortbudget & Verdrängungs-Regel', () => {
+  assert.equal(LONGFORM_WORT_BUDGET.gesamtMin, 1340)
+  assert.equal(LONGFORM_WORT_BUDGET.gesamtMax, 1560)
+  assert.equal(LONGFORM_WORT_BUDGET.zielMinutenMin, 10)
+  assert.equal(LONGFORM_WORT_BUDGET.zielMinutenMax, 12)
+  assert.ok(LONGFORM_KAPITEL_WORT_BUDGET.chart10k[0] >= 70 && LONGFORM_KAPITEL_WORT_BUDGET.chart10k[1] <= 90)
 
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('THE "SO WHAT?" RULE'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('THE "CHART-VS.-VOICE" RULE'))
-  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('HARD HOOK RULE'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('HARD 3-BEAT HOOK RULE'))
+  assert.ok(LONGFORM_STORYTELLING_REGELN.includes('WHAT IS HAPPENING RIGHT NOW'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('CROSS-CHAPTER NON-REDUNDANCY'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('CONTRAST BRIDGES BETWEEN CHAPTERS'))
   assert.ok(LONGFORM_STORYTELLING_REGELN.includes('WITHOUT introducing any new numbers'))
@@ -3856,15 +3866,15 @@ test('Gemini-Modellconfig: MODEL_FAST=gemini-3.8-flash, MODEL_DEEP=gemini-4-carb
 })
 
 async function runAsyncOriginalityAndAuditTest() {
-  // 1. Kapitel-Wortbudgets prüfen (exakt im 1.550–1.750 Zielkorridor zentriert)
+  // 1. Kapitel-Wortbudgets prüfen (exakt im 1.340–1.560 Zielkorridor zentriert)
   const vals = Object.values(LONGFORM_KAPITEL_WORT_BUDGET)
   const sumMin = vals.reduce((s, [lo]) => s + lo, 0)
   const sumMax = vals.reduce((s, [, hi]) => s + hi, 0)
-  assert.equal(sumMin, 1520)
-  assert.equal(sumMax, 1730)
-  assert.ok((sumMin + sumMax) / 2 >= 1550 && (sumMin + sumMax) / 2 <= 1750)
-  assert.equal(KAPITEL_SPECS[0]!.zielWoerterMin, 75)
-  assert.equal(KAPITEL_SPECS[4]!.zielWoerterMin, 190)
+  assert.equal(sumMin, 1340)
+  assert.equal(sumMax, 1560)
+  assert.ok((sumMin + sumMax) / 2 >= 1340 && (sumMin + sumMax) / 2 <= 1560)
+  assert.equal(KAPITEL_SPECS[0]!.zielWoerterMin, 70)
+  assert.equal(KAPITEL_SPECS[4]!.zielWoerterMin, 140)
   assert.equal(KAPITEL_SPECS[6]!.zielWoerterMax, 290)
 
   // 2. Zero-Fabrication Quote-Grounding
@@ -4380,6 +4390,98 @@ test('Lambda-Download-Fix: SigV4 Attachment-URL, format=json API & alle 3 Studio
     assert.ok(raw.includes('&download=1&format=json'), `${rel.join('/')} muss format=json nutzen`)
     assert.ok(!raw.includes("a.target = '_blank'"), `${rel.join('/')} darf keinen unauthentifizierten _blank-Download nutzen`)
   }
+})
+
+test('Upgrade v3: catalystInsight Grounding, pruefeLongformPacing, Frame-0 kein Bumper, Ch06-CTA & Browse-Titel-Gate', () => {
+  // 1) catalystInsight Strict Grounding
+  const quellenText = 'Management stepped up AI datacenter CapEx to $88 billion in fiscal 2025 to serve cloud backlog.'
+  const dummyFb = {
+    ticker: 'MSFT',
+    firmenname: 'Microsoft',
+    isin: null,
+    symbolYahoo: 'MSFT',
+    sektor: 'Technology',
+    branche: 'Software',
+    beschreibung: null,
+    website: null,
+    exportDatum: '2026-12-01',
+    kursDatum: null,
+    fakten: [],
+    chart: null,
+    moat: null,
+    burggraben: null,
+    segmente: null,
+    reihen: [],
+    logoUrl: null,
+    imDepot: null,
+    hinweise: [],
+  }
+  const okRes = validiereForensicInsights(
+    {
+      catalystInsight: {
+        headlineMetric: '$88B AI CAPEX WAVE',
+        whatIsHappening: 'Microsoft raised AI datacenter spending to $88 billion to meet cloud demand.',
+        positiveImpact: 'Captures long-term enterprise AI workloads.',
+        negativeImpact: 'Pressures near-term free cash flow and adds depreciation.',
+        voiceoverFact: 'AI datacenter spending hit $88 billion, squeezing near-term cash flow.',
+        sourceEvidence: quellenText,
+        sourceLabel: 'Q4 Call',
+      },
+    },
+    { quellenText, faktenblatt: dummyFb },
+  )
+  assert.ok(okRes?.catalystInsight != null)
+  assert.ok(formatiereForensicFuerPrompt(okRes, 'chart10k').includes('$88B AI CAPEX WAVE'))
+
+  const badRes = validiereForensicInsights(
+    {
+      catalystInsight: {
+        headlineMetric: '$999B INVENTED CAPEX',
+        whatIsHappening: 'Spending jumped to $999 billion.',
+        positiveImpact: 'More growth.',
+        negativeImpact: 'Less cash.',
+        voiceoverFact: 'Spending hit $999 billion.',
+        sourceEvidence: quellenText,
+        sourceLabel: 'Q4 Call',
+      },
+    },
+    { quellenText, faktenblatt: dummyFb },
+  )
+  assert.equal(badRes?.catalystInsight ?? null, null)
+
+  // 2) pruefeLongformPacing erkennt aufgeblähte Hook/Mittelteil & Floskel-Einstieg
+  const pacingIssues = pruefeLongformPacing({
+    leitfrage: 'Test?',
+    hookTyp: 'offene_frage',
+    kernphrasen: [],
+    abschnitte: [
+      { id: 'chart10k', titel: '10y', saetze: [{ id: 'a', text: `Imagine investing ${'word '.repeat(110).trim()}?`, faktIds: [], visual: { szene: 'chart_linie' } }] },
+      { id: 'zahlen', titel: 'Cash', saetze: [{ id: 'b', text: 'metric '.repeat(250).trim(), faktIds: [], visual: { szene: 'zahl_reihe' } }] },
+      { id: 'inhaber', titel: 'Cap', saetze: [{ id: 'c', text: 'debt '.repeat(205).trim(), faktIds: [], visual: { szene: 'zahl_reihe' } }] },
+    ],
+  })
+  assert.ok(pacingIssues.some((i) => i.kapitelId === 'chart10k' && /zu lang/i.test(i.hinweis)))
+  assert.ok(pacingIssues.some((i) => i.kapitelId === 'chart10k' && /Floskel/i.test(i.hinweis)))
+  assert.ok(pacingIssues.some((i) => i.kapitelId === 'zahlen'))
+  assert.ok(pacingIssues.some((i) => i.kapitelId === 'inhaber'))
+
+  // 3) Frame-0 Start ohne Ch01-Bumper + 33f Bumper ab Ch02 + Ch06 silent CTA
+  const legacyTl = berechneLongTimeline({
+    ...AKTIEN_ANALYSE_DEFAULT_PROPS,
+    saetze: [
+      { id: 'l1', abschnittId: 'chart10k', text: 'Alpha hook sentence.', visual: { szene: 'chart_linie' }, faktIds: [], audioUrl: null, dauerMs: 12000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+      { id: 'l2', abschnittId: 'burggraben', text: 'Moat check sentence.', visual: { szene: 'moat_scorecard' }, faktIds: [], audioUrl: null, dauerMs: 12000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+      { id: 'l3', abschnittId: 'bewertung', text: 'Valuation corridor check sentence.', visual: { szene: 'zahl_reihe', fokus: 'ev_ebitda' }, faktIds: [], audioUrl: null, dauerMs: 18000, woerter: [], bildUrl: null, bildArt: null, bildCredit: null },
+    ],
+  })
+  assert.equal(legacyTl.bumper.some((b) => b.abschnittId === 'chart10k'), false, 'Ch01 darf keinen Frame-0-Bumper haben')
+  assert.equal(legacyTl.bumper.find((b) => b.abschnittId === 'burggraben')?.dauer, 33)
+  assert.ok(legacyTl.ch06Banner != null, 'Ch06-CTA muss 3s nach Bewertungs-Start erscheinen')
+  assert.equal(legacyTl.ch06Banner!.spokenBridge, false)
+
+  // 4) Browse-Titel-Gate blockt "Stock Analysis" & Ticker-Klammern
+  assert.equal(pruefeBrowseTitelQualitaet('NVIDIA ($NVDA) Stock Analysis: Buy?').ok, false)
+  assert.equal(pruefeBrowseTitelQualitaet('Alphabet Stock: The Real Reason to Buy Now').ok, true)
 })
 
 void runAsyncOriginalityAndAuditTest()

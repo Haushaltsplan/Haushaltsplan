@@ -72,10 +72,10 @@ export function Ch01DuelRealityCheck({
     return { scale, x, gridTicks: scale.ticks, yearTicks }
   }, [pts, n])
 
-  // Knackiger 18–22-Sekunden-Aufbau (~20s bei 30fps)
+  // Knackiger 11-Sekunden-Aufbau (~11s bei 30fps) für stummes Browse-Autoplay
   const raceEndFrame = Math.min(
-    Math.round(20 * fps),
-    Math.max(Math.round(8 * fps), Math.round(durationInFrames * 0.32)),
+    Math.round(11 * fps),
+    Math.max(Math.round(7 * fps), Math.round(durationInFrames * 0.28)),
   )
   const progress = interpolate(frame, [0, raceEndFrame], [0, 1], {
     extrapolateLeft: 'clamp',
@@ -212,8 +212,58 @@ export function Ch01DuelRealityCheck({
   const axisStartYear = pts[0]?.date?.slice(0, 4) || cmp.startDate.slice(0, 4)
   const axisEndYear = pts[n - 1]?.date?.slice(0, 4) || cmp.endDate.slice(0, 4)
 
+  const muteClashFade = interpolate(frame, [230, 260], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const showMuteClashBanner = frame <= 265 && !showOpenLoop && !showAttribution
+  const fwdPeA = a.valuation.forwardPe.current
+  const fwdPeB = b.valuation.forwardPe.current
+
   return (
     <AbsoluteFill style={{ padding: '62px 96px 36px' }}>
+      {showMuteClashBanner && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 96,
+            right: 96,
+            top: 178,
+            zIndex: 12,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 20,
+            padding: '13px 22px',
+            borderRadius: 16,
+            background: 'linear-gradient(135deg, rgba(16,18,24,0.96) 0%, rgba(10,11,15,0.98) 100%)',
+            border: `1.5px solid ${mitAlpha(colorA, 0.5)}`,
+            boxShadow: '0 16px 40px rgba(0,0,0,0.58)',
+            opacity: muteClashFade,
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 2, color: colorA }}>
+              HEAD-TO-HEAD DEBATE · {a.ticker} VS {b.ticker}
+            </div>
+            <div style={{ fontFamily: LONG_SERIF, fontSize: questionText.length > 84 ? 22 : 25, lineHeight: 1.18, color: LONG_TEXT, marginTop: 3 }}>
+              {questionText}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
+            <div style={{ background: mitAlpha(colorA, 0.14), border: `1px solid ${mitAlpha(colorA, 0.45)}`, borderRadius: 10, padding: '6px 12px', textAlign: 'right' }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: colorA, fontWeight: 800 }}>{a.ticker} 10Y</div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontSize: 20, color: LONG_TEXT, fontWeight: 900 }}>
+                {fmtPct(a.backtest.cagrPct)}{fwdPeA != null ? ` · ${fwdPeA.toFixed(1)}x` : ''}
+              </div>
+            </div>
+            <div style={{ background: mitAlpha(colorB, 0.14), border: `1px solid ${mitAlpha(colorB, 0.45)}`, borderRadius: 10, padding: '6px 12px', textAlign: 'right' }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: colorB, fontWeight: 800 }}>{b.ticker} 10Y</div>
+              <div style={{ fontFamily: LONG_DISPLAY, fontSize: 20, color: LONG_TEXT, fontWeight: 900 }}>
+                {fmtPct(b.backtest.cagrPct)}{fwdPeB != null ? ` · ${fwdPeB.toFixed(1)}x` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header + Live-KPI-Karten */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20 }}>
         <div>

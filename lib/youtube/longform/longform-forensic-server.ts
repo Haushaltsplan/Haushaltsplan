@@ -253,8 +253,22 @@ function buildSchema(): Record<string, unknown> {
         },
         required: ['holdsIf', 'exitIf', 'holdsVoiceover', 'exitVoiceover', 'sourceEvidence', 'sourceLabel'],
       },
+      catalystInsight: {
+        type: 'object',
+        nullable: true,
+        properties: {
+          headlineMetric: { type: 'string' },
+          whatIsHappening: { type: 'string' },
+          positiveImpact: { type: 'string' },
+          negativeImpact: { type: 'string' },
+          voiceoverFact: { type: 'string' },
+          sourceEvidence: { type: 'string' },
+          sourceLabel: { type: 'string' },
+        },
+        required: ['headlineMetric', 'whatIsHappening', 'positiveImpact', 'negativeImpact', 'voiceoverFact', 'sourceEvidence', 'sourceLabel'],
+      },
     },
-    required: ['segmentInsight', 'accountingInsight', 'bullInsight', 'riskInsight', 'thesisGuardrails'],
+    required: ['segmentInsight', 'accountingInsight', 'bullInsight', 'riskInsight', 'thesisGuardrails', 'catalystInsight'],
   }
 }
 
@@ -348,6 +362,7 @@ CRITICAL ANTI-HALLUCINATION RULES:
    - bullInsight.headlineMetric / riskInsight.headlineMetric: max 6 words in UPPERCASE (e.g. "~30% LOWER AI COMPUTE COST", "$205B CAPEX WAVE").
    - bullInsight.detailText / riskInsight.detailText: 1 short two-line factual sentence (max 22 words).
    - thesisGuardrails.holdsIf / exitIf: arrays of exactly 2 crisp, measurable KPI condition strings (max 10 words each, e.g. "Search growth > 5%", "Operating margin < 28%").
+   - catalystInsight: single BIGGEST current operational development/debate happening RIGHT NOW (whatIsHappening, positiveImpact for shareholders if it succeeds, negativeImpact if it stalls — each 1 plain-English sentence max 22 words, zero jargon).
    - voiceoverFact / holdsVoiceover / exitVoiceover: 1 crisp English sentence (10-22 words) suitable for TTS narration. For holdsVoiceover and exitVoiceover, ALWAYS spell out comparison conditions as complete English sentences with real verbs (e.g. "...as long as Search growth remains above 5%..." / "...if growth drops below 5%...") — NEVER output raw ">" or "<" operators, and always keep WACC consistent with Chapter 4.`
 
     const nutzer = [
@@ -364,11 +379,12 @@ CRITICAL ANTI-HALLUCINATION RULES:
         `If ANY segment in KNOWN PRODUCT SEGMENTS was spun off, divested, or reclassified into discontinued operations, you MUST prioritize that exact corporate action:\n` +
         `- Put it in segmentInsight (matching that exact segmentName, direction: "gegenwind" when removed/spun off, noting the separation effective date / spun-off entity & ticker if present).\n` +
         `- Put its impact on historical vs. forward continuing-operations figures (such as why forward consensus revenue or FCF steps down optically) in accountingInsight (kapitel: "zahlen", targetReihe: "umsatz" or "fcf").`,
-      `TASK: Extract 4 specific forensic structures as JSON:\n` +
+      `TASK: Extract 5 specific forensic structures as JSON:\n` +
         `1. segmentInsight (Chapter 2): Highest priority goes to any segment spin-off, divestiture, discontinued-operation reclassification, or realignment; otherwise identify the most notable multi-year headwind/deceleration or standout backlog tailwind and management's reason, contrasted against the headline story. Set to null if segments unavailable or unsupported.\n` +
         `2. accountingInsight (Chapter 4 "zahlen" OR Chapter 6 "bewertung"): Real accounting/structural reality check — prioritize explaining any spin-off / discontinued-operations step-down in forward estimates OR pre-detected anomalies (Net Margin > Operating Margin due to non-operating investment gains, depreciation changes, CapEx surges, M&A vs. SBC share dilution). Choose triggerKeywords (2-5 lowercase English keywords likely spoken when discussing that line/series, including e.g. "discontinued", "spin-off", "separated", or the metric name).\n` +
-        `3. bullInsight & riskInsight (Chapter 7): bullInsight = one quantitative competitive/economic moat advantage from call/filing; riskInsight = most concrete operational risk raised in management commentary or analyst Q&A.\n` +
-        `4. thesisGuardrails (End of Chapter 7): Derive 2 measurable KPI thresholds under holdsIf (when the thesis remains intact) and 2 measurable warning triggers under exitIf (when to revisit/exit), grounded in filings/analyst Q&A + company KPIs.`,
+        `3. bullInsight & riskInsight (Chapter 7): bullInsight = one quantitative competitive/economic moat advantage from call/filing; riskInsight = most concrete operational risk raised in management commentary or analyst Q&A, explicitly stating the negative mechanism & shareholder consequence (not a vague label).\n` +
+        `4. thesisGuardrails (End of Chapter 7): Derive 2 measurable KPI thresholds under holdsIf (when the thesis remains intact) and 2 measurable warning triggers under exitIf (when to revisit/exit), grounded in filings/analyst Q&A + company KPIs.\n` +
+        `5. catalystInsight (Chapters 1, 2 & 7): Identify the #1 thing happening RIGHT NOW at this company (newest Earnings Call / 10-Q / 10-K / strategic bet / macro or regulatory debate) and explain clearly in plain English: whatIsHappening, positiveImpact (shareholder upside if it succeeds), and negativeImpact (shareholder downside if it stalls or backfires). Copy verbatim proof into sourceEvidence.`,
       `SCRAPED SOURCES (quote verbatim substrings from here in "sourceEvidence"):\n${quellenText}`,
     ]
       .filter(Boolean)

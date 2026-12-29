@@ -392,8 +392,9 @@ function RisikoTafel({ sp, lauf }: { sp: SzeneProps; lauf: SatzLauf }) {
                   borderRadius: 16,
                   background: istAktiv ? 'rgba(239, 106, 90, 0.10)' : 'rgba(243, 241, 236, 0.03)',
                   border: istAktiv ? `1.5px solid ${LONG_ROT}` : '1.5px solid transparent',
+                  boxShadow: istAktiv ? '0 0 22px rgba(239, 106, 90, 0.22)' : 'none',
                   opacity: gesprochen ? 0.55 + 0.45 * reinK : 0.35,
-                  transform: `scale(${istAktiv ? 1.01 : 1})`,
+                  transform: `scale(${istAktiv ? 1.015 : 1})`,
                 }}
               >
                 <div

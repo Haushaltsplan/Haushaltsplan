@@ -158,22 +158,24 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         const audioUrl = mediaSrc(ch.audioPath)
         const chTempo = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
         return [
-          <Sequence
-            key={`${ch.id}-bumper`}
-            from={ch.bumperFrom}
-            durationInFrames={ch.bumperDurationInFrames}
-          >
-            <DuelChapterBumper
-              nummer={ch.nummer}
-              titel={ch.titel}
-              tickerA={plan.tickerA}
-              tickerB={plan.tickerB}
-              colorA={colorA}
-              colorB={colorB}
-              gesamt={DUEL_KAPITEL_SPECS.length}
-              dauer={ch.bumperDurationInFrames}
-            />
-          </Sequence>,
+          ch.bumperDurationInFrames > 0 ? (
+            <Sequence
+              key={`${ch.id}-bumper`}
+              from={ch.bumperFrom}
+              durationInFrames={ch.bumperDurationInFrames}
+            >
+              <DuelChapterBumper
+                nummer={ch.nummer}
+                titel={ch.titel}
+                tickerA={plan.tickerA}
+                tickerB={plan.tickerB}
+                colorA={colorA}
+                colorB={colorB}
+                gesamt={DUEL_KAPITEL_SPECS.length}
+                dauer={ch.bumperDurationInFrames}
+              />
+            </Sequence>
+          ) : null,
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
             <DuelChapterScene plan={plan} chapter={ch} />
             {audioUrl &&
@@ -269,6 +271,18 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
             accentColor={colorA}
             nextChapterLabel={timeline.silentBanner.nextChapterLabel}
             spokenBridge={timeline.silentBanner.spokenBridge}
+          />
+        </Sequence>
+      )}
+      {timeline.ch06Banner && timeline.ch06Banner.durationInFrames > 0 && (
+        <Sequence from={timeline.ch06Banner.from} durationInFrames={timeline.ch06Banner.durationInFrames}>
+          <SilentSubscribeBanner
+            durationInFrames={timeline.ch06Banner.durationInFrames}
+            kanalName={plan.kanalName || 'DailyMoat'}
+            kanalLogoUrl={plan.kanalLogoUrl}
+            accentColor={colorA}
+            nextChapterLabel={timeline.ch06Banner.nextChapterLabel}
+            spokenBridge={timeline.ch06Banner.spokenBridge}
           />
         </Sequence>
       )}

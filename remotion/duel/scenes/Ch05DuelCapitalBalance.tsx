@@ -242,13 +242,48 @@ export function Ch05DuelCapitalBalance({
     { key: 'b' as const, co: b, rival: a, color: colorB, idSuffix: 'ch05-b' },
   ]
 
+  const ch05EdgePill =
+    phase === 'roic'
+      ? { text: `ROIC SPREAD LEADER: ${spreadLeader.co.ticker} ${spreadLeader.val >= 0 ? '+' : ''}${spreadLeader.val.toFixed(1)} pp`, color: spreadLeader.color }
+      : phase === 'balance'
+        ? {
+            text:
+              a.capitalBalance.netDebtUsdM <= b.capitalBalance.netDebtUsdM
+                ? `STRONGER BALANCE SHEET: ${a.ticker}`
+                : `STRONGER BALANCE SHEET: ${b.ticker}`,
+            color: a.capitalBalance.netDebtUsdM <= b.capitalBalance.netDebtUsdM ? colorA : colorB,
+          }
+        : { text: `BUYBACK LEADER: ${buybackLeader.co.ticker}`, color: buybackLeader.color }
+  const ch05ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+
   return (
     <AbsoluteFill style={{ padding: '72px 96px 42px', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: 96, right: 96, top: 56, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+        <div style={{ height: '100%', width: `${ch05ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+      </div>
       {/* Dynamischer Header + 3-Phasen-Indikator */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 22 }}>
         <div>
-          <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
-            {eyebrow}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
+              {eyebrow}
+            </span>
+            <span
+              key={ch05EdgePill.text}
+              style={{
+                fontFamily: LONG_MONO,
+                fontSize: 11,
+                fontWeight: 800,
+                letterSpacing: 1.1,
+                color: ch05EdgePill.color,
+                background: mitAlpha(ch05EdgePill.color, 0.14),
+                border: `1px solid ${mitAlpha(ch05EdgePill.color, 0.45)}`,
+                borderRadius: 999,
+                padding: '2px 10px',
+              }}
+            >
+              {ch05EdgePill.text}
+            </span>
           </div>
           <div style={{ fontFamily: LONG_SERIF, fontSize: 50, color: LONG_TEXT, marginTop: 4 }}>
             {headline}

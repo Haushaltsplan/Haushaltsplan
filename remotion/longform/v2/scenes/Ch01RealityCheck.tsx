@@ -82,10 +82,10 @@ export function Ch01RealityCheck({
     return { scale, x, min: scale.yMin, max: scale.yMax, gridTicks: scale.ticks, yearTicks }
   }, [pts, n])
 
-  // Schneller 18–22-Sekunden-Aufbau (~20s) mit kurzer 0,5s Pause beim historischen Drawdown
+  // Schneller 11-Sekunden-Aufbau (~11s) mit kurzer 0,5s Pause beim historischen Drawdown (Browse-Autoplay-Optimierung)
   const raceEndFrame = Math.min(
-    Math.round(20 * fps),
-    Math.max(Math.round(8 * fps), Math.round(durationInFrames * 0.35)),
+    Math.round(11 * fps),
+    Math.max(Math.round(7 * fps), Math.round(durationInFrames * 0.28)),
   )
   const ddFraction = dd && n > 1 ? Math.max(0.12, Math.min(0.82, dd.troughIndex / (n - 1))) : 0.45
   const pauseStart = Math.round(raceEndFrame * ddFraction)
@@ -205,8 +205,46 @@ export function Ch01RealityCheck({
     )
   }
 
+  const muteHookOpacity = interpolate(frame, [235, 265], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  const showMuteHookV2 = frame <= 268 && !showOpenLoop && Boolean(plan.openLoopQuestion?.trim())
+
   return (
     <AbsoluteFill style={{ padding: `${SAFE_ZONE.marginTop}px ${SAFE_ZONE.marginX}px ${SAFE_ZONE.captionReserveBottom}px`, transform: drift }}>
+      {showMuteHookV2 && (
+        <div
+          style={{
+            position: 'absolute',
+            right: SAFE_ZONE.marginX,
+            top: SAFE_ZONE.marginTop,
+            maxWidth: 720,
+            padding: '16px 24px',
+            borderRadius: 18,
+            background: 'linear-gradient(135deg, rgba(16,18,24,0.96) 0%, rgba(10,11,15,0.98) 100%)',
+            border: `1.5px solid ${mitAlpha(accent, 0.58)}`,
+            boxShadow: `0 18px 46px rgba(0,0,0,0.56)`,
+            opacity: muteHookOpacity,
+            zIndex: 8,
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, letterSpacing: 2, color: accent, marginBottom: 6 }}>
+            THE REAL DEBATE · {plan.ticker}
+          </div>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: plan.openLoopQuestion.length > 76 ? 25 : 30, lineHeight: 1.18, color: LONG_TEXT }}>
+            {plan.openLoopQuestion}
+          </div>
+          <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 13, color: accent, background: 'rgba(243,241,236,0.06)', borderRadius: 8, padding: '4px 10px' }}>
+              $10K → {fmtUsdLive(d.stockEndUsd)}
+            </span>
+            {dd && (
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 13, color: LONG_ROT, background: mitAlpha(LONG_ROT, 0.12), borderRadius: 8, padding: '4px 10px' }}>
+                MAX DD {dd.pct.toFixed(1)}%
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       {/* Live Portfolio Counter oben links ($10,000 -> $XX,XXX) */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div

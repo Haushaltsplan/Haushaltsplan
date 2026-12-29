@@ -420,6 +420,29 @@ export function Ch04CashMachine({
           </g>
         ))}
       </svg>
+      {localF > Math.round(14 * fps) && (
+        <div
+          style={{
+            position: 'absolute',
+            right: SAFE_ZONE.marginX,
+            bottom: SAFE_ZONE.captionReserveBottom + 10,
+            padding: '6px 14px',
+            borderRadius: 999,
+            background: 'rgba(18,20,26,0.92)',
+            border: `1px solid ${mitAlpha(d.valueSpreadPp != null && d.valueSpreadPp >= 0 ? LONG_GRUEN : accent, 0.5)}`,
+            fontFamily: LONG_MONO,
+            fontWeight: 700,
+            fontSize: 13,
+            color: d.valueSpreadPp != null && d.valueSpreadPp >= 0 ? LONG_GRUEN : accent,
+          }}
+        >
+          {d.valueSpreadPp != null
+            ? `ROIC–WACC SPREAD ${d.valueSpreadPp >= 0 ? '+' : ''}${d.valueSpreadPp.toFixed(1)} PP`
+            : d.fcfMarginTtmPct != null
+              ? `FCF MARGIN ${d.fcfMarginTtmPct.toFixed(1)}%`
+              : 'OWNER CASH CHECK'}
+        </div>
+      )}
       <SourceBadge source={beat?.source ?? beat?.sourceLabel ?? 'SEC EDGAR 10-K / TTM'} accent={accent} />
     </AbsoluteFill>
   )

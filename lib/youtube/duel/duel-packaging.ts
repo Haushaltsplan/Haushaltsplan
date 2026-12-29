@@ -18,20 +18,51 @@ export function computeDuelRemotionYoutubeChapters(plan: DuelVideoPlan): { times
   }))
 }
 
-export function buildDuelTitleOptions(plan: DuelVideoPlan): [string, string, string] {
+import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+
+function clampBrowseTitle(s: string, max = 66): string {
+  const clean = s
+    .replace(/\(\s*\$?[A-Z0-9.]{1,8}\s*\)/g, '')
+    .replace(/\bstock\s+analysis\b/gi, '')
+    .replace(/\bstock\s+duel\b\s*:?/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  if (clean.length <= max) return clean
+  const slice = clean.slice(0, max)
+  const lastSpace = slice.lastIndexOf(' ')
+  return (lastSpace > Math.floor(max * 0.65) ? slice.slice(0, lastSpace) : slice).trim()
+}
+
+export function buildDuelBrowseTitleCandidates(plan: DuelVideoPlan): string[] {
   const a = plan.comparison.companyA
   const b = plan.comparison.companyB
-  const winner =
+  const nameA = bereinigeFirmenname(a.companyName) || a.ticker
+  const nameB = bereinigeFirmenname(b.companyName) || b.ticker
+  const raw = [
+    `${nameA} vs ${nameB} Stock: Which One Wins Next?`,
+    `${nameA} vs ${nameB} Stock: Only One Is Worth Buying`,
+    `${nameA} vs ${nameB} Stock: The Hidden Valuation Trap`,
+    `${nameA} vs ${nameB}: Don't Buy Until You See This`,
     plan.comparison.winnerTicker === 'TIE'
-      ? `${a.ticker} vs ${b.ticker}: Dead Heat at ${a.scorecard100.total}/100`
-      : `${a.ticker} vs ${b.ticker}: Why ${plan.comparison.winnerTicker} Wins on ROIC & Value`
+      ? `${nameA} vs ${nameB} Stock: Dead Heat or Clear Trap?`
+      : `${nameA} vs ${nameB} Stock: Why One Has the Better Edge`,
+  ]
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const r of raw) {
+    const clean = clampBrowseTitle(r, 66)
+    const key = clean.toLowerCase()
+    if (!clean || seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
 
-  const t1 = `${a.companyName} (${a.ticker}) vs ${b.companyName} (${b.ticker}): Which Stock Wins Today?`
-  const t2 = winner
-  const t3 = `${a.ticker} vs ${b.ticker} Stock Duel: 10-Year Returns, Moat & 5-Year Valuation`
-
-  const clamp = (s: string) => (s.length <= 95 ? s : `${s.slice(0, 92).trim()}…`)
-  return [clamp(t1), clamp(t2), clamp(t3)]
+export function buildDuelTitleOptions(plan: DuelVideoPlan): [string, string, string] {
+  const cands = buildDuelBrowseTitleCandidates(plan)
+  const fallback = clampBrowseTitle(`${plan.tickerA} vs ${plan.tickerB} Stock: Which One Wins?`, 62)
+  return [cands[0] ?? fallback, cands[1] ?? fallback, cands[2] ?? fallback]
 }
 
 export function buildDuelPinnedComment(plan: DuelVideoPlan): string {
