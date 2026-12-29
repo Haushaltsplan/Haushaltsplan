@@ -1944,6 +1944,12 @@ test('Editorial-Cinema & Logo-Guard: Ch01–Ch07, Bumper & Outro nutzen DuelCine
       )
     }
   }
+
+  // Ch03 3-Akt-Redesign Guards: Radar-Chart & ScoreRing vorhanden, kein doppelter Margin-Benchmark
+  const ch03Src = fs.readFileSync(path.join(process.cwd(), 'remotion/duel/scenes/Ch03DuelMoatEdge.tsx'), 'utf8')
+  assert.ok(ch03Src.includes('function MoatRadarChart'), 'Ch03 muss MoatRadarChart enthalten')
+  assert.ok(ch03Src.includes('function ScoreRing'), 'Ch03 muss ScoreRing enthalten')
+  assert.equal(ch03Src.includes('OPERATING MARGIN BENCHMARK'), false, 'Ch03 darf keinen doppelten OPERATING MARGIN BENCHMARK pro Spalte rendern')
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
