@@ -9,6 +9,7 @@ import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
 import { computeCh05SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
+import { DuelCinemaBackdrop, cinemaBreathScale } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_BORDER_STRONG,
@@ -87,20 +88,20 @@ function SemiGauge({
           marginBottom: 4,
         }}
       >
-        <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.1 }}>
+        <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED, letterSpacing: 1.1 }}>
           {label}
         </span>
         {badge && (
           <span
             style={{
               fontFamily: LONG_MONO,
-              fontSize: 10,
+              fontSize: 12.5,
               fontWeight: 800,
               color: LONG_GRUEN,
               background: mitAlpha(LONG_GRUEN, 0.14),
               border: `1px solid ${mitAlpha(LONG_GRUEN, 0.45)}`,
               borderRadius: 999,
-              padding: '2px 8px',
+              padding: '2px 9px',
               whiteSpace: 'nowrap',
             }}
           >
@@ -141,7 +142,7 @@ function SemiGauge({
       </svg>
 
       {subLabel && (
-        <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, marginTop: 2 }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 14.5, color: LONG_MUTED, marginTop: 2 }}>
           {subLabel}
         </div>
       )}
@@ -255,14 +256,26 @@ export function Ch05DuelCapitalBalance({
           }
         : { text: `BUYBACK LEADER: ${buybackLeader.co.ticker}`, color: buybackLeader.color }
   const ch05ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+  const breathScale = cinemaBreathScale(frame, durationInFrames, 0.01)
 
   return (
-    <AbsoluteFill style={{ padding: '72px 96px 42px', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ position: 'absolute', left: 96, right: 96, top: 56, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+    <AbsoluteFill>
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide="both" />
+      <AbsoluteFill
+        style={{
+          padding: '58px 88px 46px',
+          display: 'flex',
+          flexDirection: 'column',
+          zIndex: 1,
+          transform: `scale(${breathScale.toFixed(4)})`,
+          transformOrigin: 'center center',
+        }}
+      >
+      <div style={{ position: 'absolute', left: 88, right: 88, top: 46, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
         <div style={{ height: '100%', width: `${ch05ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
       </div>
       {/* Dynamischer Header + 3-Phasen-Indikator */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 22 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
@@ -272,14 +285,14 @@ export function Ch05DuelCapitalBalance({
               key={ch05EdgePill.text}
               style={{
                 fontFamily: LONG_MONO,
-                fontSize: 11,
+                fontSize: 12.5,
                 fontWeight: 800,
                 letterSpacing: 1.1,
                 color: ch05EdgePill.color,
                 background: mitAlpha(ch05EdgePill.color, 0.14),
                 border: `1px solid ${mitAlpha(ch05EdgePill.color, 0.45)}`,
                 borderRadius: 999,
-                padding: '2px 10px',
+                padding: '3px 11px',
               }}
             >
               {ch05EdgePill.text}
@@ -290,7 +303,7 @@ export function Ch05DuelCapitalBalance({
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, background: DUEL_CARD, border: `1px solid ${DUEL_BORDER}`, borderRadius: 12, padding: '6px 8px' }}>
+        <div style={{ display: 'flex', gap: 8, background: 'rgba(18,18,22,0.92)', border: `1px solid ${DUEL_BORDER}`, borderRadius: 12, padding: '6px 8px' }}>
           {phaseSteps.map((st) => {
             const active = phase === st.id
             return (
@@ -298,7 +311,7 @@ export function Ch05DuelCapitalBalance({
                 key={st.id}
                 style={{
                   fontFamily: LONG_MONO,
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: 800,
                   letterSpacing: 1.2,
                   color: active ? LONG_TEXT : LONG_MUTED,
@@ -370,7 +383,7 @@ export function Ch05DuelCapitalBalance({
               <div
                 key={co.ticker}
                 style={{
-                  background: DUEL_CARD,
+                  background: 'rgba(18,18,22,0.92)',
                   border: `1.5px solid ${cardFocused ? color : roicActive ? mitAlpha(color, 0.45) : DUEL_BORDER}`,
                   boxShadow: cardFocused ? `0 0 28px ${mitAlpha(color, 0.16)}` : 'none',
                   borderRadius: 22,
@@ -387,8 +400,9 @@ export function Ch05DuelCapitalBalance({
                     <DuelBrandLogo
                       ticker={co.ticker}
                       companyName={co.companyName}
+                      logoUrl={co.logoUrl}
                       color={color}
-                      size={26}
+                      size={28}
                       idSuffix={`${idSuffix}-p1`}
                     />
                     <div>
@@ -528,7 +542,7 @@ export function Ch05DuelCapitalBalance({
                               fill={LONG_TEXT}
                               fontFamily={LONG_MONO}
                               fontWeight={800}
-                              fontSize={14}
+                              fontSize={16}
                               opacity={barAnim}
                             >
                               {p.roicPct.toFixed(1)}%
@@ -540,7 +554,7 @@ export function Ch05DuelCapitalBalance({
                             textAnchor="middle"
                             fill={LONG_MUTED}
                             fontFamily={LONG_MONO}
-                            fontSize={14}
+                            fontSize={15.5}
                           >
                             {p.year}
                           </text>
@@ -659,7 +673,7 @@ export function Ch05DuelCapitalBalance({
               <div
                 key={co.ticker}
                 style={{
-                  background: DUEL_CARD,
+                  background: 'rgba(18,18,22,0.92)',
                   border: `1.5px solid ${cardFocused ? color : debtActive ? mitAlpha(color, 0.45) : DUEL_BORDER}`,
                   boxShadow: cardFocused ? `0 0 28px ${mitAlpha(color, 0.16)}` : 'none',
                   borderRadius: 22,
@@ -677,8 +691,9 @@ export function Ch05DuelCapitalBalance({
                     <DuelBrandLogo
                       ticker={co.ticker}
                       companyName={co.companyName}
+                      logoUrl={co.logoUrl}
                       color={color}
-                      size={26}
+                      size={28}
                       idSuffix={`${idSuffix}-p2`}
                     />
                     <div>
@@ -723,16 +738,16 @@ export function Ch05DuelCapitalBalance({
                     opacity: debtActive ? debtAnim : 0,
                   }}
                 >
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.5, color: LONG_MUTED }}>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.5, color: LONG_MUTED }}>
                     DEBT VS. LIQUIDITY POSITION
                   </div>
 
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT }}>
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
                         Total Debt
                       </span>
-                      <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 24, color: LONG_ROT }}>
+                      <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_ROT }}>
                         {fmtMoneyM(cb.totalDebtUsdM, co.currency)}
                       </span>
                     </div>
@@ -743,10 +758,10 @@ export function Ch05DuelCapitalBalance({
 
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT }}>
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
                         Cash &amp; Equivalents
                       </span>
-                      <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 24, color: LONG_GRUEN }}>
+                      <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 28, color: LONG_GRUEN }}>
                         {fmtMoneyM(cb.cashUsdM, co.currency)}
                       </span>
                     </div>
@@ -844,7 +859,7 @@ export function Ch05DuelCapitalBalance({
                 <div
                   key={co.ticker}
                   style={{
-                    background: DUEL_CARD,
+                    background: 'rgba(18,18,22,0.92)',
                     border: `1.5px solid ${cardFocused ? color : cardAwake ? mitAlpha(color, 0.45) : DUEL_BORDER}`,
                     boxShadow: cardFocused ? `0 0 26px ${mitAlpha(color, 0.14)}` : 'none',
                     borderRadius: 22,
@@ -862,18 +877,19 @@ export function Ch05DuelCapitalBalance({
                       <DuelBrandLogo
                         ticker={co.ticker}
                         companyName={co.companyName}
+                        logoUrl={co.logoUrl}
                         color={color}
-                        size={24}
+                        size={26}
                         idSuffix={`${idSuffix}-p3`}
                       />
                       <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 26, color: cardAwake ? color : LONG_MUTED }}>
                         {co.ticker}
                       </span>
-                      <span style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_MUTED }}>
+                      <span style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED }}>
                         {co.companyName}
                       </span>
                     </div>
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.4, color: LONG_MUTED }}>
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, letterSpacing: 1.4, color: LONG_MUTED }}>
                       CAPITAL DEPLOYMENT
                     </span>
                   </div>
@@ -893,14 +909,14 @@ export function Ch05DuelCapitalBalance({
                     }}
                   >
                     <div>
-                      <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.3 }}>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED, letterSpacing: 1.3 }}>
                         CAPEX (TTM REINVESTMENT)
                       </div>
-                      <div style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_MUTED, marginTop: 4 }}>
+                      <div style={{ fontFamily: LONG_SANS, fontSize: 16.5, color: LONG_MUTED, marginTop: 4 }}>
                         {fmtPct(gp.capexPctOfRev)} of Revenue
                       </div>
                     </div>
-                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: LONG_TEXT }}>
+                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: LONG_TEXT }}>
                       {fmtMoneyM(cb.capexTtmM, co.currency)}
                     </div>
                   </div>
@@ -920,14 +936,14 @@ export function Ch05DuelCapitalBalance({
                     }}
                   >
                     <div>
-                      <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.3 }}>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED, letterSpacing: 1.3 }}>
                         DIVIDEND YIELD
                       </div>
-                      <div style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_MUTED, marginTop: 4 }}>
+                      <div style={{ fontFamily: LONG_SANS, fontSize: 16.5, color: LONG_MUTED, marginTop: 4 }}>
                         Paid {fmtMoneyM(cb.dividendsPaidTtmM, co.currency)} TTM
                       </div>
                     </div>
-                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color }}>
+                    <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color }}>
                       {cb.dividendYieldPct != null ? `${cb.dividendYieldPct.toFixed(2)}%` : '0.00%'}
                     </div>
                   </div>
@@ -949,14 +965,14 @@ export function Ch05DuelCapitalBalance({
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.3 }}>
+                          <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED, letterSpacing: 1.3 }}>
                             ANNUAL SHARE COUNT Δ
                           </span>
                           {showFasterBadge && (
                             <span
                               style={{
                                 fontFamily: LONG_MONO,
-                                fontSize: 11,
+                                fontSize: 12.5,
                                 fontWeight: 800,
                                 color: LONG_GRUEN,
                                 background: mitAlpha(LONG_GRUEN, 0.14),
@@ -970,7 +986,7 @@ export function Ch05DuelCapitalBalance({
                           )}
                         </div>
                         {sync.slowedValuationNoteTarget === key && (
-                          <div style={{ fontFamily: LONG_SANS, fontSize: 14, color: LONG_MUTED, marginTop: 4 }}>
+                          <div style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_MUTED, marginTop: 4 }}>
                             Slowed by High Valuation
                           </div>
                         )}
@@ -980,7 +996,7 @@ export function Ch05DuelCapitalBalance({
                         style={{
                           fontFamily: LONG_DISPLAY,
                           fontWeight: 900,
-                          fontSize: 34,
+                          fontSize: 38,
                           color: (gp.shareCountCagrPct ?? 0) <= 0 ? LONG_GRUEN : LONG_ROT,
                           whiteSpace: 'nowrap',
                         }}
@@ -989,13 +1005,13 @@ export function Ch05DuelCapitalBalance({
                       </div>
                     </div>
 
-                    <div style={{ height: 12, borderRadius: 6, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
+                    <div style={{ height: 14, borderRadius: 7, background: 'rgba(243,241,236,0.06)', overflow: 'hidden' }}>
                       <div
                         style={{
                           height: '100%',
                           width: `${Math.min(100, Math.max(4, buyBarPct))}%`,
                           background: (gp.shareCountCagrPct ?? 0) <= 0 ? color : LONG_ROT,
-                          borderRadius: 6,
+                          borderRadius: 7,
                         }}
                       />
                     </div>
@@ -1009,7 +1025,7 @@ export function Ch05DuelCapitalBalance({
           {frame >= sync.finalSummaryStart && (
             <div
               style={{
-                background: DUEL_CARD_ELEVATED,
+                background: 'rgba(22,22,28,0.96)',
                 border: `1.5px solid ${DUEL_BORDER_STRONG}`,
                 borderRadius: 18,
                 padding: '16px 26px',
@@ -1020,12 +1036,12 @@ export function Ch05DuelCapitalBalance({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: spreadLeader.color }}>
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 17, color: spreadLeader.color }}>
                   {spreadLeader.co.ticker}: {spreadLeader.val > 0 ? '+' : ''}
                   {spreadLeader.val.toFixed(1)} pp Value Spread
                 </span>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>vs.</span>
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: buybackLeader.color }}>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>vs.</span>
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 17, color: buybackLeader.color }}>
                   {buybackLeader.co.ticker}: {fmtPct(buybackLeader.val, 1, true)} / yr Share Reduction
                 </span>
               </div>
@@ -1033,7 +1049,7 @@ export function Ch05DuelCapitalBalance({
               <div
                 style={{
                   fontFamily: LONG_MONO,
-                  fontSize: 13,
+                  fontSize: 13.5,
                   fontWeight: 800,
                   letterSpacing: 1.6,
                   color: LONG_GRUEN,
@@ -1050,6 +1066,7 @@ export function Ch05DuelCapitalBalance({
           )}
         </div>
       )}
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }

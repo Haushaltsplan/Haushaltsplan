@@ -13,9 +13,11 @@ import {
   computeCh03RunningScore,
   computeCh03SyncPlan,
 } from '../../../lib/youtube/duel/duel-scene-sync'
+import { condenseForScreen } from '../../../lib/youtube/duel/duel-ch02-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { bereinigeFirmenname } from '../../../lib/youtube/longform/longform-sync'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
+import { DuelCinemaBackdrop, cinemaBreathScale } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_CARD,
@@ -204,8 +206,26 @@ export function Ch03DuelMoatEdge({
   const showRound1MarginMiniBar = !showEvidence && opA != null && opB != null
   const opScaleMax = Math.max(75, opA ?? 0, opB ?? 0)
 
+  const breathScale = cinemaBreathScale(frame, durationInFrames, 0.01)
+  const ch03ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+
   return (
-    <AbsoluteFill style={{ padding: '52px 96px 30px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <AbsoluteFill>
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide={activeCompany} />
+      <AbsoluteFill
+        style={{
+          padding: '54px 88px 46px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          zIndex: 1,
+          transform: `scale(${breathScale.toFixed(4)})`,
+          transformOrigin: 'center center',
+        }}
+      >
+      <div style={{ position: 'absolute', left: 88, right: 88, top: 44, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+        <div style={{ height: '100%', width: `${ch03ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+      </div>
       {/* Header als sauberes 2-Spalten-Grid (vollständiger Umbruch ohne Abschneiden links/rechts) */}
       <div
         style={{
@@ -263,10 +283,10 @@ export function Ch03DuelMoatEdge({
               flex: showScoreboardLayer ? undefined : 1,
               opacity: introOpacity,
               transform: `scale(${0.98 + 0.02 * introOpacity})`,
-              background: DUEL_CARD,
+              background: 'rgba(18,18,22,0.92)',
               border: `1px solid ${DUEL_BORDER}`,
               borderRadius: 24,
-              padding: '36px 48px',
+              padding: '32px 44px',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
@@ -382,6 +402,7 @@ export function Ch03DuelMoatEdge({
                     <DuelBrandLogo
                       ticker={item.co.ticker}
                       companyName={item.co.companyName}
+                      logoUrl={item.co.logoUrl}
                       color={item.color}
                       size={74}
                       idSuffix={item.suffix}
@@ -445,13 +466,13 @@ export function Ch03DuelMoatEdge({
                       transform: `translateY(${(1 - chipSpring) * 10}px)`,
                     }}
                   >
-                    <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, color: chipAccent, letterSpacing: 1.5 }}>
+                    <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, color: chipAccent, letterSpacing: 1.5 }}>
                       PILLAR {chip.num}
                     </div>
-                    <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 18, color: LONG_TEXT, marginTop: 4 }}>
+                    <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT, marginTop: 4 }}>
                       {chip.label}
                     </div>
-                    <div style={{ fontFamily: LONG_SANS, fontSize: 13, color: LONG_MUTED, marginTop: 3 }}>
+                    <div style={{ fontFamily: LONG_SANS, fontSize: 15.5, color: LONG_MUTED, marginTop: 3 }}>
                       {chip.sub}
                     </div>
                   </div>
@@ -476,7 +497,7 @@ export function Ch03DuelMoatEdge({
             {/* Live Running Score Tracker & Dual-Color Tug-of-War Balken */}
             <div
               style={{
-                background: DUEL_CARD,
+                background: 'rgba(18,18,22,0.92)',
                 border: `1px solid ${
                   running.leader === 'a'
                     ? mitAlpha(colorA, 0.55)
@@ -494,8 +515,8 @@ export function Ch03DuelMoatEdge({
             >
               {/* Linke Punktzahl (Company A) */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 165 }}>
-                <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={22} idSuffix="run-a" />
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, color: colorA }}>{a.ticker}</span>
+                <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} logoUrl={a.logoUrl} color={colorA} size={24} idSuffix="run-a" />
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: colorA }}>{a.ticker}</span>
                 <span
                   style={{
                     fontFamily: LONG_DISPLAY,
@@ -508,20 +529,20 @@ export function Ch03DuelMoatEdge({
                 >
                   {running.scoreA}
                 </span>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>/ 40</span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>/ 40</span>
               </div>
 
               {/* Mittiger Tug-of-War-Balken */}
               <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 11, letterSpacing: 1.5, color: LONG_MUTED }}>
+                  <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>
                     RUNNING SCORE · ROUND {running.completedRounds} OF 4
                   </span>
                   <span
                     style={{
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
-                      fontSize: 11,
+                      fontSize: 13,
                       letterSpacing: 1.3,
                       color:
                         running.leader === 'a'
@@ -540,7 +561,7 @@ export function Ch03DuelMoatEdge({
                 <div
                   style={{
                     position: 'relative',
-                    height: 10,
+                    height: 12,
                     borderRadius: 999,
                     background: 'rgba(243,241,236,0.08)',
                     overflow: 'hidden',
@@ -565,7 +586,7 @@ export function Ch03DuelMoatEdge({
 
               {/* Rechte Punktzahl (Company B) */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, minWidth: 165 }}>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>/ 40</span>
+                <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>/ 40</span>
                 <span
                   style={{
                     fontFamily: LONG_DISPLAY,
@@ -578,8 +599,8 @@ export function Ch03DuelMoatEdge({
                 >
                   {running.scoreB}
                 </span>
-                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, color: colorB }}>{b.ticker}</span>
-                <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={22} idSuffix="run-b" />
+                <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: colorB }}>{b.ticker}</span>
+                <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} logoUrl={b.logoUrl} color={colorB} size={24} idSuffix="run-b" />
               </div>
             </div>
 
@@ -603,7 +624,7 @@ export function Ch03DuelMoatEdge({
                   <div
                     key={co.ticker}
                     style={{
-                      background: DUEL_CARD,
+                      background: 'rgba(18,18,22,0.92)',
                       border: `1.5px solid ${
                         winnerActive
                           ? color
@@ -613,7 +634,7 @@ export function Ch03DuelMoatEdge({
                       }`,
                       boxShadow: cardBoxShadow,
                       borderRadius: 22,
-                      padding: showEvidence ? '16px 22px' : '18px 24px',
+                      padding: showEvidence ? '14px 20px' : '16px 22px',
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
@@ -628,8 +649,9 @@ export function Ch03DuelMoatEdge({
                         <DuelBrandLogo
                           ticker={co.ticker}
                           companyName={co.companyName}
+                          logoUrl={co.logoUrl}
                           color={color}
-                          size={36}
+                          size={38}
                           idSuffix={`ch03-${idSuffix}`}
                         />
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
@@ -817,7 +839,7 @@ export function Ch03DuelMoatEdge({
                                 style={{
                                   fontFamily: LONG_SANS,
                                   fontWeight: 700,
-                                  fontSize: showEvidence ? 16.5 : 17.5,
+                                  fontSize: showEvidence ? 17.5 : 19,
                                   color: LONG_TEXT,
                                 }}
                               >
@@ -829,11 +851,11 @@ export function Ch03DuelMoatEdge({
                                     style={{
                                       fontFamily: LONG_MONO,
                                       fontWeight: 800,
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       color: LONG_GRUEN,
                                       background: mitAlpha(LONG_GRUEN, 0.16),
                                       border: `1px solid ${mitAlpha(LONG_GRUEN, 0.58)}`,
-                                      padding: '2px 8px',
+                                      padding: '2px 9px',
                                       borderRadius: 999,
                                     }}
                                   >
@@ -844,11 +866,11 @@ export function Ch03DuelMoatEdge({
                                     style={{
                                       fontFamily: LONG_MONO,
                                       fontWeight: 700,
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       color: LONG_MUTED,
                                       background: 'rgba(243,241,236,0.06)',
                                       border: `1px solid ${DUEL_BORDER}`,
-                                      padding: '2px 8px',
+                                      padding: '2px 9px',
                                       borderRadius: 999,
                                     }}
                                   >
@@ -859,7 +881,7 @@ export function Ch03DuelMoatEdge({
                                   style={{
                                     fontFamily: LONG_MONO,
                                     fontWeight: 800,
-                                    fontSize: showEvidence ? 18 : 19,
+                                    fontSize: showEvidence ? 19 : 20,
                                     color,
                                   }}
                                 >
@@ -894,13 +916,13 @@ export function Ch03DuelMoatEdge({
                                     style={{
                                       fontFamily: LONG_SANS,
                                       fontWeight: 500,
-                                      fontSize: showEvidence ? 15 : 16.5,
-                                      color: 'rgba(243,241,236,0.88)',
+                                      fontSize: showEvidence ? 15.5 : 17,
+                                      color: 'rgba(243,241,236,0.9)',
                                       lineHeight: 1.26,
                                     }}
                                   >
                                     <span style={{ color, fontWeight: 800, marginRight: 8 }}>•</span>
-                                    {b}
+                                    {condenseForScreen(b, showEvidence ? 105 : 120)}
                                   </div>
                                 ))}
                               </div>
@@ -919,10 +941,10 @@ export function Ch03DuelMoatEdge({
                                 }}
                               >
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                  <span style={{ fontFamily: LONG_MONO, fontSize: 10.5, letterSpacing: 1.3, color: LONG_MUTED }}>
+                                  <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, letterSpacing: 1.2, color: LONG_MUTED }}>
                                     OPERATING MARGIN BENCHMARK
                                   </span>
-                                  <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 11.5, color: LONG_TEXT }}>
+                                  <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 13, color: LONG_TEXT }}>
                                     <span style={{ color: colorA }}>{a.ticker} {opA.toFixed(1)}%</span>
                                     <span style={{ color: LONG_MUTED }}> vs </span>
                                     <span style={{ color: colorB }}>{b.ticker} {opB.toFixed(1)}%</span>
@@ -974,12 +996,12 @@ export function Ch03DuelMoatEdge({
                         }}
                       >
                         <div style={{ marginBottom: 3 }}>
-                          <span style={{ fontFamily: LONG_MONO, fontSize: 11, color, letterSpacing: 1.4 }}>
+                          <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, color, letterSpacing: 1.4 }}>
                             EVIDENCE · {co.moat.sourceLabel.toUpperCase()}
                           </span>
                         </div>
-                        <div style={{ fontFamily: LONG_SANS, fontStyle: 'italic', fontSize: 14.5, color: LONG_TEXT, lineHeight: 1.3 }}>
-                          “{co.moat.evidenceQuote}”
+                        <div style={{ fontFamily: LONG_SANS, fontStyle: 'italic', fontSize: 16, color: LONG_TEXT, lineHeight: 1.3 }}>
+                          “{condenseForScreen(co.moat.evidenceQuote, 145)}”
                         </div>
                       </div>
                     )}
@@ -990,6 +1012,7 @@ export function Ch03DuelMoatEdge({
           </div>
         )}
       </div>
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }

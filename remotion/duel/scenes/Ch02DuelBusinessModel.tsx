@@ -22,6 +22,7 @@ import {
 } from '../../../lib/youtube/duel/duel-ch02-sync'
 import type { DuelCompanyData, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
+import { DuelCinemaBackdrop, cinemaBreathScale } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_CARD,
@@ -519,7 +520,7 @@ function CompanySpotlightStage({
   const phasePct = Math.max(0, Math.min(100, ((frame - phaseStart) / Math.max(1, phaseEnd - phaseStart)) * 100))
 
   // Subtiles Kamera-Atmen (1.000 -> 1.014 über die gesamte Spotlight-Phase)
-  const breathScale = 1 + (phasePct / 100) * 0.014
+  const breathScale = cinemaBreathScale(frame - phaseStart, phaseEnd - phaseStart, 0.014)
 
   // Exakt EIN aktiver Kino-Beat rechts (kein 3-Boxen-Textfriedhof!)
   const activeBeat: 1 | 2 | 3 = frame >= tradeoffStart ? 3 : frame >= filingStart ? 2 : 1
@@ -1376,27 +1377,15 @@ export function Ch02DuelBusinessModel({
   const effectiveFilingA = focus === 'filing_a' ? Math.min(phasePlan.filingStartA, frame) : phasePlan.filingStartA
   const effectiveFilingB = focus === 'filing_b' ? Math.min(phasePlan.filingStartB, frame) : phasePlan.filingStartB
 
-  // Phasenreaktives Ambient-Licht (wandert sauber von Links -> Rechts -> Ausgewogen)
-  const ambientBg =
-    activePhase === 2
-      ? `radial-gradient(ellipse 56% 52% at 22% 48%, ${mitAlpha(colorA, 0.14)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 40% 40% at 86% 24%, ${mitAlpha(colorB, 0.04)} 0%, rgba(10,10,12,0) 70%)`
-      : activePhase === 3
-        ? `radial-gradient(ellipse 56% 52% at 22% 48%, ${mitAlpha(colorB, 0.14)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 40% 40% at 86% 24%, ${mitAlpha(colorA, 0.04)} 0%, rgba(10,10,12,0) 70%)`
-        : `radial-gradient(ellipse 50% 46% at 24% 36%, ${mitAlpha(colorA, 0.09)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 50% 46% at 76% 36%, ${mitAlpha(colorB, 0.09)} 0%, rgba(10,10,12,0) 70%)`
-
   return (
     <AbsoluteFill>
-      {/* Kino-Atmosphäre: ultrafeines Dot-Grid + phasenreaktives Ambient-Licht */}
-      <AbsoluteFill
-        style={{
-          backgroundImage: 'radial-gradient(rgba(243,241,236,0.055) 1px, transparent 1px)',
-          backgroundSize: '36px 36px',
-          pointerEvents: 'none',
-        }}
+      <DuelCinemaBackdrop
+        colorA={colorA}
+        colorB={colorB}
+        focusSide={activePhase === 2 ? 'a' : activePhase === 3 ? 'b' : 'both'}
       />
-      <AbsoluteFill style={{ background: ambientBg, pointerEvents: 'none' }} />
 
-      <AbsoluteFill style={{ padding: '50px 88px 46px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <AbsoluteFill style={{ padding: '50px 88px 46px', display: 'flex', flexDirection: 'column', gap: 14, zIndex: 1 }}>
         {/* Kapitel-Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexShrink: 0 }}>
           <div>

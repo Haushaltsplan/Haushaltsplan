@@ -6,7 +6,7 @@
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { buildProseCompanyNames } from '../../../lib/youtube/duel/duel-ch02-sync'
+import { buildProseCompanyNames, condenseForScreen } from '../../../lib/youtube/duel/duel-ch02-sync'
 import {
   buildCh07CompanyKpiBadges,
   buildGuardrailBullets,
@@ -15,6 +15,7 @@ import {
 } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelCompanyData, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
+import { DuelCinemaBackdrop, cinemaBreathScale } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_BORDER_STRONG,
@@ -97,10 +98,27 @@ export function Ch07DuelScorecardVerdict({
     [a.ticker, b.ticker, a.owned, b.owned, ch07Script],
   )
 
+  const ch07ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+  const breathScale = cinemaBreathScale(frame, durationInFrames, 0.01)
+
   if (!showGuardrails) {
     return (
-      <AbsoluteFill style={{ padding: '70px 96px 46px', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 }}>
+      <AbsoluteFill>
+        <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide="both" />
+        <AbsoluteFill
+          style={{
+            padding: '56px 88px 46px',
+            display: 'flex',
+            flexDirection: 'column',
+            zIndex: 1,
+            transform: `scale(${breathScale.toFixed(4)})`,
+            transformOrigin: 'center center',
+          }}
+        >
+        <div style={{ position: 'absolute', left: 88, right: 88, top: 46, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+          <div style={{ height: '100%', width: `${ch07ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 18 }}>
           <div>
             <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
               100-POINT FUNDAMENTAL SCORECARD · DETERMINISTIC TALLY
@@ -121,7 +139,7 @@ export function Ch07DuelScorecardVerdict({
                 <div
                   key={co.ticker}
                   style={{
-                    background: DUEL_CARD,
+                    background: 'rgba(18,18,22,0.92)',
                     border: `1.5px solid ${
                       isWinner
                         ? color
@@ -138,21 +156,21 @@ export function Ch07DuelScorecardVerdict({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                    <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={16} idSuffix={idSuffix} />
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 800, color: totalRevealed ? color : LONG_MUTED }}>
+                    <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} logoUrl={co.logoUrl} color={color} size={20} idSuffix={idSuffix} />
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 15, fontWeight: 800, color: totalRevealed ? color : LONG_MUTED }}>
                       {co.ticker}
                     </span>
                     {isWinner && (
                       <span
                         style={{
                           fontFamily: LONG_MONO,
-                          fontSize: 10,
+                          fontSize: 12.5,
                           fontWeight: 800,
                           color: LONG_GRUEN,
                           background: mitAlpha(LONG_GRUEN, 0.16),
                           border: `1px solid ${mitAlpha(LONG_GRUEN, 0.5)}`,
                           borderRadius: 999,
-                          padding: '1px 7px',
+                          padding: '1px 8px',
                         }}
                       >
                         ★ WINNER
@@ -162,12 +180,12 @@ export function Ch07DuelScorecardVerdict({
                       <span
                         style={{
                           fontFamily: LONG_MONO,
-                          fontSize: 10,
+                          fontSize: 12.5,
                           fontWeight: 800,
                           color: LONG_TEXT,
                           background: 'rgba(243,241,236,0.12)',
                           borderRadius: 999,
-                          padding: '1px 7px',
+                          padding: '1px 8px',
                         }}
                       >
                         TIE
@@ -195,7 +213,7 @@ export function Ch07DuelScorecardVerdict({
 
         <div
           style={{
-            background: DUEL_CARD,
+            background: 'rgba(18,18,22,0.92)',
             border: `1px solid ${DUEL_BORDER}`,
             borderRadius: 22,
             padding: '22px 32px',
@@ -258,10 +276,10 @@ export function Ch07DuelScorecardVerdict({
                 }}
               >
                 <div>
-                  <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 21, color: rowOpened ? LONG_TEXT : LONG_MUTED }}>
+                  <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 23, color: rowOpened ? LONG_TEXT : LONG_MUTED }}>
                     {catA.label}
                   </div>
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, marginTop: 3 }}>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED, marginTop: 3 }}>
                     {metricParts.length > 0 ? metricParts.join(' · ') : 'Awaiting category verdict…'}
                   </div>
                 </div>
@@ -269,7 +287,7 @@ export function Ch07DuelScorecardVerdict({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div
                     style={{
-                      height: 14,
+                      height: 16,
                       borderRadius: 6,
                       background: revA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                       overflow: 'hidden',
@@ -286,7 +304,7 @@ export function Ch07DuelScorecardVerdict({
                   </div>
                   <div
                     style={{
-                      height: 14,
+                      height: 16,
                       borderRadius: 6,
                       background: revB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                       overflow: 'hidden',
@@ -308,31 +326,32 @@ export function Ch07DuelScorecardVerdict({
                     style={{
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
-                      fontSize: 22,
+                      fontSize: 26,
                       color: revA ? (edgeA ? colorA : LONG_TEXT) : LONG_MUTED,
                       opacity: revA ? 1 : 0.35,
                     }}
                   >
                     {revA ? catA.score : '?'}
                   </span>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>vs</span>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 14, color: LONG_MUTED }}>vs</span>
                   <span
                     style={{
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
-                      fontSize: 22,
+                      fontSize: 26,
                       color: revB ? (edgeB ? colorB : LONG_TEXT) : LONG_MUTED,
                       opacity: revB ? 1 : 0.35,
                     }}
                   >
                     {revB ? catB.score : '?'}
                   </span>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>/20</span>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>/20</span>
                 </div>
               </div>
             )
           })}
         </div>
+        </AbsoluteFill>
       </AbsoluteFill>
     )
   }
@@ -345,9 +364,26 @@ export function Ch07DuelScorecardVerdict({
   const nameA = displayCompanyTitle(a)
   const nameB = displayCompanyTitle(b)
 
+  const partBFocusSide: 'a' | 'b' | 'both' =
+    inDisclosure ? 'both' : activeCo === 'a' ? 'a' : activeCo === 'b' ? 'b' : 'both'
+
   return (
-    <AbsoluteFill style={{ padding: '64px 96px 34px', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 16 }}>
+    <AbsoluteFill>
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide={partBFocusSide} />
+      <AbsoluteFill
+        style={{
+          padding: '56px 88px 46px',
+          display: 'flex',
+          flexDirection: 'column',
+          zIndex: 1,
+          transform: `scale(${breathScale.toFixed(4)})`,
+          transformOrigin: 'center center',
+        }}
+      >
+      <div style={{ position: 'absolute', left: 88, right: 88, top: 46, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+        <div style={{ height: '100%', width: `${ch07ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 14 }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.5, color: LONG_MUTED }}>
             INVESTOR FIT &amp; THESIS GUARDRAILS · FINAL VERDICT
@@ -447,7 +483,7 @@ export function Ch07DuelScorecardVerdict({
             <div
               key={co.ticker}
               style={{
-                background: DUEL_CARD,
+                background: 'rgba(18,18,22,0.92)',
                 border: `1.5px solid ${
                   focused ? color : fitRevealed ? mitAlpha(color, 0.45) : DUEL_BORDER
                 }`,
@@ -473,18 +509,18 @@ export function Ch07DuelScorecardVerdict({
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={22} idSuffix={idSuffix} />
-                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 14, letterSpacing: 1.8, color: fitRevealed ? color : LONG_MUTED }}>
+                    <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} logoUrl={co.logoUrl} color={color} size={26} idSuffix={idSuffix} />
+                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, letterSpacing: 1.6, color: fitRevealed ? color : LONG_MUTED }}>
                       CHOOSE {displayName.toUpperCase()} IF…
                     </span>
                   </div>
-                  <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>
                     ${co.ticker}
                   </span>
                 </div>
 
                 <div style={{ fontFamily: LONG_SERIF, fontSize: 25, color: LONG_TEXT, lineHeight: 1.24 }}>
-                  {fitRevealed ? co.guardrail.chooseIf : 'Awaiting investor fit summary…'}
+                  {fitRevealed ? condenseForScreen(co.guardrail.chooseIf, 125) : 'Awaiting investor fit summary…'}
                 </div>
 
                 {/* 2 KPI-Kacheln füllen die obere Entscheidungshälfte */}
@@ -500,10 +536,10 @@ export function Ch07DuelScorecardVerdict({
                         opacity: fitRevealed ? 1 : 0,
                       }}
                     >
-                      <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 23, color }}>
+                      <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 27, color }}>
                         {kpi.value}
                       </div>
-                      <div style={{ fontFamily: LONG_SANS, fontSize: 13, color: LONG_MUTED, marginTop: 2 }}>
+                      <div style={{ fontFamily: LONG_SANS, fontSize: 15, color: LONG_MUTED, marginTop: 2 }}>
                         {kpi.label}
                       </div>
                     </div>
@@ -522,15 +558,15 @@ export function Ch07DuelScorecardVerdict({
                   transform: `translateY(${((1 - holdsAnim) * 12).toFixed(1)}px)`,
                 }}
               >
-                <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 1.5, color: LONG_GRUEN, marginBottom: 6 }}>
+                <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13.5, letterSpacing: 1.5, color: LONG_GRUEN, marginBottom: 6 }}>
                   ✓ BULL CASE / THESIS GUARDRAIL
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {(holdsBullets.length ? holdsBullets : [co.guardrail.thesisHoldsIf]).map((bText, bIdx) => (
                     <div key={bIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                      <span style={{ width: 6, height: 6, borderRadius: 999, background: LONG_GRUEN, marginTop: 9, flexShrink: 0 }} />
-                      <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 17.5, color: LONG_TEXT, lineHeight: 1.32 }}>
-                        {bText}
+                      <span style={{ width: 6, height: 6, borderRadius: 999, background: LONG_GRUEN, marginTop: 10, flexShrink: 0 }} />
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 19.5, color: LONG_TEXT, lineHeight: 1.3 }}>
+                        {condenseForScreen(bText, 115)}
                       </span>
                     </div>
                   ))}
@@ -548,15 +584,15 @@ export function Ch07DuelScorecardVerdict({
                   transform: `translateY(${((1 - exitAnim) * 12).toFixed(1)}px)`,
                 }}
               >
-                <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12, letterSpacing: 1.5, color: LONG_ROT, marginBottom: 6 }}>
+                <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13.5, letterSpacing: 1.5, color: LONG_ROT, marginBottom: 6 }}>
                   ▲ EXIT TRIGGER / RISK
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {(exitBullets.length ? exitBullets : [co.guardrail.exitTriggerIf]).map((bText, bIdx) => (
                     <div key={bIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
-                      <span style={{ width: 6, height: 6, borderRadius: 999, background: LONG_ROT, marginTop: 9, flexShrink: 0 }} />
-                      <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 17.5, color: LONG_TEXT, lineHeight: 1.32 }}>
-                        {bText}
+                      <span style={{ width: 6, height: 6, borderRadius: 999, background: LONG_ROT, marginTop: 10, flexShrink: 0 }} />
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 600, fontSize: 19.5, color: LONG_TEXT, lineHeight: 1.3 }}>
+                        {condenseForScreen(bText, 115)}
                       </span>
                     </div>
                   ))}
@@ -572,7 +608,7 @@ export function Ch07DuelScorecardVerdict({
         <div
           style={{
             marginTop: 14,
-            background: DUEL_CARD_ELEVATED,
+            background: 'rgba(22,22,28,0.96)',
             border: `1.5px solid ${DUEL_BORDER_STRONG}`,
             borderRadius: 16,
             padding: '11px 22px',
@@ -588,7 +624,7 @@ export function Ch07DuelScorecardVerdict({
             <span
               style={{
                 fontFamily: LONG_MONO,
-                fontSize: 11,
+                fontSize: 12.5,
                 fontWeight: 800,
                 letterSpacing: 1.4,
                 color: LONG_GRUEN,
@@ -601,7 +637,7 @@ export function Ch07DuelScorecardVerdict({
             >
               PORTFOLIO DISCLOSURE
             </span>
-            <span style={{ fontFamily: LONG_SANS, fontSize: 15.5, color: LONG_TEXT, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <span style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_TEXT, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {disclosureLine}
             </span>
           </div>
@@ -619,12 +655,13 @@ export function Ch07DuelScorecardVerdict({
             }}
           >
             <span style={{ width: 7, height: 7, borderRadius: 999, background: LONG_GRUEN }} />
-            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, letterSpacing: 1.2, color: LONG_TEXT }}>
+            <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13.5, letterSpacing: 1.2, color: LONG_TEXT }}>
               {plan.kanalName || 'DailyMoat'} · Subscribe
             </span>
           </div>
         </div>
       )}
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }

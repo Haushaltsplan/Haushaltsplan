@@ -1921,4 +1921,29 @@ test('Ch02 Upgrade: Semiconductor-Archetyp, If/Yet-Catch Trade-off, Donut-Logos 
   assert.ok(logoSrc.includes('logoUrl') && logoSrc.includes("'NVDA'") && logoSrc.includes("'MU'"), 'DuelBrandLogo muss logoUrl, NVDA und MU unterstützen')
 })
 
+test('Editorial-Cinema & Logo-Guard: Ch01–Ch07, Bumper & Outro nutzen DuelCinemaBackdrop und logoUrl überall', () => {
+  const relFiles = [
+    'remotion/duel/scenes/Ch01DuelRealityCheck.tsx',
+    'remotion/duel/scenes/Ch02DuelBusinessModel.tsx',
+    'remotion/duel/scenes/Ch03DuelMoatEdge.tsx',
+    'remotion/duel/scenes/Ch04DuelGrowthProfitability.tsx',
+    'remotion/duel/scenes/Ch05DuelCapitalBalance.tsx',
+    'remotion/duel/scenes/Ch06DuelValuationCorridor.tsx',
+    'remotion/duel/scenes/Ch07DuelScorecardVerdict.tsx',
+    'remotion/duel/components/DuelChapterBumper.tsx',
+    'remotion/duel/components/DuelDisclaimerOutro.tsx',
+  ]
+  for (const rel of relFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    assert.ok(src.includes('DuelCinemaBackdrop'), `${rel} muss DuelCinemaBackdrop verwenden`)
+    const logoTags = src.match(/<DuelBrandLogo[\s\S]*?\/>/g) ?? []
+    for (const tag of logoTags) {
+      assert.ok(
+        /\blogoUrl=/.test(tag),
+        `${rel}: Jedes <DuelBrandLogo /> muss logoUrl übergeben. Gefunden: ${tag.replace(/\s+/g, ' ')}`,
+      )
+    }
+  }
+})
+
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

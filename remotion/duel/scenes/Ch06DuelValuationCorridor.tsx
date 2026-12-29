@@ -8,6 +8,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import { computeCh06SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelValuationBand, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
+import { DuelCinemaBackdrop, cinemaBreathScale } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_BORDER_STRONG,
@@ -70,6 +71,7 @@ function computeSharedMultipleScale(
 function StackedCorridorRow({
   ticker,
   companyName,
+  logoUrl,
   color,
   band,
   sharedMinV,
@@ -84,6 +86,7 @@ function StackedCorridorRow({
 }: {
   ticker: string
   companyName: string
+  logoUrl?: string | null
   color: string
   band: DuelValuationBand
   sharedMinV: number
@@ -130,7 +133,7 @@ function StackedCorridorRow({
   return (
     <div
       style={{
-        background: DUEL_CARD,
+        background: 'rgba(18,18,22,0.92)',
         border: `1.5px solid ${
           focused ? color : medRevealed ? mitAlpha(color, 0.45) : DUEL_BORDER
         }`,
@@ -142,7 +145,7 @@ function StackedCorridorRow({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <DuelBrandLogo ticker={ticker} companyName={companyName} color={color} size={24} idSuffix={idSuffix} />
+          <DuelBrandLogo ticker={ticker} companyName={companyName} logoUrl={logoUrl} color={color} size={28} idSuffix={idSuffix} />
           <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: medRevealed ? color : LONG_MUTED }}>
             {ticker}
           </span>
@@ -150,15 +153,15 @@ function StackedCorridorRow({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16.5, color: LONG_MUTED }}>
             10Y Median:{' '}
             <strong style={{ color: medRevealed ? LONG_TEXT : LONG_MUTED }}>
               {medRevealed ? fmtMult(band.tenYearMedian) : '—'}
             </strong>
           </span>
-          <span style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>
+          <span style={{ fontFamily: LONG_MONO, fontSize: 16.5, color: LONG_MUTED }}>
             Current:{' '}
-            <strong style={{ color: curRevealed ? color : LONG_MUTED, fontSize: 22 }}>
+            <strong style={{ color: curRevealed ? color : LONG_MUTED, fontSize: 23 }}>
               {curRevealed ? fmtMult(band.current) : '—'}
             </strong>
           </span>
@@ -166,11 +169,11 @@ function StackedCorridorRow({
             style={{
               fontFamily: LONG_MONO,
               fontWeight: 800,
-              fontSize: 14,
+              fontSize: 15,
               color: discounted ? LONG_GRUEN : LONG_ROT,
               background: mitAlpha(discounted ? LONG_GRUEN : LONG_ROT, 0.14),
               border: `1px solid ${discounted ? LONG_GRUEN : LONG_ROT}`,
-              padding: '5px 12px',
+              padding: '5px 13px',
               borderRadius: 999,
               opacity: badgeRevealed ? badgeAnim : 0,
               transform: `scale(${badgeRevealed ? 0.9 + 0.1 * badgeAnim : 0.9})`,
@@ -182,15 +185,15 @@ function StackedCorridorRow({
       </div>
 
       {/* Horizontaler Valuation-Corridor-Balken auf gemeinsamer Skala */}
-      <div style={{ position: 'relative', height: 84, marginTop: 6 }}>
+      <div style={{ position: 'relative', height: 96, marginTop: 10 }}>
         <div
           style={{
             position: 'absolute',
             left: 0,
             right: 0,
-            top: 20,
-            height: 26,
-            borderRadius: 13,
+            top: 30,
+            height: 20,
+            borderRadius: 10,
             background: 'rgba(243,241,236,0.05)',
             overflow: 'hidden',
             display: 'flex',
@@ -211,10 +214,10 @@ function StackedCorridorRow({
               position: 'absolute',
               left: `${p25Pct}%`,
               width: `${Math.max(3, p75Pct - p25Pct) * medAnim}%`,
-              top: 24,
-              height: 18,
-              borderRadius: 9,
-              background: mitAlpha(color, 0.26),
+              top: 32,
+              height: 16,
+              borderRadius: 8,
+              background: mitAlpha(color, 0.28),
               border: `1px solid ${mitAlpha(color, 0.55)}`,
             }}
           />
@@ -227,9 +230,9 @@ function StackedCorridorRow({
               style={{
                 position: 'absolute',
                 left: `${medPct}%`,
-                top: 10,
+                top: 20,
                 width: 3,
-                height: 44 * medAnim,
+                height: 40 * medAnim,
                 background: LONG_TEXT,
                 transform: 'translateX(-1.5px)',
               }}
@@ -238,10 +241,10 @@ function StackedCorridorRow({
               style={{
                 position: 'absolute',
                 left: `${medPct}%`,
-                top: 56,
+                top: 62,
                 transform: 'translateX(-50%)',
                 fontFamily: LONG_MONO,
-                fontSize: 12,
+                fontSize: 14,
                 fontWeight: 700,
                 color: LONG_TEXT,
                 opacity: medAnim,
@@ -260,35 +263,57 @@ function StackedCorridorRow({
             style={{
               position: 'absolute',
               left: `${pctPos(tv)}%`,
-              top: 72,
+              top: 80,
               transform: 'translateX(-50%)',
               fontFamily: LONG_MONO,
-              fontSize: 11,
+              fontSize: 13.5,
               color: LONG_MUTED,
-              opacity: 0.65,
+              opacity: 0.72,
             }}
           >
             {tv}x
           </div>
         ))}
 
-        {/* Aktueller Punkt (gleitet vom Median auf Current ab curAt) */}
+        {/* Aktueller Punkt + Floating-Callout-Pill (gleitet vom Median auf Current ab curAt) */}
         {curRevealed && (
-          <div
-            style={{
-              position: 'absolute',
-              left: `${dotPct}%`,
-              top: 18,
-              width: 30,
-              height: 30,
-              borderRadius: '50%',
-              background: color,
-              border: '3px solid #0A0A0C',
-              transform: 'translateX(-15px)',
-              boxShadow: `0 0 18px ${mitAlpha(color, 0.7)}`,
-              opacity: curAnim,
-            }}
-          />
+          <>
+            <div
+              style={{
+                position: 'absolute',
+                left: `${Math.max(8, Math.min(92, dotPct))}%`,
+                top: -2,
+                transform: 'translateX(-50%)',
+                fontFamily: LONG_MONO,
+                fontWeight: 800,
+                fontSize: 13.5,
+                color: '#0A0A0C',
+                background: color,
+                borderRadius: 999,
+                padding: '2px 10px',
+                boxShadow: `0 0 14px ${mitAlpha(color, 0.55)}`,
+                whiteSpace: 'nowrap',
+                opacity: curAnim,
+              }}
+            >
+              {fmtMult(band.current)}
+            </div>
+            <div
+              style={{
+                position: 'absolute',
+                left: `${dotPct}%`,
+                top: 25,
+                width: 30,
+                height: 30,
+                borderRadius: '50%',
+                background: color,
+                border: '3px solid #0A0A0C',
+                transform: 'translateX(-15px)',
+                boxShadow: `0 0 18px ${mitAlpha(color, 0.7)}`,
+                opacity: curAnim,
+              }}
+            />
+          </>
         )}
       </div>
     </div>
@@ -365,9 +390,28 @@ export function Ch06DuelValuationCorridor({
         : 'b'
       : null
 
+  const ch06FocusSide: 'a' | 'b' | 'both' =
+    focusedA && !focusedB ? 'a' : focusedB && !focusedA ? 'b' : 'both'
+  const ch06ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+  const breathScale = cinemaBreathScale(frame, durationInFrames, 0.01)
+
   return (
-    <AbsoluteFill style={{ padding: '68px 96px 38px', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 16 }}>
+    <AbsoluteFill>
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide={ch06FocusSide} />
+      <AbsoluteFill
+        style={{
+          padding: '56px 88px 46px',
+          display: 'flex',
+          flexDirection: 'column',
+          zIndex: 1,
+          transform: `scale(${breathScale.toFixed(4)})`,
+          transformOrigin: 'center center',
+        }}
+      >
+      <div style={{ position: 'absolute', left: 88, right: 88, top: 46, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+        <div style={{ height: '100%', width: `${ch06ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 14 }}>
         <div>
           <div style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
             VALUATION &amp; 5-YEAR RETURN CORRIDOR · 10Y MEDIAN BENCHMARK
@@ -407,6 +451,7 @@ export function Ch06DuelValuationCorridor({
           key={`${a.ticker}-${useEv ? 'ev' : 'pe'}`}
           ticker={a.ticker}
           companyName={a.companyName}
+          logoUrl={a.logoUrl}
           color={colorA}
           band={bandA}
           sharedMinV={sharedScale.minV}
@@ -423,6 +468,7 @@ export function Ch06DuelValuationCorridor({
           key={`${b.ticker}-${useEv ? 'ev' : 'pe'}`}
           ticker={b.ticker}
           companyName={b.companyName}
+          logoUrl={b.logoUrl}
           color={colorB}
           band={bandB}
           sharedMinV={sharedScale.minV}
@@ -498,7 +544,7 @@ export function Ch06DuelValuationCorridor({
             <div
               key={co.ticker}
               style={{
-                background: DUEL_CARD_ELEVATED,
+                background: 'rgba(22,22,28,0.92)',
                 border: `1.5px solid ${
                   cardFocused ? color : baseRevealed ? mitAlpha(color, 0.45) : DUEL_BORDER
                 }`,
@@ -515,15 +561,15 @@ export function Ch06DuelValuationCorridor({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} color={color} size={18} idSuffix={idSuffix} />
-                    <span style={{ fontFamily: LONG_MONO, fontSize: 12, fontWeight: 800, color: baseRevealed ? color : LONG_MUTED, letterSpacing: 1.4 }}>
+                    <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} logoUrl={co.logoUrl} color={color} size={22} idSuffix={idSuffix} />
+                    <span style={{ fontFamily: LONG_MONO, fontSize: 13.5, fontWeight: 800, color: baseRevealed ? color : LONG_MUTED, letterSpacing: 1.4 }}>
                       {co.ticker} IMPLIED 5Y TOTAL RETURN
                     </span>
                     {showHigherBadge && (
                       <span
                         style={{
                           fontFamily: LONG_MONO,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: 800,
                           color: LONG_GRUEN,
                           background: mitAlpha(LONG_GRUEN, 0.14),
@@ -537,7 +583,7 @@ export function Ch06DuelValuationCorridor({
                     )}
                   </div>
 
-                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 32, color: baseRevealed ? LONG_TEXT : LONG_MUTED, marginTop: 6 }}>
+                  <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 38, color: baseRevealed ? LONG_TEXT : LONG_MUTED, marginTop: 6 }}>
                     {!baseRevealed
                       ? '—'
                       : i5
@@ -550,8 +596,8 @@ export function Ch06DuelValuationCorridor({
 
                 {i5 && baseRevealed && (
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>DIV YIELD</div>
-                    <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 20, color: LONG_GRUEN }}>
+                    <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED }}>DIV YIELD</div>
+                    <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 22, color: LONG_GRUEN }}>
                       +{i5.divYieldPct.toFixed(1)}%
                     </div>
                   </div>
@@ -559,7 +605,7 @@ export function Ch06DuelValuationCorridor({
               </div>
 
               {/* Visueller Base -> Bull Return-Korridor-Balken */}
-              <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.06)', position: 'relative', overflow: 'hidden' }}>
+              <div style={{ height: 12, borderRadius: 6, background: 'rgba(243,241,236,0.06)', position: 'relative', overflow: 'hidden' }}>
                 {baseRevealed && (
                   <>
                     <div
@@ -570,7 +616,7 @@ export function Ch06DuelValuationCorridor({
                         bottom: 0,
                         width: `${basePct * baseAnim}%`,
                         background: color,
-                        borderRadius: 5,
+                        borderRadius: 6,
                       }}
                     />
                     {bullRevealed && (
@@ -582,7 +628,7 @@ export function Ch06DuelValuationCorridor({
                           bottom: 0,
                           width: `${Math.max(0, spanEndPct - basePct)}%`,
                           background: mitAlpha(LONG_GRUEN, 0.75),
-                          borderRadius: '0 5px 5px 0',
+                          borderRadius: '0 6px 6px 0',
                         }}
                       />
                     )}
@@ -590,7 +636,7 @@ export function Ch06DuelValuationCorridor({
                 )}
               </div>
 
-              <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 15, color: LONG_MUTED }}>
                 {!baseRevealed
                   ? 'Awaiting entry multiple projection…'
                   : i5
@@ -609,7 +655,7 @@ export function Ch06DuelValuationCorridor({
         <div
           style={{
             marginTop: 14,
-            background: DUEL_CARD_ELEVATED,
+            background: 'rgba(22,22,28,0.96)',
             border: `1.5px solid ${DUEL_BORDER_STRONG}`,
             borderRadius: 16,
             padding: '12px 24px',
@@ -618,13 +664,13 @@ export function Ch06DuelValuationCorridor({
             alignItems: 'center',
           }}
         >
-          <span style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_MUTED }}>
+          <span style={{ fontFamily: LONG_SANS, fontSize: 17.5, color: LONG_MUTED }}>
             Bringing all five categories together on the 100-point scorecard…
           </span>
           <span
             style={{
               fontFamily: LONG_MONO,
-              fontSize: 13,
+              fontSize: 13.5,
               fontWeight: 800,
               letterSpacing: 1.6,
               color: LONG_GRUEN,
@@ -638,6 +684,7 @@ export function Ch06DuelValuationCorridor({
           </span>
         </div>
       )}
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }

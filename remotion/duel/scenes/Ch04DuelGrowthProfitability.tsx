@@ -6,13 +6,14 @@
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { buildProseCompanyNames } from '../../../lib/youtube/duel/duel-ch02-sync'
+import { buildProseCompanyNames, condenseForScreen } from '../../../lib/youtube/duel/duel-ch02-sync'
 import {
   buildForensicCheckBullets,
   computeCh04SyncPlan,
 } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelCompanyData, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
+import { DuelCinemaBackdrop, cinemaBreathScale } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_BORDER_STRONG,
@@ -290,14 +291,26 @@ export function Ch04DuelGrowthProfitability({
     return { text: 'FORENSIC QUALITY AUDIT', color: colorB }
   }, [mode, showFcfRightPanel, ga, gb, a.ticker, b.ticker, colorA, colorB])
   const ch04ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
+  const breathScale = cinemaBreathScale(frame, durationInFrames, 0.01)
 
   return (
-    <AbsoluteFill style={{ padding: '72px 96px 50px', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ position: 'absolute', left: 96, right: 96, top: 56, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+    <AbsoluteFill>
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide="both" />
+      <AbsoluteFill
+        style={{
+          padding: '58px 88px 46px',
+          display: 'flex',
+          flexDirection: 'column',
+          zIndex: 1,
+          transform: `scale(${breathScale.toFixed(4)})`,
+          transformOrigin: 'center center',
+        }}
+      >
+      <div style={{ position: 'absolute', left: 88, right: 88, top: 46, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
         <div style={{ height: '100%', width: `${ch04ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
       </div>
       {/* Header (ohne "· IDENTICAL SCALE") */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 24 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>
@@ -307,20 +320,20 @@ export function Ch04DuelGrowthProfitability({
               key={ch04EdgePill.text}
               style={{
                 fontFamily: LONG_MONO,
-                fontSize: 11,
+                fontSize: 12.5,
                 fontWeight: 800,
                 letterSpacing: 1.1,
                 color: ch04EdgePill.color,
                 background: mitAlpha(ch04EdgePill.color, 0.14),
                 border: `1px solid ${mitAlpha(ch04EdgePill.color, 0.45)}`,
                 borderRadius: 999,
-                padding: '2px 10px',
+                padding: '3px 11px',
               }}
             >
               {ch04EdgePill.text}
             </span>
           </div>
-          <div style={{ fontFamily: LONG_SERIF, fontSize: 52, color: LONG_TEXT, marginTop: 4 }}>
+          <div style={{ fontFamily: LONG_SERIF, fontSize: 50, color: LONG_TEXT, marginTop: 4 }}>
             {mode === 'cagr'
               ? '5Y & 10Y Revenue and EPS Compounding'
               : mode === 'margins'
@@ -333,7 +346,7 @@ export function Ch04DuelGrowthProfitability({
         <div style={{ display: 'flex', gap: 14 }}>
           <div
             style={{
-              background: DUEL_CARD,
+              background: 'rgba(18,18,22,0.92)',
               border: `1px solid ${neutralLegendS1 ? DUEL_BORDER : mitAlpha(colorA, 0.55)}`,
               borderRadius: 12,
               padding: '8px 16px',
@@ -343,12 +356,12 @@ export function Ch04DuelGrowthProfitability({
               opacity: neutralLegendS1 ? 0.68 : 1,
             }}
           >
-            <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={18} idSuffix="ch04-leg-a" />
+            <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} logoUrl={a.logoUrl} color={colorA} size={20} idSuffix="ch04-leg-a" />
             <span
               style={{
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 15,
+                fontSize: 16,
                 color: neutralLegendS1 ? LONG_MUTED : colorA,
               }}
             >
@@ -357,7 +370,7 @@ export function Ch04DuelGrowthProfitability({
           </div>
           <div
             style={{
-              background: DUEL_CARD,
+              background: 'rgba(18,18,22,0.92)',
               border: `1px solid ${neutralLegendS1 ? DUEL_BORDER : mitAlpha(colorB, 0.55)}`,
               borderRadius: 12,
               padding: '8px 16px',
@@ -367,12 +380,12 @@ export function Ch04DuelGrowthProfitability({
               opacity: neutralLegendS1 ? 0.68 : 1,
             }}
           >
-            <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={18} idSuffix="ch04-leg-b" />
+            <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} logoUrl={b.logoUrl} color={colorB} size={20} idSuffix="ch04-leg-b" />
             <span
               style={{
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 15,
+                fontSize: 16,
                 color: neutralLegendS1 ? LONG_MUTED : colorB,
               }}
             >
@@ -388,7 +401,7 @@ export function Ch04DuelGrowthProfitability({
       {mode === 'cagr' && (
         <div
           style={{
-            background: DUEL_CARD,
+            background: 'rgba(18,18,22,0.92)',
             border: `1px solid ${DUEL_BORDER}`,
             borderRadius: 22,
             padding: '26px 34px',
@@ -414,9 +427,9 @@ export function Ch04DuelGrowthProfitability({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
-                <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={46} idSuffix="ch04-s1-a" />
+                <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} logoUrl={a.logoUrl} color={colorA} size={48} idSuffix="ch04-s1-a" />
                 <span style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 3, color: LONG_MUTED }}>VS</span>
-                <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={46} idSuffix="ch04-s1-b" />
+                <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} logoUrl={b.logoUrl} color={colorB} size={48} idSuffix="ch04-s1-b" />
               </div>
               <div style={{ fontFamily: LONG_MONO, fontSize: 16, letterSpacing: 2.8, color: LONG_MUTED }}>
                 5Y &amp; 10Y REVENUE · EPS COMPOUNDING · 2Y CONSENSUS
@@ -477,7 +490,7 @@ export function Ch04DuelGrowthProfitability({
                 }}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 21, color: LONG_TEXT }}>
+                  <div style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 22, color: LONG_TEXT }}>
                     {row.label}
                   </div>
                   {showConsensusLead && (
@@ -486,7 +499,7 @@ export function Ch04DuelGrowthProfitability({
                         alignSelf: 'flex-start',
                         fontFamily: LONG_MONO,
                         fontWeight: 800,
-                        fontSize: 12,
+                        fontSize: 13,
                         letterSpacing: 1.3,
                         color: LONG_GRUEN,
                         background: mitAlpha(LONG_GRUEN, 0.14),
@@ -503,7 +516,7 @@ export function Ch04DuelGrowthProfitability({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div
                     style={{
-                      height: 18,
+                      height: 20,
                       borderRadius: 6,
                       background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                       overflow: 'hidden',
@@ -513,7 +526,7 @@ export function Ch04DuelGrowthProfitability({
                   </div>
                   <div
                     style={{
-                      height: 18,
+                      height: 20,
                       borderRadius: 6,
                       background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                       overflow: 'hidden',
@@ -528,7 +541,7 @@ export function Ch04DuelGrowthProfitability({
                     style={{
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
-                      fontSize: 20,
+                      fontSize: 21,
                       color: revealedA ? colorA : LONG_MUTED,
                       opacity: revealedA ? 1 : 0.28,
                     }}
@@ -539,7 +552,7 @@ export function Ch04DuelGrowthProfitability({
                     style={{
                       fontFamily: LONG_MONO,
                       fontWeight: 800,
-                      fontSize: 20,
+                      fontSize: 21,
                       color: revealedB ? colorB : LONG_MUTED,
                       opacity: revealedB ? 1 : 0.28,
                     }}
@@ -561,7 +574,7 @@ export function Ch04DuelGrowthProfitability({
           {/* Links: Alle Zeilen starten bei 01:00 leer und fahren je Firma separat aus */}
           <div
             style={{
-              background: DUEL_CARD,
+              background: 'rgba(18,18,22,0.92)',
               border: `1px solid ${DUEL_BORDER}`,
               borderRadius: 22,
               padding: '22px 28px',
@@ -574,7 +587,7 @@ export function Ch04DuelGrowthProfitability({
               <div
                 style={{
                   fontFamily: LONG_MONO,
-                  fontSize: 12,
+                  fontSize: 13.5,
                   letterSpacing: 1.6,
                   color: showFcfRightPanel ? LONG_MUTED : LONG_TEXT,
                   opacity: frame >= opGroupStart ? 1 : 0,
@@ -607,10 +620,10 @@ export function Ch04DuelGrowthProfitability({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>
                         {row.label}
                       </span>
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 18.5 }}>
                         <span style={{ color: revealedA ? colorA : LONG_MUTED, fontWeight: 800, opacity: revealedA ? 1 : 0.28 }}>
                           {revealedA ? fmtPct(row.va) : '—'}
                         </span>
@@ -623,7 +636,7 @@ export function Ch04DuelGrowthProfitability({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div
                         style={{
-                          height: 13,
+                          height: 15,
                           borderRadius: 5,
                           background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                           overflow: 'hidden',
@@ -640,7 +653,7 @@ export function Ch04DuelGrowthProfitability({
                       </div>
                       <div
                         style={{
-                          height: 13,
+                          height: 15,
                           borderRadius: 5,
                           background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                           overflow: 'hidden',
@@ -674,7 +687,7 @@ export function Ch04DuelGrowthProfitability({
               <div
                 style={{
                   fontFamily: LONG_MONO,
-                  fontSize: 12,
+                  fontSize: 13.5,
                   letterSpacing: 1.6,
                   color: LONG_GRUEN,
                   opacity: frame >= sync.fcfRightPanelStart ? 1 : 0,
@@ -707,10 +720,10 @@ export function Ch04DuelGrowthProfitability({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 19, color: LONG_TEXT }}>
+                      <span style={{ fontFamily: LONG_SANS, fontWeight: 700, fontSize: 20, color: LONG_TEXT }}>
                         {row.label}
                       </span>
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 17 }}>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 18.5 }}>
                         <span style={{ color: revealedA ? colorA : LONG_MUTED, fontWeight: 800, opacity: revealedA ? 1 : 0.28 }}>
                           {revealedA ? fmtPct(row.va) : '—'}
                         </span>
@@ -723,7 +736,7 @@ export function Ch04DuelGrowthProfitability({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div
                         style={{
-                          height: 13,
+                          height: 15,
                           borderRadius: 5,
                           background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                           overflow: 'hidden',
@@ -740,7 +753,7 @@ export function Ch04DuelGrowthProfitability({
                       </div>
                       <div
                         style={{
-                          height: 13,
+                          height: 15,
                           borderRadius: 5,
                           background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                           overflow: 'hidden',
@@ -765,7 +778,7 @@ export function Ch04DuelGrowthProfitability({
           {/* Rechts: Operating Margin Trend (getrennte Linien) -> FCF Margin vs. Conversion */}
           <div
             style={{
-              background: DUEL_CARD,
+              background: 'rgba(18,18,22,0.92)',
               border: `1px solid ${showFcfRightPanel ? mitAlpha(LONG_GRUEN, 0.35) : DUEL_BORDER}`,
               borderRadius: 22,
               padding: '24px 26px',
@@ -775,7 +788,7 @@ export function Ch04DuelGrowthProfitability({
           >
             {!showFcfRightPanel ? (
               <>
-                <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.5, marginBottom: 10 }}>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_MUTED, letterSpacing: 1.5, marginBottom: 10 }}>
                   OPERATING MARGIN TREND
                 </div>
                 <svg width={700} height={600} viewBox="0 0 700 600" style={{ width: '100%', height: '100%' }}>
@@ -793,7 +806,7 @@ export function Ch04DuelGrowthProfitability({
                     return (
                       <g key={idx}>
                         <line x1={60} y1={yy} x2={670} y2={yy} stroke={LONG_LINIE} strokeWidth={1.2} />
-                        <text x={50} y={yy + 5} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={14}>
+                        <text x={50} y={yy + 5} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={15}>
                           {Math.round(v)}%
                         </text>
                       </g>
@@ -849,15 +862,25 @@ export function Ch04DuelGrowthProfitability({
                         const cy = 540 - ((last.operatingMarginPct - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
                         return (
                           <g key={sIdx}>
-                            <circle cx={cx} cy={cy} r={6} fill={color} />
+                            <circle cx={cx} cy={cy} r={7} fill={color} />
+                            <rect
+                              x={cx - 88}
+                              y={cy + dy - 16}
+                              width={78}
+                              height={24}
+                              rx={6}
+                              fill="rgba(10,10,14,0.88)"
+                              stroke={mitAlpha(color, 0.6)}
+                              strokeWidth={1}
+                            />
                             <text
-                              x={cx - 6}
-                              y={cy + dy}
-                              textAnchor="end"
+                              x={cx - 49}
+                              y={cy + dy + 1}
+                              textAnchor="middle"
                               fill={color}
                               fontFamily={LONG_MONO}
                               fontWeight={800}
-                              fontSize={14}
+                              fontSize={16}
                             >
                               {fmtPct(last.operatingMarginPct)}
                             </text>
@@ -868,11 +891,11 @@ export function Ch04DuelGrowthProfitability({
                         <text
                           key={yr}
                           x={75 + (idx / Math.max(1, opYears.length - 1)) * 580}
-                          y={574}
+                          y={576}
                           textAnchor="middle"
                           fill={LONG_MUTED}
                           fontFamily={LONG_MONO}
-                          fontSize={13}
+                          fontSize={15}
                         >
                           {yr}
                         </text>
@@ -960,14 +983,14 @@ export function Ch04DuelGrowthProfitability({
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1.2 }}>
+                          <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.2 }}>
                             {card.title}
                           </span>
                           {leader && diff != null && (
                             <span
                               style={{
                                 fontFamily: LONG_MONO,
-                                fontSize: 11,
+                                fontSize: 12,
                                 fontWeight: 800,
                                 color: LONG_GRUEN,
                                 background: mitAlpha(LONG_GRUEN, 0.14),
@@ -982,45 +1005,45 @@ export function Ch04DuelGrowthProfitability({
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                           <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, marginBottom: 4 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 15.5, marginBottom: 4 }}>
                               <span style={{ color: revA ? colorA : LONG_MUTED, fontWeight: 800 }}>{a.ticker}</span>
                               <span style={{ color: revA ? LONG_TEXT : LONG_MUTED, fontWeight: 800, opacity: revA ? 1 : 0.35 }}>
                                 {revA ? fmtPct(card.va) : '—'}
                               </span>
                             </div>
-                            <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
+                            <div style={{ height: 12, borderRadius: 6, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
                               <div
                                 style={{
                                   height: '100%',
                                   width: `${revA ? Math.min(100, Math.max(0, ((card.va ?? 0) / localMax) * 100)) * animA : 0}%`,
                                   background: colorA,
-                                  borderRadius: 5,
+                                  borderRadius: 6,
                                 }}
                               />
                             </div>
                           </div>
 
                           <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 14, marginBottom: 4 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: LONG_MONO, fontSize: 15.5, marginBottom: 4 }}>
                               <span style={{ color: revB ? colorB : LONG_MUTED, fontWeight: 800 }}>{b.ticker}</span>
                               <span style={{ color: revB ? LONG_TEXT : LONG_MUTED, fontWeight: 800, opacity: revB ? 1 : 0.35 }}>
                                 {revB ? fmtPct(card.vb) : '—'}
                               </span>
                             </div>
-                            <div style={{ height: 10, borderRadius: 5, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
+                            <div style={{ height: 12, borderRadius: 6, background: 'rgba(243,241,236,0.07)', overflow: 'hidden' }}>
                               <div
                                 style={{
                                   height: '100%',
                                   width: `${revB ? Math.min(100, Math.max(0, ((card.vb ?? 0) / localMax) * 100)) * animB : 0}%`,
                                   background: colorB,
-                                  borderRadius: 5,
+                                  borderRadius: 6,
                                 }}
                               />
                             </div>
                           </div>
                         </div>
 
-                        <div style={{ fontFamily: LONG_SANS, fontSize: 13, color: LONG_MUTED }}>
+                        <div style={{ fontFamily: LONG_SANS, fontSize: 14.5, color: LONG_MUTED }}>
                           {[revA ? card.subA : null, revB ? card.subB : null].filter(Boolean).join(' · ') || 'Awaiting company readout'}
                         </div>
                       </div>
@@ -1059,7 +1082,7 @@ export function Ch04DuelGrowthProfitability({
                         return (
                           <g key={idx}>
                             <line x1={54} y1={yy} x2={610} y2={yy} stroke={LONG_LINIE} strokeWidth={1.1} />
-                            <text x={46} y={yy + 4} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={12}>
+                            <text x={46} y={yy + 5} textAnchor="end" fill={LONG_MUTED} fontFamily={LONG_MONO} fontSize={13.5}>
                               {Math.round(v)}%
                             </text>
                           </g>
@@ -1105,11 +1128,11 @@ export function Ch04DuelGrowthProfitability({
                         <text
                           key={yr}
                           x={68 + (idx / Math.max(1, fcfYears.length - 1)) * 524}
-                          y={246}
+                          y={248}
                           textAnchor="middle"
                           fill={LONG_MUTED}
                           fontFamily={LONG_MONO}
-                          fontSize={12}
+                          fontSize={13.5}
                         >
                           {yr}
                         </text>
@@ -1250,7 +1273,7 @@ export function Ch04DuelGrowthProfitability({
                 <div
                   key={co.ticker}
                   style={{
-                    background: DUEL_CARD,
+                    background: 'rgba(18,18,22,0.92)',
                     border: `1.5px solid ${
                       hasBorderGlow ? color : cardAwake ? mitAlpha(color, 0.45) : DUEL_BORDER
                     }`,
@@ -1280,15 +1303,16 @@ export function Ch04DuelGrowthProfitability({
                         <DuelBrandLogo
                           ticker={co.ticker}
                           companyName={co.companyName}
+                          logoUrl={co.logoUrl}
                           color={color}
-                          size={28}
+                          size={30}
                           idSuffix={idSuffix}
                         />
                         <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color: cardAwake ? color : LONG_MUTED }}>
                           {co.ticker} · {shortRivalLabel(co)}
                         </div>
                       </div>
-                      <div style={{ fontFamily: LONG_MONO, fontSize: 12, letterSpacing: 1.4, color: LONG_MUTED }}>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 13, letterSpacing: 1.4, color: LONG_MUTED }}>
                         EARNINGS QUALITY
                       </div>
                     </div>
@@ -1305,11 +1329,11 @@ export function Ch04DuelGrowthProfitability({
                           transform: `translateY(${((1 - capexAnim) * 14).toFixed(1)}px)`,
                         }}
                       >
-                        <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1 }}>
+                        <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1 }}>
                           CAPEX % OF REV / DOLLAR CAPEX
                         </div>
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginTop: 6 }}>
-                          <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 36, color: LONG_TEXT }}>
+                          <span style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 38, color: LONG_TEXT }}>
                             {fmtPct(gp.capexPctOfRev)}
                           </span>
                           <span style={{ fontFamily: LONG_MONO, fontWeight: 700, fontSize: 20, color }}>
@@ -1319,7 +1343,7 @@ export function Ch04DuelGrowthProfitability({
                         <div
                           style={{
                             fontFamily: LONG_MONO,
-                            fontSize: 13,
+                            fontSize: 14.5,
                             color: (gp.capexYoYPct ?? 0) > 25 ? LONG_ROT : LONG_MUTED,
                             marginTop: 6,
                           }}
@@ -1340,19 +1364,19 @@ export function Ch04DuelGrowthProfitability({
                           transform: `translateY(${((1 - sbcAnim) * 14).toFixed(1)}px)`,
                         }}
                       >
-                        <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED, letterSpacing: 1 }}>
+                        <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1 }}>
                           SBC % REV / SHARE COUNT
                         </div>
                         {hasSbcPct ? (
                           <>
-                            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 36, color: LONG_TEXT, marginTop: 6 }}>
+                            <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 38, color: LONG_TEXT, marginTop: 6 }}>
                               {fmtPct(gp.sbcPctOfRev)}
                             </div>
                             <div
                               style={{
                                 fontFamily: LONG_MONO,
                                 fontWeight: 700,
-                                fontSize: 14,
+                                fontSize: 14.5,
                                 color: (gp.shareCountCagrPct ?? 0) <= 0 ? LONG_GRUEN : LONG_ROT,
                                 marginTop: 6,
                               }}
@@ -1366,14 +1390,14 @@ export function Ch04DuelGrowthProfitability({
                               style={{
                                 fontFamily: LONG_DISPLAY,
                                 fontWeight: 800,
-                                fontSize: 34,
+                                fontSize: 38,
                                 color: (gp.shareCountCagrPct ?? 0) <= 0 ? LONG_GRUEN : LONG_ROT,
                                 marginTop: 6,
                               }}
                             >
                               {fmtPct(gp.shareCountCagrPct, 1, true)}/yr
                             </div>
-                            <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, marginTop: 6 }}>
+                            <div style={{ fontFamily: LONG_MONO, fontSize: 14.5, color: LONG_MUTED, marginTop: 6 }}>
                               Net Share Δ (Buybacks vs. SBC)
                             </div>
                           </>
@@ -1405,11 +1429,11 @@ export function Ch04DuelGrowthProfitability({
                         marginBottom: 14,
                       }}
                     >
-                      <span style={{ fontFamily: LONG_MONO, fontSize: 13, fontWeight: 800, color, letterSpacing: 1.4 }}>
+                      <span style={{ fontFamily: LONG_MONO, fontSize: 14, fontWeight: 800, color, letterSpacing: 1.4 }}>
                         ONE-TIME &amp; REPORTING CHECKS
                       </span>
                       {gp.anomalySourceLabel && (
-                        <span style={{ fontFamily: LONG_MONO, fontSize: 11, color: LONG_MUTED }}>
+                        <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, color: LONG_MUTED }}>
                           {gp.anomalySourceLabel}
                         </span>
                       )}
@@ -1428,8 +1452,8 @@ export function Ch04DuelGrowthProfitability({
                               flexShrink: 0,
                             }}
                           />
-                          <div style={{ fontFamily: LONG_SANS, fontSize: 20, color: LONG_TEXT, lineHeight: 1.42 }}>
-                            {bullet}
+                          <div style={{ fontFamily: LONG_SANS, fontSize: 21, color: LONG_TEXT, lineHeight: 1.4 }}>
+                            {condenseForScreen(bullet, 120)}
                           </div>
                         </div>
                       ))}
@@ -1458,7 +1482,7 @@ export function Ch04DuelGrowthProfitability({
                 style={{
                   width: '100%',
                   maxWidth: 1180,
-                  background: DUEL_CARD_ELEVATED,
+                  background: 'rgba(22,22,28,0.96)',
                   border: `1.5px solid ${DUEL_BORDER_STRONG}`,
                   boxShadow: '0 24px 64px rgba(0, 0, 0, 0.55)',
                   borderRadius: 24,
@@ -1473,7 +1497,7 @@ export function Ch04DuelGrowthProfitability({
                 <div
                   style={{
                     fontFamily: LONG_MONO,
-                    fontSize: 14,
+                    fontSize: 14.5,
                     fontWeight: 800,
                     letterSpacing: 2.6,
                     color: LONG_GRUEN,
@@ -1487,9 +1511,9 @@ export function Ch04DuelGrowthProfitability({
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 22 }}>
-                  <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} color={colorA} size={40} idSuffix="ch04-out-a" />
+                  <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} logoUrl={a.logoUrl} color={colorA} size={42} idSuffix="ch04-out-a" />
                   <span style={{ fontFamily: LONG_MONO, fontSize: 15, letterSpacing: 2.5, color: LONG_MUTED }}>VS</span>
-                  <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} color={colorB} size={40} idSuffix="ch04-out-b" />
+                  <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} logoUrl={b.logoUrl} color={colorB} size={42} idSuffix="ch04-out-b" />
                 </div>
 
                 <div style={{ fontFamily: LONG_SERIF, fontSize: 44, color: LONG_TEXT, lineHeight: 1.15 }}>
@@ -1502,7 +1526,7 @@ export function Ch04DuelGrowthProfitability({
                       key={pill}
                       style={{
                         fontFamily: LONG_MONO,
-                        fontSize: 13,
+                        fontSize: 14,
                         color: LONG_TEXT,
                         background: 'rgba(243, 241, 236, 0.06)',
                         border: `1px solid ${DUEL_BORDER}`,
@@ -1533,6 +1557,7 @@ export function Ch04DuelGrowthProfitability({
           )}
         </div>
       )}
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }

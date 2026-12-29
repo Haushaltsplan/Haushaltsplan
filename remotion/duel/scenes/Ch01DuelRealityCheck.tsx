@@ -9,6 +9,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import { computeCh01SyncPlan, type Ch01ClashMetric } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { LongCompanyLogo } from '../../longform/LongCompanyLogo'
+import { DuelCinemaBackdrop } from '../components/DuelCinemaBackdrop'
 import {
   DUEL_BORDER,
   DUEL_CARD,
@@ -314,20 +315,7 @@ export function Ch01DuelRealityCheck({
 
   return (
     <AbsoluteFill>
-      {/* Kino-Atmosphäre (identisch zu Ch02): ultrafeines Dot-Grid + ausgewogenes Ambient-Licht */}
-      <AbsoluteFill
-        style={{
-          backgroundImage: 'radial-gradient(rgba(243,241,236,0.05) 1px, transparent 1px)',
-          backgroundSize: '36px 36px',
-          pointerEvents: 'none',
-        }}
-      />
-      <AbsoluteFill
-        style={{
-          background: `radial-gradient(ellipse 48% 46% at 22% 38%, ${mitAlpha(colorA, 0.09)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 48% 46% at 78% 38%, ${mitAlpha(colorB, 0.09)} 0%, rgba(10,10,12,0) 70%)`,
-          pointerEvents: 'none',
-        }}
-      />
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide="both" />
       {/* PHASE 1: Überlappungsfreie Full-Stage Split-Screen Clash-Ansicht */}
       {showClashLayer && (
         <AbsoluteFill

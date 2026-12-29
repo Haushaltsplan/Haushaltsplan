@@ -22,12 +22,15 @@ import {
   mitAlpha,
 } from '../duel-look'
 import { DuelBrandLogo } from './DuelBrandLogo'
+import { DuelCinemaBackdrop } from './DuelCinemaBackdrop'
 
 export function DuelDisclaimerOutro({
   tickerA,
   tickerB,
   companyNameA,
   companyNameB,
+  logoUrlA,
+  logoUrlB,
   colorA = DUEL_COLOR_A,
   colorB = DUEL_COLOR_B,
   ownedA,
@@ -39,6 +42,8 @@ export function DuelDisclaimerOutro({
   tickerB: string
   companyNameA?: string
   companyNameB?: string
+  logoUrlA?: string | null
+  logoUrlB?: string | null
   colorA?: string
   colorB?: string
   ownedA: boolean | null
@@ -63,20 +68,14 @@ export function DuelDisclaimerOutro({
     <AbsoluteFill
       style={{
         background: DUEL_BG,
-        padding: '84px 110px 52px',
+        padding: '80px 104px 52px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'space-between',
       }}
     >
-      {/* Dezenter zweifarbiger Ambient-Glow */}
-      <AbsoluteFill
-        style={{
-          background: `radial-gradient(ellipse 46% 42% at 28% 42%, ${mitAlpha(colorA, 0.08)} 0%, rgba(10,10,12,0) 70%), radial-gradient(ellipse 46% 42% at 72% 42%, ${mitAlpha(colorB, 0.08)} 0%, rgba(10,10,12,0) 70%)`,
-          pointerEvents: 'none',
-        }}
-      />
+      <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide="both" />
 
       {/* Spacer oben für saubere vertikale Zentrierung des Hero-Blocks */}
       <div style={{ height: 18 }} />
@@ -103,7 +102,7 @@ export function DuelDisclaimerOutro({
             padding: '11px 28px',
           }}
         >
-          <DuelBrandLogo ticker={tickerA} companyName={companyNameA} color={colorA} size={24} idSuffix="outro-a" />
+          <DuelBrandLogo ticker={tickerA} companyName={companyNameA} logoUrl={logoUrlA} color={colorA} size={24} idSuffix="outro-a" />
           <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: colorA }}>
             {tickerA}
           </span>
@@ -111,7 +110,7 @@ export function DuelDisclaimerOutro({
           <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 16, color: colorB }}>
             {tickerB}
           </span>
-          <DuelBrandLogo ticker={tickerB} companyName={companyNameB} color={colorB} size={24} idSuffix="outro-b" />
+          <DuelBrandLogo ticker={tickerB} companyName={companyNameB} logoUrl={logoUrlB} color={colorB} size={24} idSuffix="outro-b" />
           <span style={{ width: 1, height: 18, background: DUEL_BORDER }} />
           <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 15, letterSpacing: 1.5, color: LONG_TEXT }}>
             {channelLabel}
@@ -164,7 +163,7 @@ export function DuelDisclaimerOutro({
         style={{
           width: '100%',
           maxWidth: 1180,
-          background: DUEL_CARD,
+          background: 'rgba(18,18,22,0.92)',
           border: `1px solid ${DUEL_BORDER_STRONG}`,
           borderRadius: 16,
           padding: '16px 28px',
@@ -177,10 +176,10 @@ export function DuelDisclaimerOutro({
           zIndex: 1,
         }}
       >
-        <div style={{ fontFamily: LONG_MONO, fontSize: 11, fontWeight: 800, letterSpacing: 2, color: LONG_GRUEN }}>
+        <div style={{ fontFamily: LONG_MONO, fontSize: 12.5, fontWeight: 800, letterSpacing: 2, color: LONG_GRUEN }}>
           PORTFOLIO DISCLOSURE &amp; DISCLAIMER · NOT FINANCIAL ADVICE
         </div>
-        <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_TEXT, lineHeight: 1.4 }}>
+        <div style={{ fontFamily: LONG_SANS, fontSize: 17.5, color: LONG_TEXT, lineHeight: 1.4 }}>
           {disclosureLine}
         </div>
       </div>

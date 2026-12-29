@@ -10,8 +10,9 @@ import {
   LONG_SERIF,
   LONG_TEXT,
   badgeTextColor,
-  mitAlpha,
 } from '../duel-look'
+import { DuelBrandLogo } from './DuelBrandLogo'
+import { DuelCinemaBackdrop } from './DuelCinemaBackdrop'
 
 function fadeIn(frame: number, start: number, span: number): number {
   return interpolate(frame, [start, start + span], [0, 1], {
@@ -25,6 +26,10 @@ export function DuelChapterBumper({
   titel,
   tickerA,
   tickerB,
+  companyNameA,
+  companyNameB,
+  logoUrlA,
+  logoUrlB,
   colorA,
   colorB,
   gesamt = 7,
@@ -34,6 +39,10 @@ export function DuelChapterBumper({
   titel: string
   tickerA: string
   tickerB: string
+  companyNameA?: string
+  companyNameB?: string
+  logoUrlA?: string | null
+  logoUrlB?: string | null
   colorA: string
   colorB: string
   gesamt?: number
@@ -48,16 +57,13 @@ export function DuelChapterBumper({
   const opacity = rein * raus
   const barProgress = fadeIn(frame, 2, 6)
   const titleOffset = (1 - fadeIn(frame, 1, 5)) * -28
+  const cinemaZoom = 1 + fadeIn(frame, 0, Math.max(1, dauer)) * 0.014
 
   return (
     <AbsoluteFill style={{ background: DUEL_BG, opacity }}>
-      {/* Zweifarbiger Ambient-Radial-Glow analog zum LongBumper */}
-      <AbsoluteFill
-        style={{
-          background: `radial-gradient(ellipse 46% 40% at 28% 50%, ${mitAlpha(colorA, 0.14)} 0%, rgba(0,0,0,0) 72%), radial-gradient(ellipse 46% 40% at 72% 50%, ${mitAlpha(colorB, 0.12)} 0%, rgba(0,0,0,0) 72%)`,
-          opacity: raus,
-        }}
-      />
+      <AbsoluteFill style={{ opacity: raus, pointerEvents: 'none' }}>
+        <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide="both" />
+      </AbsoluteFill>
 
       <AbsoluteFill
         style={{
@@ -65,6 +71,9 @@ export function DuelChapterBumper({
           paddingLeft: 112,
           paddingRight: 112,
           opacity: raus,
+          zIndex: 1,
+          transform: `scale(${cinemaZoom.toFixed(4)})`,
+          transformOrigin: 'center center',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, opacity: fadeIn(frame, 0, 4) }}>
@@ -79,12 +88,20 @@ export function DuelChapterBumper({
           >
             CHAPTER {String(nummer).padStart(2, '0')}
           </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <DuelBrandLogo
+              ticker={tickerA}
+              companyName={companyNameA}
+              logoUrl={logoUrlA}
+              color={colorA}
+              size={22}
+              idSuffix="bumper-a"
+            />
             <span
               style={{
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 13,
+                fontSize: 13.5,
                 color: badgeTextColor(colorA),
                 background: colorA,
                 padding: '3px 9px',
@@ -93,12 +110,12 @@ export function DuelChapterBumper({
             >
               {tickerA}
             </span>
-            <span style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>VS</span>
+            <span style={{ fontFamily: LONG_MONO, fontSize: 12.5, color: LONG_MUTED }}>VS</span>
             <span
               style={{
                 fontFamily: LONG_MONO,
                 fontWeight: 800,
-                fontSize: 13,
+                fontSize: 13.5,
                 color: badgeTextColor(colorB),
                 background: colorB,
                 padding: '3px 9px',
@@ -107,6 +124,14 @@ export function DuelChapterBumper({
             >
               {tickerB}
             </span>
+            <DuelBrandLogo
+              ticker={tickerB}
+              companyName={companyNameB}
+              logoUrl={logoUrlB}
+              color={colorB}
+              size={22}
+              idSuffix="bumper-b"
+            />
           </div>
         </div>
 

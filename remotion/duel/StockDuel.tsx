@@ -169,6 +169,10 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
                 titel={ch.titel}
                 tickerA={plan.tickerA}
                 tickerB={plan.tickerB}
+                companyNameA={plan.comparison.companyA.companyName}
+                companyNameB={plan.comparison.companyB.companyName}
+                logoUrlA={plan.comparison.companyA.logoUrl}
+                logoUrlB={plan.comparison.companyB.logoUrl}
                 colorA={colorA}
                 colorB={colorB}
                 gesamt={DUEL_KAPITEL_SPECS.length}
@@ -245,6 +249,8 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
             tickerB={plan.tickerB}
             companyNameA={plan.comparison.companyA.companyName}
             companyNameB={plan.comparison.companyB.companyName}
+            logoUrlA={plan.comparison.companyA.logoUrl}
+            logoUrlB={plan.comparison.companyB.logoUrl}
             colorA={colorA}
             colorB={colorB}
             ownedA={plan.comparison.companyA.owned}
