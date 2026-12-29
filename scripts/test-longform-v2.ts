@@ -3670,6 +3670,13 @@ test('ElevenLabs v4 TTS-Pipeline: Settings (0.54 / 0.72 / Speaker Boost / PVC cl
   assert.ok(roundedCash.includes('512 thousand dollars'), roundedCash)
   assert.ok(roundedCash.includes('2,150 euros'), roundedCash)
   assert.equal(pruefeTtsSanity(roundedCash).length, 0)
+
+  // Bereits expandierte TTS-Texte (Re-Voice-Pfad ohne Währungssymbol)
+  const roundedExpanded = formatiereFuerElevenLabs('10,000 dollars became 511,649 dollars and 2,150 euros.')
+  assert.ok(roundedExpanded.includes('10,000 dollars'), roundedExpanded)
+  assert.ok(roundedExpanded.includes('512 thousand dollars'), roundedExpanded)
+  assert.ok(roundedExpanded.includes('2,150 euros'), roundedExpanded)
+  assert.equal(pruefeTtsSanity(roundedExpanded).length, 0)
   assert.ok(FINANCE_TTS_DICTIONARY.length >= 20)
   assert.deepEqual([...ELEVENLABS_V4_AUDIO_TAGS], ['calm, measured', 'pause'])
 

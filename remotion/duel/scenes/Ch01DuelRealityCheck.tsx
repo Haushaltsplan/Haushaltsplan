@@ -6,8 +6,9 @@
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
-import { computeCh01SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
+import { computeCh01SyncPlan, type Ch01ClashMetric } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
+import { LongCompanyLogo } from '../../longform/LongCompanyLogo'
 import {
   DUEL_BORDER,
   DUEL_CARD,
@@ -36,6 +37,42 @@ const X0 = 152
 const X1 = 1796
 const Y0 = 224
 const Y1_BASE = 984
+
+function buildClashAdvantage(
+  m: Ch01ClashMetric,
+  tickerA: string,
+  tickerB: string,
+  colorA: string,
+  colorB: string,
+): { label: string; winnerColor: string } | null {
+  if (Math.abs(m.numA - m.numB) < 0.05) return null
+  const aWins = m.higherIsBetter ? m.numA > m.numB : m.numA < m.numB
+  const winnerTicker = aWins ? tickerA : tickerB
+  const winnerColor = aWins ? colorA : colorB
+  if (m.id === 'capex' && m.numA > 0 && m.numB > 0) {
+    const ratio = Math.max(m.numA, m.numB) / Math.max(0.1, Math.min(m.numA, m.numB))
+    return {
+      label: ratio >= 1.4 ? `${winnerTicker} ${ratio.toFixed(1)}× LIGHTER` : `${winnerTicker} LOWER CAPEX`,
+      winnerColor,
+    }
+  }
+  if (m.id === 'forward_pe' && m.numA > 0 && m.numB > 0) {
+    const ratio = Math.max(m.numA, m.numB) / Math.max(0.1, Math.min(m.numA, m.numB))
+    return {
+      label: ratio >= 1.2 ? `${winnerTicker} ${ratio.toFixed(1)}× CHEAPER` : `${winnerTicker} LOWER P/E`,
+      winnerColor,
+    }
+  }
+  if (m.id === 'max_dd') {
+    const diff = Math.abs(m.numA - m.numB)
+    return { label: `${winnerTicker} ${diff.toFixed(0)} pp SHALLOWER`, winnerColor }
+  }
+  if (m.id === 'net_debt') {
+    return { label: `${winnerTicker} CLEANER BALANCE`, winnerColor }
+  }
+  const diff = Math.abs(m.numA - m.numB)
+  return { label: `${winnerTicker} +${diff.toFixed(1)} pp EDGE`, winnerColor }
+}
 
 export function Ch01DuelRealityCheck({
   plan,
@@ -132,7 +169,12 @@ export function Ch01DuelRealityCheck({
   )
 
   // Return Attribution & Open Loop starten frühestens in Phase 2 (nie über dem Phase-1-Clash)
-  const showAttribution = frame >= raceStartFrame && (frame >= attrStart || focus.includes('attribution'))
+  // Lass den 10Y-Chart erst ~3,2s in voller Höhe zeichnen, bevor Attribution hochschiebt
+  const visualAttrStart =
+    clashEndFrame > 0 && attrStart <= raceStartFrame + 15
+      ? Math.min(Math.max(raceStartFrame + 60, ddStart - 15), raceStartFrame + Math.round(3.2 * fps))
+      : attrStart
+  const showAttribution = frame >= raceStartFrame && (frame >= visualAttrStart || focus.includes('attribution'))
   const showDrawdown = frame >= raceStartFrame && (frame >= ddStart || focus.includes('drawdown'))
   const inDrawdownBeat =
     frame >= raceStartFrame &&
@@ -150,7 +192,7 @@ export function Ch01DuelRealityCheck({
   const glowSpy = raceFinished && focus.includes('spy')
 
   const attrSpring = spring({
-    frame: Math.max(0, frame - attrStart),
+    frame: Math.max(0, frame - visualAttrStart),
     fps,
     config: { damping: 16, mass: 0.8 },
   })
@@ -208,6 +250,10 @@ export function Ch01DuelRealityCheck({
   const pathA = useMemo(() => buildPath((i) => pts[i]!.stockAUsd, curA), [geo, pts, n, curIdx, curIdxFloat, curA])
   const pathB = useMemo(() => buildPath((i) => pts[i]!.stockBUsd, curB), [geo, pts, n, curIdx, curIdxFloat, curB])
   const pathSpy = useMemo(() => buildPath((i) => pts[i]!.spyUsd, curSpy), [geo, pts, n, curIdx, curIdxFloat, curSpy])
+
+  const endXFloat = geo ? geo.x(curIdxFloat).toFixed(1) : `${X0}`
+  const areaA = geo && pathA ? `${pathA} L ${endXFloat} ${y1} L ${X0} ${y1} Z` : ''
+  const areaB = geo && pathB ? `${pathB} L ${endXFloat} ${y1} L ${X0} ${y1} Z` : ''
 
   // Koordinaten für die beiden Max-Drawdown-Marker (mit Kollisionsvermeidung)
   const ddA = a.backtest.maxDrawdown
@@ -326,24 +372,14 @@ export function Ch01DuelRealityCheck({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                <div
-                  style={{
-                    width: 66,
-                    height: 66,
-                    borderRadius: 16,
-                    background: mitAlpha(colorA, 0.14),
-                    border: `2px solid ${mitAlpha(colorA, 0.72)}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontFamily: LONG_MONO,
-                    fontWeight: 900,
-                    fontSize: 20,
-                    color: colorA,
-                  }}
-                >
-                  {a.ticker}
-                </div>
+                <LongCompanyLogo
+                  ticker={a.ticker}
+                  companyName={a.companyName}
+                  logoUrl={a.logoUrl}
+                  color={colorA}
+                  size={66}
+                  variant="hero"
+                />
                 <div>
                   <div style={{ fontFamily: LONG_SERIF, fontSize: 34, color: LONG_TEXT, lineHeight: 1.05 }}>
                     {a.companyName}
@@ -380,24 +416,14 @@ export function Ch01DuelRealityCheck({
                     {b.businessModel.revenueModelTag.toUpperCase()} · {b.industry.toUpperCase()}
                   </div>
                 </div>
-                <div
-                  style={{
-                    width: 66,
-                    height: 66,
-                    borderRadius: 16,
-                    background: mitAlpha(colorB, 0.14),
-                    border: `2px solid ${mitAlpha(colorB, 0.72)}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontFamily: LONG_MONO,
-                    fontWeight: 900,
-                    fontSize: 20,
-                    color: colorB,
-                  }}
-                >
-                  {b.ticker}
-                </div>
+                <LongCompanyLogo
+                  ticker={b.ticker}
+                  companyName={b.companyName}
+                  logoUrl={b.logoUrl}
+                  color={colorB}
+                  size={66}
+                  variant="hero"
+                />
               </div>
             </div>
 
@@ -414,17 +440,22 @@ export function Ch01DuelRealityCheck({
               const pctA = Math.max(8, (absA / denom) * 100) * rowSpring
               const pctB = Math.max(8, (absB / denom) * 100) * rowSpring
               const isActive = idx === activeClashRowIdx
+              const adv = buildClashAdvantage(m, a.ticker, b.ticker, colorA, colorB)
+              const unit = m.textA.endsWith('x') ? 'x' : '%'
+              const displayA = rowSpring >= 0.99 ? m.textA : `${(m.numA * rowSpring).toFixed(1)}${unit}`
+              const displayB = rowSpring >= 0.99 ? m.textB : `${(m.numB * rowSpring).toFixed(1)}${unit}`
+              const highlightColor = adv?.winnerColor ?? colorA
               return (
                 <div
                   key={m.id}
                   style={{
                     background: isActive ? 'rgba(22,22,28,0.96)' : DUEL_CARD,
-                    border: `1.5px solid ${isActive ? mitAlpha(colorA, 0.65) : DUEL_BORDER}`,
-                    boxShadow: isActive ? `0 0 32px ${mitAlpha(colorA, 0.18)}` : 'none',
+                    border: `1.5px solid ${isActive ? mitAlpha(highlightColor, 0.72) : DUEL_BORDER}`,
+                    boxShadow: isActive ? `0 0 34px ${mitAlpha(highlightColor, 0.2)}` : 'none',
                     borderRadius: 20,
-                    padding: '24px 32px',
+                    padding: '22px 32px',
                     display: 'grid',
-                    gridTemplateColumns: '175px 1fr 240px 1fr 175px',
+                    gridTemplateColumns: '185px 1fr 270px 1fr 185px',
                     alignItems: 'center',
                     gap: 22,
                     opacity: Math.max(0.2, rowSpring),
@@ -441,7 +472,7 @@ export function Ch01DuelRealityCheck({
                       fontVariantNumeric: 'tabular-nums',
                     }}
                   >
-                    {m.textA}
+                    {displayA}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-end', height: 26, background: 'rgba(243,241,236,0.05)', borderRadius: 999, overflow: 'hidden' }}>
                     <div
@@ -453,7 +484,7 @@ export function Ch01DuelRealityCheck({
                       }}
                     />
                   </div>
-                  <div style={{ textAlign: 'center' }}>
+                  <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7 }}>
                     <div
                       style={{
                         fontFamily: LONG_MONO,
@@ -465,6 +496,24 @@ export function Ch01DuelRealityCheck({
                     >
                       {m.label}
                     </div>
+                    {adv && (
+                      <div
+                        style={{
+                          fontFamily: LONG_MONO,
+                          fontWeight: 800,
+                          fontSize: 11,
+                          letterSpacing: 1.1,
+                          color: adv.winnerColor,
+                          background: mitAlpha(adv.winnerColor, 0.14),
+                          border: `1px solid ${mitAlpha(adv.winnerColor, 0.45)}`,
+                          borderRadius: 999,
+                          padding: '3px 10px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {adv.label}
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-start', height: 26, background: 'rgba(243,241,236,0.05)', borderRadius: 999, overflow: 'hidden' }}>
                     <div
@@ -487,7 +536,7 @@ export function Ch01DuelRealityCheck({
                       fontVariantNumeric: 'tabular-nums',
                     }}
                   >
-                    {m.textB}
+                    {displayB}
                   </div>
                 </div>
               )
@@ -551,26 +600,57 @@ export function Ch01DuelRealityCheck({
 
       {/* PHASE 2 & 3: Synchronisierter 10-Jahres-Backtest, Drawdown-Marker, Attribution & Open Loop */}
       <AbsoluteFill style={{ padding: '62px 96px 36px', opacity: chartOpacity }}>
-        {baseGeo?.useLogScale && (
+        {(baseGeo?.useLogScale || (frame >= raceStartFrame && !raceFinished)) && (
           <div
             style={{
               position: 'absolute',
               left: X0 + 12,
               top: Y0 + 10,
               zIndex: 4,
-              fontFamily: LONG_MONO,
-              fontWeight: 800,
-              fontSize: 11,
-              letterSpacing: 1.5,
-              color: LONG_MUTED,
-              background: 'rgba(18,18,22,0.88)',
-              border: `1px solid ${DUEL_BORDER}`,
-              borderRadius: 6,
-              padding: '3px 9px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
               pointerEvents: 'none',
             }}
           >
-            LOG SCALE
+            {baseGeo?.useLogScale && (
+              <div
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 800,
+                  fontSize: 11,
+                  letterSpacing: 1.5,
+                  color: LONG_MUTED,
+                  background: 'rgba(18,18,22,0.88)',
+                  border: `1px solid ${DUEL_BORDER}`,
+                  borderRadius: 6,
+                  padding: '3px 9px',
+                }}
+              >
+                LOG SCALE
+              </div>
+            )}
+            {frame >= raceStartFrame && !raceFinished && pts[curIdx]?.date && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontFamily: LONG_MONO,
+                  fontWeight: 800,
+                  fontSize: 12,
+                  letterSpacing: 1.4,
+                  color: LONG_TEXT,
+                  background: 'rgba(18,18,22,0.92)',
+                  border: `1px solid ${mitAlpha(colorA, 0.5)}`,
+                  borderRadius: 6,
+                  padding: '3px 10px',
+                }}
+              >
+                <span style={{ width: 7, height: 7, borderRadius: 999, background: colorA, display: 'inline-block' }} />
+                {pts[curIdx]!.date.slice(0, 4)}
+              </div>
+            )}
           </div>
         )}
       {/* Header + Live-KPI-Karten */}
@@ -676,6 +756,16 @@ export function Ch01DuelRealityCheck({
 
       {/* Überlagerter 10Y-Backtest-Linienchart mit sauberen Achsen & Drawdown-Markern */}
       <svg width={1920} height={1080} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
+        <defs>
+          <linearGradient id="ch01-area-a" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={colorA} stopOpacity={0.14} />
+            <stop offset="100%" stopColor={colorA} stopOpacity={0} />
+          </linearGradient>
+          <linearGradient id="ch01-area-b" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={colorB} stopOpacity={0.14} />
+            <stop offset="100%" stopColor={colorB} stopOpacity={0} />
+          </linearGradient>
+        </defs>
         {/* Horizontale Y-Achsen-Gitterlinien (glatte Dollarstufen wie $10k, $30k, $50k, $70k) */}
         {geo?.gridTicks.map((val, i) => {
           const yy = geo.y(val)
@@ -744,6 +834,10 @@ export function Ch01DuelRealityCheck({
             opacity={dimSpy ? 0.35 : 0.9}
           />
         )}
+
+        {/* Dezente Area-Gradients hinter den Linien */}
+        {areaA && <path d={areaA} fill="url(#ch01-area-a)" opacity={dimA ? 0.15 : 1} />}
+        {areaB && <path d={areaB} fill="url(#ch01-area-b)" opacity={dimB ? 0.15 : 1} />}
 
         {/* Ticker A & Ticker B Linien */}
         {pathA && (
@@ -837,6 +931,47 @@ export function Ch01DuelRealityCheck({
             )}
             <circle cx={geo.x(curIdxFloat)} cy={geo.y(curA)} r={8} fill={colorA} opacity={dimA ? 0.35 : 1} />
             <circle cx={geo.x(curIdxFloat)} cy={geo.y(curB)} r={8} fill={colorB} opacity={dimB ? 0.35 : 1} />
+
+            {/* Live schwebende Endpunkt-Pills (Ticker + Wert, mit vertikaler Kollisionsvermeidung) */}
+            {frame >= raceStartFrame && (() => {
+              const tipX = geo.x(curIdxFloat)
+              const pillW = 118
+              const pillH = 26
+              const placeLeft = tipX + 14 + pillW > 1892
+              const px = placeLeft ? Math.max(X0 + 4, tipX - 14 - pillW) : Math.min(1892 - pillW, tipX + 14)
+              const rawYA = Math.max(Y0 + 4, Math.min(y1 - 34, geo.y(curA) - pillH / 2))
+              const rawYB = Math.max(Y0 + 4, Math.min(y1 - 34, geo.y(curB) - pillH / 2))
+              let pyA = rawYA
+              let pyB = rawYB
+              const minSep = 36
+              if (Math.abs(pyA - pyB) < minSep) {
+                if (rawYA <= rawYB) {
+                  pyA = Math.max(Y0 + 4, (rawYA + rawYB) / 2 - minSep / 2)
+                  pyB = Math.min(y1 - 34, pyA + minSep)
+                  if (pyB - pyA < minSep) pyA = Math.max(Y0 + 4, pyB - minSep)
+                } else {
+                  pyB = Math.max(Y0 + 4, (rawYA + rawYB) / 2 - minSep / 2)
+                  pyA = Math.min(y1 - 34, pyB + minSep)
+                  if (pyA - pyB < minSep) pyB = Math.max(Y0 + 4, pyA - minSep)
+                }
+              }
+              return (
+                <>
+                  <g transform={`translate(${px}, ${pyA})`} opacity={dimA ? 0.35 : 1}>
+                    <rect width={pillW} height={pillH} rx={7} fill="rgba(12,12,16,0.92)" stroke={mitAlpha(colorA, 0.78)} strokeWidth={1.3} />
+                    <text x={pillW / 2} y={17.5} textAnchor="middle" fill={colorA} fontFamily={LONG_MONO} fontWeight={800} fontSize={12.5}>
+                      {a.ticker} {fmtUsdAxis(curA)}
+                    </text>
+                  </g>
+                  <g transform={`translate(${px}, ${pyB})`} opacity={dimB ? 0.35 : 1}>
+                    <rect width={pillW} height={pillH} rx={7} fill="rgba(12,12,16,0.92)" stroke={mitAlpha(colorB, 0.78)} strokeWidth={1.3} />
+                    <text x={pillW / 2} y={17.5} textAnchor="middle" fill={colorB} fontFamily={LONG_MONO} fontWeight={800} fontSize={12.5}>
+                      {b.ticker} {fmtUsdAxis(curB)}
+                    </text>
+                  </g>
+                </>
+              )
+            })()}
           </>
         )}
       </svg>

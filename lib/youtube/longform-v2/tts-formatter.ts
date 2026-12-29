@@ -180,6 +180,23 @@ export function formatiereFuerElevenLabs(raw: string, opts?: TtsFormatOptions): 
     )
   }
 
+  // Post-Pass für bereits ausgeschriebene Beträge (z. B. beim Re-Voice eines bestehenden ttsText: "511,649 dollars")
+  t = t.replace(
+    /(^|[,(:/—–-]\s*|\s+)(minus\s+|plus\s+)?(\d{1,3}(?:,\d{3})+)\s+(Canadian dollars|Australian dollars|Hong Kong dollars|Swiss francs|Danish kroner|Swedish kronor|Norwegian kroner|dollars|euros|pounds|yen)\b/gi,
+    (full, lead, signWord, num, unit) => {
+      const numericVal = Number(String(num).replace(/,/g, ''))
+      const prefix = signWord ? String(signWord) : ''
+      if (!Number.isFinite(numericVal)) return full
+      if (numericVal >= 1_000_000 && numericVal % 100_000 !== 0) {
+        return `${lead}${prefix}${(Math.round(numericVal / 100_000) / 10).toFixed(1).replace(/\.0$/, '')} million ${String(unit)}`
+      }
+      if (numericVal >= 25_000 && numericVal < 1_000_000 && numericVal % 1000 !== 0) {
+        return `${lead}${prefix}${Math.round(numericVal / 1000)} thousand ${String(unit)}`
+      }
+      return full
+    },
+  )
+
   t = t.replace(/(?<![A-Za-z])([+-])?(\d+(?:\.\d+)?)\s*([KMBT])\b/g, (_, sign, num, suf) => {
     const prefix = sign === '-' ? 'minus ' : sign === '+' ? 'plus ' : ''
     const word = SCALE_WORDS[String(suf).toLowerCase()] ?? ''

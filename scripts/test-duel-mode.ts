@@ -1868,6 +1868,13 @@ test('Ch01 3-Phasen-Sync (MU-VS-NVDA Muster), Wort-Drawdown-Trigger, Clash-Metri
   assert.ok(ttsRounded.includes('512 thousand dollars'), ttsRounded)
   assert.ok(ttsRounded.includes('328 thousand dollars'), ttsRounded)
   assert.equal(pruefeDuelTtsSanity(ttsRounded).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsRounded)))
+
+  // Bereits expandierte TTS-Texte (Re-Voice-Pfad ohne "$") müssen ebenfalls gerundet werden
+  const ttsExpanded = formatiereDuelFuerElevenLabs('compounded 10,000 dollars into 511,649 dollars and 328,135 dollars')
+  assert.ok(ttsExpanded.includes('10,000 dollars'), ttsExpanded)
+  assert.ok(ttsExpanded.includes('512 thousand dollars'), ttsExpanded)
+  assert.ok(ttsExpanded.includes('328 thousand dollars'), ttsExpanded)
+  assert.equal(pruefeDuelTtsSanity(ttsExpanded).length, 0, JSON.stringify(pruefeDuelTtsSanity(ttsExpanded)))
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)
