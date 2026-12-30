@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createSupabaseFuerRequest, ownerUserIdAusRequest } from '@/lib/supabase-user'
 import { youtubeApiKonfiguriert } from '@/lib/youtube/youtube-oauth-server'
 import { normalisierePublishSettings } from '@/lib/youtube/youtube-publish-types'
+import { sanitiereYoutubeTags } from '@/lib/youtube/youtube-tags'
 import { starteYoutubeUpload } from '@/lib/youtube/youtube-upload-server'
 
 export const runtime = 'nodejs'
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
   const description = String(body.description ?? '').trim()
   const dateigroesse = Number(body.dateigroesse)
   const tags = Array.isArray(body.tags)
-    ? body.tags.map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean)
+    ? sanitiereYoutubeTags(body.tags.map((t) => String(t)))
     : []
   if (!title || title.length > 100) {
     return NextResponse.json({ error: 'Titel fehlt oder ist länger als 100 Zeichen.' }, { status: 400 })

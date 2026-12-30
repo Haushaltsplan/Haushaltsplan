@@ -20,6 +20,7 @@ import {
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
 import { formatSecKpiPromptBlockEn } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { aktualisiereDuelBeschreibung, normalizeDuelDirectives } from '@/lib/youtube/duel/duel-math'
+import { sanitiereYoutubeTags } from '@/lib/youtube/youtube-tags'
 import {
   buildDuelPinnedComment,
   buildDuelTitleOptions,
@@ -957,14 +958,14 @@ export async function generiereDuelVideoPlan(opts: {
       titleOptions: [],
       description: '',
       pinnedComment: '',
-      tags: [
+      tags: sanitiereYoutubeTags([
         `${cmp.companyA.ticker} vs ${cmp.companyB.ticker}`,
-        `${cmp.companyA.companyName} vs ${cmp.companyB.companyName}`,
+        `${bereinigeFirmenname(cmp.companyA.companyName) || cmp.companyA.ticker} vs ${bereinigeFirmenname(cmp.companyB.companyName) || cmp.companyB.ticker}`,
         `${cmp.companyA.ticker} stock`,
         `${cmp.companyB.ticker} stock`,
         'stock comparison',
         'fundamental investing',
-      ],
+      ]),
       privacy: 'private',
     },
   }

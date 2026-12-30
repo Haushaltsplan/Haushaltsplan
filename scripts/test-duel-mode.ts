@@ -32,6 +32,11 @@ import {
   sharesEvidenceFact,
 } from '@/lib/youtube/duel/duel-scene-sync'
 import {
+  berechneTagZeichen,
+  sanitiereYoutubeTags,
+  youtubeTagKosten,
+} from '@/lib/youtube/youtube-tags'
+import {
   badgeTextColor,
   buildColorPalette,
   colorsTooClose,
@@ -2076,6 +2081,32 @@ test('Full-Video Sync-Audit (MU-VS-NVDA Klasse): Ch03 Spoken-Order, Ch04 CapEx-S
   assert.ok(sync7.totalRevealStart < sync7.riskSpotlightStart!, `totalRevealStart (${sync7.totalRevealStart}) muss vor riskSpotlightStart (${sync7.riskSpotlightStart}) abgeschlossen sein`)
   assert.ok(sync7.disclosureStart != null && sync7.disclosureStart >= Math.round(108 * 30), `disclosureStart muss "hold no shares" erkennen: ${sync7.disclosureStart}`)
   assert.ok(sync7.holdsIfStartB < sync7.exitTriggerStartB, `holdsIfStartB (${sync7.holdsIfStartB}) muss vor exitTriggerStartB (${sync7.exitTriggerStartB}) liegen`)
+})
+
+test('YouTube Tag-Sanitizer: verhindert 400 invalidTags (Kommas, <>, Quotes & +2 Mehrwort-Budget <= 500)', () => {
+  const dirty = [
+    'Micron Technology, Inc. vs NVIDIA',
+    '<script>alert(1)</script> stock',
+    '"quoted tag"',
+    '#nvda',
+    'a',
+    'line1\nline2;tag',
+    'MU vs NVDA',
+    'mu vs nvda',
+  ]
+  const cleaned = sanitiereYoutubeTags(dirty)
+  assert.ok(cleaned.includes('Micron Technology Inc. vs NVIDIA'), `Komma muss entfernt sein: ${JSON.stringify(cleaned)}`)
+  assert.ok(!cleaned.some((t) => /[,#<>"\r\n]/.test(t)), `Verbotene Zeichen gefunden: ${JSON.stringify(cleaned)}`)
+  assert.equal(cleaned.filter((t) => t.toLowerCase() === 'mu vs nvda').length, 1, 'Duplikate müssen entfernt werden')
+  assert.ok(!cleaned.includes('a'), 'Zu kurze Tags (<2 Zeichen) müssen verworfen werden')
+
+  // 25 Mehrwort-Tags: naives .join(',').length ist < 500, aber inkl. YouTube-Quotes (+2 je Tag) > 500!
+  const multiWordTags = Array.from({ length: 25 }, (_, i) => `stock analysis topic number ${String(i).padStart(2, '0')}`)
+  // Jedes Tag ist 30 Zeichen -> 16 tags naive = 16*30+15 = 495 (<500), echte Kosten = 16*32+15 = 527 (>500!)
+  const packed = sanitiereYoutubeTags(multiWordTags)
+  assert.ok(berechneTagZeichen(packed) <= 480, `Effektive YouTube-Tag-Zeichen müssen <= 480 sein, war ${berechneTagZeichen(packed)}`)
+  assert.equal(youtubeTagKosten('nvidia stock'), 'nvidia stock'.length + 2)
+  assert.equal(youtubeTagKosten('NVDA'), 4)
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

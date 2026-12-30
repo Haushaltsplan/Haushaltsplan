@@ -9,6 +9,7 @@
 import 'server-only'
 
 import { frischesYoutubeAccessToken } from '@/lib/youtube/youtube-oauth-server'
+import { sanitiereYoutubeTags } from '@/lib/youtube/youtube-tags'
 import {
   baueThumbnailVariantenSpecs,
   rendereBrandThumbnailPng,
@@ -77,10 +78,11 @@ export async function starteYoutubeUpload(
   const effectivePrivacy = effektiveYoutubePrivacy({ privacy: s.privacy, publishAt })
   const tokens = await frischesYoutubeAccessToken(opts.ownerUserId)
 
+  const cleanTags = sanitiereYoutubeTags(opts.tags)
   const snippet: Record<string, unknown> = {
     title: opts.title.trim().slice(0, 100),
     description: opts.description.slice(0, 4950),
-    tags: opts.tags.slice(0, 30),
+    ...(cleanTags.length > 0 ? { tags: cleanTags } : {}),
     categoryId: s.categoryId || '27',
     ...(s.defaultLanguage ? { defaultLanguage: s.defaultLanguage } : {}),
     ...(s.defaultAudioLanguage ? { defaultAudioLanguage: s.defaultAudioLanguage } : {}),
@@ -129,9 +131,33 @@ export async function starteYoutubeUpload(
     body: JSON.stringify(activeBody),
   })
 
-  // Robuste Fallbacks für optionale / neuere API-Felder
-  for (let attempt = 0; attempt < 2 && !res.ok; attempt++) {
+  // Robuste Fallbacks für optionale / neuere API-Felder sowie `invalidTags`
+  let triedStrictTags = false
+  for (let attempt = 0; attempt < 4 && !res.ok; attempt++) {
     const errText = await res.clone().text()
+    if (/invalidTags|invalid video keywords/i.test(errText) && 'tags' in (activeBody.snippet as Record<string, unknown>)) {
+      const nextSnippet = { ...(activeBody.snippet as Record<string, unknown>) }
+      if (!triedStrictTags) {
+        triedStrictTags = true
+        const strictTags = sanitiereYoutubeTags(
+          cleanTags.map((t) => t.replace(/[^A-Za-z0-9\s.&+-]/g, ' ').replace(/\s+/g, ' ').trim()),
+          380,
+          20,
+        )
+        if (strictTags.length > 0) {
+          nextSnippet.tags = strictTags
+          activeBody = { ...activeBody, snippet: nextSnippet }
+          warnings.push('YouTube lehnte einen Tag ab — Tags wurden automatisch strenger bereinigt und gekürzt.')
+          res = await fetch(makeUrl(activeParts), { method: 'POST', headers, body: JSON.stringify(activeBody) })
+          continue
+        }
+      }
+      delete nextSnippet.tags
+      activeBody = { ...activeBody, snippet: nextSnippet }
+      warnings.push('YouTube lehnte die Video-Tags ab — Upload läuft ohne Tags weiter (bitte im Studio ergänzen).')
+      res = await fetch(makeUrl(activeParts), { method: 'POST', headers, body: JSON.stringify(activeBody) })
+      continue
+    }
     if (/containsSyntheticMedia/i.test(errText) && 'containsSyntheticMedia' in (activeBody.status as Record<string, unknown>)) {
       const nextStatus = { ...(activeBody.status as Record<string, unknown>) }
       delete nextStatus.containsSyntheticMedia
@@ -227,10 +253,11 @@ export async function aktualisiereYoutubeVideoMetadaten(opts: {
     throw new Error(`YouTube-Video ${opts.videoId} nicht gefunden.`)
   }
 
+  const nextTags = sanitiereYoutubeTags(opts.tags ?? existing.tags ?? [])
   const nextSnippet = {
     title: (opts.title?.trim() || existing.title || '').slice(0, 100),
     description: (opts.description ?? existing.description ?? '').slice(0, 4950),
-    tags: (opts.tags ?? existing.tags ?? []).slice(0, 30),
+    ...(nextTags.length > 0 ? { tags: nextTags } : {}),
     categoryId: existing.categoryId || '27',
     ...(existing.defaultLanguage ? { defaultLanguage: existing.defaultLanguage } : {}),
     ...(existing.defaultAudioLanguage ? { defaultAudioLanguage: existing.defaultAudioLanguage } : {}),
@@ -991,10 +1018,13 @@ export async function aktualisiereYoutubeVideoVollstaendig(
     throw new Error(`YouTube-Video ${opts.videoId} nicht gefunden.`)
   }
 
+  const nextTags = sanitiereYoutubeTags(
+    opts.tags ?? (Array.isArray(item.snippet.tags) ? item.snippet.tags.map(String) : []),
+  )
   const nextSnippet: Record<string, unknown> = {
     title: (opts.title?.trim() ?? String(item.snippet.title ?? '')).slice(0, 100),
     description: (opts.description ?? String(item.snippet.description ?? '')).slice(0, 4950),
-    tags: (opts.tags ?? (Array.isArray(item.snippet.tags) ? item.snippet.tags.map(String) : [])).slice(0, 30),
+    ...(nextTags.length > 0 ? { tags: nextTags } : {}),
     categoryId: opts.categoryId ?? String(item.snippet.categoryId ?? '27'),
   }
   const nextDefLang = opts.defaultLanguage ?? (typeof item.snippet.defaultLanguage === 'string' ? item.snippet.defaultLanguage : undefined)

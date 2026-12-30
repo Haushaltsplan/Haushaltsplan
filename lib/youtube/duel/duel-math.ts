@@ -6,6 +6,8 @@
  * zum 10Y-Median, Implied 5Y CAGR-Spannen und 100-Punkte-Scorecards werden exakt hier berechnet.
  */
 import { verifiziereSourceEvidence } from '@/lib/youtube/longform/longform-forensic-logik'
+import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
+import { sanitiereYoutubeTags } from '@/lib/youtube/youtube-tags'
 import { resolveDuelBrandColors } from '@/lib/youtube/duel/duel-colors'
 import {
   DUEL_COLOR_A,
@@ -1043,12 +1045,12 @@ export function baueLeerenDuelPlan(opts: {
       ],
       description: '',
       pinnedComment: `${cmp.companyA.ticker} vs. ${cmp.companyB.ticker} — which business fits your portfolio over the next 5 years?`,
-      tags: [
+      tags: sanitiereYoutubeTags([
         `${cmp.companyA.ticker} vs ${cmp.companyB.ticker}`,
-        `${cmp.companyA.companyName} vs ${cmp.companyB.companyName}`,
+        `${bereinigeFirmenname(cmp.companyA.companyName) || cmp.companyA.ticker} vs ${bereinigeFirmenname(cmp.companyB.companyName) || cmp.companyB.ticker}`,
         'stock duel',
         'fundamental investing',
-      ],
+      ]),
       privacy: 'private',
     },
   }
