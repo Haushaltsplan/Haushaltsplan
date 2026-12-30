@@ -3,6 +3,7 @@
  * 100 % Clean Voice (-15 LUFS), dauerhaft OHNE Hintergrundmusik.
  */
 import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
+import { bereinigeKonkateniertesMp3, toCleanArrayBuffer } from '@/lib/youtube/mp3-concat'
 import { TOP5_FPS, TOP5_HEIGHT, TOP5_WIDTH, type Top5KapitelId, type Top5VideoPlan } from '@/lib/youtube/top5/top5-types'
 import { normalizeVoiceChannelsToLufs } from '@/lib/youtube/voice-loudness'
 import { Top5BuyZone } from '@/remotion/top5/Top5BuyZone'
@@ -45,15 +46,41 @@ function pcmWav(audio: AudioBuffer): ArrayBuffer {
   return buffer
 }
 
+function kanteAufNull(audio: AudioBuffer): void {
+  const n = audio.length
+  if (n < 1) return
+  const ein = Math.min(Math.floor(n / 2), Math.max(1, Math.round(0.008 * audio.sampleRate)))
+  const aus = Math.min(n - ein, Math.max(1, Math.round(0.012 * audio.sampleRate)))
+  for (let c = 0; c < audio.numberOfChannels; c++) {
+    const data = audio.getChannelData(c)
+    for (let i = 0; i < ein; i++) {
+      const t = i / Math.max(1, ein - 1)
+      data[i] = (data[i] ?? 0) * 0.5 * (1 - Math.cos(Math.PI * t))
+    }
+    if (aus <= 1) {
+      data[n - 1] = 0
+    } else {
+      for (let j = 0; j < aus; j++) {
+        const idx = n - aus + j
+        data[idx] = (data[idx] ?? 0) * (1 - 0.5 * (1 - Math.cos(Math.PI * (j / (aus - 1)))))
+      }
+    }
+    data[0] = 0
+    data[n - 1] = 0
+  }
+}
+
 async function alsWavUrl(src: string | null, ctx: AudioContext, label: string): Promise<string> {
   const url = absolutWebMediaUrl(src)
   if (!url) throw new Error(`${label}: Audio-URL fehlt.`)
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
   if (!res.ok) throw new Error(`${label}: Audio HTTP ${res.status}`)
-  const buf = await res.arrayBuffer()
-  const audio = await ctx.decodeAudioData(buf.slice(0))
+  const rawBytes = new Uint8Array(await res.arrayBuffer())
+  const cleanBytes = bereinigeKonkateniertesMp3(rawBytes)
+  const audio = await ctx.decodeAudioData(toCleanArrayBuffer(cleanBytes))
   const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c))
   normalizeVoiceChannelsToLufs(channels, audio.sampleRate)
+  kanteAufNull(audio)
   return URL.createObjectURL(new Blob([pcmWav(audio)], { type: 'audio/wav' }))
 }
 

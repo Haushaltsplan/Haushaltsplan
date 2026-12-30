@@ -2,7 +2,8 @@
  * Timeline-Berechnung für „Top 5 Wide-Moat Stocks in the Buy Zone“ (7 Kapitel, ~12 Min.).
  * - Frame 0 startet SOFORT mit `ch01_hook` (KEIN Bumper vor dem Hook — optimal für Autoplay-Retention!).
  * - Kapitel #5..#1 & Comparison bekommen einen kurzen 1,2-Sek.-Bumper (36 Frames).
- * - Mappt alle `beats` per ElevenLabs Word-Timings auf lokale Frames.
+ * - Mappt alle `beats` per ElevenLabs Word-Timings auf lokale Frames (inkl. Satzanfang-Snapping
+ *   und Spoken-Number-Normalisierung).
  * - Blendet `SilentSubscribeBanner` sauber am Ende von `#3` (~50 %) ein + 3s Disclaimer-Outro.
  */
 import type { UiSfxKind } from '../../lib/youtube/longform-v2/ui-sfx'
@@ -38,6 +39,8 @@ export type TimedTop5Chapter = {
   durationInFrames: number
   audioPath: string | null
   tempoApplied?: number
+  scriptText: string
+  wordTimings: Top5WordTiming[]
   beats: TimedTop5Beat[]
 }
 
@@ -52,6 +55,38 @@ function normWord(w: string): string {
   return w.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
+function normalizeSpokenPhrase(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/\be\s+v\s+to\s+e[- ]?bit[- ]?dah\b/g, 'ev ebitda')
+    .replace(/\b(\d+)\s+point\s+(\d+)\s+percent\b/g, '$1.$2%')
+    .replace(/\b(\d+)\s+percent\b/g, '$1%')
+    .replace(/\bpoint\b/g, '.')
+    .replace(/\bpercent\b/g, '%')
+    .replace(/[^a-z0-9.%]+/g, ' ')
+    .trim()
+}
+
+function snapToSentenceStart(
+  wordTimings: Top5WordTiming[],
+  matchedIdx: number,
+  tempo: number,
+  minFrame: number,
+): number {
+  const safeTempo = tempo > 0 ? tempo : 1
+  const matchedFrame = Math.round((wordTimings[matchedIdx]!.startMs / safeTempo / 1000) * TOP5_FPS)
+  const searchFloor = Math.max(0, matchedIdx - 10)
+  for (let i = matchedIdx; i > searchFloor; i--) {
+    const prevRaw = wordTimings[i - 1]?.text.trim() ?? ''
+    if (/[.!?]$/.test(prevRaw)) {
+      const sentenceFrame = Math.round((wordTimings[i]!.startMs / safeTempo / 1000) * TOP5_FPS)
+      if (sentenceFrame >= minFrame) return sentenceFrame
+      break
+    }
+  }
+  return matchedFrame
+}
+
 function findAnchorFrame(
   scriptText: string,
   wordTimings: Top5WordTiming[],
@@ -63,30 +98,61 @@ function findAnchorFrame(
   const q = anchorPhrase.trim()
   if (!q) return null
 
+  const normQ = normalizeSpokenPhrase(q)
+
   if (wordTimings.length > 0) {
-    const toks = q.split(/\s+/).map(normWord).filter(Boolean).slice(0, 4)
-    if (toks.length > 0) {
-      for (let i = 0; i <= wordTimings.length - toks.length; i++) {
+    const rawToks = q.split(/\s+/).map(normWord).filter(Boolean).slice(0, 4)
+    if (rawToks.length > 0) {
+      for (let i = 0; i <= wordTimings.length - rawToks.length; i++) {
         let matched = true
-        for (let j = 0; j < toks.length; j++) {
+        for (let j = 0; j < rawToks.length; j++) {
           const wt = normWord(wordTimings[i + j]!.text)
-          const tk = toks[j]!
+          const tk = rawToks[j]!
           if (wt !== tk && !(wt.length >= 4 && tk.length >= 4 && (wt.startsWith(tk) || tk.startsWith(wt)))) {
             matched = false
             break
           }
         }
         if (matched) {
-          const frame = Math.round(((wordTimings[i]!.startMs / tempo) / 1000) * TOP5_FPS)
+          const frame = snapToSentenceStart(wordTimings, i, tempo, minFrame)
           if (frame >= minFrame && frame < totalFrames - 15) return frame
+        }
+      }
+    }
+
+    // Zweiter Pass mit Spoken-Number-Normalisierung ("point" -> ".", "percent" -> "%")
+    if (normQ.length >= 4) {
+      const qToks = normQ.split(/\s+/).map(normWord).filter(Boolean).slice(0, 4)
+      if (qToks.length > 0) {
+        for (let i = 0; i <= wordTimings.length - qToks.length; i++) {
+          let matched = true
+          for (let j = 0; j < qToks.length; j++) {
+            const wt = normWord(normalizeSpokenPhrase(wordTimings[i + j]!.text))
+            const tk = qToks[j]!
+            if (!wt || (wt !== tk && !(wt.length >= 4 && tk.length >= 4 && (wt.startsWith(tk) || tk.startsWith(wt))))) {
+              matched = false
+              break
+            }
+          }
+          if (matched) {
+            const frame = snapToSentenceStart(wordTimings, i, tempo, minFrame)
+            if (frame >= minFrame && frame < totalFrames - 15) return frame
+          }
         }
       }
     }
   }
 
-  const idx = scriptText.toLowerCase().indexOf(q.toLowerCase())
+  const lowScript = scriptText.toLowerCase()
+  const idx = lowScript.indexOf(q.toLowerCase())
   if (idx >= 0 && scriptText.length > 0) {
     const frame = Math.round((idx / scriptText.length) * totalFrames)
+    if (frame >= minFrame && frame < totalFrames - 15) return frame
+  }
+  const normScript = normalizeSpokenPhrase(scriptText)
+  const normIdx = normQ ? normScript.indexOf(normQ) : -1
+  if (normIdx >= 0 && normScript.length > 0) {
+    const frame = Math.round((normIdx / normScript.length) * totalFrames)
     if (frame >= minFrame && frame < totalFrames - 15) return frame
   }
   return null
@@ -167,6 +233,8 @@ export function computeTop5Timeline(plan: Top5VideoPlan): Top5Timeline {
       durationInFrames,
       audioPath: ch.audioPath,
       tempoApplied: ch.tempoApplied,
+      scriptText: ch.scriptText,
+      wordTimings: ch.wordTimings ?? [],
       beats,
     })
     cursor = from + durationInFrames

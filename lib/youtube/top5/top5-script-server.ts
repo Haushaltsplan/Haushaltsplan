@@ -90,7 +90,8 @@ STRICT YPP MONETIZATION & QUALITY RULES:
    - \`verdict_bridge\` (~25 words): Calm verdict + natural 1-sentence transition to the next stock (except #1 transitions into the comparison matrix).
 5. \`ch01_hook\` (75-105 words): Punchy, works even in muted autoplay. Tease the range of drawdowns and reveal up to 4 names — DO NOT reveal #1 by name in the hook!
 6. \`ch07_comparison\` (110-150 words): Briefly summarize the side-by-side 5-stock matrix (highlighting #1), state honest portfolio disclosure, remind viewers it is educational analysis (not financial advice), and ask a thoughtful watchlist question for comments.
-7. NO stage directions, NO markdown, NO brackets like [pause], NO URLs. Plain spoken prose only.`
+7. NO stage directions, NO markdown, NO brackets like [pause], NO URLs. Plain spoken prose only.
+8. STRICT USD ONLY: State ALL share prices, 52-week highs, revenues, and monetary figures strictly in US Dollars ($ / USD). NEVER use euros, EUR, €, pounds, GBP, £, or CHF — even for European companies like ASML or SAP.`
 
 function buildStockContext(plan: Top5VideoPlan): string {
   return plan.comparison.stocks
@@ -107,7 +108,7 @@ function buildStockContext(plan: Top5VideoPlan): string {
         currentPrice: s.currentPrice,
         high52w: s.high52w,
         drawdownPct: s.drawdownPct,
-        currency: s.currency,
+        currency: 'USD',
         bearCaseSummary: s.bearCaseSummary,
         moatScore: s.moatScore,
         moatVerdict: s.moatVerdict,

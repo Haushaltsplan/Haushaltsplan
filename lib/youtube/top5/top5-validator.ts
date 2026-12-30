@@ -41,6 +41,9 @@ const BANNED_LISTICLE_OPENERS_RE = [
   /^at\s+number\s+(?:five|four|three|two|one|5|4|3|2|1)\s+we\s+have\b/i,
 ]
 
+/** Verbotene Nicht-USD-Währungen in Top-5-Skripten (alle Kurse & Beträge strikt in USD). */
+const NON_USD_CURRENCY_RE = /\b(?:euros?|eur|gbp|pounds?\s+sterling|chf|swiss\s+francs?)\b|€|£/i
+
 export function zaehleTop5Woerter(text: string): number {
   const clean = (text ?? '').trim()
   if (!clean) return 0
@@ -73,6 +76,13 @@ export function pruefeTop5Kapitel(
 
   if (klingtNachDeutsch(txt)) {
     errors.push(`Kapitel ${chapter.nummer} enthält deutsche Begriffe — Skript muss 100 % Englisch sein.`)
+  }
+
+  const nonUsdMatch = NON_USD_CURRENCY_RE.exec(txt)
+  if (nonUsdMatch) {
+    errors.push(
+      `Kapitel ${chapter.nummer} nennt eine Nicht-USD-Währung ("${nonUsdMatch[0]}") — alle Kurse & Beträge müssen strikt in US-Dollar ($) sein.`,
+    )
   }
 
   for (const re of BANNED_ADVICE_OR_HYPE_RE) {

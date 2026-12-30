@@ -25,6 +25,7 @@ import {
   signiereUrls,
 } from '@/lib/youtube/longform/longform-db-server'
 import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { bereinigeKonkateniertesMp3, verbindeMp3ChunksSauber } from '@/lib/youtube/mp3-concat'
 import { formatiereTop5FuerElevenLabs, top5KapitelStabilityV4 } from '@/lib/youtube/top5/top5-tts'
 import type { Top5ChapterPlan, Top5WordTiming } from '@/lib/youtube/top5/top5-types'
 import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
@@ -52,14 +53,6 @@ function mp3DauerMs(buf: Buffer): number | null {
     if (o > 64_000) break
   }
   return null
-}
-
-function ohneId3Header(buf: Buffer): Buffer {
-  if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    const size = ((buf[6]! & 0x7f) << 21) | ((buf[7]! & 0x7f) << 14) | ((buf[8]! & 0x7f) << 7) | (buf[9]! & 0x7f)
-    return buf.subarray(Math.min(buf.length, 10 + size))
-  }
-  return buf
 }
 
 export function safeTop5ProjectSlug(projectId: string): string {
@@ -206,13 +199,14 @@ export async function generiereTop5KapitelStimme(opts: {
   // Lokaler Cache-Treffer
   if (!opts.forceRegenerate && !opts.hookTestOnly && existsSync(localAudio) && existsSync(localMeta)) {
     const [mp3, metaRaw] = await Promise.all([fs.readFile(localAudio), fs.readFile(localMeta, 'utf8')])
+    const cleanMp3 = Buffer.from(bereinigeKonkateniertesMp3(mp3))
     const meta = JSON.parse(metaRaw) as {
       durationMs: number
       wordTimings: Top5WordTiming[]
       tempoApplied?: number
     }
     return {
-      audioBase64: mp3.toString('base64'),
+      audioBase64: cleanMp3.toString('base64'),
       audioPath: relAudioPath,
       audioStoragePath: cloud?.audioPath ?? null,
       durationMs: meta.durationMs,
@@ -223,7 +217,7 @@ export async function generiereTop5KapitelStimme(opts: {
     }
   }
 
-  // Chunkweise synthetisieren
+  // Chunkweise synthetisieren (nur innerhalb desselben Kapitels kontextualisieren)
   const chunks = teileInTtsChunks(ttsText, 1200)
   const parts: Buffer[] = []
   const allWords: Top5WordTiming[] = []
@@ -231,8 +225,8 @@ export async function generiereTop5KapitelStimme(opts: {
 
   for (let i = 0; i < chunks.length; i++) {
     const chunkText = chunks[i]!
-    const prev = i > 0 ? chunks[i - 1] : opts.previousChapterText
-    const next = i < chunks.length - 1 ? chunks[i + 1] : opts.nextChapterText
+    const prev = i > 0 ? chunks[i - 1] : undefined
+    const next = i < chunks.length - 1 ? chunks[i + 1] : undefined
     const out = await synthChunk({
       text: chunkText,
       previousText: prev,
@@ -243,7 +237,7 @@ export async function generiereTop5KapitelStimme(opts: {
       stability,
       similarity,
     })
-    parts.push(i === 0 ? out.audio : ohneId3Header(out.audio))
+    parts.push(out.audio)
     for (const w of out.words) {
       allWords.push({
         text: w.text,
@@ -254,7 +248,7 @@ export async function generiereTop5KapitelStimme(opts: {
     offsetMs += out.durationMs
   }
 
-  let finalMp3 = Buffer.concat(parts)
+  let finalMp3: Buffer = Buffer.from(verbindeMp3ChunksSauber(parts))
   let finalDurationMs = Math.max(mp3DauerMs(finalMp3) ?? 0, offsetMs, 500)
   let finalWords = allWords
   let tempoApplied = 1
@@ -334,6 +328,7 @@ export async function ladeGecachteTop5Stimmen(opts: {
       audioStoragePath: string | null
       durationMs: number | null
       wordTimings: Top5WordTiming[]
+      tempoApplied: number | null
     }
   >
 > {
@@ -345,6 +340,7 @@ export async function ladeGecachteTop5Stimmen(opts: {
       audioStoragePath: string | null
       durationMs: number | null
       wordTimings: Top5WordTiming[]
+      tempoApplied: number | null
     }
   > = {}
   const owner = safeOwnerId()
@@ -360,17 +356,22 @@ export async function ladeGecachteTop5Stimmen(opts: {
     if (sp && signed[sp]) {
       let dur = ch.durationMs
       let wt = ch.wordTimings
+      let tempoApplied: number | null = ch.tempoApplied ?? null
       const metaPath = sp.replace(/\.mp3$/i, '.meta.json')
-      if (!dur && owner) {
+      if ((!dur || tempoApplied == null) && owner) {
         try {
           const metaBuf = await ladeHerunter(metaPath)
           if (metaBuf) {
             const parsed = JSON.parse(metaBuf.toString('utf8')) as {
               durationMs?: number
               wordTimings?: Top5WordTiming[]
+              tempoApplied?: number
             }
-            if (parsed.durationMs) dur = parsed.durationMs
-            if (Array.isArray(parsed.wordTimings)) wt = parsed.wordTimings
+            if (!dur && parsed.durationMs) dur = parsed.durationMs
+            if ((!wt || wt.length === 0) && Array.isArray(parsed.wordTimings)) wt = parsed.wordTimings
+            if (tempoApplied == null && typeof parsed.tempoApplied === 'number') {
+              tempoApplied = parsed.tempoApplied
+            }
           }
         } catch {
           /* ignore */
@@ -382,6 +383,7 @@ export async function ladeGecachteTop5Stimmen(opts: {
         audioStoragePath: sp,
         durationMs: dur,
         wordTimings: wt,
+        tempoApplied,
       }
       continue
     }
@@ -395,6 +397,7 @@ export async function ladeGecachteTop5Stimmen(opts: {
           audioStoragePath: ch.audioStoragePath ?? null,
           durationMs: ch.durationMs,
           wordTimings: ch.wordTimings,
+          tempoApplied: ch.tempoApplied ?? null,
         }
         continue
       }
@@ -405,6 +408,7 @@ export async function ladeGecachteTop5Stimmen(opts: {
       audioStoragePath: null,
       durationMs: null,
       wordTimings: [],
+      tempoApplied: null,
     }
   }
 

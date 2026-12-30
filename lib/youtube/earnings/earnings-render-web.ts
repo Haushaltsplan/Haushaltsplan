@@ -11,6 +11,7 @@ import {
   type EarningsVideoPlan,
 } from '@/lib/youtube/earnings/earnings-types'
 import { absolutWebMediaUrl, istBrowserAudioUrl } from '@/lib/youtube/moat-short-media-src'
+import { bereinigeKonkateniertesMp3, toCleanArrayBuffer } from '@/lib/youtube/mp3-concat'
 import { normalizeVoiceChannelsToLufs } from '@/lib/youtube/voice-loudness'
 import { QuarterlyEarnings } from '@/remotion/earnings/QuarterlyEarnings'
 import { DEFAULT_EARNINGS_PLAN } from '@/remotion/earnings/demo-earnings-plan'
@@ -105,8 +106,9 @@ async function alsWavUrl(src: string | null, ctx: AudioContext, label?: string):
   if (!url) return null
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
   if (!res.ok) throw new Error(`${label ? `${label}: ` : ''}Audio HTTP ${res.status}`)
-  const buf = await res.arrayBuffer()
-  const audio = await ctx.decodeAudioData(buf.slice(0))
+  const rawBytes = new Uint8Array(await res.arrayBuffer())
+  const cleanBytes = bereinigeKonkateniertesMp3(rawBytes)
+  const audio = await ctx.decodeAudioData(toCleanArrayBuffer(cleanBytes))
   const channels = Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c))
   normalizeVoiceChannelsToLufs(channels, audio.sampleRate)
   kanteAufNull(audio)

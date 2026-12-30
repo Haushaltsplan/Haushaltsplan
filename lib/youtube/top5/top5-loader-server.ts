@@ -24,6 +24,7 @@ import {
 } from '@/lib/portfolio-analyse/sec-company-kpis-summary'
 import { erfasseGeminiPipelineUsage, pipelineFastModelle } from '@/lib/youtube/gemini-pipeline-config'
 import { parseLlmJsonRobust } from '@/lib/youtube/llm-json'
+import { sanitiereVideoTextEnglisch, sektorEnglischSicher } from '@/lib/youtube/longform/longform-en'
 import { baueFaktenblatt } from '@/lib/youtube/longform/longform-fakten'
 import { bereinigeFirmenname } from '@/lib/youtube/longform/longform-sync'
 import type { LongformFaktenblatt } from '@/lib/youtube/longform/longform-types'
@@ -53,15 +54,101 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10
 }
 
-function kmNum(paket: FundamentaldatenPaket, id: string): number | null {
-  const v = paket.keyMetrics.find((m) => m.id === id)?.zahl
-  return v != null && Number.isFinite(v) ? v : null
+function kmNumAny(paket: FundamentaldatenPaket, ids: readonly string[]): number | null {
+  for (const id of ids) {
+    const v = paket.keyMetrics.find((m) => m.id === id)?.zahl
+    if (v != null && Number.isFinite(v)) return v
+  }
+  return null
 }
 
-function seriesPoints(fb: LongformFaktenblatt, reiheId: string) {
+function seriesLinePoints(fb: LongformFaktenblatt, reiheId: string, lineId?: string) {
   const r = fb.reihen.find((x) => x.id === reiheId)
-  const pts = r?.linien[0]?.punkte ?? []
+  const line = lineId ? r?.linien.find((l) => l.id === lineId) : r?.linien[0]
+  const pts = line?.punkte ?? []
   return [...pts].sort((a, b) => a.jahr - b.jahr)
+}
+
+const FX_FALLBACK_TO_USD: Record<string, number> = {
+  USD: 1,
+  EUR: 1.08,
+  GBP: 1.27,
+  GBp: 0.0127,
+  GBX: 0.0127,
+  CHF: 1.12,
+  CAD: 0.72,
+  AUD: 0.65,
+  DKK: 0.145,
+  SEK: 0.095,
+  NOK: 0.092,
+  JPY: 0.0065,
+  HKD: 0.128,
+  SGD: 0.74,
+  TWD: 0.031,
+}
+
+async function ladeFxKursZuUsd(currency: string): Promise<number> {
+  const raw = (currency || 'USD').trim()
+  if (!raw || raw.toUpperCase() === 'USD') return 1
+  const isPence = raw === 'GBp' || raw.toUpperCase() === 'GBX'
+  const iso = isPence ? 'GBP' : raw.toUpperCase()
+  const divisor = isPence ? 100 : 1
+  try {
+    const fxSymbol = `${iso}USD=X`
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(fxSymbol)}?range=5d&interval=1d`
+    const res = await fetch(url, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(10_000) })
+    if (res.ok) {
+      const json = (await res.json()) as {
+        chart?: {
+          result?: Array<{
+            meta?: { regularMarketPrice?: number }
+            indicators?: { quote?: Array<{ close?: (number | null)[] }> }
+          }>
+        }
+      }
+      const r = json.chart?.result?.[0]
+      const metaPrice = r?.meta?.regularMarketPrice
+      if (typeof metaPrice === 'number' && Number.isFinite(metaPrice) && metaPrice > 0) {
+        return metaPrice / divisor
+      }
+      const closes = (r?.indicators?.quote?.[0]?.close ?? []).filter(
+        (c): c is number => typeof c === 'number' && Number.isFinite(c) && c > 0,
+      )
+      if (closes.length > 0) {
+        return closes[closes.length - 1]! / divisor
+      }
+    }
+  } catch {
+    /* Fallback unten */
+  }
+  return FX_FALLBACK_TO_USD[raw] ?? FX_FALLBACK_TO_USD[iso] ?? 1
+}
+
+async function ladeYahoo1YKurseInUsd(
+  ticker: string,
+  symbolYahoo: string,
+): Promise<{ currency: 'USD'; points: { date: string; close: number }[]; usedSymbol: string }> {
+  const cleanTicker = ticker.trim().toUpperCase()
+  const cleanSymbol = (symbolYahoo || cleanTicker).trim()
+
+  // Für US-Ticker mit ausländischer Yahoo-Börse (z. B. ASML.AS, SAP.DE, NVO.CO) zuerst US-USD-Listing laden
+  if (cleanSymbol.includes('.') && /^[A-Z]{1,5}$/.test(cleanTicker)) {
+    const usChart = await ladeYahoo1YKurse(cleanTicker)
+    if (usChart.currency.toUpperCase() === 'USD' && usChart.points.length >= 20) {
+      return { currency: 'USD', points: usChart.points, usedSymbol: cleanTicker }
+    }
+  }
+
+  const chart = await ladeYahoo1YKurse(cleanSymbol)
+  if (chart.currency.toUpperCase() !== 'USD' && chart.points.length > 0) {
+    const fx = await ladeFxKursZuUsd(chart.currency)
+    return {
+      currency: 'USD',
+      points: chart.points.map((p) => ({ date: p.date, close: p.close * fx })),
+      usedSymbol: cleanSymbol,
+    }
+  }
+  return { currency: 'USD', points: chart.points, usedSymbol: cleanSymbol }
 }
 
 function cagrFromSeries(
@@ -254,8 +341,9 @@ async function ladeEinzelAktie(
   const companyName = bereinigeFirmenname(frisch.firmenname || ticker)
 
   const symbolYahoo = frisch.paket.symbolYahoo || ticker
-  const [chart1y, logoUrl, newsRes, secCompanyKpisRaw] = await Promise.all([
-    ladeYahoo1YKurse(symbolYahoo),
+  const paketCurrencyRaw = (frisch.paket.waehrung || 'USD').trim()
+  const [chart1y, logoUrl, newsRes, secCompanyKpisRaw, paketFxToUsd] = await Promise.all([
+    ladeYahoo1YKurseInUsd(ticker, symbolYahoo),
     findeMoatShortLogo({
       ticker,
       firmenname: companyName,
@@ -265,6 +353,7 @@ async function ladeEinzelAktie(
     }).catch(() => null),
     ladeFundamentalNews(symbolYahoo, companyName).catch(() => []),
     ladeSecCompanyKpisAusCache(analyseTickerFuerPosition(frisch.isin ?? '', symbolYahoo)).catch(() => null),
+    paketCurrencyRaw.toUpperCase() !== 'USD' ? ladeFxKursZuUsd(paketCurrencyRaw) : Promise.resolve(1),
   ])
   const verifiedSecKpis = baueSecKpiYoutubeBlock(baueVerifizierteSecKpiSummary(secCompanyKpisRaw))
 
@@ -272,47 +361,67 @@ async function ladeEinzelAktie(
   if (dd.series.length === 0) {
     warnings.push(`${ticker}: 1Y-Kursreihe von Yahoo nicht verfügbar — Fallback-Kurs genutzt.`)
   }
-  const fallbackPrice = kmNum(frisch.paket, 'price') ?? kmNum(frisch.paket, 'kurs') ?? 100
+  const fallbackPriceRaw = kmNumAny(frisch.paket, ['kurs', 'kurs_aktuell', 'price'])
+  const fallbackPrice = fallbackPriceRaw != null ? fallbackPriceRaw * paketFxToUsd : 100
   const currentPrice = dd.currentPrice > 0 ? dd.currentPrice : fallbackPrice
   const high52w = dd.high52w > 0 ? dd.high52w : currentPrice
 
-  // Kennzahlen aus Faktenblatt / KeyMetrics extrahieren
-  const revSeries = seriesPoints(fb, 'revenue')
-  const omSeries = seriesPoints(fb, 'operatingMargin')
-  const fcfmSeries = seriesPoints(fb, 'fcfMargin')
-  const roicSeries = seriesPoints(fb, 'roic')
-  const fwdPeSeries = seriesPoints(fb, 'forwardPe')
-  const evEbitdaSeries = seriesPoints(fb, 'evEbitda')
+  // Kennzahlen aus Faktenblatt / KeyMetrics mit den echten Repo-IDs extrahieren
+  const revSeries = seriesLinePoints(fb, 'umsatz')
+  const fcfSeries = seriesLinePoints(fb, 'fcf')
+  const grossMarginSeries = seriesLinePoints(fb, 'marge', 'brutto')
+  const omSeries = seriesLinePoints(fb, 'marge', 'ebit')
+  const roicSeries = seriesLinePoints(fb, 'roic')
+  const kgvSeries = seriesLinePoints(fb, 'kgv')
+  const evEbitdaSeries = seriesLinePoints(fb, 'ev_ebitda')
+  const fcfYieldSeries = seriesLinePoints(fb, 'fcf_rendite')
+
+  const fcfMarginSeries = revSeries.flatMap((r) => {
+    const f = fcfSeries.find((p) => p.jahr === r.jahr)
+    if (!f || !Number.isFinite(r.wert) || r.wert <= 0) return []
+    return [{ jahr: r.jahr, wert: round1((f.wert / r.wert) * 100), schaetzung: Boolean(r.schaetzung || f.schaetzung) }]
+  })
 
   const lastActual = <T extends { schaetzung: boolean }>(arr: T[]): T | null => {
     const act = arr.filter((p) => !p.schaetzung)
     return act[act.length - 1] ?? arr[arr.length - 1] ?? null
   }
 
-  const roicPct = lastActual(roicSeries)?.wert ?? kmNum(frisch.paket, 'roic')
+  const roicPct = kmNumAny(frisch.paket, ['ltm_roic', 'roic']) ?? lastActual(roicSeries)?.wert ?? null
   const roicReihe = fb.reihen.find((r) => r.id === 'roic')
-  const waccPct = roicReihe?.wacc != null && Number.isFinite(roicReihe.wacc) ? round1(roicReihe.wacc) : 8.5
-  const grossMarginPct = kmNum(frisch.paket, 'grossMargin') ?? lastActual(seriesPoints(fb, 'grossMargin'))?.wert ?? null
-  const operatingMarginPct = lastActual(omSeries)?.wert ?? kmNum(frisch.paket, 'operatingMargin')
-  const fcfMarginPct = lastActual(fcfmSeries)?.wert ?? kmNum(frisch.paket, 'fcfMargin')
-  const revCagr5yPct = cagrFromSeries(revSeries, 5) ?? cagrFromSeries(revSeries, 3)
-  const netDebtToEbitda = kmNum(frisch.paket, 'netDebtToEbitda')
-  const fcfYieldPct = kmNum(frisch.paket, 'fcfYield')
-  const divYieldPct = kmNum(frisch.paket, 'dividendYield')
-  const marketCapUsdM = kmNum(frisch.paket, 'marketCap')
+  const waccRaw = roicReihe?.wacc ?? kmNumAny(frisch.paket, ['wacc'])
+  const waccPct = waccRaw != null && Number.isFinite(waccRaw) ? round1(waccRaw) : 8.5
+  const grossMarginPct =
+    kmNumAny(frisch.paket, ['ltm_brutto', 'grossMargin']) ?? lastActual(grossMarginSeries)?.wert ?? null
+  const operatingMarginPct =
+    kmNumAny(frisch.paket, ['ltm_op_marge', 'ltm_ebit', 'operatingMargin']) ?? lastActual(omSeries)?.wert ?? null
+  const fcfMarginPct =
+    lastActual(fcfMarginSeries)?.wert ?? kmNumAny(frisch.paket, ['fcf_marge', 'fcfMargin']) ?? null
+  const revCagr5yPct =
+    cagrFromSeries(revSeries, 5) ??
+    kmNumAny(frisch.paket, ['rev_cagr_5y', 'fwd_rev_cagr_2y']) ??
+    cagrFromSeries(revSeries, 3)
+  const netDebtToEbitda = kmNumAny(frisch.paket, ['net_debt_ebitda', 'netDebtToEbitda'])
+  const fcfYieldPct =
+    kmNumAny(frisch.paket, ['ntm_fcf_rendite', 'ltm_fcf_rendite', 'fcf_rendite', 'fcfYield']) ??
+    lastActual(fcfYieldSeries)?.wert ??
+    null
+  const divYieldPct = kmNumAny(frisch.paket, ['div_yield', 'dividendenrendite', 'dividendYield'])
+  const marketCapRaw = kmNumAny(frisch.paket, ['boersenwert', 'market_cap', 'marketCap'])
+  const marketCapUsdM = marketCapRaw != null ? marketCapRaw * paketFxToUsd : null
 
-  // Mehrjahres-Reihe für variable Remotion-Charts
-  const years = [...new Set([...revSeries, ...omSeries, ...fcfmSeries, ...roicSeries].map((p) => p.jahr))]
+  // Mehrjahres-Reihe für variable Remotion-Charts (Monetäre Größen strikt in USD)
+  const years = [...new Set([...revSeries, ...omSeries, ...fcfMarginSeries, ...roicSeries].map((p) => p.jahr))]
     .sort((a, b) => a - b)
     .slice(-7)
   const annualSeries: Top5AnnualMetric[] = years.map((year) => {
     const r = revSeries.find((p) => p.jahr === year)
     const o = omSeries.find((p) => p.jahr === year)
-    const f = fcfmSeries.find((p) => p.jahr === year)
+    const f = fcfMarginSeries.find((p) => p.jahr === year)
     const ro = roicSeries.find((p) => p.jahr === year)
     return {
       year,
-      revenueUsdM: r ? Math.round(r.wert) : null,
+      revenueUsdM: r ? Math.round(r.wert * paketFxToUsd) : null,
       operatingMarginPct: o ? round1(o.wert) : null,
       fcfMarginPct: f ? round1(f.wert) : null,
       roicPct: ro ? round1(ro.wert) : null,
@@ -321,20 +430,31 @@ async function ladeEinzelAktie(
   })
 
   // Bewertungskorridor (bevorzugt Forward P/E, sonst EV/EBITDA)
-  const usePe = fwdPeSeries.length >= 3 || (kmNum(frisch.paket, 'forwardPe') ?? 0) > 0
-  const rawValSeries = (usePe ? fwdPeSeries : evEbitdaSeries)
+  const ntmPe = kmNumAny(frisch.paket, ['ntm_pe', 'fwd_pe', 'forwardPe', 'ltm_pe', 'kgv'])
+  const ntmEvEbitda = kmNumAny(frisch.paket, ['ntm_ev_ebitda', 'ev_ebitda', 'evEbitda'])
+  const peSeriesClean = kgvSeries
     .filter((p) => !p.schaetzung && p.wert > 0 && p.wert < 150)
     .map((p) => ({ year: p.jahr, value: round1(p.wert) }))
-  const currentMultiple = usePe
-    ? kmNum(frisch.paket, 'forwardPe') ?? rawValSeries[rawValSeries.length - 1]?.value ?? null
-    : kmNum(frisch.paket, 'evEbitda') ?? rawValSeries[rawValSeries.length - 1]?.value ?? null
+  const evSeriesClean = evEbitdaSeries
+    .filter((p) => !p.schaetzung && p.wert > 0 && p.wert < 150)
+    .map((p) => ({ year: p.jahr, value: round1(p.wert) }))
+
+  const usePe =
+    (ntmPe != null && ntmPe > 0 && ntmPe < 150 && peSeriesClean.length >= 3) ||
+    (peSeriesClean.length >= 3 && evSeriesClean.length < 3) ||
+    (evSeriesClean.length < 3 && !(ntmEvEbitda != null && ntmEvEbitda > 0))
+  const rawValSeries = usePe ? peSeriesClean : evSeriesClean
+  const currentMultipleRaw = usePe
+    ? ntmPe ?? rawValSeries[rawValSeries.length - 1]?.value ?? null
+    : ntmEvEbitda ?? rawValSeries[rawValSeries.length - 1]?.value ?? null
+  const currentMultiple = currentMultipleRaw != null && Number.isFinite(currentMultipleRaw) ? round1(currentMultipleRaw) : null
   const valuation = computeTop5Valuation({
     metricLabel: usePe ? 'Forward P/E' : 'EV/EBITDA',
     current: currentMultiple,
     series: rawValSeries,
-    fcfYieldPct,
+    fcfYieldPct: fcfYieldPct != null ? round1(fcfYieldPct) : null,
     growthCagrPct: revCagr5yPct ?? 8,
-    divYieldPct,
+    divYieldPct: divYieldPct != null ? round1(divYieldPct) : null,
   })
 
   // Moat-Säulen (deterministisch aus Fundamentalfakten)
@@ -378,8 +498,8 @@ async function ladeEinzelAktie(
   ]
 
   const newsHeadlines = (newsRes ?? []).slice(0, 6).map((n) => n.titel).filter(Boolean)
-  const sector = frisch.paket.sektor || 'Global Equity'
-  const industry = frisch.paket.branche || sector
+  const sector = sektorEnglischSicher(frisch.paket.sektor || fb.sektor, 'Global Equity')
+  const industry = sektorEnglischSicher(frisch.paket.branche || fb.branche, sector)
 
   const qual = await extrahiereQualitativeMoatUndBearCase({
     ticker,
@@ -406,7 +526,7 @@ async function ladeEinzelAktie(
     ticker,
     companyName,
     brandColor: pickBrandColorForTicker(ticker, index),
-    currency: chart1y.currency || 'USD',
+    currency: 'USD',
     sector,
     industry,
     currentPrice: round1(currentPrice),
@@ -420,14 +540,14 @@ async function ladeEinzelAktie(
     moatVisualVariant: 'moat_pillars',
     openingAngle: 'drawdown_shock',
     priceSeries1y: dd.series,
-    bearCaseSummary: qual.bearCaseSummary,
+    bearCaseSummary: sanitiereVideoTextEnglisch(qual.bearCaseSummary),
     moatScore,
     moatVerdict,
     moatPillars,
-    moatArguments: qual.moatArguments,
-    keyRisk: qual.keyRisk,
-    secEvidenceQuote: qual.secEvidenceQuote,
-    sourceLabel: qual.sourceLabel,
+    moatArguments: qual.moatArguments.map((arg) => sanitiereVideoTextEnglisch(arg)).filter(Boolean),
+    keyRisk: sanitiereVideoTextEnglisch(qual.keyRisk),
+    secEvidenceQuote: sanitiereVideoTextEnglisch(qual.secEvidenceQuote),
+    sourceLabel: sanitiereVideoTextEnglisch(qual.sourceLabel, `${ticker} Fundamentals & Recent News`),
     revCagr5yPct,
     roicPct: roicPct != null ? round1(roicPct) : null,
     waccPct,

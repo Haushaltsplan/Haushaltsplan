@@ -1,7 +1,7 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { PaAktienSucheInput, type AktienSucheAuswahl } from '@/components/portfolio-analyse/pa-aktien-suche-input'
 import { LF_FELD, LF_KNOPF, LF_KNOPF_PRIMAER, lfApi } from '@/components/youtube/longform/longform-api'
@@ -14,6 +14,7 @@ import {
   ELEVENLABS_V4_STABILITY_MIN,
 } from '@/lib/youtube/elevenlabs-modell'
 import { aktualisiereTop5Beschreibung, recalculateAndGroundTop5 } from '@/lib/youtube/top5/top5-math'
+import { bereinigeKonkateniertesMp3 } from '@/lib/youtube/mp3-concat'
 import {
   buildTop5PinnedComment,
   buildTop5TitleOptions,
@@ -70,7 +71,10 @@ const INITIAL_INPUTS: Top5StockInput[] = [
 
 function base64ToBlobUrl(b64: string): string {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-  return URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))
+  const clean = bereinigeKonkateniertesMp3(bytes)
+  const copy = new Uint8Array(clean.byteLength)
+  copy.set(clean)
+  return URL.createObjectURL(new Blob([copy], { type: 'audio/mpeg' }))
 }
 
 export function Top5Studio() {
@@ -90,6 +94,7 @@ export function Top5Studio() {
   const [chapterBlobUrls, setChapterBlobUrls] = useState<Record<string, string>>({})
   const [speakingId, setSpeakingId] = useState<string | null>(null)
   const [speakingAll, setSpeakingAll] = useState(false)
+  const autoRestoredProjectRef = useRef<string | null>(null)
 
   // Render & Upload
   const [rendering, setRendering] = useState(false)
@@ -404,12 +409,21 @@ export function Top5Studio() {
     }
   }
 
-  async function cloudStimmenLaden() {
+  async function cloudStimmenLaden(silent = false) {
     if (!plan) return
     try {
       const res = await lfApi<{
         ok: true
-        cached: Record<string, { available: boolean; url: string | null; durationMs: number | null; wordTimings: Top5ChapterPlan['wordTimings'] }>
+        cached: Record<
+          string,
+          {
+            available: boolean
+            url: string | null
+            durationMs: number | null
+            wordTimings: Top5ChapterPlan['wordTimings']
+            tempoApplied?: number | null
+          }
+        >
       }>('/api/youtube/top5/voice', {
         method: 'POST',
         json: { action: 'restore', projectId: plan.projectId, chapters: plan.chapters },
@@ -426,17 +440,39 @@ export function Top5Studio() {
             audioPath: hit.url,
             durationMs: hit.durationMs ?? c.durationMs,
             wordTimings: hit.wordTimings.length ? hit.wordTimings : c.wordTimings,
+            tempoApplied: hit.tempoApplied ?? c.tempoApplied,
           }
         }
         return c
       })
-      setChapterBlobUrls(nextUrls)
-      persistPlan({ ...plan, chapters: nextChapters })
-      toast.success(`${count}/7 Stimmen aus dem Cloud-Speicher geladen.`)
+      if (count > 0) {
+        setChapterBlobUrls(nextUrls)
+        persistPlan({ ...plan, chapters: nextChapters })
+      }
+      if (!silent) {
+        toast.success(`${count}/7 Stimmen aus dem Cloud-Speicher geladen.`)
+      }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Wiederherstellen fehlgeschlagen.')
+      if (!silent) {
+        toast.error(e instanceof Error ? e.message : 'Wiederherstellen fehlgeschlagen.')
+      }
     }
   }
+
+  // Cloud-Stimmen nach Page-Reload automatisch einmalig pro Projekt wiederherstellen
+  useEffect(() => {
+    if (!plan) return
+    if (autoRestoredProjectRef.current === plan.projectId) return
+    const hasCloudAudio = plan.chapters.some((c) => Boolean(c.audioStoragePath))
+    if (!hasCloudAudio) return
+    if (Object.keys(chapterBlobUrls).length > 0) {
+      autoRestoredProjectRef.current = plan.projectId
+      return
+    }
+    autoRestoredProjectRef.current = plan.projectId
+    void cloudStimmenLaden(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan?.projectId])
 
   async function imBrowserRendern() {
     if (!plan) return

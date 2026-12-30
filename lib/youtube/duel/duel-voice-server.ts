@@ -28,6 +28,7 @@ import {
   signiereUrls,
 } from '@/lib/youtube/longform/longform-db-server'
 import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { verbindeMp3ChunksSauber } from '@/lib/youtube/mp3-concat'
 import { beschleunigeMp3MitFfmpegAtempo } from '@/lib/youtube/tts-tempo-server'
 
 const TTS_URL = 'https://api.elevenlabs.io/v1/text-to-speech'
@@ -60,14 +61,6 @@ function mp3DauerMs(buf: Buffer): number | null {
     if (o > 64_000) break
   }
   return null
-}
-
-function ohneId3Header(buf: Buffer): Buffer {
-  if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    const size = ((buf[6]! & 0x7f) << 21) | ((buf[7]! & 0x7f) << 14) | ((buf[8]! & 0x7f) << 7) | (buf[9]! & 0x7f)
-    return buf.subarray(Math.min(buf.length, 10 + size))
-  }
-  return buf
 }
 
 export function safeDuelProjectSlug(projectId: string): string {
@@ -360,7 +353,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
       similarity,
       cloneStrength,
     })
-    buffers.push(c === 0 ? res.mp3 : ohneId3Header(res.mp3))
+    buffers.push(res.mp3)
     for (const w of res.wordTimings) {
       allWords.push({
         text: w.text,
@@ -371,7 +364,7 @@ export async function vertoneDuelKapitelMitCache(opts: {
     offsetMs += res.durationMs
   }
 
-  let combined = Buffer.concat(buffers)
+  let combined: Buffer = Buffer.from(verbindeMp3ChunksSauber(buffers))
   let tempoApplied: number | undefined
   if (requestedAtempo > 1.01) {
     const accelerated = await beschleunigeMp3MitFfmpegAtempo({ mp3: combined, tempo: requestedAtempo })

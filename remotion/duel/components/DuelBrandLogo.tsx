@@ -263,6 +263,37 @@ export function DuelBrandLogo({
     )
   }
 
+  // ASML: scharfes Deep-Blue-Emblem (#0F238C / #38BDF8) mit prägnantem ASML-Schriftzug
+  if (t === 'ASML' || lowName.includes('asml')) {
+    const w = Math.round(size * 1.42)
+    const h = size
+    const gradId = `asml-grad-${idSuffix}-${Math.round(size)}`
+    return (
+      <svg width={w} height={h} viewBox="0 0 92 64" style={{ display: 'block', flexShrink: 0 }}>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#0F238C" />
+            <stop offset="100%" stopColor="#0B1966" />
+          </linearGradient>
+        </defs>
+        <rect x="2" y="2" width="88" height="60" rx="14" fill={`url(#${gradId})`} stroke="#38BDF8" strokeWidth="2.2" />
+        <path d="M10 10 H82" stroke="#38BDF8" strokeWidth="1.5" opacity="0.4" />
+        <text
+          x="46"
+          y="40"
+          textAnchor="middle"
+          fill="#FFFFFF"
+          fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+          fontWeight="900"
+          fontSize="24"
+          letterSpacing="1.6"
+        >
+          ASML
+        </text>
+      </svg>
+    )
+  }
+
   // Echte Unternehmenslogos aus logoUrl für alle übrigen S&P 500 / Nasdaq 100 / EU-Aktien
   const resolvedSrc = resolveDuelLogoSrc(logoUrl)
   if (resolvedSrc) {

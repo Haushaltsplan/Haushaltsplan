@@ -18,6 +18,7 @@ import {
   pruefePvcVoiceKompatibilitaet,
 } from '@/lib/youtube/elevenlabs-modell'
 import { skaliereWordTimingsNachAtempo, woerterAusZeichen } from '@/lib/youtube/moat-short-voice'
+import { verbindeMp3ChunksSauber } from '@/lib/youtube/mp3-concat'
 import {
   berechneKapitelHash,
   bereinigeDisplayText,
@@ -164,15 +165,6 @@ export function teileInTtsChunks(text: string, maxChars = MAX_CHUNK_CHARS): stri
   }
   if (current) chunks.push(current)
   return chunks
-}
-
-/** Entfernt einen führenden ID3v2-Tag beim Konkatenieren mehrerer MP3-Chunks. */
-function ohneId3Header(buf: Buffer): Buffer {
-  if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    const size = ((buf[6]! & 0x7f) << 21) | ((buf[7]! & 0x7f) << 14) | ((buf[8]! & 0x7f) << 7) | (buf[9]! & 0x7f)
-    return buf.subarray(Math.min(buf.length, 10 + size))
-  }
-  return buf
 }
 
 async function rufeElevenLabsChunk(opts: {
@@ -356,7 +348,7 @@ export async function vertoneVideoPlanMitCache(opts: {
         similarity,
         cloneStrength,
       })
-      buffers.push(c === 0 ? res.mp3 : ohneId3Header(res.mp3))
+      buffers.push(res.mp3)
       for (const w of res.wordTimings) {
         allWords.push({
           text: w.text,
@@ -367,7 +359,7 @@ export async function vertoneVideoPlanMitCache(opts: {
       offsetMs += res.durationMs
     }
 
-    let finalMp3: Buffer = Buffer.concat(buffers)
+    let finalMp3: Buffer = Buffer.from(verbindeMp3ChunksSauber(buffers))
     let finalDurationMs = offsetMs
     let finalWords = allWords
     let tempoApplied: number | undefined
