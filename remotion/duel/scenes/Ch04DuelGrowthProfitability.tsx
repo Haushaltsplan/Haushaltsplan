@@ -437,6 +437,37 @@ export function Ch04DuelGrowthProfitability({
             </div>
           )}
 
+          {cagrIntroOpacity <= 0.5 && ga.revCagr5yPct != null && gb.revCagr5yPct != null && Math.abs(ga.revCagr5yPct - gb.revCagr5yPct) >= 0.5 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 18px',
+                borderRadius: 12,
+                background: mitAlpha(ga.revCagr5yPct >= gb.revCagr5yPct ? colorA : colorB, 0.1),
+                border: `1px solid ${mitAlpha(ga.revCagr5yPct >= gb.revCagr5yPct ? colorA : colorB, 0.4)}`,
+                marginBottom: 4,
+              }}
+            >
+              <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13, letterSpacing: 1.5, color: LONG_MUTED }}>
+                5Y COMPOUNDING SPREAD
+              </span>
+              <span
+                style={{
+                  fontFamily: LONG_MONO,
+                  fontWeight: 900,
+                  fontSize: 15,
+                  color: ga.revCagr5yPct >= gb.revCagr5yPct ? colorA : colorB,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                ▲ {ga.revCagr5yPct >= gb.revCagr5yPct ? a.ticker : b.ticker} +
+                {Math.abs(ga.revCagr5yPct - gb.revCagr5yPct).toFixed(1)} pp 5Y REVENUE LEAD
+              </span>
+            </div>
+          )}
+
           {cagrRows.map((row) => {
             const firstAt = Math.min(row.revealA, row.revealB)
             const rowRevealed = frame >= firstAt
@@ -516,23 +547,39 @@ export function Ch04DuelGrowthProfitability({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div
                     style={{
-                      height: 20,
-                      borderRadius: 6,
+                      height: 22,
+                      borderRadius: 7,
                       background: revealedA ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                       overflow: 'hidden',
                     }}
                   >
-                    <div style={{ height: '100%', width: `${wA}%`, background: colorA, borderRadius: 6 }} />
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${wA}%`,
+                        background: `linear-gradient(90deg, ${mitAlpha(colorA, 0.72)}, ${colorA})`,
+                        boxShadow: revealedA ? `0 0 12px ${mitAlpha(colorA, 0.35)}` : 'none',
+                        borderRadius: 7,
+                      }}
+                    />
                   </div>
                   <div
                     style={{
-                      height: 20,
-                      borderRadius: 6,
+                      height: 22,
+                      borderRadius: 7,
                       background: revealedB ? 'rgba(243,241,236,0.06)' : 'rgba(243,241,236,0.03)',
                       overflow: 'hidden',
                     }}
                   >
-                    <div style={{ height: '100%', width: `${wB}%`, background: colorB, borderRadius: 6 }} />
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${wB}%`,
+                        background: `linear-gradient(90deg, ${mitAlpha(colorB, 0.72)}, ${colorB})`,
+                        boxShadow: revealedB ? `0 0 12px ${mitAlpha(colorB, 0.35)}` : 'none',
+                        borderRadius: 7,
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -544,9 +591,10 @@ export function Ch04DuelGrowthProfitability({
                       fontSize: 21,
                       color: revealedA ? colorA : LONG_MUTED,
                       opacity: revealedA ? 1 : 0.28,
+                      fontVariantNumeric: 'tabular-nums',
                     }}
                   >
-                    {revealedA ? fmtPct(row.va) : '—'}
+                    {revealedA && row.va != null ? fmtPct(row.va * animA) : revealedA ? fmtPct(row.va) : '—'}
                   </span>
                   <span
                     style={{
@@ -555,9 +603,10 @@ export function Ch04DuelGrowthProfitability({
                       fontSize: 21,
                       color: revealedB ? colorB : LONG_MUTED,
                       opacity: revealedB ? 1 : 0.28,
+                      fontVariantNumeric: 'tabular-nums',
                     }}
                   >
-                    {revealedB ? fmtPct(row.vb) : '—'}
+                    {revealedB && row.vb != null ? fmtPct(row.vb * animB) : revealedB ? fmtPct(row.vb) : '—'}
                   </span>
                 </div>
               </div>
@@ -799,6 +848,14 @@ export function Ch04DuelGrowthProfitability({
                     <clipPath id="ch04-op-clip-b">
                       <rect x={60} y={20} width={630 * opRevealB} height={540} />
                     </clipPath>
+                    <linearGradient id="ch04-op-grad-a" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={colorA} stopOpacity="0.22" />
+                      <stop offset="100%" stopColor={colorA} stopOpacity="0.0" />
+                    </linearGradient>
+                    <linearGradient id="ch04-op-grad-b" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={colorB} stopOpacity="0.22" />
+                      <stop offset="100%" stopColor={colorB} stopOpacity="0.0" />
+                    </linearGradient>
                   </defs>
                   {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
                     const v = opLineMin + (opLineMax - opLineMin) * t
@@ -816,38 +873,48 @@ export function Ch04DuelGrowthProfitability({
                     <>
                       {opRevealA > 0 && (
                         <g clipPath="url(#ch04-op-clip-a)">
-                          <path
-                            d={opSeriesA
-                              .map((p, i) => {
-                                const xi = opYears.indexOf(p.year)
-                                const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
-                                const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
-                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                              })
-                              .join(' ')}
-                            fill="none"
-                            stroke={colorA}
-                            strokeWidth={4.5}
-                            strokeLinecap="round"
-                          />
+                          {(() => {
+                            const coords = opSeriesA.map((p) => {
+                              const xi = opYears.indexOf(p.year)
+                              return {
+                                x: 75 + (xi / Math.max(1, opYears.length - 1)) * 580,
+                                y: 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480,
+                              }
+                            })
+                            const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+                            const areaD = coords.length >= 2
+                              ? `${lineD} L ${coords[coords.length - 1]!.x.toFixed(1)} 540 L ${coords[0]!.x.toFixed(1)} 540 Z`
+                              : ''
+                            return (
+                              <>
+                                {areaD && <path d={areaD} fill="url(#ch04-op-grad-a)" />}
+                                <path d={lineD} fill="none" stroke={colorA} strokeWidth={4.5} strokeLinecap="round" />
+                              </>
+                            )
+                          })()}
                         </g>
                       )}
                       {opRevealB > 0 && (
                         <g clipPath="url(#ch04-op-clip-b)">
-                          <path
-                            d={opSeriesB
-                              .map((p, i) => {
-                                const xi = opYears.indexOf(p.year)
-                                const x = 75 + (xi / Math.max(1, opYears.length - 1)) * 580
-                                const y = 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480
-                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                              })
-                              .join(' ')}
-                            fill="none"
-                            stroke={colorB}
-                            strokeWidth={4.5}
-                            strokeLinecap="round"
-                          />
+                          {(() => {
+                            const coords = opSeriesB.map((p) => {
+                              const xi = opYears.indexOf(p.year)
+                              return {
+                                x: 75 + (xi / Math.max(1, opYears.length - 1)) * 580,
+                                y: 540 - ((p.operatingMarginPct! - opLineMin) / Math.max(1, opLineMax - opLineMin)) * 480,
+                              }
+                            })
+                            const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+                            const areaD = coords.length >= 2
+                              ? `${lineD} L ${coords[coords.length - 1]!.x.toFixed(1)} 540 L ${coords[0]!.x.toFixed(1)} 540 Z`
+                              : ''
+                            return (
+                              <>
+                                {areaD && <path d={areaD} fill="url(#ch04-op-grad-b)" />}
+                                <path d={lineD} fill="none" stroke={colorB} strokeWidth={4.5} strokeLinecap="round" />
+                              </>
+                            )
+                          })()}
                         </g>
                       )}
                       {[
@@ -916,13 +983,35 @@ export function Ch04DuelGrowthProfitability({
                   transform: `translateY(${((1 - fcfPanelAnim) * 14).toFixed(1)}px)`,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_GRUEN, letterSpacing: 1.5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 13.5, color: LONG_GRUEN, letterSpacing: 1.5 }}>
                     FCF MARGIN VS. CONVERSION
                   </div>
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
-                    CASH REALITY CHECK
-                  </div>
+                  {ga.operatingMarginPct != null &&
+                    gb.operatingMarginPct != null &&
+                    ga.fcfMarginPct != null &&
+                    gb.fcfMarginPct != null ? (
+                      <div
+                        style={{
+                          fontFamily: LONG_MONO,
+                          fontSize: 12,
+                          fontWeight: 800,
+                          color: LONG_TEXT,
+                          background: mitAlpha(LONG_GRUEN, 0.14),
+                          border: `1px solid ${mitAlpha(LONG_GRUEN, 0.45)}`,
+                          borderRadius: 999,
+                          padding: '3px 11px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        OP GAP {Math.abs(ga.operatingMarginPct - gb.operatingMarginPct).toFixed(1)}pp → FCF GAP{' '}
+                        {Math.abs(ga.fcfMarginPct - gb.fcfMarginPct).toFixed(1)}pp
+                      </div>
+                    ) : (
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 12, color: LONG_MUTED }}>
+                        CASH REALITY CHECK
+                      </div>
+                    )}
                 </div>
 
                 {/* Top: Zwei Vergleichskarten mit firmengetrennter Freischaltung */}
@@ -1075,6 +1164,14 @@ export function Ch04DuelGrowthProfitability({
                         <clipPath id="ch04-fcf-clip-b">
                           <rect x={54} y={12} width={570 * fcfLineRevealB} height={225} />
                         </clipPath>
+                        <linearGradient id="ch04-fcf-grad-a" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={colorA} stopOpacity="0.22" />
+                          <stop offset="100%" stopColor={colorA} stopOpacity="0.0" />
+                        </linearGradient>
+                        <linearGradient id="ch04-fcf-grad-b" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={colorB} stopOpacity="0.22" />
+                          <stop offset="100%" stopColor={colorB} stopOpacity="0.0" />
+                        </linearGradient>
                       </defs>
                       {[0, 0.5, 1].map((t, idx) => {
                         const v = fcfLineMin + (fcfLineMax - fcfLineMin) * t
@@ -1090,38 +1187,54 @@ export function Ch04DuelGrowthProfitability({
                       })}
                       {fcfLineRevealA > 0 && (
                         <g clipPath="url(#ch04-fcf-clip-a)">
-                          <path
-                            d={fcfSeriesA
-                              .map((p, i) => {
-                                const xi = fcfYears.indexOf(p.year)
-                                const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
-                                const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
-                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                              })
-                              .join(' ')}
-                            fill="none"
-                            stroke={colorA}
-                            strokeWidth={4}
-                            strokeLinecap="round"
-                          />
+                          {(() => {
+                            const coords = fcfSeriesA.map((p) => {
+                              const xi = fcfYears.indexOf(p.year)
+                              return {
+                                x: 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524,
+                                y: 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184,
+                              }
+                            })
+                            const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+                            const areaD = coords.length >= 2
+                              ? `${lineD} L ${coords[coords.length - 1]!.x.toFixed(1)} 216 L ${coords[0]!.x.toFixed(1)} 216 Z`
+                              : ''
+                            return (
+                              <>
+                                {areaD && <path d={areaD} fill="url(#ch04-fcf-grad-a)" />}
+                                <path d={lineD} fill="none" stroke={colorA} strokeWidth={4} strokeLinecap="round" />
+                                {fcfLineRevealA > 0.85 && coords.length > 0 && (
+                                  <circle cx={coords[coords.length - 1]!.x} cy={coords[coords.length - 1]!.y} r={5.5} fill={colorA} />
+                                )}
+                              </>
+                            )
+                          })()}
                         </g>
                       )}
                       {fcfLineRevealB > 0 && (
                         <g clipPath="url(#ch04-fcf-clip-b)">
-                          <path
-                            d={fcfSeriesB
-                              .map((p, i) => {
-                                const xi = fcfYears.indexOf(p.year)
-                                const x = 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524
-                                const y = 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184
-                                return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
-                              })
-                              .join(' ')}
-                            fill="none"
-                            stroke={colorB}
-                            strokeWidth={4}
-                            strokeLinecap="round"
-                          />
+                          {(() => {
+                            const coords = fcfSeriesB.map((p) => {
+                              const xi = fcfYears.indexOf(p.year)
+                              return {
+                                x: 68 + (xi / Math.max(1, fcfYears.length - 1)) * 524,
+                                y: 216 - ((p.fcfMarginPct! - fcfLineMin) / Math.max(1, fcfLineMax - fcfLineMin)) * 184,
+                              }
+                            })
+                            const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+                            const areaD = coords.length >= 2
+                              ? `${lineD} L ${coords[coords.length - 1]!.x.toFixed(1)} 216 L ${coords[0]!.x.toFixed(1)} 216 Z`
+                              : ''
+                            return (
+                              <>
+                                {areaD && <path d={areaD} fill="url(#ch04-fcf-grad-b)" />}
+                                <path d={lineD} fill="none" stroke={colorB} strokeWidth={4} strokeLinecap="round" />
+                                {fcfLineRevealB > 0.85 && coords.length > 0 && (
+                                  <circle cx={coords[coords.length - 1]!.x} cy={coords[coords.length - 1]!.y} r={5.5} fill={colorB} />
+                                )}
+                              </>
+                            )
+                          })()}
                         </g>
                       )}
                       {fcfYears.map((yr, idx) => (
@@ -1463,6 +1576,51 @@ export function Ch04DuelGrowthProfitability({
               )
             })}
           </div>
+
+          {/* CapEx Trade-Off Callout Banner (verhindert 23s Stillstand zwischen CapEx-Reveal & SBC-Start) */}
+          {sync.capexTradeoffFrame != null &&
+            frame >= sync.capexTradeoffFrame &&
+            frame < sync.sbcStart &&
+            sync.capexTradeoffText && (() => {
+              const tAnim = spring({
+                frame: Math.max(0, frame - sync.capexTradeoffFrame),
+                fps,
+                config: { damping: 16, mass: 0.85 },
+              })
+              const capA = ga.capexPctOfRev
+              const capB = gb.capexPctOfRev
+              const hasRatio = capA != null && capB != null && Math.min(capA, capB) > 0.1
+              const ratioLabel = hasRatio
+                ? `${a.ticker} ${capA.toFixed(1)}% vs ${b.ticker} ${capB.toFixed(1)}% · ${(Math.max(capA, capB) / Math.min(capA, capB)).toFixed(1)}× CAPEX RATIO`
+                : 'CAPITAL INTENSITY TRADE-OFF'
+              return (
+                <div
+                  style={{
+                    marginTop: 14,
+                    background: 'rgba(22,22,28,0.95)',
+                    border: `1.5px solid ${mitAlpha(colorA, 0.5)}`,
+                    borderLeft: `5px solid ${colorA}`,
+                    borderRadius: 16,
+                    padding: '16px 26px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 24,
+                    opacity: tAnim,
+                    transform: `translateY(${((1 - tAnim) * 14).toFixed(1)}px)`,
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                    <span style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 12.5, letterSpacing: 1.5, color: colorA }}>
+                      {ratioLabel}
+                    </span>
+                    <span style={{ fontFamily: LONG_SANS, fontSize: 19, color: LONG_TEXT, lineHeight: 1.32 }}>
+                      {condenseForScreen(sync.capexTradeoffText, 125)}
+                    </span>
+                  </div>
+                </div>
+              )
+            })()}
 
           {/* Step 4: Outro-Teaser für Kapitel 5 (Balance Sheet & Capital Efficiency) */}
           {frame >= sync.outroTeaserStart && (

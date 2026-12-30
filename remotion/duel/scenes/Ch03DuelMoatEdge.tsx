@@ -790,9 +790,7 @@ export function Ch03DuelMoatEdge({
     [plan, beats, durationInFrames],
   )
   const r1 = sync.pillarRevealFrames.pricing_power
-  const r2 = sync.pillarRevealFrames.barriers_to_replication
-  const r3 = sync.pillarRevealFrames.switching_costs
-  const r4 = sync.pillarRevealFrames.market_control
+  const orderedRounds = sync.rounds
   const activeCompany = sync.activeCompanyAt(frame, focus)
   const roundLabel = sync.activeRoundLabelAt(frame)
 
@@ -854,11 +852,14 @@ export function Ch03DuelMoatEdge({
     extrapolateRight: 'clamp',
   })
 
-  // Monotone aktive Runde in Akt 2: [r1,r2) -> 0, [r2,r3) -> 1, [r3,r4) -> 2, [r4,final) -> 3
-  const activeRoundIdx: 0 | 1 | 2 | 3 =
-    frame >= r4 ? 3 : frame >= r3 ? 2 : frame >= r2 ? 1 : 0
-  const activeRoundMeta = INTRO_PILLARS[activeRoundIdx]!
-  const activeRoundStart = sync.pillarRevealFrames[activeRoundMeta.id]
+  // Monotone aktive Runde in Akt 2 exakt in gesprochener Reihenfolge (`sync.rounds`)
+  const activeRoundIdx: 0 | 1 | 2 | 3 = orderedRounds.reduce<0 | 1 | 2 | 3>(
+    (acc, r, i) => (frame >= r.startFrame ? (i as 0 | 1 | 2 | 3) : acc),
+    0,
+  )
+  const activeRoundEntry = orderedRounds[activeRoundIdx]!
+  const activeRoundMeta = INTRO_PILLARS.find((p) => p.id === activeRoundEntry.id) ?? INTRO_PILLARS[0]!
+  const activeRoundStart = activeRoundEntry.startFrame
   const roundEnterSpring = spring({
     frame: Math.max(0, frame - activeRoundStart),
     fps,
@@ -872,7 +873,7 @@ export function Ch03DuelMoatEdge({
 
   // Live Running Score & Tug-of-War Balken
   const running = computeCh03RunningScore(plan, sync, frame)
-  const latestRoundStart = [r4, r3, r2, r1].find((f) => frame >= f) ?? r1
+  const latestRoundStart = activeRoundStart
   const prevRunning = computeCh03RunningScore(plan, sync, Math.max(0, latestRoundStart - 1))
   const tugSpring = spring({
     frame: Math.max(0, frame - latestRoundStart),
@@ -1248,7 +1249,9 @@ export function Ch03DuelMoatEdge({
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
-                    {INTRO_PILLARS.map((chip, idx) => {
+                    {orderedRounds.map((roundEntry, idx) => {
+                      const chip = INTRO_PILLARS.find((p) => p.id === roundEntry.id) ?? INTRO_PILLARS[idx]!
+                      const roundNum = String(idx + 1).padStart(2, '0')
                       const pA = a.moat.pillars.find((p) => p.id === chip.id)
                       const pB = b.moat.pillars.find((p) => p.id === chip.id)
                       const isDone = idx < activeRoundIdx
@@ -1286,10 +1289,10 @@ export function Ch03DuelMoatEdge({
                           }}
                         >
                           {isDone && pA && pB
-                            ? `✓ ${chip.num} ${chip.short} · ${pA.score}–${pB.score}`
+                            ? `✓ ${roundNum} ${chip.short} · ${pA.score}–${pB.score}`
                             : isCurrent
-                              ? `● ${chip.num} ${chip.short}`
-                              : `${chip.num} ${chip.short} · ?`}
+                              ? `● ${roundNum} ${chip.short}`
+                              : `${roundNum} ${chip.short} · ?`}
                         </div>
                       )
                     })}
@@ -1336,7 +1339,7 @@ export function Ch03DuelMoatEdge({
                   </div>
                   <div>
                     <div style={{ fontFamily: LONG_MONO, fontWeight: 800, fontSize: 13.5, letterSpacing: 2, color: LONG_MUTED }}>
-                      ROUND {activeRoundMeta.num} / 04
+                      ROUND {String(activeRoundIdx + 1).padStart(2, '0')} / 04
                     </div>
                     <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 34, color: LONG_TEXT, lineHeight: 1.05 }}>
                       {activeRoundMeta.label}

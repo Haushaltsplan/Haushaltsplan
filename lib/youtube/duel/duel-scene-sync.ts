@@ -365,6 +365,7 @@ export type Ch03PillarId = DuelMoatPillar['id']
 export type Ch03SyncPlan = {
   sentences: (TimedScriptSentence & { tag: Ch03PillarId | 'overlap' | 'quotes' | null })[]
   pillarRevealFrames: Record<Ch03PillarId, number>
+  rounds: { id: Ch03PillarId; startFrame: number }[]
   finalRevealFrame: number
   evidenceRevealFrame: number
   isPillarRevealedAt: (id: Ch03PillarId, frame: number) => boolean
@@ -721,27 +722,66 @@ export function computeCh03SyncPlan(opts: {
     ),
   )
 
-  const r3Min = r2 + 30
-  const r3Max = Math.max(r3Min, Math.round(durationInFrames * 0.80))
-  const r3Beat = beats.find(
-    (b) => b.localFrom >= r3Min && (b.focusTarget ?? '').toLowerCase().includes('switching'),
-  )
-  const r3Sent = sentences.find(
+  // Erkenne vorgezogenes Switching Costs VOR Barriers to Replication (z. B. MU vs. NVDA:
+  // "Start with pricing power and switching costs" -> CUDA/JEDEC -> "Yet on barriers to replication")
+  const switchingMentionedInR1 = sentences.some(
     (s) =>
-      s.startFrame >= r3Min &&
-      s.startFrame <= r3Max &&
+      s.startFrame >= r1 &&
+      s.startFrame < r2 - 15 &&
+      /\b(?:switching\s+costs?|lock[-\s]?in|cuda|software\s+stack|jedec)\b/i.test(s.text),
+  )
+  const switchingAfterR2Sent = sentences.find(
+    (s) =>
+      s.startFrame >= r2 + 30 &&
+      s.startFrame <= Math.round(durationInFrames * 0.85) &&
       /\b(?:switching\s+costs?|round\s+(?:three|3)|third\s+pillar|lock[-\s]?in)\b/i.test(s.text),
   )
-  const r3 = Math.max(
-    r3Min,
-    Math.min(
-      r3Max,
-      earliestFrame([r3Beat?.localFrom, r3Sent?.startFrame]) ??
-        Math.round(r2 + (durationInFrames - r2) * 0.34),
-    ),
-  )
+  let r3: number
+  const switchingBeforeBarriers = switchingMentionedInR1 && !switchingAfterR2Sent && r2 - r1 >= 150
+  if (switchingBeforeBarriers) {
+    const swBeatEarly = beats.find(
+      (b) =>
+        b.localFrom >= r1 + 30 &&
+        b.localFrom <= r2 - 45 &&
+        (b.focusTarget ?? '').toLowerCase().includes('switching'),
+    )
+    const swSentEarly = sentences.find(
+      (s) =>
+        s.startFrame >= r1 + 45 &&
+        s.startFrame <= r2 - 45 &&
+        /\b(?:switching\s+costs?|lock[-\s]?in|cuda|software\s+stack|jedec)\b/i.test(s.text),
+    )
+    r3 = Math.max(
+      r1 + 45,
+      Math.min(
+        r2 - 45,
+        earliestFrame([swBeatEarly?.localFrom, swSentEarly?.startFrame]) ??
+          Math.round(r1 + (r2 - r1) * 0.48),
+      ),
+    )
+  } else {
+    const r3Min = r2 + 30
+    const r3Max = Math.max(r3Min, Math.round(durationInFrames * 0.80))
+    const r3Beat = beats.find(
+      (b) => b.localFrom >= r3Min && (b.focusTarget ?? '').toLowerCase().includes('switching'),
+    )
+    const r3Sent = sentences.find(
+      (s) =>
+        s.startFrame >= r3Min &&
+        s.startFrame <= r3Max &&
+        /\b(?:switching\s+costs?|round\s+(?:three|3)|third\s+pillar|lock[-\s]?in)\b/i.test(s.text),
+    )
+    r3 = Math.max(
+      r3Min,
+      Math.min(
+        r3Max,
+        earliestFrame([r3Beat?.localFrom, r3Sent?.startFrame]) ??
+          Math.round(r2 + (durationInFrames - r2) * 0.34),
+      ),
+    )
+  }
 
-  const r4Min = r3 + 30
+  const r4Min = Math.max(r2, r3) + 30
   const r4Max = Math.max(r4Min, durationInFrames - 120)
   const r4Beat = beats.find(
     (b) =>
@@ -762,7 +802,7 @@ export function computeCh03SyncPlan(opts: {
     Math.min(
       r4Max,
       earliestFrame([r4Beat?.localFrom, r4Sent?.startFrame]) ??
-        Math.round(r3 + (durationInFrames - r3) * 0.45),
+        Math.round(Math.max(r2, r3) + (durationInFrames - Math.max(r2, r3)) * 0.45),
     ),
   )
 
@@ -815,6 +855,21 @@ export function computeCh03SyncPlan(opts: {
     switching_costs: r3,
     market_control: r4,
   }
+  const rounds: { id: Ch03PillarId; startFrame: number }[] = (
+    [
+      { id: 'pricing_power' as const, startFrame: r1 },
+      { id: 'barriers_to_replication' as const, startFrame: r2 },
+      { id: 'switching_costs' as const, startFrame: r3 },
+      { id: 'market_control' as const, startFrame: r4 },
+    ]
+  ).sort((x, y) => x.startFrame - y.startFrame)
+
+  const PILLAR_SHORT_ROUND_TITLE: Record<Ch03PillarId, string> = {
+    pricing_power: 'PRICING POWER',
+    barriers_to_replication: 'BARRIERS',
+    switching_costs: 'SWITCHING COSTS',
+    market_control: 'MARKET CONTROL',
+  }
 
   const proseNamesA = buildProseCompanyNames(plan.comparison.companyA)
   const proseNamesB = buildProseCompanyNames(plan.comparison.companyB)
@@ -865,16 +920,18 @@ export function computeCh03SyncPlan(opts: {
 
   const activeRoundLabelAt = (frame: number): string => {
     if (frame >= finalRevealFrame) return 'FINAL MOAT VERDICT'
-    if (frame >= r4) return 'ROUND 4 / 4 · MARKET CONTROL'
-    if (frame >= r3) return 'ROUND 3 / 4 · SWITCHING COSTS'
-    if (frame >= r2) return 'ROUND 2 / 4 · BARRIERS'
-    if (frame >= r1) return 'ROUND 1 / 4 · PRICING POWER'
+    for (let i = rounds.length - 1; i >= 0; i--) {
+      if (frame >= rounds[i]!.startFrame) {
+        return `ROUND ${i + 1} / 4 · ${PILLAR_SHORT_ROUND_TITLE[rounds[i]!.id]}`
+      }
+    }
     return 'INTRO · 4 PILLARS'
   }
 
   return {
     sentences,
     pillarRevealFrames,
+    rounds,
     finalRevealFrame,
     evidenceRevealFrame,
     isPillarRevealedAt: (id, frame) => frame >= pillarRevealFrames[id],
@@ -977,6 +1034,8 @@ export type Ch04SyncPlan = {
   sbcStart: number
   capexStartA: number
   capexStartB: number
+  capexTradeoffFrame: number | null
+  capexTradeoffText: string | null
   sbcStartA: number
   sbcStartB: number
   forensicCheckStartA: number
@@ -1609,7 +1668,9 @@ export function computeCh04SyncPlan(opts: {
   const sbcStart = Math.max(sbcMin, Math.min(sbcMax, sbcSent?.startFrame ?? sbcFallback))
 
   const capexEnd = Math.max(forensicStart, sbcStart - 1)
-  const capexPair = resolvePairWindowFrames({
+  const capexHitsA = findCompanyWordHits(words, rootsA, forensicStart, capexEnd)
+  const capexHitsB = findCompanyWordHits(words, rootsB, forensicStart, capexEnd)
+  const rawCapexPair = resolvePairWindowFrames({
     words,
     sentences,
     rootsA,
@@ -1620,6 +1681,49 @@ export function computeCh04SyncPlan(opts: {
     fallbackB: Math.min(capexEnd, forensicStart + 24),
     preferSubclauseOpener: true,
   })
+  let capexStartA = rawCapexPair.frameA
+  let capexStartB = rawCapexPair.frameB
+  // Falls nur eine Firma im CapEx-Fenster vor sbcStart genannt wird und die andere erst ab sbcStart
+  // zusammen mit "capex / capital expenditure" auftaucht, darf sie nicht 20s+ zu früh aufpoppen.
+  const lateCapexWindowEnd = Math.min(durationInFrames - 30, sbcStart + 180)
+  if (capexHitsA.length > 0 && capexHitsB.length === 0) {
+    const lateSentB = sentences.find(
+      (s) =>
+        s.startFrame >= sbcStart - 3 &&
+        s.startFrame <= lateCapexWindowEnd &&
+        mentionsCompany(s.text, buildProseCompanyNames(plan.comparison.companyB)) &&
+        /\b(?:capex|capital\s+expenditure|capital\s+intensity|fabless|spends?\s+just)\b/i.test(s.text),
+    )
+    if (lateSentB) capexStartB = lateSentB.startFrame
+  } else if (capexHitsB.length > 0 && capexHitsA.length === 0) {
+    const lateSentA = sentences.find(
+      (s) =>
+        s.startFrame >= sbcStart - 3 &&
+        s.startFrame <= lateCapexWindowEnd &&
+        mentionsCompany(s.text, buildProseCompanyNames(plan.comparison.companyA)) &&
+        /\b(?:capex|capital\s+expenditure|capital\s+intensity|fabless|spends?\s+just)\b/i.test(s.text),
+    )
+    if (lateSentA) capexStartA = lateSentA.startFrame
+  }
+
+  // CapEx Trade-Off Callout, falls zwischen erstem CapEx-Reveal und SBC-Start >= 8s vergehen
+  let capexTradeoffFrame: number | null = null
+  let capexTradeoffText: string | null = null
+  const firstCapex = Math.min(capexStartA, capexStartB)
+  if (sbcStart - firstCapex >= 240) {
+    const tradeoffSent = sentences.find(
+      (s) =>
+        s.startFrame >= firstCapex + 45 &&
+        s.startFrame <= sbcStart - 15 &&
+        /\b(?:on\s+one\s+hand|on\s+the\s+other\s+hand|depreciation|if\s+demand\s+(?:cools|softens)|fixed\s+(?:cost|depreciation)|trade[-\s]?off)\b/i.test(
+          s.text,
+        ),
+    )
+    if (tradeoffSent) {
+      capexTradeoffFrame = tradeoffSent.startFrame
+      capexTradeoffText = tradeoffSent.text.trim()
+    }
+  }
 
   const outroMin = Math.min(
     Math.max(sbcStart + 60, Math.round(durationInFrames * 0.78)),
@@ -1763,8 +1867,10 @@ export function computeCh04SyncPlan(opts: {
     fcfRightPanelStart,
     capexStart,
     sbcStart,
-    capexStartA: capexPair.frameA,
-    capexStartB: capexPair.frameB,
+    capexStartA,
+    capexStartB,
+    capexTradeoffFrame,
+    capexTradeoffText,
     sbcStartA: sbcPair.frameA,
     sbcStartB: sbcPair.frameB,
     forensicCheckStartA,
@@ -2031,7 +2137,7 @@ export function computeCh05SyncPlan(opts: {
     (s) =>
       s.startFrame >= finalMin &&
       s.startFrame <= finalMax &&
-      (/\b(?:whether|valuation|implied|5[-\s]?year|five[-\s]?year|price\s+tag|multiple|superior\s+return|next\s+chapter|worth\s+paying|justify|question|compounding\s+equation)\b/i.test(
+      (/\b(?:whether|valuation|implied|5[-\s]?year|five[-\s]?year|price\s+tag|multiple|superior\s+return|next\s+chapter|worth\s+paying|justify|question|compounding\s+equation|overpay|what\s+the\s+market\s+(?:actually\s+)?charges|startling\s+gap|pricing\s+gap)\b/i.test(
         s.text,
       ) ||
         s.text.trim().endsWith('?')),
@@ -2072,14 +2178,27 @@ export function computeCh05SyncPlan(opts: {
   const resolveRoicCues = (range: [number, number]) => {
     const [bStart, bEnd] = range
     const roicStart = bStart
+    const lo = Math.min(roicStart + 10, Math.max(roicStart + 10, bEnd - 6))
+    const hi = Math.max(lo, bEnd - 5)
+    const waccHit = words.find((w) => w.frame >= lo - 2 && w.frame <= hi && /^(?:wacc|hurdle|cost)$/.test(w.norm))
+    const spreadHit = words.find((w) => w.frame >= lo - 2 && w.frame <= hi && /^(?:spread|excess|percentage)$/.test(w.norm))
+    // Falls "spread" vor "cost of capital" gesprochen wird (z. B. "yielding a massive +129.5 pp spread above its cost of capital"),
+    // löse WACC direkt knapp vor dem Spread aus, damit das Badge exakt auf "spread" erscheint.
+    if (spreadHit && (!waccHit || spreadHit.frame < waccHit.frame)) {
+      const spreadStart = Math.max(roicStart + 14, Math.min(hi, spreadHit.frame))
+      const waccStart = Math.max(roicStart + 6, spreadStart - 8)
+      return { roicStart, waccStart, spreadStart }
+    }
     const waccFallback = Math.min(Math.max(roicStart + 20, bEnd - 15), roicStart + Math.round(4 * DUEL_FPS))
-    const waccStart = findWordCueInBlock(
-      words,
-      roicStart + 20,
-      Math.max(roicStart + 20, bEnd - 12),
-      /^(?:wacc|hurdle|cost)$/,
-      waccFallback,
-    )
+    const waccStart = waccHit
+      ? Math.max(roicStart + 10, Math.min(hi, waccHit.frame))
+      : findWordCueInBlock(
+          words,
+          roicStart + 20,
+          Math.max(roicStart + 20, bEnd - 12),
+          /^(?:wacc|hurdle|cost)$/,
+          waccFallback,
+        )
     const spreadMin = Math.min(Math.max(waccStart + 15, waccStart), Math.max(waccStart, bEnd - 6))
     const spreadFallback = Math.min(Math.max(spreadMin, bEnd - 6), waccStart + Math.round(2 * DUEL_FPS))
     const spreadStart = findWordCueInBlock(
@@ -2172,6 +2291,27 @@ export function computeCh05SyncPlan(opts: {
   const resolveAllocCues = (range: [number, number]) => {
     const [bStart, bEnd] = range
     const span = Math.max(36, bEnd - bStart)
+    const divHit = words.find(
+      (w) => w.frame >= bStart - 2 && w.frame <= bEnd && /^(?:dividend|dividends|yield|payout)$/.test(w.norm),
+    )
+    const buyHit = words.find(
+      (w) =>
+        w.frame >= bStart - 2 &&
+        w.frame <= bEnd &&
+        /^(?:buyback|buybacks|repurchase|repurchases|retired|retires|share|shares|shrink|shrinks|reduction|dilution|flat)$/.test(
+          w.norm,
+        ),
+    )
+    // Falls das Skript direkt mit Share Count / Buybacks startet (ohne Dividende vorher zu nennen),
+    // schalte Annual Share Count Δ sofort auf das gesprochene Wort frei statt es 8s zu verzögern.
+    if (buyHit && (!divHit || buyHit.frame < divHit.frame)) {
+      const buybackStart = Math.max(bStart + 4, Math.min(bEnd - 5, buyHit.frame))
+      const capexStart = Math.min(bEnd - 4, buybackStart + 18)
+      const divStart = divHit
+        ? Math.max(bStart + 10, Math.min(bEnd - 4, divHit.frame))
+        : Math.min(bEnd - 4, buybackStart + 32)
+      return { capexStart, divStart, buybackStart }
+    }
     const capexStart = findWordCueInBlock(
       words,
       bStart,
@@ -2261,6 +2401,13 @@ export function computeCh05SyncPlan(opts: {
 // Kapitel 6: Valuation & 5-Year Return Corridor
 // ---------------------------------------------------------------------------
 
+export type Ch06ValuationBeat = {
+  startFrame: number
+  company: 'a' | 'b' | 'both'
+  kicker: string
+  headline: string
+}
+
 export type Ch06SyncPlan = {
   evStart: number | null
   impliedStart: number
@@ -2287,6 +2434,8 @@ export type Ch06SyncPlan = {
   impliedStartB: number
   impliedBullStartB: number
   overviewOutroStart: number
+  /** Voice-synchronisierte Story-Beats für die untere Bühne vor `impliedStart` (beseitigt Leer-Raum). */
+  valuationBeats: Ch06ValuationBeat[]
 }
 
 export function computeCh06SyncPlan(opts: {
@@ -2311,16 +2460,18 @@ export function computeCh06SyncPlan(opts: {
 
   const evBeat = beats.find(
     (bt) =>
-      (bt.focusTarget ?? '').includes('ev_ebitda') ||
-      (bt.focusTarget ?? '').includes('ev'),
+      bt.localFrom >= Math.round(durationInFrames * 0.22) &&
+      ((bt.focusTarget ?? '').includes('ev_ebitda') || (bt.focusTarget ?? '').includes('ev')),
   )
+  // Kombisätze ("4x forward P/E and 3.3x EV/EBITDA") dürfen das ganze Kapitel NICHT zu früh auf EV/EBITDA umschalten.
   const evSent = sentences.find(
     (s) =>
       s.startFrame >= Math.round(durationInFrames * 0.12) &&
       s.startFrame <= Math.round(durationInFrames * 0.80) &&
       /\b(?:ev\s*\/\s*ebitda|ev[-\s]to[-\s]ebitda|enterprise\s+value|ebitda\s+multiple)\b/i.test(
         s.text,
-      ),
+      ) &&
+      !/\b(?:forward\s+p(?:\s*\/\s*|\s+to\s+)e|forward\s+earnings)\b/i.test(s.text),
   )
   const evStart = earliestFrame([evBeat?.localFrom, evSent?.startFrame])
 
@@ -2476,6 +2627,43 @@ export function computeCh06SyncPlan(opts: {
     return f.includes('ev_ebitda')
   }
 
+  // Deterministische Story-Beats für den unteren Bereich vor `impliedStart` (verhindert 60–86s leeren Raum)
+  const valuationBeats: Ch06ValuationBeat[] = []
+  let runningCo: 'a' | 'b' | 'both' = 'both'
+  const preImpliedSents = sentences.filter((s) => s.startFrame < Math.max(0, impliedStart - 15))
+  for (const s of preImpliedSents) {
+    const txt = s.text.trim()
+    if (txt.length < 18) continue
+    const hasA = mentionsCompany(txt, proseNamesA)
+    const hasB = mentionsCompany(txt, proseNamesB)
+    let co: 'a' | 'b' | 'both' = runningCo
+    if (hasA && !hasB) co = 'a'
+    else if (hasB && !hasA) co = 'b'
+    else if (hasA && hasB) co = 'both'
+    runningCo = co
+
+    let kicker = 'VALUATION PUZZLE'
+    if (/\b(?:remember|cycle|peak[-\s]cycle|glut|free\s+lunch|how\s+memory|inventory)\b/i.test(txt)) {
+      kicker = 'CYCLE REALITY CHECK'
+    } else if (/\b(?:historical|median|zero[-\s]rate|distorted|do\s+not\s+expect|law[-\s]of[-\s]large|hyper[-\s]growth)\b/i.test(txt)) {
+      kicker = 'HISTORICAL CONTEXT'
+    } else if (/\b(?:must\s+absorb|to\s+work|merely\s+need|sustain|upgrade\s+cycle|operationally)\b/i.test(txt)) {
+      kicker = 'WHAT MUST GO RIGHT'
+    } else if (/\b(?:trades?\s+at|sits?\s+at|commands?|multiple|forward\s+p|ev\s*\/\s*ebitda|discount|premium)\b/i.test(txt)) {
+      kicker = 'MULTIPLE CHECK'
+    }
+
+    // Sehr kurze Übergangssätze (< 48 Zeichen) an vorherigen Beat nur nicht doppeln, sondern bei > 90f Abstand als Beat behalten
+    const prev = valuationBeats[valuationBeats.length - 1]
+    if (prev && s.startFrame - prev.startFrame < 90 && txt.length < 52) continue
+    valuationBeats.push({
+      startFrame: s.startFrame,
+      company: co,
+      kicker,
+      headline: txt,
+    })
+  }
+
   return {
     evStart,
     impliedStart,
@@ -2499,6 +2687,7 @@ export function computeCh06SyncPlan(opts: {
     impliedStartB: impCuesB.baseStart,
     impliedBullStartB: impCuesB.bullStart,
     overviewOutroStart,
+    valuationBeats,
   }
 }
 
@@ -2525,10 +2714,16 @@ export type Ch07SyncPlan = {
   holdsIfStartB: number
   exitTriggerStartB: number
   disclosureStart: number | null
+  /** Optionaler 2. Akt (Core Risk & Vulnerability Spotlight) zwischen früher Scorecard und Choose-If-Guardrails. */
+  riskSpotlightStart: number | null
+  riskSpotlightA: number | null
+  riskSpotlightB: number | null
+  riskTextA: string | null
+  riskTextB: string | null
 }
 
 const CH07_DISCLOSURE_RE =
-  /\b(?:disclosure|hold\s+shares|not\s+financial\s+advice|research\s+purposes|disclaimer|own\s+shares)\b/i
+  /\b(?:disclosure|hold(?:s)?\s+(?:no\s+)?(?:direct\s+)?shares|not\s+financial\s+advice|research\s+purposes|disclaimer|own(?:s)?\s+(?:no\s+)?shares|personal\s+buy\s+or\s+sell|buy\s+or\s+sell\s+recommendation|investment\s+advice)\b/i
 
 const CH07_CATEGORY_SPECS: { id: DuelScoreCategoryId; re: RegExp }[] = [
   {
@@ -2596,9 +2791,58 @@ export function computeCh07SyncPlan(opts: {
   const chooseARe = patA ? new RegExp(`\\bchoose\\s+(?:${patA})\\b`, 'i') : null
   const chooseBRe = patB ? new RegExp(`\\bchoose\\s+(?:${patB})\\b`, 'i') : null
 
-  // Teil A: Kategorie-für-Kategorie & Firma-für-Firma im Scorecard-Fenster [0 .. guardrailsStart - 1]
-  const totalMin = Math.round(guardrailsStart * 0.55)
-  const totalMax = Math.max(totalMin, guardrailsStart - 18)
+  // Teil A: Kategorie-für-Kategorie & Firma-für-Firma im Scorecard-Fenster [0 .. partAEnd]
+  // Prüfe vorab auf optionalen 2. Akt ("Core Risk & Vulnerability Spotlight") bei früher Gesamt-Zusammenfassung + langem Risiko-Block
+  const earlyScoreSent = sentences.find(
+    (s) =>
+      s.startFrame <= Math.round(guardrailsStart * 0.35) &&
+      /\b(?:pulls?\s+ahead|edges?\s+out|\d{2}\s+(?:to|over)\s+\d{2}|out\s+of\s+100)\b/i.test(s.text),
+  )
+  const riskTransitionSent =
+    earlyScoreSent && guardrailsStart - earlyScoreSent.startFrame >= 540
+      ? sentences.find(
+          (s) =>
+            s.startFrame > earlyScoreSent.startFrame &&
+            s.startFrame <= guardrailsStart - 300 &&
+            /\b(?:vulnerabilit|core\s+risk|live\s+bet|spending\s+fatigue|digestion\s+pause|fixed\s+fab|crushes?\s+margins?|top\s+risk)\b/i.test(
+              s.text,
+            ),
+        )
+      : undefined
+
+  const riskSpotlightStart = riskTransitionSent ? riskTransitionSent.startFrame : null
+  const partAEnd = riskSpotlightStart != null ? Math.max(120, riskSpotlightStart - 1) : guardrailsStart
+
+  let riskSpotlightA: number | null = null
+  let riskSpotlightB: number | null = null
+  let riskTextA: string | null = null
+  let riskTextB: string | null = null
+  if (riskSpotlightStart != null) {
+    const rBlocks = splitPhaseIntoCompanyBlocks({
+      words,
+      sentences,
+      proseNamesA,
+      proseNamesB,
+      rootsA,
+      rootsB,
+      phaseStart: riskSpotlightStart,
+      phaseEnd: Math.max(riskSpotlightStart + 60, guardrailsStart - 1),
+    })
+    riskSpotlightA = rBlocks.blockA[0]
+    riskSpotlightB = rBlocks.blockB[0]
+    const joinBlockText = (range: [number, number]) =>
+      sentences
+        .filter((s) => s.startFrame >= range[0] - 3 && s.startFrame <= range[1])
+        .map((s) => s.text.trim())
+        .filter(Boolean)
+        .join(' ')
+        .trim() || null
+    riskTextA = joinBlockText(rBlocks.blockA)
+    riskTextB = joinBlockText(rBlocks.blockB)
+  }
+
+  const totalMin = Math.round(partAEnd * 0.55)
+  const totalMax = Math.max(totalMin, partAEnd - 18)
   const totalSent = sentences.find(
     (s) =>
       s.startFrame >= totalMin &&
@@ -2608,12 +2852,12 @@ export function computeCh07SyncPlan(opts: {
       ),
   )
   const totalFallback = Math.max(
-    Math.round(guardrailsStart * 0.65),
-    guardrailsStart - Math.round(7 * DUEL_FPS),
+    Math.round(partAEnd * 0.65),
+    partAEnd - Math.round(7 * DUEL_FPS),
   )
   const totalRevealRaw = Math.max(
     60,
-    Math.min(guardrailsStart - 15, totalSent?.startFrame ?? totalFallback),
+    Math.min(partAEnd - 15, totalSent?.startFrame ?? totalFallback),
   )
   const hasIntroSent =
     sentences.length >= 3 &&
@@ -2624,7 +2868,7 @@ export function computeCh07SyncPlan(opts: {
     hasIntroSent && sentences[1] && sentences[1]!.startFrame < totalRevealRaw - 60
       ? sentences[1]!.startFrame
       : Math.min(Math.round(totalRevealRaw * 0.1), 90)
-  const catCeiling = Math.max(catFloorStart + 60, guardrailsStart - 36)
+  const catCeiling = Math.max(catFloorStart + 60, partAEnd - 36)
 
   const matchedCatFrames: (number | null)[] = []
   let catCursor = catFloorStart
@@ -2667,7 +2911,7 @@ export function computeCh07SyncPlan(opts: {
     }
   }
 
-  const maxAllowedCatReveal = Math.max(catFloorStart + 24, guardrailsStart - 24)
+  const maxAllowedCatReveal = Math.max(catFloorStart + 24, partAEnd - 24)
   const categoryReveals: Ch07CategoryReveal[] = CH07_CATEGORY_SPECS.map((spec, idx) => {
     const wStart = Math.min(maxAllowedCatReveal - 4, catStarts[idx]!)
     const wEnd =
@@ -2720,7 +2964,7 @@ export function computeCh07SyncPlan(opts: {
   )
   // Garantiert: ? / 100 bleibt verborgen, bis alle 5 Kategorie-Zeilen enthüllt sind
   const totalRevealStart = Math.min(
-    guardrailsStart - 12,
+    partAEnd - 12,
     Math.max(totalRevealRaw, maxCatReveal + 10),
   )
 
@@ -2777,7 +3021,7 @@ export function computeCh07SyncPlan(opts: {
       words,
       holdsMin,
       Math.max(holdsMin, bEnd - 16),
-      /^(?:guardrail|guardrails|holds?|valid|intact|thesis|stays?|remains?|defend|above)$/,
+      /^(?:guardrail|guardrails|holds?|valid|intact|thesis|stays?|long|remains?|defend|above|exceeds?)$/,
       Math.min(Math.max(holdsMin, bEnd - 16), fitStart + Math.round(span * 0.36)),
     )
     const exitMin = Math.min(Math.max(holdsIfStart + 18, bEnd - 8), holdsIfStart + 20)
@@ -2785,7 +3029,7 @@ export function computeCh07SyncPlan(opts: {
       words,
       exitMin,
       Math.max(exitMin, bEnd - 6),
-      /^(?:exit|trigger|break|breaks|review|sell|warning|risk|below|falls?|compress|slows?|erodes?)$/,
+      /^(?:exit|trigger|break|breaks|review|sell|warning|risk|below|falls?|drops?|slips?|under|aside|compress|slows?|erodes?)$/,
       Math.min(Math.max(exitMin, bEnd - 6), holdsIfStart + Math.round((bEnd - holdsIfStart) * 0.48)),
     )
     return { fitStart, holdsIfStart, exitTriggerStart }
@@ -2827,6 +3071,11 @@ export function computeCh07SyncPlan(opts: {
     holdsIfStartB: guardB.holdsIfStart,
     exitTriggerStartB: guardB.exitTriggerStart,
     disclosureStart,
+    riskSpotlightStart,
+    riskSpotlightA,
+    riskSpotlightB,
+    riskTextA,
+    riskTextB,
   }
 }
 

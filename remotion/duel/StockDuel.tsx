@@ -55,7 +55,14 @@ function DuelChapterScene({
     case 'ch05_capital_balance':
       return <Ch05DuelCapitalBalance plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
     case 'ch06_valuation_corridor':
-      return <Ch06DuelValuationCorridor plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+      return (
+        <Ch06DuelValuationCorridor
+          plan={plan}
+          beats={chapter.beats}
+          durationInFrames={chapter.durationInFrames}
+          bannerRange={bannerRange}
+        />
+      )
     case 'ch07_scorecard_verdict':
       return <Ch07DuelScorecardVerdict plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
   }
@@ -173,17 +180,25 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         const audioUrl = mediaSrc(ch.audioPath)
         const chTempo = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
         const chBannerLocal =
-          timeline.silentBanner.durationInFrames > 0 &&
-          timeline.silentBanner.from < ch.from + ch.durationInFrames &&
-          timeline.silentBanner.from + timeline.silentBanner.durationInFrames > ch.from
+          ch.id === 'ch06_valuation_corridor' && timeline.ch06Banner && timeline.ch06Banner.durationInFrames > 0
             ? {
-                localFrom: Math.max(0, timeline.silentBanner.from - ch.from),
+                localFrom: Math.max(0, timeline.ch06Banner.from - ch.from),
                 localTo: Math.min(
                   ch.durationInFrames,
-                  timeline.silentBanner.from + timeline.silentBanner.durationInFrames - ch.from,
+                  timeline.ch06Banner.from + timeline.ch06Banner.durationInFrames - ch.from,
                 ),
               }
-            : null
+            : timeline.silentBanner.durationInFrames > 0 &&
+                timeline.silentBanner.from < ch.from + ch.durationInFrames &&
+                timeline.silentBanner.from + timeline.silentBanner.durationInFrames > ch.from
+              ? {
+                  localFrom: Math.max(0, timeline.silentBanner.from - ch.from),
+                  localTo: Math.min(
+                    ch.durationInFrames,
+                    timeline.silentBanner.from + timeline.silentBanner.durationInFrames - ch.from,
+                  ),
+                }
+              : null
         return [
           ch.bumperDurationInFrames > 0 ? (
             <Sequence

@@ -1960,4 +1960,122 @@ test('Editorial-Cinema & Logo-Guard: Ch01–Ch07, Bumper & Outro nutzen DuelCine
   assert.ok(stockDuelSrc.includes('bannerRange={chBannerLocal}'), 'StockDuel muss bannerRange an DuelChapterScene durchreichen')
 })
 
+test('Full-Video Sync-Audit (MU-VS-NVDA Klasse): Ch03 Spoken-Order, Ch04 CapEx-Sync, Ch05 ROIC/Buyback, Ch06 Anti-Crush/Beats, Ch07 Risk-Act & Disclosure', () => {
+  const p = structuredClone(DEFAULT_DUEL_PLAN)
+  p.wiedergabeTempo = 1.1
+  p.tickerA = 'MU'
+  p.tickerB = 'NVDA'
+  p.comparison.companyA.ticker = 'MU'
+  p.comparison.companyA.companyName = 'Micron Technology'
+  p.comparison.companyB.ticker = 'NVDA'
+  p.comparison.companyB.companyName = 'NVIDIA'
+
+  // Ch03: Pricing + Switching vor Barriers -> rounds muss switching_costs vor barriers_to_replication sortieren
+  const ch3 = p.chapters[2]!
+  const s3 = [
+    { text: 'Both companies feed the exact same AI buildout, yet rely on opposite playbooks.', videoSec: 0 },
+    { text: 'To see which fortress holds, we grade four structural pillars.', videoSec: 7.9 },
+    { text: 'Start with pricing power and switching costs, where the sharpest fault line emerges.', videoSec: 17.8 },
+    { text: 'Because developers are deeply locked into its CUDA software stack, hyperscalers cannot swap chips.', videoSec: 26.7 },
+    { text: 'Yet on barriers to replication, Micron flexes its strongest armor at 8 out of 10.', videoSec: 59.0 },
+    { text: 'Finally, in market control, Micron takes 7 out of 10 versus NVIDIA 9 out of 10.', videoSec: 80.4 },
+    { text: 'Add all four rounds up: Micron posts 6.5 out of 10 against NVIDIA 9 out of 10.', videoSec: 96.6 },
+  ]
+  ch3.scriptText = s3.map((x) => x.text).join(' ')
+  ch3.wordTimings = buildSentenceTimingsAt(s3, 1.1)
+  ch3.durationMs = Math.round(114 * 1000 * 1.1)
+  ch3.beats = []
+  const sync3 = computeCh03SyncPlan({ plan: p, beats: [], durationInFrames: 114 * 30 })
+  const swIdx = sync3.rounds.findIndex((r) => r.id === 'switching_costs')
+  const brIdx = sync3.rounds.findIndex((r) => r.id === 'barriers_to_replication')
+  assert.ok(swIdx < brIdx, `Ch03 muss switching_costs (${swIdx}) vor barriers_to_replication (${brIdx}) einordnen: ${JSON.stringify(sync3.rounds)}`)
+
+  // Ch04: NVIDIA CapEx erst bei 79.8s -> capexStartB darf nicht 23s zu früh aufpoppen; CapEx-Trade-Off bei 68.6s erkannt
+  const ch4 = p.chapters[3]!
+  const s4 = [
+    { text: 'Over the past five years, NVIDIA compounded revenue at 66.9 percent versus Micron 36.9 percent.', videoSec: 0 },
+    { text: 'Yet the margin table reveals a surprising twist at 74.6 percent operating margin vs 60.4 percent.', videoSec: 22.5 },
+    { text: 'Look closer at the free cash flow margin around 44.3 percent to 44.8 percent.', videoSec: 34.9 },
+    { text: 'Capital intensity tells the whole story.', videoSec: 53.2 },
+    { text: 'Micron pours 23.1 percent of revenue — 30.7 billion dollars — back into wafer fabs.', videoSec: 56.2 },
+    { text: 'On one hand, building capacity locks in share; on the other hand, fixed depreciation crushes profits fast.', videoSec: 68.6 },
+    { text: 'Fabless NVIDIA spends just 2.8 percent of revenue on capital expenditures, freeing cash to shrink its share count.', videoSec: 79.8 },
+    { text: 'Still, spending billions only creates value if returns clear the cost of capital.', videoSec: 93.0 },
+  ]
+  ch4.scriptText = s4.map((x) => x.text).join(' ')
+  ch4.wordTimings = buildSentenceTimingsAt(s4, 1.1)
+  ch4.durationMs = Math.round(103 * 1000 * 1.1)
+  ch4.beats = []
+  const sync4 = computeCh04SyncPlan({ plan: p, beats: [], durationInFrames: 103 * 30 })
+  assert.ok(sync4.capexStartB >= Math.round(78 * 30), `capexStartB=${sync4.capexStartB} darf nicht vor ~78s aufpoppen`)
+  assert.ok(sync4.capexTradeoffFrame != null && sync4.capexTradeoffText != null, 'CapEx-Trade-Off bei 68.6s muss erkannt werden')
+
+  // Ch05: spread vor cost of capital, Share-Count-First in Phase 3, Final Summary erkennt "overpay"
+  const ch5 = p.chapters[4]!
+  const s5 = [
+    { text: 'Look at how efficiently each dollar works.', videoSec: 0 },
+    { text: 'NVIDIA posts 146.6 percent return on invested capital — yielding a massive plus 129.5 percentage point spread above its cost of capital.', videoSec: 3.2 },
+    { text: 'Micron also crushes its hurdle with a plus 90.7 percentage point spread.', videoSec: 24.2 },
+    { text: 'Both carry fortress balance sheets — NVIDIA sits on 51.5 billion in net cash and Micron holds 38.3 billion.', videoSec: 33.7 },
+    { text: 'The real trade-off shows up in per-share ownership.', videoSec: 47.3 },
+    { text: 'While NVIDIA shrinks its share count by 0.5 percent annually, buybacks mop up stock compensation.', videoSec: 50.8 },
+    { text: 'Micron keeps its share count flat at 0 percent.', videoSec: 62.2 },
+    { text: 'Yet elite capital efficiency means nothing if you overpay at the peak.', videoSec: 70.9 },
+  ]
+  ch5.scriptText = s5.map((x) => x.text).join(' ')
+  ch5.wordTimings = buildSentenceTimingsAt(s5, 1.1)
+  ch5.durationMs = Math.round(80 * 1000 * 1.1)
+  ch5.beats = []
+  const sync5 = computeCh05SyncPlan({ plan: p, beats: [], durationInFrames: 80 * 30 })
+  assert.ok(sync5.spreadStartB <= Math.round(14 * 30), `spreadStartB=${sync5.spreadStartB} muss pünktlich auf "spread" feuern`)
+  assert.ok(sync5.allocBuybackStartB <= sync5.allocDivStartB, `allocBuybackStartB (${sync5.allocBuybackStartB}) darf nicht hinter ungenannter Dividende (${sync5.allocDivStartB}) warten`)
+  assert.ok(sync5.finalSummaryText && /overpay/i.test(sync5.finalSummaryText), `finalSummaryText muss "overpay" erkennen: ${sync5.finalSummaryText}`)
+
+  // Ch06: Kombisatz "4x forward P/E and 3.3x EV/EBITDA" löst KEIN vorzeitiges evStart aus & valuationBeats >= 4
+  const ch6 = p.chapters[5]!
+  const s6 = [
+    { text: 'That startling pricing gap defines the entire investment puzzle right now.', videoSec: 0 },
+    { text: 'Both semiconductor engines look cheap against their own histories for completely different cycle reasons.', videoSec: 4.9 },
+    { text: 'Micron trades at just 4 times forward P to E and 3.3 times EV to EBITDA — roughly half its ten-year median.', videoSec: 12.2 },
+    { text: 'A compressed four-times multiple signals Wall Street pricing in peak-cycle memory margins before new supply arrives.', videoSec: 25.9 },
+    { text: 'NVIDIA sits at 14.5 times forward P to E and 12.1 times EV to EBITDA — a massive discount to its median.', videoSec: 47.3 },
+    { text: 'Do not expect a return to fifty-four times earnings; that median was distorted by zero-rate liquidity.', videoSec: 60.2 },
+    { text: 'Look at what our five-year return corridor reveals for both stocks.', videoSec: 86.4 },
+    { text: 'If Micron holds an 8 to 10 times exit multiple, its implied five-year return spans 39.4 to 50.2 percent.', videoSec: 89.6 },
+    { text: 'NVIDIA delivers a 21.9 to 32.1 percent implied five-year annual return.', videoSec: 111.6 },
+    { text: 'Which trade-off wins your capital on our final scorecard?', videoSec: 126.3 },
+  ]
+  ch6.scriptText = s6.map((x) => x.text).join(' ')
+  ch6.wordTimings = buildSentenceTimingsAt(s6, 1.1)
+  ch6.durationMs = Math.round(140 * 1000 * 1.1)
+  ch6.beats = []
+  const sync6 = computeCh06SyncPlan({ plan: p, beats: [], durationInFrames: 140 * 30 })
+  assert.equal(sync6.evStart, null, `Kombisatz darf evStart nicht auslösen, war: ${sync6.evStart}`)
+  assert.ok(sync6.valuationBeats.length >= 4, `Erwartet >= 4 valuationBeats vor impliedStart, erhalten ${sync6.valuationBeats.length}`)
+
+  // Ch07: Frühe 91-vs-85-Zusammenfassung + langer Risiko-Akt + Disclosure + Stay-long/Step-aside
+  const ch7 = p.chapters[6]!
+  const s7 = [
+    { text: 'Put both businesses onto our 100-point framework, and the duel comes down to a narrow 6-point spread.', videoSec: 0 },
+    { text: 'Both tie on valuation, growth, and profitability, yet NVIDIA pulls ahead 91 to 85 almost entirely on economic moat.', videoSec: 6.9 },
+    { text: 'That moat gap reflects each stock core vulnerability right now.', videoSec: 19.3 },
+    { text: 'For Micron, the live bet is pouring 30.7 billion dollars into memory capacity; if demand softens, fixed fab costs crush margins.', videoSec: 23.2 },
+    { text: 'NVIDIA avoids heavy fab ownership, shifting its top risk to hyperscaler spending fatigue and any digestion pause.', videoSec: 39.4 },
+    { text: 'Choose Micron if you want deep cyclical value at 4 times forward earnings.', videoSec: 61.3 },
+    { text: 'Your thesis holds while DRAM growth stays above 8 percent, with a hard exit trigger if DRAM drops below 8 percent.', videoSec: 73.5 },
+    { text: 'Choose NVIDIA if you prefer software-locked compounding durability and a wide moat.', videoSec: 82.1 },
+    { text: 'Stay long while Compute and Networking growth exceeds 8 percent, and step aside if that segment slips under 8 percent.', videoSec: 97.1 },
+    { text: 'I currently hold no shares in either Micron Technology or NVIDIA — not a personal buy or sell recommendation.', videoSec: 109.6 },
+  ]
+  ch7.scriptText = s7.map((x) => x.text).join(' ')
+  ch7.wordTimings = buildSentenceTimingsAt(s7, 1.1)
+  ch7.durationMs = Math.round(121 * 1000 * 1.1)
+  ch7.beats = []
+  const sync7 = computeCh07SyncPlan({ plan: p, beats: [], durationInFrames: 121 * 30 })
+  assert.ok(sync7.riskSpotlightStart != null && sync7.riskSpotlightStart < sync7.guardrailsStart, `riskSpotlightStart muss vor guardrailsStart liegen: ${sync7.riskSpotlightStart} vs ${sync7.guardrailsStart}`)
+  assert.ok(sync7.totalRevealStart < sync7.riskSpotlightStart!, `totalRevealStart (${sync7.totalRevealStart}) muss vor riskSpotlightStart (${sync7.riskSpotlightStart}) abgeschlossen sein`)
+  assert.ok(sync7.disclosureStart != null && sync7.disclosureStart >= Math.round(108 * 30), `disclosureStart muss "hold no shares" erkennen: ${sync7.disclosureStart}`)
+  assert.ok(sync7.holdsIfStartB < sync7.exitTriggerStartB, `holdsIfStartB (${sync7.holdsIfStartB}) muss vor exitTriggerStartB (${sync7.exitTriggerStartB}) liegen`)
+})
+
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

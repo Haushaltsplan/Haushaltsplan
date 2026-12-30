@@ -101,6 +101,206 @@ export function Ch07DuelScorecardVerdict({
   const ch07ProgressPct = Math.max(0, Math.min(100, (frame / Math.max(1, durationInFrames)) * 100))
   const breathScale = cinemaBreathScale(frame, durationInFrames, 0.01)
 
+  const inRiskSpotlight =
+    sync.riskSpotlightStart != null &&
+    frame >= sync.riskSpotlightStart &&
+    !showGuardrails
+
+  // Optionaler Akt 2: Core Bet & Vulnerability Spotlight (verhindert 42s eingefrorene Scorecard)
+  if (inRiskSpotlight) {
+    const rStart = sync.riskSpotlightStart!
+    const rStartA = sync.riskSpotlightA ?? rStart
+    const rStartB = sync.riskSpotlightB ?? rStart
+    const rSpring = spring({
+      frame: Math.max(0, frame - rStart),
+      fps,
+      config: { damping: 16, mass: 0.85 },
+    })
+    const activeRiskSide: 'a' | 'b' | 'both' =
+      rStartA <= rStartB
+        ? frame >= rStartB
+          ? 'b'
+          : 'a'
+        : frame >= rStartA
+          ? 'a'
+          : 'b'
+
+    const fmtRiskMoney = (m: number | null | undefined, cur?: string) => {
+      if (m == null || !Number.isFinite(m)) return '—'
+      const sym = cur === 'EUR' ? '€' : '$'
+      return m >= 1000 ? `${sym}${(m / 1000).toFixed(1)}B` : `${sym}${Math.round(m)}M`
+    }
+
+    return (
+      <AbsoluteFill>
+        <DuelCinemaBackdrop colorA={colorA} colorB={colorB} focusSide={activeRiskSide} />
+        <AbsoluteFill
+          style={{
+            padding: '56px 88px 46px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 18,
+            zIndex: 1,
+            opacity: rSpring,
+            transform: `scale(${breathScale.toFixed(4)})`,
+            transformOrigin: 'center center',
+          }}
+        >
+          <div style={{ position: 'absolute', left: 88, right: 88, top: 46, height: 2, background: 'rgba(243,241,236,0.08)', borderRadius: 2 }}>
+            <div style={{ height: '100%', width: `${ch07ProgressPct}%`, background: `linear-gradient(90deg, ${colorA}, ${colorB})`, borderRadius: 2 }} />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+            <div>
+              <div style={{ fontFamily: LONG_MONO, fontSize: 14, letterSpacing: 2.4, color: LONG_MUTED }}>
+                FINAL VERDICT · CORE BET &amp; VULNERABILITY
+              </div>
+              <div style={{ fontFamily: LONG_SERIF, fontSize: 48, color: LONG_TEXT, marginTop: 2 }}>
+                What Must Hold — And What Can Break
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: 'rgba(18,18,22,0.92)',
+                border: `1px solid ${DUEL_BORDER}`,
+                borderRadius: 14,
+                padding: '9px 18px',
+                fontFamily: LONG_MONO,
+                fontSize: 15,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <span style={{ color: colorA, fontWeight: 800 }}>{a.ticker} {totalA}/100</span>
+              <span style={{ color: LONG_MUTED }}>·</span>
+              <span style={{ color: colorB, fontWeight: 800 }}>{b.ticker} {totalB}/100</span>
+              {winnerKey !== 'tie' && (
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 800,
+                    color: LONG_GRUEN,
+                    background: mitAlpha(LONG_GRUEN, 0.14),
+                    borderRadius: 999,
+                    padding: '2px 9px',
+                  }}
+                >
+                  ★ {winnerKey === 'a' ? a.ticker : b.ticker}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 26, flex: 1, minHeight: 0 }}>
+            {[
+              {
+                side: 'a' as const,
+                co: a,
+                color: colorA,
+                text: sync.riskTextA || a.guardrail.exitTriggerIf,
+                idSuffix: 'ch07-risk-a',
+              },
+              {
+                side: 'b' as const,
+                co: b,
+                color: colorB,
+                text: sync.riskTextB || b.guardrail.exitTriggerIf,
+                idSuffix: 'ch07-risk-b',
+              },
+            ].map(({ side, co, color, text, idSuffix }) => {
+              const isFocused = activeRiskSide === side
+              const gp = co.growthProfitability
+              const cb = co.capitalBalance
+              const fwdPe = co.valuation.forwardPe.current
+              return (
+                <div
+                  key={co.ticker}
+                  style={{
+                    background: 'rgba(18,18,22,0.92)',
+                    border: `1.5px solid ${isFocused ? color : mitAlpha(color, 0.35)}`,
+                    boxShadow: isFocused ? `0 0 32px ${mitAlpha(color, 0.18)}` : 'none',
+                    borderRadius: 22,
+                    padding: '28px 32px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 20,
+                    opacity: isFocused ? 1 : 0.62,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                      <DuelBrandLogo ticker={co.ticker} companyName={co.companyName} logoUrl={co.logoUrl} color={color} size={42} idSuffix={idSuffix} />
+                      <div>
+                        <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 900, fontSize: 28, color }}>
+                          {co.ticker}
+                        </div>
+                        <div style={{ fontFamily: LONG_SANS, fontSize: 16, color: LONG_MUTED }}>
+                          {co.companyName}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontFamily: LONG_MONO,
+                        fontWeight: 800,
+                        fontSize: 12.5,
+                        letterSpacing: 1.4,
+                        color: LONG_ROT,
+                        background: mitAlpha(LONG_ROT, 0.14),
+                        border: `1px solid ${mitAlpha(LONG_ROT, 0.45)}`,
+                        borderRadius: 999,
+                        padding: '4px 12px',
+                      }}
+                    >
+                      CORE RISK
+                    </span>
+                  </div>
+
+                  <div style={{ fontFamily: LONG_SERIF, fontSize: 24, lineHeight: 1.32, color: LONG_TEXT, flex: 1, display: 'flex', alignItems: 'center' }}>
+                    {condenseForScreen(text, 185)}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+                    <div style={{ background: DUEL_CARD_ELEVATED, border: `1px solid ${DUEL_BORDER}`, borderRadius: 12, padding: '12px 14px' }}>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED, letterSpacing: 1 }}>CAPEX / REV</div>
+                      <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 24, color: LONG_TEXT, marginTop: 4 }}>
+                        {gp.capexPctOfRev != null ? `${gp.capexPctOfRev.toFixed(1)}%` : '—'}
+                      </div>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED, marginTop: 2 }}>
+                        {fmtRiskMoney(cb.capexTtmM, co.currency)} TTM
+                      </div>
+                    </div>
+                    <div style={{ background: DUEL_CARD_ELEVATED, border: `1px solid ${DUEL_BORDER}`, borderRadius: 12, padding: '12px 14px' }}>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED, letterSpacing: 1 }}>ROIC</div>
+                      <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 24, color, marginTop: 4 }}>
+                        {cb.roicPct != null ? `${cb.roicPct.toFixed(1)}%` : '—'}
+                      </div>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED, marginTop: 2 }}>
+                        Capital Return
+                      </div>
+                    </div>
+                    <div style={{ background: DUEL_CARD_ELEVATED, border: `1px solid ${DUEL_BORDER}`, borderRadius: 12, padding: '12px 14px' }}>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED, letterSpacing: 1 }}>FWD P/E</div>
+                      <div style={{ fontFamily: LONG_DISPLAY, fontWeight: 800, fontSize: 24, color: LONG_TEXT, marginTop: 4 }}>
+                        {fwdPe != null ? `${fwdPe.toFixed(1)}x` : '—'}
+                      </div>
+                      <div style={{ fontFamily: LONG_MONO, fontSize: 11.5, color: LONG_MUTED, marginTop: 2 }}>
+                        Score {co.scorecard100.total}/100
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </AbsoluteFill>
+      </AbsoluteFill>
+    )
+  }
+
   if (!showGuardrails) {
     return (
       <AbsoluteFill>

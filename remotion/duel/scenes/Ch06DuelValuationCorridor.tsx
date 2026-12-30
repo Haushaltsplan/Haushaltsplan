@@ -5,6 +5,7 @@
  */
 import { useMemo } from 'react'
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { condenseForScreen } from '../../../lib/youtube/duel/duel-ch02-sync'
 import { computeCh06SyncPlan } from '../../../lib/youtube/duel/duel-scene-sync'
 import type { DuelValuationBand, DuelVideoPlan } from '../../../lib/youtube/duel/duel-types'
 import { DuelBrandLogo } from '../components/DuelBrandLogo'
@@ -68,6 +69,33 @@ function computeSharedMultipleScale(
   }
 }
 
+function computeOwnMultipleScale(band: DuelValuationBand): { minV: number; maxV: number; ticks: number[] } {
+  const vals = [
+    band.current,
+    band.tenYearMedian,
+    band.p25,
+    band.p75,
+    ...band.series.map((s) => s.value),
+  ].filter((v): v is number => v != null && Number.isFinite(v) && v > 0)
+  const lo = vals.length ? Math.max(1, Math.min(...vals) * 0.82) : 4
+  const hi = vals.length ? Math.max(...vals) * 1.15 : 20
+  for (const step of [1, 2, 4, 5, 10, 20, 25, 50] as const) {
+    const start = Math.max(0, Math.floor(lo / step) * step)
+    const end = Math.ceil(hi / step) * step
+    const count = Math.round((end - start) / step) + 1
+    if (count >= 4 && count <= 7) {
+      const ticks: number[] = []
+      for (let v = start; v <= end + 0.001; v += step) ticks.push(Math.round(v))
+      return { minV: start, maxV: end, ticks }
+    }
+  }
+  return {
+    minV: Math.floor(lo),
+    maxV: Math.ceil(hi),
+    ticks: [Math.round(lo), Math.round((lo + hi) / 2), Math.round(hi)],
+  }
+}
+
 function StackedCorridorRow({
   ticker,
   companyName,
@@ -77,6 +105,9 @@ function StackedCorridorRow({
   sharedMinV,
   sharedMaxV,
   sharedTicks,
+  ownScaleBadge,
+  companionLabel,
+  companionValue,
   medAt,
   curAt,
   badgeAt,
@@ -92,6 +123,9 @@ function StackedCorridorRow({
   sharedMinV: number
   sharedMaxV: number
   sharedTicks: number[]
+  ownScaleBadge?: boolean
+  companionLabel?: string
+  companionValue?: string | null
   medAt: number
   curAt: number
   badgeAt: number
@@ -150,9 +184,44 @@ function StackedCorridorRow({
             {ticker}
           </span>
           <span style={{ fontFamily: LONG_SANS, fontSize: 17, color: LONG_MUTED }}>{companyName}</span>
+          {ownScaleBadge && (
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontWeight: 700,
+                fontSize: 11.5,
+                letterSpacing: 1,
+                color: LONG_MUTED,
+                background: 'rgba(243,241,236,0.06)',
+                border: `1px solid ${DUEL_BORDER}`,
+                borderRadius: 999,
+                padding: '2px 9px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              OWN 10Y SCALE
+            </span>
+          )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          {companionLabel && companionValue && curRevealed && (
+            <span
+              style={{
+                fontFamily: LONG_MONO,
+                fontWeight: 700,
+                fontSize: 13.5,
+                color: LONG_TEXT,
+                background: 'rgba(243,241,236,0.06)',
+                border: `1px solid ${DUEL_BORDER}`,
+                borderRadius: 999,
+                padding: '4px 11px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {companionLabel} {companionValue}
+            </span>
+          )}
           <span style={{ fontFamily: LONG_MONO, fontSize: 16.5, color: LONG_MUTED }}>
             10Y Median:{' '}
             <strong style={{ color: medRevealed ? LONG_TEXT : LONG_MUTED }}>
@@ -275,46 +344,54 @@ function StackedCorridorRow({
           </div>
         ))}
 
-        {/* Aktueller Punkt + Floating-Callout-Pill (gleitet vom Median auf Current ab curAt) */}
-        {curRevealed && (
-          <>
-            <div
-              style={{
-                position: 'absolute',
-                left: `${Math.max(8, Math.min(92, dotPct))}%`,
-                top: -2,
-                transform: 'translateX(-50%)',
-                fontFamily: LONG_MONO,
-                fontWeight: 800,
-                fontSize: 13.5,
-                color: '#0A0A0C',
-                background: color,
-                borderRadius: 999,
-                padding: '2px 10px',
-                boxShadow: `0 0 14px ${mitAlpha(color, 0.55)}`,
-                whiteSpace: 'nowrap',
-                opacity: curAnim,
-              }}
-            >
-              {fmtMult(band.current)}
-            </div>
-            <div
-              style={{
-                position: 'absolute',
-                left: `${dotPct}%`,
-                top: 25,
-                width: 30,
-                height: 30,
-                borderRadius: '50%',
-                background: color,
-                border: '3px solid #0A0A0C',
-                transform: 'translateX(-15px)',
-                boxShadow: `0 0 18px ${mitAlpha(color, 0.7)}`,
-                opacity: curAnim,
-              }}
-            />
-          </>
-        )}
+        {/* Aktueller Punkt + Floating-Callout-Pill (gleitet vom Median auf Current ab curAt, weicht MED sauber aus) */}
+        {curRevealed && (() => {
+          const tooCloseToMed = Math.abs(dotPct - medPct) < 12
+          const pillLeftPct = tooCloseToMed
+            ? dotPct < medPct
+              ? Math.max(8, dotPct - 6)
+              : Math.min(92, dotPct + 6)
+            : Math.max(8, Math.min(92, dotPct))
+          return (
+            <>
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${pillLeftPct}%`,
+                  top: -2,
+                  transform: 'translateX(-50%)',
+                  fontFamily: LONG_MONO,
+                  fontWeight: 800,
+                  fontSize: 13.5,
+                  color: '#0A0A0C',
+                  background: color,
+                  borderRadius: 999,
+                  padding: '2px 10px',
+                  boxShadow: `0 0 14px ${mitAlpha(color, 0.55)}`,
+                  whiteSpace: 'nowrap',
+                  opacity: curAnim,
+                }}
+              >
+                {fmtMult(band.current)}
+              </div>
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${dotPct}%`,
+                  top: 25,
+                  width: 30,
+                  height: 30,
+                  borderRadius: '50%',
+                  background: color,
+                  border: '3px solid #0A0A0C',
+                  transform: 'translateX(-15px)',
+                  boxShadow: `0 0 18px ${mitAlpha(color, 0.7)}`,
+                  opacity: curAnim,
+                }}
+              />
+            </>
+          )
+        })()}
       </div>
     </div>
   )
@@ -324,10 +401,12 @@ export function Ch06DuelValuationCorridor({
   plan,
   beats,
   durationInFrames,
+  bannerRange,
 }: {
   plan: DuelVideoPlan
   beats: TimedDuelBeat[]
   durationInFrames: number
+  bannerRange?: { localFrom: number; localTo: number } | null
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
@@ -360,6 +439,60 @@ export function Ch06DuelValuationCorridor({
     () => computeSharedMultipleScale(bandA, bandB),
     [bandA, bandB],
   )
+  // Anti-Crush-Skala: Weicht das 10Y-Maximum um >= 2,5× ab (z. B. MU 8.9x vs NVDA 54.9x), erhält jede Zeile eine eigene saubere Skala.
+  const maxBandA = Math.max(1, bandA.current ?? 0, bandA.tenYearMedian ?? 0, bandA.p75 ?? 0)
+  const maxBandB = Math.max(1, bandB.current ?? 0, bandB.tenYearMedian ?? 0, bandB.p75 ?? 0)
+  const useOwnScales = Math.max(maxBandA, maxBandB) / Math.max(1, Math.min(maxBandA, maxBandB)) >= 2.5
+  const scaleA = useMemo(() => (useOwnScales ? computeOwnMultipleScale(bandA) : sharedScale), [useOwnScales, bandA, sharedScale])
+  const scaleB = useMemo(() => (useOwnScales ? computeOwnMultipleScale(bandB) : sharedScale), [useOwnScales, bandB, sharedScale])
+
+  const companionLabel = useEv ? 'Fwd P/E' : 'EV/EBITDA'
+  const companionValA = useEv
+    ? a.valuation.forwardPe.current != null
+      ? fmtMult(a.valuation.forwardPe.current)
+      : null
+    : a.valuation.evEbitda.current != null
+      ? fmtMult(a.valuation.evEbitda.current)
+      : null
+  const companionValB = useEv
+    ? b.valuation.forwardPe.current != null
+      ? fmtMult(b.valuation.forwardPe.current)
+      : null
+    : b.valuation.evEbitda.current != null
+      ? fmtMult(b.valuation.evEbitda.current)
+      : null
+
+  // Sanfte Freistellung des unteren Bereichs während ch06Banner (z. B. 3s–8s)
+  const bannerFadeIn = bannerRange
+    ? interpolate(frame, [bannerRange.localFrom - 8, bannerRange.localFrom + 4], [0, 1], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      })
+    : 0
+  const bannerFadeOut = bannerRange
+    ? interpolate(frame, [bannerRange.localTo - 4, bannerRange.localTo + 8], [1, 0], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      })
+    : 0
+  const bannerClear = bannerFadeIn * bannerFadeOut
+
+  // Aktiver Story-Beat für das untere Panel vor `impliedStart` (beseitigt 60–86s schwarzen Leer-Raum!)
+  const activeValBeat = useMemo(() => {
+    const list = sync.valuationBeats
+    if (!list.length) return null
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (frame >= list[i]!.startFrame) return list[i]!
+    }
+    return list[0]!
+  }, [sync.valuationBeats, frame])
+  const valBeatSpring = activeValBeat
+    ? spring({
+        frame: Math.max(0, frame - activeValBeat.startFrame),
+        fps,
+        config: { damping: 18, mass: 0.85 },
+      })
+    : 0
 
   const aMedAt = useEv ? sync.evStartA : sync.peStartA
   const aCurAt = useEv ? sync.evCurA : sync.peCurA
@@ -445,7 +578,7 @@ export function Ch06DuelValuationCorridor({
         </div>
       </div>
 
-      {/* Zwei gestapelte Valuation-Corridor-Balken auf identischer Skala */}
+      {/* Zwei gestapelte Valuation-Corridor-Balken (eigene Skala bei >= 2,5× Divergenz gegen Quetschung) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <StackedCorridorRow
           key={`${a.ticker}-${useEv ? 'ev' : 'pe'}`}
@@ -454,9 +587,12 @@ export function Ch06DuelValuationCorridor({
           logoUrl={a.logoUrl}
           color={colorA}
           band={bandA}
-          sharedMinV={sharedScale.minV}
-          sharedMaxV={sharedScale.maxV}
-          sharedTicks={sharedScale.ticks}
+          sharedMinV={scaleA.minV}
+          sharedMaxV={scaleA.maxV}
+          sharedTicks={scaleA.ticks}
+          ownScaleBadge={useOwnScales}
+          companionLabel={companionLabel}
+          companionValue={companionValA}
           medAt={aMedAt}
           curAt={aCurAt}
           badgeAt={aBadgeAt}
@@ -471,9 +607,12 @@ export function Ch06DuelValuationCorridor({
           logoUrl={b.logoUrl}
           color={colorB}
           band={bandB}
-          sharedMinV={sharedScale.minV}
-          sharedMaxV={sharedScale.maxV}
-          sharedTicks={sharedScale.ticks}
+          sharedMinV={scaleB.minV}
+          sharedMaxV={scaleB.maxV}
+          sharedTicks={scaleB.ticks}
+          ownScaleBadge={useOwnScales}
+          companionLabel={companionLabel}
+          companionValue={companionValB}
           medAt={bMedAt}
           curAt={bCurAt}
           badgeAt={bBadgeAt}
@@ -483,14 +622,106 @@ export function Ch06DuelValuationCorridor({
         />
       </div>
 
+      {/* Untere Bühne: Vor `impliedStart` Voice-synchronisierte Story-Beats, ab `impliedStart` Implied 5Y Total Return */}
+      {!showImpliedContainer && activeValBeat && (() => {
+        const beatCo = activeValBeat.company === 'a' ? a : activeValBeat.company === 'b' ? b : null
+        const beatColor = activeValBeat.company === 'a' ? colorA : activeValBeat.company === 'b' ? colorB : LONG_GRUEN
+        const beatBand = activeValBeat.company === 'a' ? bandA : activeValBeat.company === 'b' ? bandB : null
+        return (
+          <div
+            style={{
+              marginTop: 18,
+              flex: 1,
+              background: 'rgba(18,18,22,0.92)',
+              border: `1.5px solid ${mitAlpha(beatColor, 0.45)}`,
+              borderLeft: `5px solid ${beatColor}`,
+              boxShadow: `0 0 28px ${mitAlpha(beatColor, 0.12)}`,
+              borderRadius: 20,
+              padding: '26px 34px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              gap: 16,
+              opacity: valBeatSpring * Math.max(0, 1 - bannerClear),
+              transform: `translateY(${((1 - valBeatSpring) * 14 + bannerClear * 12).toFixed(1)}px)`,
+              minHeight: 0,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                {beatCo ? (
+                  <DuelBrandLogo ticker={beatCo.ticker} companyName={beatCo.companyName} logoUrl={beatCo.logoUrl} color={beatColor} size={32} idSuffix="ch06-vbeat" />
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <DuelBrandLogo ticker={a.ticker} companyName={a.companyName} logoUrl={a.logoUrl} color={colorA} size={26} idSuffix="ch06-vbeat-a" />
+                    <DuelBrandLogo ticker={b.ticker} companyName={b.companyName} logoUrl={b.logoUrl} color={colorB} size={26} idSuffix="ch06-vbeat-b" />
+                  </div>
+                )}
+                <span
+                  style={{
+                    fontFamily: LONG_MONO,
+                    fontWeight: 900,
+                    fontSize: 13.5,
+                    letterSpacing: 1.8,
+                    color: beatColor,
+                    background: mitAlpha(beatColor, 0.14),
+                    border: `1px solid ${mitAlpha(beatColor, 0.45)}`,
+                    borderRadius: 999,
+                    padding: '4px 13px',
+                  }}
+                >
+                  {activeValBeat.kicker}
+                </span>
+              </div>
+
+              {beatBand && (
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, background: 'rgba(243,241,236,0.05)', borderRadius: 999, padding: '4px 12px' }}>
+                    CUR <strong style={{ color: beatColor }}>{fmtMult(beatBand.current)}</strong>
+                  </span>
+                  <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, background: 'rgba(243,241,236,0.05)', borderRadius: 999, padding: '4px 12px' }}>
+                    10Y MED <strong style={{ color: LONG_TEXT }}>{fmtMult(beatBand.tenYearMedian)}</strong>
+                  </span>
+                  {beatBand.deltaVsMedianPct != null && (
+                    <span
+                      style={{
+                        fontFamily: LONG_MONO,
+                        fontWeight: 800,
+                        fontSize: 13,
+                        color: beatBand.isDiscounted ? LONG_GRUEN : LONG_ROT,
+                        background: mitAlpha(beatBand.isDiscounted ? LONG_GRUEN : LONG_ROT, 0.14),
+                        borderRadius: 999,
+                        padding: '4px 12px',
+                      }}
+                    >
+                      {fmtPct(beatBand.deltaVsMedianPct, 1, true)}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div style={{ fontFamily: LONG_SERIF, fontSize: 34, lineHeight: 1.24, color: LONG_TEXT, maxWidth: 1520 }}>
+              {condenseForScreen(activeValBeat.headline, 135)}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED }}>
+              <span>{beatCo ? `${beatCo.ticker} · ${beatCo.companyName}` : `${a.ticker} VS ${b.ticker} · VALUATION SNAPSHOT`}</span>
+              <span>UP NEXT · IMPLIED 5-YEAR TOTAL RETURN CORRIDOR →</span>
+            </div>
+          </div>
+        )
+      })()}
+
       {/* Phase C: Deterministische Implied 5Y CAGR-Spanne (erst sichtbar ab sync.impliedStart) */}
+      {showImpliedContainer && (
       <div
         style={{
           marginTop: 16,
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
           gap: 24,
-          opacity: showImpliedContainer ? impliedContainerAnim : 0,
+          opacity: impliedContainerAnim,
           transform: `translateY(${((1 - impliedContainerAnim) * 18).toFixed(1)}px)`,
         }}
       >
@@ -649,6 +880,7 @@ export function Ch06DuelValuationCorridor({
           )
         })}
       </div>
+      )}
 
       {/* Teaser-Banner für Kapitel 7 ab sync.overviewOutroStart */}
       {isOverviewOutro && (

@@ -774,13 +774,13 @@ export function Ch05DuelCapitalBalance({
                 {/* Dual SVG Gauges: Leverage (Net Debt / EBITDA) & Interest Coverage */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, flex: 1 }}>
                   <SemiGauge
-                    label="NET DEBT / EBITDA"
-                    valueText={isNetCash ? 'CASH' : fmtMult(ndVal)}
-                    progress={levProgress}
+                    label={isNetCash ? 'NET CASH FORTRESS' : 'NET DEBT / EBITDA'}
+                    valueText={isNetCash ? fmtMoneyM(Math.abs(cb.netDebtUsdM), co.currency) : fmtMult(ndVal)}
+                    progress={isNetCash ? 0.92 : levProgress}
                     accentColor={ndColor}
                     anim={levAnim}
                     badge={hasLowerLeverage ? '▲ LOWER LEVERAGE' : null}
-                    subLabel={isNetCash ? 'Net Cash Position' : `${fmtMult(ndVal)} Leverage`}
+                    subLabel={isNetCash ? 'Zero Net Leverage' : `${fmtMult(ndVal)} Leverage`}
                   />
 
                   <SemiGauge
@@ -854,6 +854,14 @@ export function Ch05DuelCapitalBalance({
                 buyRatio >= 1.3 &&
                 myAbsBuy > rivalAbsBuy
               const buyBarPct = (myAbsBuy / maxAbsBuyback) * 100 * buyAnim
+              // Dynamisches Fokus-Highlighting auf die zuletzt ausgelöste Kachel (funktioniert auch bei Share-Count-First-Skripten!)
+              const latestAllocCue = [
+                { id: 'cap' as const, at: capAt },
+                { id: 'div' as const, at: divAt },
+                { id: 'buy' as const, at: buyAt },
+              ]
+                .filter((x) => frame >= x.at)
+                .sort((x, y) => y.at - x.at)[0]?.id ?? null
 
               return (
                 <div
@@ -898,7 +906,8 @@ export function Ch05DuelCapitalBalance({
                   <div
                     style={{
                       background: DUEL_CARD_ELEVATED,
-                      border: `1px solid ${frame >= capAt && frame < divAt ? mitAlpha(color, 0.55) : DUEL_BORDER}`,
+                      border: `1px solid ${latestAllocCue === 'cap' ? mitAlpha(color, 0.72) : DUEL_BORDER}`,
+                      boxShadow: latestAllocCue === 'cap' ? `0 0 18px ${mitAlpha(color, 0.14)}` : 'none',
                       borderRadius: 16,
                       padding: '16px 20px',
                       display: 'flex',
@@ -925,7 +934,8 @@ export function Ch05DuelCapitalBalance({
                   <div
                     style={{
                       background: DUEL_CARD_ELEVATED,
-                      border: `1px solid ${frame >= divAt && frame < buyAt ? mitAlpha(color, 0.55) : DUEL_BORDER}`,
+                      border: `1px solid ${latestAllocCue === 'div' ? mitAlpha(color, 0.72) : DUEL_BORDER}`,
+                      boxShadow: latestAllocCue === 'div' ? `0 0 18px ${mitAlpha(color, 0.14)}` : 'none',
                       borderRadius: 16,
                       padding: '16px 20px',
                       display: 'flex',
@@ -952,7 +962,8 @@ export function Ch05DuelCapitalBalance({
                   <div
                     style={{
                       background: DUEL_CARD_ELEVATED,
-                      border: `1px solid ${frame >= buyAt ? mitAlpha(color, 0.55) : DUEL_BORDER}`,
+                      border: `1px solid ${latestAllocCue === 'buy' ? mitAlpha(color, 0.72) : DUEL_BORDER}`,
+                      boxShadow: latestAllocCue === 'buy' ? `0 0 18px ${mitAlpha(color, 0.14)}` : 'none',
                       borderRadius: 16,
                       padding: '16px 20px',
                       display: 'flex',
