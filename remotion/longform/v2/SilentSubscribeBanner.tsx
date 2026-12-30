@@ -231,7 +231,7 @@ export function SilentSubscribeBanner({
   const subWidth = subscribed ? 156 : 138
 
   return (
-    <AbsoluteFill style={{ pointerEvents: 'none' }}>
+    <AbsoluteFill style={{ pointerEvents: 'none', zIndex: 50 }}>
       <div
         style={{
           position: 'absolute',

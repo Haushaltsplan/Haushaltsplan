@@ -27,14 +27,29 @@ function mediaSrc(src: string | null | undefined): string | null {
   return staticFile(src.replace(/^\/+/, ''))
 }
 
-function DuelChapterScene({ plan, chapter }: { plan: DuelVideoPlan; chapter: TimedDuelChapter }) {
+function DuelChapterScene({
+  plan,
+  chapter,
+  bannerRange,
+}: {
+  plan: DuelVideoPlan
+  chapter: TimedDuelChapter
+  bannerRange?: { localFrom: number; localTo: number } | null
+}) {
   switch (chapter.id) {
     case 'ch01_reality_check':
       return <Ch01DuelRealityCheck plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
     case 'ch02_business_model':
       return <Ch02DuelBusinessModel plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
     case 'ch03_moat_edge':
-      return <Ch03DuelMoatEdge plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
+      return (
+        <Ch03DuelMoatEdge
+          plan={plan}
+          beats={chapter.beats}
+          durationInFrames={chapter.durationInFrames}
+          bannerRange={bannerRange}
+        />
+      )
     case 'ch04_growth_profitability':
       return <Ch04DuelGrowthProfitability plan={plan} beats={chapter.beats} durationInFrames={chapter.durationInFrames} />
     case 'ch05_capital_balance':
@@ -69,7 +84,7 @@ function DuelTopStatusBar({
   const pct = Math.max(0, Math.min(100, (frame / Math.max(1, totalFrames - 1)) * 100))
 
   return (
-    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, pointerEvents: 'none' }}>
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, pointerEvents: 'none', zIndex: 40 }}>
       <div style={{ height: 3, width: '100%', background: 'rgba(243,241,236,0.06)' }}>
         <div
           style={{
@@ -157,6 +172,18 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
       {timeline.chapters.flatMap((ch) => {
         const audioUrl = mediaSrc(ch.audioPath)
         const chTempo = ch.tempoApplied && ch.tempoApplied > 1 ? 1 : tempo
+        const chBannerLocal =
+          timeline.silentBanner.durationInFrames > 0 &&
+          timeline.silentBanner.from < ch.from + ch.durationInFrames &&
+          timeline.silentBanner.from + timeline.silentBanner.durationInFrames > ch.from
+            ? {
+                localFrom: Math.max(0, timeline.silentBanner.from - ch.from),
+                localTo: Math.min(
+                  ch.durationInFrames,
+                  timeline.silentBanner.from + timeline.silentBanner.durationInFrames - ch.from,
+                ),
+              }
+            : null
         return [
           ch.bumperDurationInFrames > 0 ? (
             <Sequence
@@ -181,7 +208,7 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
             </Sequence>
           ) : null,
           <Sequence key={ch.id} from={ch.from} durationInFrames={ch.durationInFrames}>
-            <DuelChapterScene plan={plan} chapter={ch} />
+            <DuelChapterScene plan={plan} chapter={ch} bannerRange={chBannerLocal} />
             {audioUrl &&
               (ch.audioSegments.length <= 1 ? (
                 <Audio
@@ -269,7 +296,11 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
       />
 
       {timeline.silentBanner.durationInFrames > 0 && (
-        <Sequence from={timeline.silentBanner.from} durationInFrames={timeline.silentBanner.durationInFrames}>
+        <Sequence
+          from={timeline.silentBanner.from}
+          durationInFrames={timeline.silentBanner.durationInFrames}
+          style={{ zIndex: 50 }}
+        >
           <SilentSubscribeBanner
             durationInFrames={timeline.silentBanner.durationInFrames}
             kanalName={plan.kanalName || 'DailyMoat'}
@@ -281,7 +312,11 @@ export const StockDuel: React.FC<DuelVideoPlan> = (plan) => {
         </Sequence>
       )}
       {timeline.ch06Banner && timeline.ch06Banner.durationInFrames > 0 && (
-        <Sequence from={timeline.ch06Banner.from} durationInFrames={timeline.ch06Banner.durationInFrames}>
+        <Sequence
+          from={timeline.ch06Banner.from}
+          durationInFrames={timeline.ch06Banner.durationInFrames}
+          style={{ zIndex: 50 }}
+        >
           <SilentSubscribeBanner
             durationInFrames={timeline.ch06Banner.durationInFrames}
             kanalName={plan.kanalName || 'DailyMoat'}

@@ -1950,6 +1950,14 @@ test('Editorial-Cinema & Logo-Guard: Ch01–Ch07, Bumper & Outro nutzen DuelCine
   assert.ok(ch03Src.includes('function MoatRadarChart'), 'Ch03 muss MoatRadarChart enthalten')
   assert.ok(ch03Src.includes('function ScoreRing'), 'Ch03 muss ScoreRing enthalten')
   assert.equal(ch03Src.includes('OPERATING MARGIN BENCHMARK'), false, 'Ch03 darf keinen doppelten OPERATING MARGIN BENCHMARK pro Spalte rendern')
+  assert.ok(ch03Src.includes('bannerRange'), 'Ch03 muss bannerRange für die Like-&-Subscribe-Freistellung verarbeiten')
+
+  // Overlay Stacking-Context Guards: Banner & Top-Statusbar dürfen nie von Szenen (zIndex: 1) überdeckt werden
+  const bannerSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/longform/v2/SilentSubscribeBanner.tsx'), 'utf8')
+  const stockDuelSrc = fs.readFileSync(path.join(process.cwd(), 'remotion/duel/StockDuel.tsx'), 'utf8')
+  assert.ok(/zIndex:\s*(?:[4-9]\d|\d{3,})/.test(bannerSrc), 'SilentSubscribeBanner muss zIndex >= 40 setzen')
+  assert.ok(stockDuelSrc.includes('zIndex: 40') && stockDuelSrc.includes('zIndex: 50'), 'StockDuel muss zIndex auf TopStatusBar & Banner-Sequences setzen')
+  assert.ok(stockDuelSrc.includes('bannerRange={chBannerLocal}'), 'StockDuel muss bannerRange an DuelChapterScene durchreichen')
 })
 
 process.stdout.write(`\nAlle ${passed} Stock-Duel-Tests erfolgreich bestanden!\n`)

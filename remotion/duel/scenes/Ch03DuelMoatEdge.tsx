@@ -768,10 +768,12 @@ export function Ch03DuelMoatEdge({
   plan,
   beats,
   durationInFrames,
+  bannerRange,
 }: {
   plan: DuelVideoPlan
   beats: TimedDuelBeat[]
   durationInFrames: number
+  bannerRange?: { localFrom: number; localTo: number } | null
 }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
@@ -813,6 +815,21 @@ export function Ch03DuelMoatEdge({
     fps,
     config: { damping: 17, mass: 0.85 },
   })
+
+  // Sanfte Freistellung unten rechts, sobald das Like-&-Subscribe-Banner am Kapitelende einfliegt
+  const bannerFadeIn = bannerRange
+    ? interpolate(frame, [bannerRange.localFrom - 8, bannerRange.localFrom + 4], [0, 1], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      })
+    : 0
+  const bannerFadeOut = bannerRange
+    ? interpolate(frame, [bannerRange.localTo - 4, bannerRange.localTo + 8], [1, 0], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      })
+    : 0
+  const bannerClear = bannerFadeIn * bannerFadeOut
 
   // Strikter, flackerfreier 3-Akt-Zustand
   const showIntroStage = frame < r1 + 4
@@ -1489,17 +1506,25 @@ export function Ch03DuelMoatEdge({
               </div>
 
               {/* EIN dedizierter, runden-individueller Vollbreiten-Datenvergleich */}
-              <RoundMetricStrip
-                pillarId={activeRoundMeta.id}
-                a={a}
-                b={b}
-                colorA={colorA}
-                colorB={colorB}
-                excludeGrossMargin={excludeGrossMargin}
-                anim={metricBarSpring}
-                showEvidence={showEvidence}
-                evidenceSpring={evidenceSpring}
-              />
+              <div
+                style={{
+                  opacity: Math.max(0, 1 - bannerClear),
+                  transform: `translateY(${(bannerClear * 12).toFixed(1)}px)`,
+                  flexShrink: 0,
+                }}
+              >
+                <RoundMetricStrip
+                  pillarId={activeRoundMeta.id}
+                  a={a}
+                  b={b}
+                  colorA={colorA}
+                  colorB={colorB}
+                  excludeGrossMargin={excludeGrossMargin}
+                  anim={metricBarSpring}
+                  showEvidence={showEvidence}
+                  evidenceSpring={evidenceSpring}
+                />
+              </div>
             </div>
           )}
 
@@ -1716,8 +1741,17 @@ export function Ch03DuelMoatEdge({
                   })}
                 </div>
 
-                {/* 3. Dual Filing Evidence Strip */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, flexShrink: 0 }}>
+                {/* 3. Dual Filing Evidence Strip (blendet sanft aus, sobald Like-&-Subscribe einfliegt) */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 16,
+                    flexShrink: 0,
+                    opacity: Math.max(0, 1 - bannerClear),
+                    transform: `translateY(${(bannerClear * 12).toFixed(1)}px)`,
+                  }}
+                >
                   {[
                     { co: a, color: colorA, idSuffix: 'ev-fin-a' },
                     { co: b, color: colorB, idSuffix: 'ev-fin-b' },
