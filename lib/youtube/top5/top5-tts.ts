@@ -2,7 +2,7 @@
  * ElevenLabs v4 Text-Aufbereitung & Sanity-Check für „Top 5 Buy Zone“.
  * Browser- & Remotion-sicher (kein `server-only`, kein `node:*`).
  */
-import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-sanitizer'
+import { formatiereFuerElevenLabs } from '@/lib/youtube/longform-v2/tts-formatter'
 import type { Top5KapitelId } from '@/lib/youtube/top5/top5-types'
 
 /**
