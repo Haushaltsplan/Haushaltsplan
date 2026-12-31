@@ -108,13 +108,25 @@ function DrawdownChartSvg({ stock, progress, height = 340 }: { stock: Top5StockD
   const toY = (v: number) => H - padY - ((v - minV) / span) * (H - padY * 2)
 
   const highY = toY(stock.high52w)
-  const visibleCount = Math.max(2, Math.round(progress * pts.length))
-  const sub = pts.slice(0, visibleCount)
-  const linePath = sub.map((p, i) => `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(1)} ${toY(p.close).toFixed(1)}`).join(' ')
-  const areaPath = `${linePath} L ${toX(sub.length - 1).toFixed(1)} ${H - padY} L ${toX(0).toFixed(1)} ${H - padY} Z`
-  const lastIdx = sub.length - 1
-  const lastX = toX(lastIdx)
-  const lastY = toY(sub[lastIdx]!.close)
+  const clampedProg = Math.max(0.02, Math.min(1, progress))
+  const fIdx = clampedProg * (pts.length - 1)
+  const fullIdx = Math.floor(fIdx)
+  const frac = fIdx - fullIdx
+  const subCoords: Array<{ x: number; y: number }> = []
+  for (let i = 0; i <= fullIdx; i++) {
+    subCoords.push({ x: toX(i), y: toY(pts[i]!.close) })
+  }
+  if (fullIdx < pts.length - 1 && frac > 0) {
+    const a = pts[fullIdx]!.close
+    const b = pts[fullIdx + 1]!.close
+    subCoords.push({ x: toX(fullIdx + frac), y: toY(a + (b - a) * frac) })
+  }
+  const linePath = subCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
+  const lastCoord = subCoords[subCoords.length - 1]!
+  const areaPath = `${linePath} L ${lastCoord.x.toFixed(1)} ${H - padY} L ${subCoords[0]!.x.toFixed(1)} ${H - padY} Z`
+  const lastX = lastCoord.x
+  const lastY = lastCoord.y
+  const lastPt = pts[Math.min(pts.length - 1, Math.round(fIdx))]!
   const gridLevels = [0.25, 0.5, 0.75]
 
   return (
@@ -165,7 +177,7 @@ function DrawdownChartSvg({ stock, progress, height = 340 }: { stock: Top5StockD
         {pts[0]?.date ?? '1Y AGO'}
       </text>
       <text x={W - padX} y={H - 4} textAnchor="end" fill="rgba(243,241,236,0.72)" fontFamily={LONG_MONO} fontSize={12} fontWeight={700}>
-        {sub[lastIdx]?.date ?? 'TODAY'} · {fmtMoney(sub[lastIdx]!.close, stock.currency)}
+        {lastPt.date ?? 'TODAY'} · {fmtMoney(lastPt.close, stock.currency)}
       </text>
     </svg>
   )
@@ -625,75 +637,410 @@ function OperationalKpiProofStage({
   )
 }
 
-function ValuationChartSvg({ stock, progress, height = 340 }: { stock: Top5StockData; progress: number; height?: number }) {
+function niceAxisStep(span: number): number {
+  const rough = span / 4
+  if (rough <= 2.5) return 2
+  if (rough <= 6) return 5
+  if (rough <= 12) return 10
+  if (rough <= 25) return 20
+  return 25
+}
+
+function ValuationChartSvg({
+  stock,
+  progress,
+  fwdProgress,
+  medianHighlight = 0,
+  compact = false,
+  height = 340,
+}: {
+  stock: Top5StockData
+  progress: number
+  fwdProgress?: number
+  medianHighlight?: number
+  compact?: boolean
+  height?: number
+}) {
   const pts = stock.valuation.series
-  const W = 960
+  const hasFwd = stock.valuation.current != null && Number.isFinite(stock.valuation.current)
+  const W = 980
   const H = height
-  const padX = 52
-  const padY = 28
-  const gradId = `top5-val-grad-${stock.rank}-${height}`
+  const padL = 62
+  const padR = compact ? 168 : 196
+  const padT = 32
+  const padB = 38
+  const plotW = W - padL - padR
+  const plotH = H - padT - padB
+  const gradId = `top5-val-grad-${stock.rank}-${height}-${compact ? 'c' : 'f'}`
 
   const vals = pts.map((p) => p.value)
-  if (stock.valuation.current != null) vals.push(stock.valuation.current)
+  if (hasFwd) vals.push(stock.valuation.current!)
   if (stock.valuation.tenYearMedian != null) vals.push(stock.valuation.tenYearMedian)
-  const minV = Math.min(...vals) * 0.85
-  const maxV = Math.max(...vals) * 1.12
-  const span = Math.max(0.1, maxV - minV)
+  if (stock.valuation.p25 != null) vals.push(stock.valuation.p25)
+  if (stock.valuation.p75 != null) vals.push(stock.valuation.p75)
+  const rawMin = Math.min(...vals)
+  const rawMax = Math.max(...vals)
+  const rawSpan = Math.max(4, rawMax - rawMin)
+  const step = niceAxisStep(rawSpan)
+  const minV = Math.max(0, Math.floor((rawMin - rawSpan * 0.14) / step) * step)
+  const maxV = Math.ceil((rawMax + rawSpan * 0.14) / step) * step
+  const span = Math.max(1, maxV - minV)
 
-  const toX = (i: number) => padX + (i / Math.max(1, pts.length - 1)) * (W - padX * 2)
-  const toY = (v: number) => H - padY - ((v - minV) / span) * (H - padY * 2)
+  const yTicks: number[] = []
+  for (let v = minV; v <= maxV + 0.001; v += step) {
+    yTicks.push(Math.round(v))
+  }
 
-  const visibleCount = Math.max(2, Math.round(progress * pts.length))
-  const sub = pts.slice(0, visibleCount)
-  const linePath = sub.map((p, i) => `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(1)} ${toY(p.value).toFixed(1)}`).join(' ')
-  const areaPath = `${linePath} L ${toX(sub.length - 1).toFixed(1)} ${H - padY} L ${toX(0).toFixed(1)} ${H - padY} Z`
+  const slotCount = pts.length + (hasFwd ? 1 : 0)
+  const toX = (i: number) => padL + (i / Math.max(1, slotCount - 1)) * plotW
+  const toY = (v: number) => padT + plotH - ((v - minV) / span) * plotH
+
+  // Smooth fractional interpolation for historical series (no stair-stepping)
+  const clampedHistProg = Math.max(0.02, Math.min(1, progress))
+  const histMaxIdx = pts.length - 1
+  const fIdx = clampedHistProg * histMaxIdx
+  const fullIdx = Math.floor(fIdx)
+  const frac = fIdx - fullIdx
+  const histCoords: Array<{ x: number; y: number; year: number; value: number }> = []
+  for (let i = 0; i <= fullIdx; i++) {
+    histCoords.push({ x: toX(i), y: toY(pts[i]!.value), year: pts[i]!.year, value: pts[i]!.value })
+  }
+  if (fullIdx < histMaxIdx && frac > 0) {
+    const a = pts[fullIdx]!.value
+    const b = pts[fullIdx + 1]!.value
+    histCoords.push({
+      x: toX(fullIdx + frac),
+      y: toY(a + (b - a) * frac),
+      year: pts[fullIdx + 1]!.year,
+      value: a + (b - a) * frac,
+    })
+  }
+
+  const linePath = histCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
+  const lastHistPt = pts[histMaxIdx]!
+  const lastHistX = toX(histMaxIdx)
+  const lastHistY = toY(lastHistPt.value)
+  const lastDrawX = histCoords[histCoords.length - 1]!.x
+  const areaPath = `${linePath} L ${lastDrawX.toFixed(1)} ${padT + plotH} L ${histCoords[0]!.x.toFixed(1)} ${padT + plotH} Z`
+
+  // Historical peak index (for direct value label)
+  let peakIdx = 0
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i]!.value > pts[peakIdx]!.value) peakIdx = i
+  }
+
+  // Forward P/E column geometry
+  const fwdSlotIdx = pts.length
+  const fwdX = hasFwd ? toX(fwdSlotIdx) : lastHistX
+  const fwdY = hasFwd ? toY(stock.valuation.current!) : lastHistY
+  const colGap = pts.length > 0 ? Math.min(44, (fwdX - lastHistX) * 0.48) : 28
+  const fwdStripX = hasFwd ? (lastHistX + fwdX) / 2 : lastHistX
+  const fwdStripW = hasFwd ? fwdX - fwdStripX + colGap : 0
+
+  const effectiveFwdProg = Math.max(
+    0,
+    Math.min(1, fwdProgress != null ? fwdProgress : progress > 0.72 ? (progress - 0.72) / 0.28 : 0),
+  )
+  const medHi = Math.max(0, Math.min(1, medianHighlight))
+  const medY = stock.valuation.tenYearMedian != null ? toY(stock.valuation.tenYearMedian) : null
+  const isDiscount = (stock.valuation.deltaVsMedianPct ?? 0) <= 0
+  const fwdColor = isDiscount ? '#10B981' : '#F59E0B'
+  const fwdTextColor = isDiscount ? '#6EE7B7' : '#FCD34D'
+  const metricShort = stock.valuation.metricLabel.toUpperCase().replace('FORWARD ', 'FWD ')
+
+  // Callout pill clamped strictly inside SVG vertical bounds (right side -> zero collision with left 10Y MED pill!)
+  const pillW = compact ? 148 : 172
+  const pillH = compact ? 70 : 78
+  const pillX = fwdX + 18
+  const pillY = Math.max(padT + 4, Math.min(padT + plotH - pillH - 2, fwdY - pillH / 2))
+
+  // Avoid X-axis crowding on compact/10Y views
+  const yearStride = compact && pts.length > 8 ? 2 : 1
 
   return (
-    <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
+    <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ display: 'block', overflow: 'visible' }}>
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.3" />
+          <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
           <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.02" />
         </linearGradient>
       </defs>
+
+      {/* Y-Axis horizontal gridlines & tick labels */}
+      {yTicks.map((t) => {
+        const ty = toY(t)
+        return (
+          <g key={t}>
+            <line
+              x1={padL}
+              y1={ty}
+              x2={padL + plotW + (hasFwd ? colGap : 0)}
+              y2={ty}
+              stroke="rgba(255,255,255,0.065)"
+              strokeDasharray="3 5"
+              strokeWidth={1}
+            />
+            <text
+              x={padL - 12}
+              y={ty + 4}
+              textAnchor="end"
+              fill="rgba(243,241,236,0.48)"
+              fontFamily={LONG_MONO}
+              fontSize={compact ? 12 : 13}
+              fontWeight={600}
+            >
+              {t}x
+            </text>
+          </g>
+        )
+      })}
+
+      {/* P25–P75 Historical Valuation Corridor */}
       {stock.valuation.p25 != null && stock.valuation.p75 != null ? (
-        <rect
-          x={padX}
-          y={toY(stock.valuation.p75)}
-          width={W - padX * 2}
-          height={Math.max(4, toY(stock.valuation.p25) - toY(stock.valuation.p75))}
-          fill="rgba(16,185,129,0.12)"
-          rx={6}
-        />
-      ) : null}
-      {stock.valuation.tenYearMedian != null ? (
-        <>
-          <line
-            x1={padX}
-            y1={toY(stock.valuation.tenYearMedian)}
-            x2={W - padX}
-            y2={toY(stock.valuation.tenYearMedian)}
-            stroke="rgba(243,241,236,0.55)"
-            strokeDasharray="7 6"
-            strokeWidth={2}
+        <g>
+          <rect
+            x={padL}
+            y={toY(stock.valuation.p75)}
+            width={plotW + (hasFwd ? colGap : 0)}
+            height={Math.max(4, toY(stock.valuation.p25) - toY(stock.valuation.p75))}
+            fill="rgba(16,185,129,0.10)"
+            rx={6}
           />
-          <text x={W - padX - 4} y={toY(stock.valuation.tenYearMedian) - 8} textAnchor="end" fill="#E4E4E7" fontFamily={LONG_MONO} fontSize={14} fontWeight={700}>
-            10Y MEDIAN {stock.valuation.tenYearMedian.toFixed(1)}x
+          <text
+            x={padL + 10}
+            y={toY(stock.valuation.p75) + 16}
+            fill="rgba(110,231,183,0.52)"
+            fontFamily={LONG_MONO}
+            fontSize={10}
+            fontWeight={700}
+            letterSpacing={1}
+          >
+            P25–P75 RANGE
           </text>
-        </>
+        </g>
       ) : null}
+
+      {/* Dedicated highlighted FWD Column */}
+      {hasFwd ? (
+        <g opacity={0.35 + 0.65 * effectiveFwdProg}>
+          <rect
+            x={fwdStripX}
+            y={padT}
+            width={fwdStripW}
+            height={plotH}
+            fill={isDiscount ? 'rgba(16,185,129,0.09)' : 'rgba(245,158,11,0.08)'}
+            rx={8}
+          />
+          <line
+            x1={fwdStripX}
+            y1={padT}
+            x2={fwdStripX + fwdStripW}
+            y2={padT}
+            stroke={mitAlpha(fwdColor, 0.72)}
+            strokeWidth={3}
+          />
+          <text
+            x={fwdX}
+            y={H - 10}
+            textAnchor="middle"
+            fill={fwdTextColor}
+            fontFamily={LONG_MONO}
+            fontSize={compact ? 12 : 13}
+            fontWeight={900}
+            letterSpacing={1}
+          >
+            FWD
+          </text>
+        </g>
+      ) : null}
+
+      {/* 10Y Median dashed line + LEFT-aligned pill (mathematically zero collision with right FWD pill!) */}
+      {medY != null && stock.valuation.tenYearMedian != null ? (
+        <g>
+          <line
+            x1={padL}
+            y1={medY}
+            x2={padL + plotW + (hasFwd ? colGap : 0)}
+            y2={medY}
+            stroke={medHi > 0.1 ? `rgba(243,241,236,${0.62 + medHi * 0.34})` : 'rgba(243,241,236,0.5)'}
+            strokeDasharray="7 6"
+            strokeWidth={medHi > 0.1 ? 2.6 : 1.9}
+          />
+          <rect
+            x={padL + 8}
+            y={Math.max(padT + 2, medY - 24)}
+            width={compact ? 142 : 156}
+            height={21}
+            rx={6}
+            fill={medHi > 0.1 ? 'rgba(243,241,236,0.95)' : 'rgba(18,18,24,0.92)'}
+            stroke={medHi > 0.1 ? '#FFFFFF' : 'rgba(243,241,236,0.4)'}
+            strokeWidth={1}
+          />
+          <text
+            x={padL + 16}
+            y={Math.max(padT + 16, medY - 10)}
+            fill={medHi > 0.1 ? '#0A0A0C' : '#E4E4E7'}
+            fontFamily={LONG_MONO}
+            fontSize={11}
+            fontWeight={800}
+          >
+            10Y MED · {stock.valuation.tenYearMedian.toFixed(1)}x
+          </text>
+        </g>
+      ) : null}
+
+      {/* Historical Area & Line */}
       <path d={areaPath} fill={`url(#${gradId})`} />
-      <path d={linePath} fill="none" stroke="#38BDF8" strokeWidth={4.5} strokeLinejoin="round" />
-      {sub.map((p, i) => (
-        <text key={p.year} x={toX(i)} y={H - 4} textAnchor="middle" fill="rgba(243,241,236,0.48)" fontFamily={LONG_MONO} fontSize={13}>
-          {p.year}
-        </text>
-      ))}
-      {stock.valuation.current != null ? (
-        <>
-          <circle cx={toX(pts.length - 1)} cy={toY(stock.valuation.current)} r={16} fill="rgba(16,185,129,0.28)" />
-          <circle cx={toX(pts.length - 1)} cy={toY(stock.valuation.current)} r={8} fill="#10B981" stroke="#0A0A0C" strokeWidth={3} />
-        </>
+      <path d={linePath} fill="none" stroke="#38BDF8" strokeWidth={4} strokeLinejoin="round" strokeLinecap="round" />
+
+      {/* Historical data nodes & X-axis years */}
+      {pts.map((p, i) => {
+        const px = toX(i)
+        const py = toY(p.value)
+        const reached = i <= fullIdx + (frac > 0.92 ? 1 : 0)
+        const showLabel = i % yearStride === 0 || i === pts.length - 1
+        const isPeak = i === peakIdx && pts.length >= 4
+        const isLast = i === pts.length - 1
+        return (
+          <g key={p.year}>
+            {reached ? (
+              <circle
+                cx={px}
+                cy={py}
+                r={isLast ? 5.5 : 3.8}
+                fill={isLast ? '#7DD3FC' : '#38BDF8'}
+                stroke="#0A0A0C"
+                strokeWidth={1.8}
+              />
+            ) : null}
+            {reached && (isPeak || isLast) && !compact ? (
+              <text
+                x={px}
+                y={isPeak ? Math.max(padT + 12, py - 12) : Math.min(padT + plotH - 8, py + 20)}
+                textAnchor="middle"
+                fill="rgba(224,242,254,0.88)"
+                fontFamily={LONG_MONO}
+                fontSize={11}
+                fontWeight={700}
+              >
+                {p.value.toFixed(1)}x
+              </text>
+            ) : null}
+            {showLabel ? (
+              <text
+                x={px}
+                y={H - 10}
+                textAnchor="middle"
+                fill={isLast ? 'rgba(243,241,236,0.78)' : 'rgba(243,241,236,0.44)'}
+                fontFamily={LONG_MONO}
+                fontSize={compact ? 11 : 12}
+                fontWeight={isLast ? 700 : 500}
+              >
+                {p.year}
+              </text>
+            ) : null}
+          </g>
+        )
+      })}
+
+      {/* Unmistakable Forward P/E Bridge, Full-Width Reference Line, Discount Gap Arrow & Hero Pill */}
+      {hasFwd && effectiveFwdProg > 0.01 ? (
+        <g opacity={effectiveFwdProg}>
+          {/* Full-width horizontal dotted Forward P/E line */}
+          <line
+            x1={padL}
+            y1={fwdY}
+            x2={fwdX}
+            y2={fwdY}
+            stroke={mitAlpha(fwdColor, 0.56)}
+            strokeDasharray="4 5"
+            strokeWidth={1.9}
+          />
+
+          {/* Dashed bridge from latest historical year to FWD */}
+          <line
+            x1={lastHistX}
+            y1={lastHistY}
+            x2={fwdX}
+            y2={fwdY}
+            stroke={fwdColor}
+            strokeDasharray="6 5"
+            strokeWidth={3.2}
+          />
+
+          {/* Vertical Discount/Premium gap bracket between 10Y Median & FWD */}
+          {medY != null && Math.abs(medY - fwdY) >= 10 ? (
+            <g>
+              <line
+                x1={fwdX}
+                y1={medY}
+                x2={fwdX}
+                y2={fwdY + (fwdY > medY ? -10 : 10)}
+                stroke={fwdColor}
+                strokeWidth={2.5}
+              />
+              <circle cx={fwdX} cy={medY} r={3.5} fill="#F3F1EC" />
+            </g>
+          ) : null}
+
+          {/* Hero FWD node */}
+          <circle
+            cx={fwdX}
+            cy={fwdY}
+            r={10 + effectiveFwdProg * 10}
+            fill={mitAlpha(fwdColor, 0.24)}
+          />
+          <circle cx={fwdX} cy={fwdY} r={9.5} fill={fwdColor} stroke="#0A0A0C" strokeWidth={3} />
+          <circle cx={fwdX} cy={fwdY} r={3.2} fill="#FFFFFF" />
+
+          {/* High-contrast Right-Side FWD Callout Pill */}
+          <g transform={`translate(0, ${interpolate(effectiveFwdProg, [0, 1], [6, 0])})`}>
+            <rect
+              x={pillX}
+              y={pillY}
+              width={pillW}
+              height={pillH}
+              rx={12}
+              fill="rgba(12,18,16,0.96)"
+              stroke={mitAlpha(fwdColor, 0.85)}
+              strokeWidth={2}
+            />
+            <text
+              x={pillX + 14}
+              y={pillY + (compact ? 20 : 22)}
+              fill={fwdTextColor}
+              fontFamily={LONG_MONO}
+              fontSize={compact ? 11 : 12}
+              fontWeight={800}
+              letterSpacing={1}
+            >
+              {metricShort}
+            </text>
+            <text
+              x={pillX + 14}
+              y={pillY + (compact ? 45 : 50)}
+              fill="#FFFFFF"
+              fontFamily={LONG_DISPLAY}
+              fontSize={compact ? 24 : 28}
+              fontWeight={900}
+            >
+              {stock.valuation.current!.toFixed(1)}x
+            </text>
+            {stock.valuation.deltaVsMedianPct != null ? (
+              <text
+                x={pillX + 14}
+                y={pillY + (compact ? 62 : 68)}
+                fill={fwdTextColor}
+                fontFamily={LONG_MONO}
+                fontSize={compact ? 11 : 12}
+                fontWeight={700}
+              >
+                {stock.valuation.deltaVsMedianPct > 0 ? '+' : ''}
+                {stock.valuation.deltaVsMedianPct.toFixed(1)}% vs 10Y
+              </text>
+            ) : null}
+          </g>
+        </g>
       ) : null}
     </svg>
   )
@@ -795,18 +1142,18 @@ export const Top5StockScene: React.FC<{
       case 'moat_arguments': return sync.lensHeroEndFrame
       case 'risk_interlude': return sync.riskCueFrame
       case 'valuation_reset': return sync.valuationFrom
-      case 'buy_zone_verdict': return sync.buyZoneUnlockFrame
+      case 'buy_zone_verdict': return sync.buyZoneStageFrame
       case 'summary_verdict': return sync.verdictFrom
       case 'next_bridge': return sync.bridgeCueFrame
     }
   })()
   const stageAge = Math.max(0, frame - subActStartFrame)
-  const stageSpring = spring({ frame: stageAge, fps, config: { damping: 16, stiffness: 145 } })
-  const stageDraw = interpolate(stageAge, [0, 38], [0.2, 1], { extrapolateRight: 'clamp' })
+  const stageSpring = spring({ frame: stageAge, fps, config: { damping: 18, stiffness: 210 } })
+  const stageDraw = interpolate(stageAge, [0, 26], [0.22, 1], { extrapolateRight: 'clamp' })
 
   const activeBeat = beats.find((b) => frame >= b.localFrom && frame < b.localTo) ?? beats[0]
   const beatLocalFrame = activeBeat ? Math.max(0, frame - activeBeat.localFrom) : frame
-  const chartProg = interpolate(beatLocalFrame, [0, 44], [0.18, 1], { extrapolateRight: 'clamp' })
+  const chartProg = interpolate(beatLocalFrame, [0, 32], [0.18, 1], { extrapolateRight: 'clamp' })
   const breath = top5BreathScale(frame, duration, 0.011)
 
   const moatUnlocked = frame >= sync.moatUnlockFrame
@@ -815,8 +1162,16 @@ export const Top5StockScene: React.FC<{
     : 0
   const buyZoneUnlocked = frame >= sync.buyZoneUnlockFrame
   const buyZoneSpring = buyZoneUnlocked
-    ? spring({ frame: Math.max(0, frame - sync.buyZoneUnlockFrame), fps, config: { damping: 14, stiffness: 160 } })
+    ? spring({ frame: Math.max(0, frame - sync.buyZoneUnlockFrame), fps, config: { damping: 14, stiffness: 175 } })
     : 0
+  const fwdPeSpring =
+    frame >= sync.fwdPeCueFrame
+      ? spring({ frame: Math.max(0, frame - sync.fwdPeCueFrame), fps, config: { damping: 15, stiffness: 180 } })
+      : 0
+  const medianSpring =
+    frame >= sync.medianCueFrame
+      ? spring({ frame: Math.max(0, frame - sync.medianCueFrame), fps, config: { damping: 16, stiffness: 170 } })
+      : 0
 
   const activeSegIdx = sync.segmentSpotlight
     ? sync.segmentSpotlight.items.find((it) => frame >= it.from && frame < it.to)?.index ?? 0
@@ -1027,8 +1382,8 @@ export const Top5StockScene: React.FC<{
             flex: 1,
             display: 'flex',
             alignItems: 'center',
-            opacity: interpolate(stageSpring, [0, 1], [0.22, 1]),
-            transform: `translateY(${interpolate(stageSpring, [0, 1], [14, 0])}px)`,
+            opacity: interpolate(stageSpring, [0, 1], [0.42, 1]),
+            transform: `translateY(${interpolate(stageSpring, [0, 1], [10, 0])}px)`,
           }}
         >
           {subAct === 'drawdown_hero' ? (
@@ -1278,35 +1633,99 @@ export const Top5StockScene: React.FC<{
               </div>
             </div>
           ) : subAct === 'valuation_reset' ? (
-            /* ACT 3A: Vollbild Valuation Corridor / Pullback Reset */
-            <div style={{ width: '100%', background: 'rgba(18,18,22,0.94)', borderRadius: 26, padding: '28px 32px', border: '1px solid rgba(56,189,248,0.34)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            /* ACT 3A: Vollbild Valuation Corridor mit 4-Metric Summary Strip & sprachsynchronem Forward P/E */
+            <div style={{ width: '100%', background: 'rgba(18,18,22,0.94)', borderRadius: 26, padding: '24px 30px 22px', border: '1px solid rgba(56,189,248,0.34)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginBottom: 14, flexWrap: 'wrap' }}>
                 <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: '#7DD3FC', letterSpacing: 1.5, fontWeight: 800 }}>
                   {stock.valuation.series.length >= 2
                     ? `06 · 10-YEAR VALUATION CORRIDOR · ${stock.valuation.metricLabel.toUpperCase()}`
                     : `06 · VALUATION PULLBACK RESET · ${stock.valuation.metricLabel.toUpperCase()}`}
                 </div>
-                <span style={{ fontFamily: LONG_MONO, fontSize: 13, color: 'rgba(243,241,236,0.62)' }}>
-                  EVALUATING ENTRY FRAMEWORK…
-                </span>
+
+                {/* 4-Metric Summary Strip */}
+                <div style={{ display: 'flex', gap: 10, fontFamily: LONG_MONO, fontSize: 13 }}>
+                  {stock.valuation.current != null ? (
+                    <div
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: 10,
+                        background: fwdPeSpring > 0.1 ? 'rgba(16,185,129,0.22)' : 'rgba(255,255,255,0.05)',
+                        border: fwdPeSpring > 0.1 ? '1.5px solid rgba(16,185,129,0.8)' : '1px solid rgba(255,255,255,0.1)',
+                        color: fwdPeSpring > 0.1 ? '#6EE7B7' : LONG_TEXT,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {stock.valuation.metricLabel.toUpperCase().replace('FORWARD ', 'FWD ')}: {stock.valuation.current.toFixed(1)}x
+                    </div>
+                  ) : null}
+                  {stock.valuation.tenYearMedian != null ? (
+                    <div
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: 10,
+                        background: medianSpring > 0.1 ? 'rgba(243,241,236,0.18)' : 'rgba(255,255,255,0.05)',
+                        border: medianSpring > 0.1 ? '1.5px solid rgba(243,241,236,0.65)' : '1px solid rgba(255,255,255,0.1)',
+                        color: LONG_TEXT,
+                        fontWeight: 700,
+                      }}
+                    >
+                      10Y MED: {stock.valuation.tenYearMedian.toFixed(1)}x
+                    </div>
+                  ) : null}
+                  {stock.valuation.deltaVsMedianPct != null ? (
+                    <div
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: 10,
+                        background: stock.valuation.deltaVsMedianPct <= 0 ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)',
+                        border: stock.valuation.deltaVsMedianPct <= 0 ? '1px solid rgba(16,185,129,0.45)' : '1px solid rgba(245,158,11,0.45)',
+                        color: stock.valuation.deltaVsMedianPct <= 0 ? '#6EE7B7' : '#FCD34D',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {stock.valuation.deltaVsMedianPct > 0 ? '+' : ''}
+                      {stock.valuation.deltaVsMedianPct.toFixed(1)}%
+                    </div>
+                  ) : null}
+                  {stock.valuation.p25 != null && stock.valuation.p75 != null ? (
+                    <div
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: 10,
+                        background: 'rgba(255,255,255,0.04)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        color: 'rgba(243,241,236,0.68)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      P25–P75: {stock.valuation.p25.toFixed(1)}x–{stock.valuation.p75.toFixed(1)}x
+                    </div>
+                  ) : null}
+                </div>
               </div>
               {stock.valuation.series.length >= 2 ? (
-                <ValuationChartSvg stock={stock} progress={stageDraw} height={355} />
+                <ValuationChartSvg
+                  stock={stock}
+                  progress={stageDraw}
+                  fwdProgress={Math.max(fwdPeSpring, stageDraw > 0.9 ? (stageDraw - 0.9) * 10 : 0)}
+                  medianHighlight={medianSpring}
+                  height={355}
+                />
               ) : (
                 <ValuationPullbackResetPanel stock={stock} progress={stageDraw} />
               )}
             </div>
           ) : subAct === 'buy_zone_verdict' ? (
-            /* ACT 3B: Split Stage mit Buy-Zone Stamp & adaptiven KPI-Kacheln */
-            <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1.25fr 0.9fr', gap: 28 }}>
-              <div style={{ background: 'rgba(18,18,22,0.92)', borderRadius: 24, padding: '24px 26px', border: '1px solid rgba(255,255,255,0.09)' }}>
-                <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.5, marginBottom: 12 }}>
+            /* ACT 3B: Split Stage — Forward P/E Chart links, KPI-Kacheln & Verdict-Stamp rechts */
+            <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1.28fr 0.88fr', gap: 26 }}>
+              <div style={{ background: 'rgba(18,18,22,0.92)', borderRadius: 24, padding: '22px 24px', border: '1px solid rgba(255,255,255,0.09)' }}>
+                <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: LONG_MUTED, letterSpacing: 1.5, marginBottom: 10 }}>
                   {stock.valuation.series.length >= 2
-                    ? `10-YEAR CORRIDOR · ${stock.valuation.metricLabel.toUpperCase()}`
+                    ? `10-YEAR CORRIDOR + FWD · ${stock.valuation.metricLabel.toUpperCase()}`
                     : `PULLBACK RESET · ${stock.valuation.metricLabel.toUpperCase()}`}
                 </div>
                 {stock.valuation.series.length >= 2 ? (
-                  <ValuationChartSvg stock={stock} progress={1} height={310} />
+                  <ValuationChartSvg stock={stock} progress={1} fwdProgress={1} medianHighlight={1} compact height={312} />
                 ) : (
                   <ValuationPullbackResetPanel stock={stock} progress={1} />
                 )}
@@ -1315,19 +1734,19 @@ export const Top5StockScene: React.FC<{
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16, justifyContent: 'center' }}>
                 <div
                   style={{
-                    background: bzStyle.bg,
+                    background: buyZoneUnlocked ? bzStyle.bg : 'rgba(255,255,255,0.04)',
                     borderRadius: 22,
                     padding: '26px 28px',
-                    border: `2px solid ${bzStyle.border}`,
-                    transform: `scale(${interpolate(buyZoneSpring, [0, 1], [0.9, 1])})`,
-                    boxShadow: `0 0 42px ${mitAlpha(bzStyle.fg, 0.2)}`,
+                    border: buyZoneUnlocked ? `2px solid ${bzStyle.border}` : '1.5px solid rgba(255,255,255,0.16)',
+                    transform: buyZoneUnlocked ? `scale(${interpolate(buyZoneSpring, [0, 1], [0.92, 1])})` : 'scale(1)',
+                    boxShadow: buyZoneUnlocked ? `0 0 42px ${mitAlpha(bzStyle.fg, 0.22)}` : 'none',
                   }}
                 >
-                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: bzStyle.fg, letterSpacing: 1.5, fontWeight: 800 }}>
-                    BUY ZONE VERDICT
+                  <div style={{ fontFamily: LONG_MONO, fontSize: 13, color: buyZoneUnlocked ? bzStyle.fg : 'rgba(243,241,236,0.56)', letterSpacing: 1.5, fontWeight: 800 }}>
+                    {buyZoneUnlocked ? 'BUY ZONE VERDICT' : 'VALUATION VERDICT'}
                   </div>
-                  <div style={{ fontFamily: LONG_DISPLAY, fontSize: 50, fontWeight: 900, color: bzStyle.fg, marginTop: 4 }}>
-                    {stock.valuation.buyZoneStatus}
+                  <div style={{ fontFamily: LONG_DISPLAY, fontSize: buyZoneUnlocked ? 50 : 34, fontWeight: 900, color: buyZoneUnlocked ? bzStyle.fg : 'rgba(243,241,236,0.72)', marginTop: 4 }}>
+                    {buyZoneUnlocked ? stock.valuation.buyZoneStatus : 'AUDITING ENTRY ZONE…'}
                   </div>
                   {stock.valuation.deltaVsMedianPct != null && stock.valuation.current != null && stock.valuation.tenYearMedian != null ? (
                     <div style={{ fontFamily: LONG_MONO, fontSize: 17, color: LONG_TEXT, marginTop: 6 }}>

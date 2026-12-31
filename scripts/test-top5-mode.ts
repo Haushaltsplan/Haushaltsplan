@@ -485,4 +485,117 @@ run('pruefeTop5Kapitel rejects non-USD currencies and accepts USD', () => {
   assert.ok(!usdRes.errors.some((e) => /Nicht-USD-Währung/i.test(e)), 'USD text must be accepted')
 })
 
+run('precision sync matches TTS-expanded anchors, fixed cues, Beat 3 4-step reveals & FWD P/E chart guards', () => {
+  const baseStock = DEFAULT_TOP5_PLAN.comparison.stocks.find((s) => s.rank === 2)!
+  // 1) TTS-expanded anchor phrase in computeTop5Timeline ("31.2x forward P/E" -> "31.2 times forward P E")
+  const rawWords = [
+    'ASML', 'trades', 'down', 'sharply', 'today.',
+    'Concerns', 'around', 'China', 'export', 'rules', 'weigh', 'on', 'sentiment.',
+    'Its', 'monopoly', 'earns', 'a', '9.1', 'wide', 'moat', 'score.',
+    'ASML', 'generates', '37.9', 'percent', 'ROIC', 'and', 'strong', 'cash', 'flow.',
+    'Investors', 'should', 'remain', 'mindful', 'of', 'the', 'primary', 'geopolitical', 'risk.',
+    'Yet', 'shares', 'trade', 'at', '31.2', 'times', 'forward', 'P', 'E,',
+    'below', 'its', 'ten-year', 'median', 'of', '37.8.',
+    'With', 'a', '3.1', 'percent', 'free', 'cash', 'flow', 'yield,',
+    'ASML', 'qualifies', 'cleanly', 'for', 'our', 'Deep', 'Value', 'buy', 'zone.',
+    'Our', 'runner-up', 'sets', 'up', 'our', 'top-ranked', 'compounder.',
+  ]
+  const wordTimings = rawWords.map((text, idx) => ({
+    text,
+    startMs: idx * 1000,
+    endMs: idx * 1000 + 850,
+  }))
+  const testPlan = {
+    ...DEFAULT_TOP5_PLAN,
+    wiedergabeTempo: 1 as const,
+    chapters: DEFAULT_TOP5_PLAN.chapters.map((c) => {
+      if (c.id !== 'ch05_stock2') return c
+      return {
+        ...c,
+        scriptText: rawWords.join(' '),
+        durationMs: rawWords.length * 1000,
+        tempoApplied: 1,
+        wordTimings,
+        beats: [
+          { id: 'b1', anchorPhrase: 'ASML trades down', visualType: 'drawdown_bear_case' as const, highlightBadge: null },
+          { id: 'b2', anchorPhrase: 'Its monopoly earns 9.1 wide moat', visualType: 'moat_deep_dive' as const, highlightBadge: null },
+          { id: 'b3', anchorPhrase: '31.2x forward P/E', visualType: 'valuation_buy_zone' as const, highlightBadge: null },
+          { id: 'b4', anchorPhrase: 'runner-up sets up', visualType: 'verdict_bridge' as const, highlightBadge: null },
+        ],
+      }
+    }),
+  }
+  const tl = computeTop5Timeline(testPlan)
+  const ch5 = tl.chapters.find((c) => c.id === 'ch05_stock2')!
+  const b3 = ch5.beats.find((b) => b.visualType === 'valuation_buy_zone')!
+  const b4 = ch5.beats.find((b) => b.visualType === 'verdict_bridge')!
+  const yetIdx = rawWords.indexOf('Yet')
+  const ourIdx = rawWords.indexOf('Our')
+  // "Yet" sentence start (~yetIdx * 30f) — "31.2" is 4 words later
+  assert.ok(
+    b3.localFrom >= yetIdx * 30 - 15 && b3.localFrom <= (yetIdx + 5) * 30,
+    `Expected TTS-expanded anchor "31.2x forward P/E" near ${yetIdx * 30}f, got ${b3.localFrom}`,
+  )
+  // "Our runner-up" sentence start (~ourIdx * 30f)
+  assert.ok(
+    b4.localFrom >= ourIdx * 30 - 15 && b4.localFrom <= (ourIdx + 2) * 30,
+    `Expected "runner-up" bridge near ${ourIdx * 30}f, got ${b4.localFrom}`,
+  )
+
+  const sync = computeTop5StockSceneSync({
+    scriptText: ch5.scriptText,
+    wordTimings,
+    stock: baseStock,
+    beats: ch5.beats,
+    durationInFrames: ch5.durationInFrames,
+    tempo: 1,
+  })
+  // Bear case snapped cleanly to "Concerns" (idx 5 = 150f)
+  assert.ok(sync.bearCaseFocusFrame >= 135 && sync.bearCaseFocusFrame <= 180, `bearCaseFocusFrame=${sync.bearCaseFocusFrame}`)
+  // Risk cue snapped cleanly to "Investors" (idx 30 = 900f)
+  assert.ok(sync.riskCueFrame >= 880 && sync.riskCueFrame <= 940, `riskCueFrame=${sync.riskCueFrame}`)
+  // Beat 3 ordering invariant
+  assert.ok(sync.valuationFrom <= sync.fwdPeCueFrame)
+  assert.ok(sync.fwdPeCueFrame <= sync.medianCueFrame)
+  assert.ok(sync.valuationFrom < sync.buyZoneStageFrame)
+  assert.ok(sync.buyZoneStageFrame <= sync.buyZoneUnlockFrame)
+  assert.ok(sync.buyZoneUnlockFrame < sync.valuationTo)
+  assert.equal(activeStockSubActAt(sync.valuationFrom + 2, sync), 'valuation_reset')
+  assert.equal(activeStockSubActAt(sync.buyZoneStageFrame + 2, sync), 'buy_zone_verdict')
+
+  // 2) Ch07 comparison disclosure snaps cleanly to "For full portfolio disclosure"
+  const compWords = [
+    'Comparing', 'all', 'five', 'stocks', 'side', 'by', 'side.',
+    'Our', 'number', 'one', 'stands', 'out.',
+    'For', 'full', 'portfolio', 'disclosure,', 'we', 'hold', 'four', 'names.',
+    'Which', 'one', 'sits', 'on', 'your', 'watchlist', 'in', 'the', 'comments?',
+  ].map((text, idx) => ({ text, startMs: idx * 1000, endMs: idx * 1000 + 850 }))
+  const compSync = computeTop5ComparisonSync({
+    scriptText: compWords.map((w) => w.text).join(' '),
+    wordTimings: compWords,
+    stocks: DEFAULT_TOP5_PLAN.comparison.stocks,
+    durationInFrames: compWords.length * 30,
+    tempo: 1,
+  })
+  // "For" is idx 12 (360f)
+  assert.ok(
+    compSync.disclosureFrame >= 345 && compSync.disclosureFrame <= 370,
+    `Expected disclosureFrame snapped to "For" (~357f), got ${compSync.disclosureFrame}`,
+  )
+  // "Which" is idx 20 (600f)
+  assert.ok(
+    compSync.ctaFrame >= 585 && compSync.ctaFrame <= 610,
+    `Expected ctaFrame snapped to "Which" (~597f), got ${compSync.ctaFrame}`,
+  )
+
+  // 3) Source guards for institutional ValuationChartSvg (FWD column, Y-axis ticks, fractional line, no left/right collision)
+  const ch02 = readFileSync(path.resolve(process.cwd(), 'remotion/top5/scenes/Ch02Top5StockScene.tsx'), 'utf8')
+  assert.ok(ch02.includes('niceAxisStep'), 'ValuationChartSvg must compute clean Y-axis ticks')
+  assert.ok(ch02.includes('10Y MED ·'), 'ValuationChartSvg must render left-aligned 10Y MED pill')
+  assert.ok(ch02.includes('P25–P75 RANGE'), 'ValuationChartSvg must label P25-P75 band')
+  assert.ok(ch02.includes('>FWD<') || ch02.includes('FWD\n'), 'ValuationChartSvg must render dedicated FWD X-axis label')
+  assert.ok(ch02.includes('vs 10Y'), 'ValuationChartSvg FWD pill must show delta vs 10Y median')
+  assert.ok(ch02.includes('AUDITING ENTRY ZONE…'), 'Buy Zone card must wait in preview state before buyZoneUnlockFrame')
+})
+
 console.log('\nAll Top 5 Buy Zone unit tests passed!')

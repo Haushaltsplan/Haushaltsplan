@@ -7,6 +7,7 @@
  * - Blendet `SilentSubscribeBanner` sauber am Ende von `#3` (~50 %) ein + 3s Disclaimer-Outro.
  */
 import type { UiSfxKind } from '../../lib/youtube/longform-v2/ui-sfx'
+import { formatiereTop5FuerElevenLabs } from '../../lib/youtube/top5/top5-tts'
 import {
   TOP5_FPS,
   resolveTop5Tempo,
@@ -67,24 +68,172 @@ function normalizeSpokenPhrase(s: string): string {
     .trim()
 }
 
+function tokenizeForMatch(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/[/]+/g, ' ')
+    .replace(/[^a-z0-9.\s-]+/g, ' ')
+    .split(/\s+/)
+    .flatMap((tok) => {
+      if (!tok) return []
+      const clean = tok.replace(/^\.+|\.+$/g, '')
+      return clean ? [clean] : []
+    })
+}
+
+function tokenizeSplitHyphen(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/[-/]+/g, ' ')
+    .replace(/[^a-z0-9.\s]+/g, ' ')
+    .split(/\s+/)
+    .flatMap((tok) => {
+      if (!tok) return []
+      const clean = tok.replace(/^\.+|\.+$/g, '')
+      return clean ? [clean] : []
+    })
+}
+
+function tokenMatches(wtRaw: string, tkRaw: string): boolean {
+  const wt = normWord(wtRaw)
+  const tk = normWord(tkRaw)
+  if (!wt || !tk) return false
+  if (wt === tk) return true
+  if (wt.length >= 4 && tk.length >= 4 && (wt.startsWith(tk) || tk.startsWith(wt))) return true
+  return false
+}
+
 function snapToSentenceStart(
   wordTimings: Top5WordTiming[],
   matchedIdx: number,
   tempo: number,
   minFrame: number,
+  maxLookbackWords = 6,
+  maxLookbackMs = 2400,
 ): number {
   const safeTempo = tempo > 0 ? tempo : 1
-  const matchedFrame = Math.round((wordTimings[matchedIdx]!.startMs / safeTempo / 1000) * TOP5_FPS)
-  const searchFloor = Math.max(0, matchedIdx - 10)
+  const matchedMs = wordTimings[matchedIdx]!.startMs
+  const matchedFrame = Math.round((matchedMs / safeTempo / 1000) * TOP5_FPS)
+  const searchFloor = Math.max(0, matchedIdx - maxLookbackWords)
   for (let i = matchedIdx; i > searchFloor; i--) {
     const prevRaw = wordTimings[i - 1]?.text.trim() ?? ''
     if (/[.!?]$/.test(prevRaw)) {
-      const sentenceFrame = Math.round((wordTimings[i]!.startMs / safeTempo / 1000) * TOP5_FPS)
-      if (sentenceFrame >= minFrame) return sentenceFrame
+      const sentenceMs = wordTimings[i]!.startMs
+      if (matchedMs - sentenceMs <= maxLookbackMs) {
+        const sentenceFrame = Math.round((sentenceMs / safeTempo / 1000) * TOP5_FPS)
+        if (sentenceFrame >= minFrame) return Math.max(minFrame, sentenceFrame - 3)
+      }
       break
     }
   }
-  return matchedFrame
+  return Math.max(minFrame, matchedFrame - 3)
+}
+
+function findConsecutiveMatch(
+  wordTimings: Top5WordTiming[],
+  tokens: string[],
+  totalFrames: number,
+  tempo: number,
+  minFrame: number,
+): number | null {
+  if (!tokens.length) return null
+  const sliceToks = tokens.slice(0, 4)
+  for (let i = 0; i <= wordTimings.length - sliceToks.length; i++) {
+    let matched = true
+    for (let j = 0; j < sliceToks.length; j++) {
+      if (!tokenMatches(wordTimings[i + j]!.text, sliceToks[j]!)) {
+        matched = false
+        break
+      }
+    }
+    if (matched) {
+      const frame = snapToSentenceStart(wordTimings, i, tempo, minFrame)
+      if (frame >= minFrame && frame < totalFrames - 15) return frame
+    }
+  }
+  return null
+}
+
+function findFuzzyWindowMatch(
+  wordTimings: Top5WordTiming[],
+  tokens: string[],
+  totalFrames: number,
+  tempo: number,
+  minFrame: number,
+): number | null {
+  const meaningful = tokens.filter((t) => normWord(t).length >= 3 || /\d/.test(t)).slice(0, 6)
+  if (meaningful.length < 2) return null
+  const needed = Math.max(2, Math.ceil(meaningful.length * 0.75))
+  const windowSize = meaningful.length + 4
+  const safeTempo = tempo > 0 ? tempo : 1
+
+  for (let i = 0; i < wordTimings.length; i++) {
+    const startF = Math.round((wordTimings[i]!.startMs / safeTempo / 1000) * TOP5_FPS)
+    if (startF < minFrame) continue
+    if (startF >= totalFrames - 15) break
+
+    const slice = wordTimings.slice(i, i + windowSize)
+    let hits = 0
+    let firstMatchOffset = -1
+    for (const tk of meaningful) {
+      const mIdx = slice.findIndex((w) => tokenMatches(w.text, tk))
+      if (mIdx >= 0) {
+        hits += 1
+        if (firstMatchOffset < 0 || mIdx < firstMatchOffset) firstMatchOffset = mIdx
+      }
+    }
+    if (hits >= needed && firstMatchOffset >= 0) {
+      const frame = snapToSentenceStart(wordTimings, i + firstMatchOffset, tempo, minFrame)
+      if (frame >= minFrame && frame < totalFrames - 15) return frame
+    }
+  }
+  return null
+}
+
+function findSemanticBeatFrame(
+  visualType: Top5VisualBeat['visualType'],
+  wordTimings: Top5WordTiming[],
+  totalFrames: number,
+  tempo: number,
+  minFrame: number,
+): number | null {
+  if (!wordTimings.length) return null
+  const safeTempo = tempo > 0 ? tempo : 1
+
+  if (visualType === 'moat_deep_dive' || visualType === 'valuation_buy_zone') {
+    const floor = Math.max(minFrame, Math.round(totalFrames * (visualType === 'moat_deep_dive' ? 0.12 : 0.58)))
+    const ceil = Math.round(totalFrames * (visualType === 'moat_deep_dive' ? 0.45 : 0.9))
+    const re =
+      visualType === 'moat_deep_dive'
+        ? /\b(?:wide|narrow)\s+moat\b|\bmoat\s+(?:rating|score)\b|\b[789]\.\d\b/i
+        : /\b(?:on\s+valuation|forward\s+p\s*e|forward\s+earnings|ten\s*[- ]?year\s+median|multiple\s+of|ev\s+to\s+ebitda|trades\s+at)\b/i
+
+    for (let i = 0; i < wordTimings.length; i++) {
+      const f = Math.round((wordTimings[i]!.startMs / safeTempo / 1000) * TOP5_FPS)
+      if (f < floor) continue
+      if (f > ceil) break
+      const w3 = wordTimings.slice(i, i + 3).map((w) => w.text).join(' ')
+      if (re.test(w3)) {
+        return snapToSentenceStart(wordTimings, i, tempo, minFrame, 16, 7000)
+      }
+    }
+    return null
+  }
+
+  if (visualType === 'verdict_bridge') {
+    const floor = Math.max(minFrame, Math.round(totalFrames * 0.82))
+    const ceil = Math.round(totalFrames * 0.97)
+    let lastBoundary: number | null = null
+    for (let i = 1; i < wordTimings.length; i++) {
+      const prevRaw = wordTimings[i - 1]!.text.trim()
+      if (!/[.!?]$/.test(prevRaw)) continue
+      const f = Math.round((wordTimings[i]!.startMs / safeTempo / 1000) * TOP5_FPS)
+      if (f >= floor && f <= ceil) lastBoundary = Math.max(minFrame, f - 3)
+    }
+    return lastBoundary
+  }
+
+  return null
 }
 
 function findAnchorFrame(
@@ -99,48 +248,28 @@ function findAnchorFrame(
   if (!q) return null
 
   const normQ = normalizeSpokenPhrase(q)
+  const ttsExpanded = formatiereTop5FuerElevenLabs(q)
 
   if (wordTimings.length > 0) {
-    const rawToks = q.split(/\s+/).map(normWord).filter(Boolean).slice(0, 4)
-    if (rawToks.length > 0) {
-      for (let i = 0; i <= wordTimings.length - rawToks.length; i++) {
-        let matched = true
-        for (let j = 0; j < rawToks.length; j++) {
-          const wt = normWord(wordTimings[i + j]!.text)
-          const tk = rawToks[j]!
-          if (wt !== tk && !(wt.length >= 4 && tk.length >= 4 && (wt.startsWith(tk) || tk.startsWith(wt)))) {
-            matched = false
-            break
-          }
-        }
-        if (matched) {
-          const frame = snapToSentenceStart(wordTimings, i, tempo, minFrame)
-          if (frame >= minFrame && frame < totalFrames - 15) return frame
-        }
-      }
-    }
+    // Pass 1: exact consecutive match against raw, TTS-expanded, and spoken-normalized tokens
+    const rawToks = tokenizeForMatch(q)
+    const rawSplitToks = tokenizeSplitHyphen(q)
+    const ttsToks = tokenizeForMatch(ttsExpanded)
+    const normToks = normQ.length >= 4 ? tokenizeForMatch(normQ) : []
 
-    // Zweiter Pass mit Spoken-Number-Normalisierung ("point" -> ".", "percent" -> "%")
-    if (normQ.length >= 4) {
-      const qToks = normQ.split(/\s+/).map(normWord).filter(Boolean).slice(0, 4)
-      if (qToks.length > 0) {
-        for (let i = 0; i <= wordTimings.length - qToks.length; i++) {
-          let matched = true
-          for (let j = 0; j < qToks.length; j++) {
-            const wt = normWord(normalizeSpokenPhrase(wordTimings[i + j]!.text))
-            const tk = qToks[j]!
-            if (!wt || (wt !== tk && !(wt.length >= 4 && tk.length >= 4 && (wt.startsWith(tk) || tk.startsWith(wt))))) {
-              matched = false
-              break
-            }
-          }
-          if (matched) {
-            const frame = snapToSentenceStart(wordTimings, i, tempo, minFrame)
-            if (frame >= minFrame && frame < totalFrames - 15) return frame
-          }
-        }
-      }
-    }
+    const direct =
+      findConsecutiveMatch(wordTimings, rawToks, totalFrames, tempo, minFrame) ??
+      findConsecutiveMatch(wordTimings, rawSplitToks, totalFrames, tempo, minFrame) ??
+      findConsecutiveMatch(wordTimings, ttsToks, totalFrames, tempo, minFrame) ??
+      findConsecutiveMatch(wordTimings, normToks, totalFrames, tempo, minFrame)
+    if (direct != null) return direct
+
+    // Pass 2: fuzzy sliding window (handles numbers/punctuation differences in ElevenLabs alignment)
+    const fuzzy =
+      findFuzzyWindowMatch(wordTimings, ttsToks, totalFrames, tempo, minFrame) ??
+      findFuzzyWindowMatch(wordTimings, rawSplitToks, totalFrames, tempo, minFrame) ??
+      findFuzzyWindowMatch(wordTimings, rawToks, totalFrames, tempo, minFrame)
+    if (fuzzy != null) return fuzzy
   }
 
   const lowScript = scriptText.toLowerCase()
@@ -172,14 +301,16 @@ function resolveBeats(
     }
     const prev = starts[i - 1]!
     const b = ch.beats[i]!
-    const found = findAnchorFrame(
-      ch.scriptText,
-      ch.wordTimings,
-      b.anchorPhrase,
-      totalFrames,
-      tempo,
-      prev + 30,
-    )
+    const found =
+      findAnchorFrame(
+        ch.scriptText,
+        ch.wordTimings,
+        b.anchorPhrase,
+        totalFrames,
+        tempo,
+        prev + 30,
+      ) ??
+      findSemanticBeatFrame(b.visualType, ch.wordTimings, totalFrames, tempo, prev + 30)
     if (found != null) {
       starts.push(Math.min(totalFrames - 15, found))
     } else {

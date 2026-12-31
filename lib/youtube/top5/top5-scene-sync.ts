@@ -83,6 +83,32 @@ export function companyMatchPatterns(stock: Pick<Top5StockData, 'ticker' | 'comp
   return pats
 }
 
+function snapCueToSentenceStart(
+  wordTimings: Top5WordTiming[],
+  wordIdx: number,
+  tempo: number,
+  minFrame: number,
+  maxLookbackWords = 14,
+  maxLookbackMs = 5500,
+): number {
+  const safeTempo = tempo > 0 ? tempo : 1
+  const matchedMs = wordTimings[wordIdx]!.startMs
+  const matchedFrame = Math.round((matchedMs / safeTempo / 1000) * TOP5_FPS)
+  const floorIdx = Math.max(0, wordIdx - maxLookbackWords)
+  for (let i = wordIdx; i > floorIdx; i--) {
+    const prevRaw = wordTimings[i - 1]?.text.trim() ?? ''
+    if (/[.!?]$/.test(prevRaw)) {
+      const sentenceMs = wordTimings[i]!.startMs
+      if (matchedMs - sentenceMs <= maxLookbackMs) {
+        const sf = Math.round((sentenceMs / safeTempo / 1000) * TOP5_FPS)
+        if (sf >= minFrame) return sf
+      }
+      break
+    }
+  }
+  return Math.max(minFrame, matchedFrame)
+}
+
 /**
  * Sucht in `wordTimings` (1-, 2- und 3-Wort-Fenster) nach dem ersten Treffer
  * eines Regex-Patterns im angegebenen Frame-Korridor. Fällt bei fehlenden Timings
@@ -96,9 +122,14 @@ export function findCueFrame(opts: {
   tempo: number
   minFrame?: number
   maxFrame?: number
+  snapToSentence?: boolean
+  leadFrames?: number
+  maxLookbackWords?: number
+  maxLookbackMs?: number
 }): number | null {
   const minF = Math.max(0, opts.minFrame ?? 0)
   const maxF = Math.min(Math.max(1, opts.totalFrames - 1), opts.maxFrame ?? opts.totalFrames - 1)
+  const lead = opts.leadFrames ?? 3
   if (!opts.patterns.length || minF > maxF) return null
 
   const words = opts.wordTimings ?? []
@@ -109,19 +140,35 @@ export function findCueFrame(opts: {
       if (f < minF) continue
       if (f > maxF) break
 
-      const w1 = normToken(words[i]!.text)
-      const w2 = i + 1 < words.length ? `${w1} ${normToken(words[i + 1]!.text)}` : w1
-      const w3 =
-        i + 2 < words.length
-          ? `${w2} ${normToken(words[i + 2]!.text)}`
-          : w2
       const raw1 = words[i]!.text
-      const raw2 = i + 1 < words.length ? `${raw1} ${words[i + 1]!.text}` : raw1
-      const raw3 = i + 2 < words.length ? `${raw2} ${words[i + 2]!.text}` : raw2
+      const w1 = normToken(raw1)
+      const end1 = /[.!?]$/.test(raw1.trim())
+      const has2 = !end1 && i + 1 < words.length
+      const raw2 = has2 ? `${raw1} ${words[i + 1]!.text}` : ''
+      const w2 = has2 ? `${w1} ${normToken(words[i + 1]!.text)}` : ''
+      const end2 = has2 && /[.!?]$/.test(words[i + 1]!.text.trim())
+      const has3 = has2 && !end2 && i + 2 < words.length
+      const raw3 = has3 ? `${raw2} ${words[i + 2]!.text}` : ''
+      const w3 = has3 ? `${w2} ${normToken(words[i + 2]!.text)}` : ''
 
       for (const pat of opts.patterns) {
-        if (pat.test(w1) || pat.test(w2) || pat.test(w3) || pat.test(raw1) || pat.test(raw2) || pat.test(raw3)) {
-          return f
+        if (
+          pat.test(w1) ||
+          pat.test(raw1) ||
+          (has2 && (pat.test(w2) || pat.test(raw2))) ||
+          (has3 && (pat.test(w3) || pat.test(raw3)))
+        ) {
+          const base = opts.snapToSentence
+            ? snapCueToSentenceStart(
+                words,
+                i,
+                safeTempo,
+                minF,
+                opts.maxLookbackWords ?? 14,
+                opts.maxLookbackMs ?? 5500,
+              )
+            : f
+          return Math.max(minF, base - lead)
         }
       }
     }
@@ -139,10 +186,58 @@ export function findCueFrame(opts: {
         }
       }
     }
-    if (bestIdx >= 0) return bestIdx
+    if (bestIdx >= 0) return Math.max(minF, bestIdx - lead)
   }
 
   return null
+}
+
+function matchDriverSwitchFrames(opts: {
+  drivers: string[]
+  scriptText: string
+  wordTimings: Top5WordTiming[]
+  totalFrames: number
+  tempo: number
+  spanStart: number
+  spanEnd: number
+}): number[] {
+  const count = opts.drivers.length
+  if (count === 0) return []
+  const span = Math.max(24, opts.spanEnd - opts.spanStart)
+  const fallbackStep = Math.max(18, Math.round(span / count))
+  const out: number[] = []
+  let floor = opts.spanStart
+
+  for (let i = 0; i < count; i++) {
+    if (i === 0) {
+      out.push(opts.spanStart)
+      floor = opts.spanStart + 18
+      continue
+    }
+    const keywords = opts.drivers[i]!
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 5 && !STOP_WORDS.has(w))
+      .slice(0, 4)
+    const maxF = Math.max(floor, opts.spanEnd - 18 * (count - i))
+    const found =
+      keywords.length > 0
+        ? findCueFrame({
+            scriptText: opts.scriptText,
+            wordTimings: opts.wordTimings,
+            patterns: keywords.map((w) => new RegExp(`\\b${escapeRegex(w)}`, 'i')),
+            totalFrames: opts.totalFrames,
+            tempo: opts.tempo,
+            minFrame: floor,
+            maxFrame: maxF,
+            leadFrames: 3,
+          })
+        : null
+    const chosen = found ?? Math.max(floor, opts.spanStart + i * fallbackStep)
+    out.push(Math.min(maxF, chosen))
+    floor = out[out.length - 1]! + 18
+  }
+  return out
 }
 
 /**
@@ -222,8 +317,12 @@ export function computeTop5HookSync(opts: {
     scriptText: opts.scriptText,
     wordTimings: opts.wordTimings,
     patterns: [
+      /\bone\s+(?:extraordinary|mystery|hidden|final|remaining|top)\b/i,
+      /\broyalty\s+powerhouse\b/i,
+      /\bpowerhouse\b/i,
+      /\bholding\s+our\s+top\b/i,
       /\btop[- ]ranked\b/i,
-      /\bnumber\s+one\b/i,
+      /\bnumber[- ]?one\b/i,
       /\btop\s+spot\b/i,
       /\bnearly\s+in\s+half\b/i,
       /\brevealing\b/i,
@@ -234,6 +333,7 @@ export function computeTop5HookSync(opts: {
     tempo: opts.tempo,
     minFrame: Math.round(total * 0.45),
     maxFrame: Math.round(total * 0.96),
+    leadFrames: 3,
   })
 
   if (hits.length === 0) {
@@ -260,7 +360,7 @@ export function computeTop5HookSync(opts: {
     return { rank: h.rank, from: h.frame, to }
   })
   const firstSpot = cardSpotlights[0]?.from ?? Math.round(total * 0.28)
-  const rangeEndFrame = Math.max(Math.round(total * 0.14), Math.min(firstSpot, Math.round(total * 0.34)))
+  const rangeEndFrame = Math.max(Math.round(total * 0.14), firstSpot - 3)
 
   return { rangeEndFrame, cardSpotlights, mysteryFrom }
 }
@@ -306,6 +406,9 @@ export type Top5StockSceneSync = {
   argSwitchFrames: number[]
   valuationFrom: number
   valuationTo: number
+  fwdPeCueFrame: number
+  medianCueFrame: number
+  buyZoneStageFrame: number
   buyZoneUnlockFrame: number
   verdictFrom: number
   verdictTo: number
@@ -346,27 +449,32 @@ export function computeTop5StockSceneSync(opts: {
     scriptText: opts.scriptText,
     wordTimings: opts.wordTimings,
     patterns: [
-      /\bcaution\b/i,
-      /\bworrying?\b/i,
+      /\bbears?\s+(?:worry|argue|fear|point|question)\b/i,
+      /\b(?:caution|cautious|worry|worries|worrying|scrutiny|skepticism|concerns?|anxiety|sensitivity|headwinds?|pressures?|restrictions?|stems?\s+from|centers?\s+on|reflects?\s+investor|participants?\s+weigh|investors?\s+have\s+grown)\b/i,
       /\bhesitation\b/i,
-      /\bcenters?\s+on\b/i,
-      /\bstems?\s+from\b/i,
-      /\bfear\b/i,
-      /\bpressure\b/i,
       /\btriggered\b/i,
-      /\bheadwind\b/i,
       /\bdebate\b/i,
     ],
     totalFrames: total,
     tempo: opts.tempo,
-    minFrame: drawdownFrom + Math.round(b1Dur * 0.15),
-    maxFrame: drawdownFrom + Math.round(b1Dur * 0.72),
+    minFrame: drawdownFrom + Math.round(b1Dur * 0.22),
+    maxFrame: drawdownFrom + Math.round(b1Dur * 0.8),
+    snapToSentence: true,
+    leadFrames: 3,
+    maxLookbackWords: 12,
+    maxLookbackMs: 4500,
   })
-  const bearCaseFocusFrame = bearCue ?? drawdownFrom + Math.round(b1Dur * 0.4)
+  const bearCaseFocusFrame = bearCue ?? drawdownFrom + Math.round(b1Dur * 0.42)
   const bearDrivers = condenseBulletsFromText(opts.stock.bearCaseSummary, 3, 82)
-  const bearSpan = Math.max(24, drawdownTo - bearCaseFocusFrame)
-  const bearStep = Math.max(18, Math.round(bearSpan / Math.max(1, bearDrivers.length)))
-  const bearDriverSwitchFrames = bearDrivers.map((_, i) => bearCaseFocusFrame + i * bearStep)
+  const bearDriverSwitchFrames = matchDriverSwitchFrames({
+    drivers: bearDrivers,
+    scriptText: opts.scriptText,
+    wordTimings: opts.wordTimings,
+    totalFrames: total,
+    tempo: opts.tempo,
+    spanStart: bearCaseFocusFrame,
+    spanEnd: drawdownTo,
+  })
 
   const b2Dur = Math.max(60, moatTo - moatFrom)
   const moatCue = findCueFrame({
@@ -384,6 +492,7 @@ export function computeTop5StockSceneSync(opts: {
     tempo: opts.tempo,
     minFrame: moatFrom,
     maxFrame: moatFrom + Math.round(b2Dur * 0.25),
+    leadFrames: 3,
   })
   const moatUnlockFrame = Math.max(
     moatFrom,
@@ -394,20 +503,24 @@ export function computeTop5StockSceneSync(opts: {
     scriptText: opts.scriptText,
     wordTimings: opts.wordTimings,
     patterns: [
-      /\bkey\s+risks?\b/i,
-      /\bremain\s+key\s+risks?\b/i,
-      /\bexport\s+controls?\b/i,
-      /\bcommodity\s+volatility\b/i,
+      /\b(?:key|honest|primary|central|main|core|geopolitical|regulatory|competitive|cyclical|downside|fundamental)\s+(?:fundamental\s+|business\s+|structural\s+|long[- ]term\s+)?risks?\b/i,
+      /\brisk\s+to\s+monitor\b/i,
+      /\bmonitor\s+(?:the\s+)?(?:key\s+)?risks?\b/i,
+      /\bremain\s+mindful\b/i,
+      /\binvestors?\s+(?:must|should)\s+(?:remain|monitor)\b/i,
+      /\bcommodity\s+(?:exposure|volatility)\b/i,
+      /\bexport\s+(?:curbs?|controls?|restrictions?)\b/i,
       /\bmultiple\s+compression\b/i,
-      /\binvestors\s+must\s+remain\b/i,
       /\btransition\s+risks?\b/i,
-      /\bstill\b/i,
-      /\bthough\s+sustained\b/i,
     ],
     totalFrames: total,
     tempo: opts.tempo,
-    minFrame: moatFrom + Math.round(b2Dur * 0.56),
-    maxFrame: Math.max(moatFrom + Math.round(b2Dur * 0.58), moatTo - 24),
+    minFrame: moatFrom + Math.round(b2Dur * 0.5),
+    maxFrame: Math.max(moatFrom + Math.round(b2Dur * 0.55), moatTo - 20),
+    snapToSentence: true,
+    leadFrames: 3,
+    maxLookbackWords: 16,
+    maxLookbackMs: 6500,
   })
   const riskCueFrame = riskCue ?? moatFrom + Math.round(b2Dur * 0.78)
   const riskDrivers = condenseBulletsFromText(opts.stock.keyRisk, 2, 92)
@@ -438,12 +551,12 @@ export function computeTop5StockSceneSync(opts: {
 
     if (segHits.length >= 1) {
       segHits.sort((a, b) => a.frame - b.frame)
-      const startFrame = Math.max(moatFrom + 24, segHits[0]!.frame - 12)
+      const startFrame = Math.max(moatFrom + 24, segHits[0]!.frame - 4)
       const endFrame = Math.max(startFrame + 60, riskCueFrame - 6)
       const items = segHits.map((h, i) => ({
         index: h.index,
-        from: Math.max(startFrame, h.frame - 6),
-        to: i < segHits.length - 1 ? Math.max(h.frame + 18, segHits[i + 1]!.frame - 6) : endFrame,
+        from: Math.max(startFrame, h.frame - 3),
+        to: i < segHits.length - 1 ? Math.max(h.frame + 18, segHits[i + 1]!.frame - 3) : endFrame,
       }))
       segmentSpotlight = { startFrame, endFrame, items }
     } else if (opts.wordTimings.length === 0) {
@@ -532,35 +645,116 @@ export function computeTop5StockSceneSync(opts: {
       ? Math.max(moatFrom + 24, opKpiSpotlight.startFrame)
       : Math.min(riskCueFrame - 45, moatFrom + Math.round(b2Dur * 0.26))
 
-  // Gleichmäßige 1-Argument-at-a-Time Spotlights über [lensHeroEndFrame .. riskCueFrame]
-  const argCount = Math.max(1, Math.min(3, opts.stock.moatArguments.length))
-  const argSpanStart = lensHeroEndFrame
-  const argSpanEnd = Math.max(argSpanStart + 36, riskCueFrame)
-  const argStep = Math.max(24, Math.round((argSpanEnd - argSpanStart) / argCount))
-  const argSwitchFrames = Array.from({ length: argCount }, (_, i) => argSpanStart + i * argStep)
+  // Keyword-synchronisierte 1-Argument-at-a-Time Spotlights über [lensHeroEndFrame .. riskCueFrame]
+  const argDrivers = opts.stock.moatArguments.slice(0, 3)
+  const argSwitchFrames =
+    argDrivers.length > 0
+      ? matchDriverSwitchFrames({
+          drivers: argDrivers,
+          scriptText: opts.scriptText,
+          wordTimings: opts.wordTimings,
+          totalFrames: total,
+          tempo: opts.tempo,
+          spanStart: lensHeroEndFrame,
+          spanEnd: Math.max(lensHeroEndFrame + 36, riskCueFrame),
+        })
+      : [lensHeroEndFrame]
 
   const b3Dur = Math.max(30, valuationTo - valuationFrom)
-  const buyZoneCue = findCueFrame({
+  const fwdPeCue = findCueFrame({
     scriptText: opts.scriptText,
     wordTimings: opts.wordTimings,
     patterns: [
+      /\bforward\s+p\s*e\b/i,
+      /\bforward\s+earnings\b/i,
+      /\bforward\s+multiple\b/i,
+      /\bev\s+to\s+ebitda\b/i,
+      /\btrades?\s+at\b/i,
+      /\bprices?\s+\w+\s+at\b/i,
+      /\btimes\s+forward\b/i,
+    ],
+    totalFrames: total,
+    tempo: opts.tempo,
+    minFrame: valuationFrom,
+    maxFrame: valuationFrom + Math.round(b3Dur * 0.55),
+    leadFrames: 3,
+  })
+  const fwdPeCueFrame = fwdPeCue ?? valuationFrom + Math.round(b3Dur * 0.14)
+
+  const medianCue = findCueFrame({
+    scriptText: opts.scriptText,
+    wordTimings: opts.wordTimings,
+    patterns: [
+      /\bten\s*[- ]?year\s+median\b/i,
+      /\b10\s*y\s+median\b/i,
+      /\bmedian\s+multiple\b/i,
+      /\bhistorical\s+median\b/i,
+      /\bdiscount\b/i,
+    ],
+    totalFrames: total,
+    tempo: opts.tempo,
+    minFrame: Math.min(valuationTo - 18, Math.max(valuationFrom + 8, fwdPeCueFrame)),
+    maxFrame: valuationFrom + Math.round(b3Dur * 0.72),
+    leadFrames: 3,
+  })
+  const medianCueFrame = medianCue ?? Math.min(valuationTo - 18, fwdPeCueFrame + Math.round(b3Dur * 0.2))
+
+  const buyZoneStageCue = findCueFrame({
+    scriptText: opts.scriptText,
+    wordTimings: opts.wordTimings,
+    patterns: [
+      /\bfree\s+cash\s+flow\s+yield\b/i,
+      /\bfcf\s+yield\b/i,
+      /\bimplied\s+five[- ]?year\b/i,
+      /\bimplied\s+5y\b/i,
+      /\bpairing\s+a\b/i,
+      /\bcoupled\s+with\b/i,
+      /\bbacked\s+by\b/i,
+      /\boffering\s+a\b/i,
+      /\bwith\s+a\s+\d/i,
       /\bfair\s+value\b/i,
       /\bbuy\s+zone\b/i,
       /\bdeep\s+value\b/i,
       /\bwatchlist\b/i,
-      /\bentry\s+framework\b/i,
-      /\bresides?\b/i,
-      /\bsits?\s+firmly\b/i,
-      /\bsits?\s+inside\b/i,
     ],
     totalFrames: total,
     tempo: opts.tempo,
-    minFrame: valuationFrom + Math.round(b3Dur * 0.18),
-    maxFrame: valuationFrom + Math.round(b3Dur * 0.78),
+    minFrame: valuationFrom + Math.round(b3Dur * 0.22),
+    maxFrame: valuationTo - 18,
+    snapToSentence: true,
+    leadFrames: 3,
+    maxLookbackWords: 5,
+    maxLookbackMs: 2200,
+  })
+  const buyZoneStageFrame = Math.max(
+    valuationFrom + Math.round(b3Dur * 0.22),
+    Math.min(valuationTo - 18, buyZoneStageCue ?? valuationFrom + Math.round(b3Dur * 0.48)),
+  )
+
+  const buyZoneStampCue = findCueFrame({
+    scriptText: opts.scriptText,
+    wordTimings: opts.wordTimings,
+    patterns: [
+      /\bdeep\s+value\b/i,
+      /\bbuy\s+zone\b/i,
+      /\bfair\s+value\b/i,
+      /\bwatchlist\b/i,
+      /\bentry\s+framework\b/i,
+      /\bsquarely\s+in\b/i,
+      /\bsits?\s+firmly\b/i,
+      /\bsits?\s+inside\b/i,
+      /\bqualifies?\s+cleanly\b/i,
+      /\bearns?\s+a\s+deep\b/i,
+    ],
+    totalFrames: total,
+    tempo: opts.tempo,
+    minFrame: buyZoneStageFrame,
+    maxFrame: Math.max(buyZoneStageFrame, valuationTo - 10),
+    leadFrames: 3,
   })
   const buyZoneUnlockFrame = Math.max(
-    valuationFrom + Math.round(b3Dur * 0.18),
-    Math.min(valuationFrom + Math.round(b3Dur * 0.78), buyZoneCue ?? valuationFrom + Math.round(b3Dur * 0.45)),
+    buyZoneStageFrame,
+    Math.min(valuationTo - 10, buyZoneStampCue ?? Math.min(valuationTo - 10, buyZoneStageFrame + Math.round(b3Dur * 0.2))),
   )
 
   const b4Dur = Math.max(30, verdictTo - verdictFrom)
@@ -569,9 +763,17 @@ export function computeTop5StockSceneSync(opts: {
     wordTimings: opts.wordTimings,
     patterns: [
       /\bwhereas\b/i,
+      /\brunner[- ]?up\b/i,
+      /\btop[- ]?ranked\b/i,
+      /\bside\s+by\s+side\b/i,
+      /\bcomparison\s+matrix\b/i,
+      /\bplace\s+all\s+five\b/i,
+      /\bawaits\b/i,
+      /\bselection\b/i,
+      /\btakes?\s+us\b/i,
+      /\bturns?\s+to\b/i,
       /\bsetting\s+the\s+stage\b/i,
       /\bleading\s+us\b/i,
-      /\byet\s+an\b/i,
       /\blet\s+us\s+compare\b/i,
       /\bcompare\s+all\b/i,
       /\bfourth\b/i,
@@ -579,15 +781,17 @@ export function computeTop5StockSceneSync(opts: {
       /\bsecond\b/i,
       /\btop\s+spot\b/i,
       /\bnext\b/i,
+      /\bwhile\b/i,
     ],
     totalFrames: total,
     tempo: opts.tempo,
     minFrame: verdictFrom + Math.round(b4Dur * 0.22),
-    maxFrame: verdictFrom + Math.round(b4Dur * 0.75),
+    maxFrame: verdictFrom + Math.round(b4Dur * 0.78),
+    leadFrames: 3,
   })
   const bridgeCueFrame = Math.max(
     verdictFrom + Math.round(b4Dur * 0.22),
-    Math.min(verdictFrom + Math.round(b4Dur * 0.75), bridgeCue ?? verdictFrom + Math.round(b4Dur * 0.48)),
+    Math.min(verdictFrom + Math.round(b4Dur * 0.78), bridgeCue ?? verdictFrom + Math.round(b4Dur * 0.48)),
   )
 
   return {
@@ -607,6 +811,9 @@ export function computeTop5StockSceneSync(opts: {
     argSwitchFrames,
     valuationFrom,
     valuationTo,
+    fwdPeCueFrame,
+    medianCueFrame,
+    buyZoneStageFrame,
     buyZoneUnlockFrame,
     verdictFrom,
     verdictTo,
@@ -645,7 +852,7 @@ export function activeStockSubActAt(
     return 'moat_arguments'
   }
   if (frame < sync.valuationTo) {
-    return frame < sync.buyZoneUnlockFrame ? 'valuation_reset' : 'buy_zone_verdict'
+    return frame < sync.buyZoneStageFrame ? 'valuation_reset' : 'buy_zone_verdict'
   }
   return frame < sync.bridgeCueFrame ? 'summary_verdict' : 'next_bridge'
 }
@@ -702,16 +909,23 @@ export function computeTop5ComparisonSync(opts: {
       scriptText: opts.scriptText,
       wordTimings: opts.wordTimings,
       patterns: [
+        /\bportfolio\s+disclosure\b/i,
+        /\bdisclosure\b/i,
         /\btransparency\b/i,
+        /\bwe\s+hold\b/i,
+        /\blong\s+positions?\b/i,
         /\bcurrently\s+hold\b/i,
         /\bown\s+shares\b/i,
-        /\bportfolio\s+transparency\b/i,
         /\bpositions?\s+in\b/i,
       ],
       totalFrames: total,
       tempo: safeTempo,
       minFrame: Math.round(total * 0.35),
       maxFrame: Math.round(total * 0.9),
+      snapToSentence: true,
+      leadFrames: 3,
+      maxLookbackWords: 10,
+      maxLookbackMs: 4000,
     }) ?? Math.round(total * 0.68)
 
   const ctaFrame =
@@ -722,12 +936,17 @@ export function computeTop5ComparisonSync(opts: {
         /\bwatchlist\b/i,
         /\bcomments?\b/i,
         /\bshare\s+your\s+perspective\b/i,
+        /\bshare\s+your\s+thesis\b/i,
         /\bsubscribe\b/i,
       ],
       totalFrames: total,
       tempo: safeTempo,
       minFrame: Math.max(disclosureFrame + 15, Math.round(total * 0.6)),
       maxFrame: Math.max(disclosureFrame + 20, total - 15),
+      snapToSentence: true,
+      leadFrames: 3,
+      maxLookbackWords: 16,
+      maxLookbackMs: 6500,
     }) ?? Math.round(total * 0.84)
 
   const topStock = opts.stocks.find((s) => s.rank === 1)
@@ -770,8 +989,11 @@ export function computeTop5ComparisonSync(opts: {
         break
       }
       const raw = words[i]!.text.trim()
-      if (/[.!?]$/.test(raw) || /, whereas\b/i.test(raw) || /^(?:whereas|while)$/i.test(raw)) {
-        const endI = /[.!?]$/.test(raw) ? i + 1 : i
+      const nextRaw = i + 1 < words.length ? words[i + 1]!.text.trim() : ''
+      const isCommaWith = /,$/.test(raw) && /^with$/i.test(nextRaw)
+      const isLeadingSplit = /^leading$/i.test(raw) && i > startIdx + 3
+      if (/[.!?]$/.test(raw) || isCommaWith || isLeadingSplit || /^(?:whereas|while)$/i.test(raw)) {
+        const endI = /[.!?]$/.test(raw) || isCommaWith ? i + 1 : i
         if (endI > startIdx) {
           const cf = Math.round((words[startIdx]!.startMs / safeTempo / 1000) * TOP5_FPS)
           const ct = Math.min(disclosureFrame, Math.round((words[endI - 1]!.endMs / safeTempo / 1000) * TOP5_FPS))
